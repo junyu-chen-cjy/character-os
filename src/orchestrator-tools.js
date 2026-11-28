@@ -78,7 +78,7 @@ function createOrchestratorTools({ registry, platform, adapters, taskStore, refr
           "confirmed_send", "scoped_turn_history", ...(c.id === "codex" ? ["open_local_folder", "queue_by_thread_uuid"] : [])] : [],
         cancellation: c.id === "codex" && hasSharedCodexDaemon() ? "confirmed, exact turn on shared daemon" : "Use the client's native Stop control",
       })) })),
-    tool("list_agent_models", "Read real model choices for Codex or standalone Antigravity, optionally scoped to an exact session_key. Open Antigravity's idle composer in front to read its current menu choices and displayed efforts.",
+    tool("list_agent_models", "Read real model choices and supported efforts for Codex or standalone Antigravity, optionally scoped to an exact session_key (automatically inspects existing or blank Antigravity conversations without requiring manual focus first).",
       { client, session_key: string }, ["client"], async a => {
         if (!Object.hasOwn(adapters, a.client) || !adapters[a.client].listModels) return failure("Unknown client or no model discovery support.");
         const session = a.session_key ? await sessionFor(a.session_key) : null;

@@ -2,7 +2,7 @@
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { matchesModel, splitModelLabel } = require("../src/agent-integration/model-selection");
+const { cleanModelPickerLabel, matchesModel, splitModelLabel } = require("../src/agent-integration/model-selection");
 
 test("matches exact model IDs and native Codex/Antigravity effort labels", () => {
   assert.deepEqual(splitModelLabel("GPT-5.6 Luna 轻度"), { model: "GPT-5.6 Luna", effort: "low" });
@@ -13,4 +13,25 @@ test("matches exact model IDs and native Codex/Antigravity effort labels", () =>
   assert.equal(matchesModel(wanted, splitModelLabel("GPT-6 Luna 轻度")), false);
   assert.equal(matchesModel(wanted, splitModelLabel("GPT-5.6 Luna 中度")), false);
   assert.equal(matchesModel({ effort: "typo" }, splitModelLabel("GPT-5.6 Luna")), false);
+});
+
+test("strips Antigravity status suffixes and picker UI badges without relaxing strict matching", () => {
+  assert.deepEqual(
+    splitModelLabel("Gemini 4 Neon Extra High. Applies to /btw and messages sent after this turn"),
+    { model: "Gemini 4 Neon", effort: "xhigh" }
+  );
+  assert.deepEqual(
+    splitModelLabel("Gemini 4 Neon 中等。适用于后续发送的消息"),
+    { model: "Gemini 4 Neon", effort: "medium" }
+  );
+  assert.equal(cleanModelPickerLabel("✓ GPT-6.2-Sol New"), "GPT-6.2-Sol");
+  assert.equal(cleanModelPickerLabel("Claude Sonnet 5.5 Leaving Soon"), "Claude Sonnet 5.5");
+  assert.equal(
+    matchesModel({ model: "Gemini 4 Neon", effort: "xhigh" }, splitModelLabel("Gemini 4 Neon Extra High. Applies to /btw and messages sent after this turn")),
+    true
+  );
+  assert.equal(
+    matchesModel({ model: "Gemini 4 Neon", effort: "high" }, splitModelLabel("Gemini 4 Neon Extra High. Applies to /btw and messages sent after this turn")),
+    false
+  );
 });

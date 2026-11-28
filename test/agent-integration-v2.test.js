@@ -442,4 +442,188 @@ describe("Agent Integration v2: Platform, Adapters & Unified Registry", () => {
     assert.equal(ax.supported, false);
     assert.equal(ax.trusted, false);
   });
+
+  it("recovers historical Codex threads with explicit model switch via thread/read + deep link + duplicate-title snippet verification", async () => {
+    const openUrls = [];
+    const deliverCalls = [];
+    const platformAdapter = makeStubPlatformAdapter({
+      trusted: true,
+      installedPaths: { "/Applications/ChatGPT.app": true },
+      desktopByBundle: {
+        [CODEX_BUNDLE_ID]: { status: "ok", running: true, pid: 86011, hasComposer: true, isBlankDraft: false },
+      },
+    });
+    platformAdapter.openUrl = async (url) => { openUrls.push(url); return { status: "ok", url }; };
+    platformAdapter.deliverDesktopMessage = async (opts) => {
+      deliverCalls.push(opts);
+      return { status: "ok", deliveryStatus: "delivered", verifiedInConversation: true, selectedModel: { model: "GPT-6.2-Sol", effort: "high" } };
+    };
+
+    const threadId = "01a21e88-a9d3-7043-9c8e-3fe140bda814";
+    const codex = createCodexAdapter({
+      platformAdapter,
+      queryMetadataFn: async (method) => {
+        if (method === "model/list") {
+          return {
+            status: "ok",
+            result: {
+              data: [
+                {
+                  model: "gpt-6.2-sol",
+                  displayName: "GPT-6.2-Sol",
+                  hidden: false,
+                  isDefault: true,
+                  defaultReasoningEffort: "low",
+                  supportedReasoningEfforts: [{ reasoningEffort: "low" }, { reasoningEffort: "medium" }, { reasoningEffort: "high" }],
+                },
+              ],
+            },
+          };
+        }
+        return { status: "ok", result: {} };
+      },
+      readThreadInfoFn: async (id) => ({
+        id,
+        name: "确认连通性测试",
+        title: "确认连通性测试",
+        cwd: "/Users/cjy/projects/character-os",
+        originator: "Codex Desktop",
+        isDesktop: true,
+        model: "gpt-6-luna",
+        effort: "low",
+      }),
+      queryThreadsFn: async () => ({
+        status: "ok",
+        threads: [
+          { id: threadId, title: "确认连通性测试", kind: "desktop" },
+          { id: "01a21e88-a9d3-7043-9c8e-000000000002", title: "确认连通性测试", kind: "desktop" },
+        ],
+      }),
+      readTurnsFn: async () => [{ turnId: "t1", prompt: "请仅回复收到，不执行任何任务。", answer: "收到" }],
+      queryProjectsFn: async () => [],
+      readLocalProjectsFn: () => [],
+    });
+
+    const res = await codex.deliverMessage({
+      session: {
+        kind: "desktop",
+        rawSessionId: threadId,
+        source: "app-server",
+        inSidebar: false,
+        isCurrentVisible: false,
+        title: "确认连通性测试",
+        projectName: "character-os",
+      },
+      message: "Ping",
+      selection: { model: "gpt-6.2-sol", effort: "high" },
+    });
+
+    assert.equal(res.status, "ok");
+    assert.deepEqual(openUrls, [`codex://threads/${threadId}`]);
+    assert.equal(deliverCalls.length, 1);
+    assert.equal(deliverCalls[0].targetId, threadId);
+    assert.equal(deliverCalls[0].allowTitleMatch, true);
+    assert.equal(deliverCalls[0].expectedSnippet, "请仅回复收到，不执行任何任务。");
+    assert.deepEqual(deliverCalls[0].knownModels, ["GPT-6.2-Sol"]);
+    assert.deepEqual(deliverCalls[0].selection, { model: "GPT-6.2-Sol", effort: "high", efforts: ["low", "medium", "high"] });
+  });
+
+  it("uses background codex queue directly when thread's verified model and effort already match requested selection", async () => {
+    const queueCalls = [];
+    const deliverCalls = [];
+    const platformAdapter = makeStubPlatformAdapter({
+      trusted: true,
+      installedPaths: { "/Applications/ChatGPT.app": true },
+    });
+    platformAdapter.deliverDesktopMessage = async (opts) => { deliverCalls.push(opts); return { status: "ok" }; };
+
+    const threadId = "01a21e88-a9d3-7043-9c8e-3fe140bda814";
+    const codex = createCodexAdapter({
+      platformAdapter,
+      queryMetadataFn: async () => ({
+        status: "ok",
+        result: {
+          data: [{
+            model: "gpt-6.2-sol",
+            displayName: "GPT-6.2-Sol",
+            hidden: false,
+            supportedReasoningEfforts: [{ reasoningEffort: "low" }, { reasoningEffort: "high" }],
+          }],
+        },
+      }),
+      readThreadInfoFn: async (id) => ({
+        id,
+        name: "已匹配模型对话",
+        title: "已匹配模型对话",
+        originator: "Codex Desktop",
+        isDesktop: true,
+        model: "gpt-6.2-sol",
+        effort: "high",
+      }),
+      executeFile: async (bin, args) => { queueCalls.push({ bin, args }); return { stdout: "", stderr: "" }; },
+      queryProjectsFn: async () => [],
+      readLocalProjectsFn: () => [],
+    });
+
+    const res = await codex.deliverMessage({
+      session: {
+        kind: "desktop",
+        rawSessionId: threadId,
+        source: "app-server",
+        isCurrentVisible: false,
+        title: "已匹配模型对话",
+      },
+      message: "Run background check",
+      selection: { model: "gpt-6.2-sol", effort: "high" },
+    });
+
+    assert.equal(res.status, "ok");
+    assert.equal(res.deliveryMode, "background");
+    assert.equal(res.transport, "codex-queue");
+    assert.equal(queueCalls.length, 1);
+    assert.equal(deliverCalls.length, 0);
+  });
+
+  it("allows Antigravity listModels on non-visible existing conversations and preserves submenu efforts", async () => {
+    const inspectCalls = [];
+    const platformAdapter = makeStubPlatformAdapter({
+      trusted: true,
+      installedPaths: { "/Applications/Antigravity.app": true },
+    });
+    platformAdapter.inspectModels = async (bundleId, clientType, inspectMenu, opts) => {
+      inspectCalls.push({ bundleId, clientType, inspectMenu, opts });
+      return {
+        status: "ok",
+        sessionId: "24bb7202-05f9-413f-adb8-7c57a4d0af5a",
+        project: "character-os",
+        isBlankDraft: false,
+        current: { model: "Gemini 4 Neon", effort: "xhigh" },
+        choices: [
+          { model: "Gemini 4 Neon", effort: "", available: true, efforts: ["low", "medium", "high", "xhigh"] },
+          { model: "Claude Sonnet 5.5", effort: "thinking", available: true, efforts: ["thinking"] },
+        ],
+      };
+    };
+
+    const agy = createAntigravityAdapter({
+      platformAdapter,
+      readLocalConversationsFn: () => [],
+    });
+
+    const res = await agy.listModels({
+      key: "antigravity:24bb7202-05f9-413f-adb8-7c57a4d0af5a",
+      axSessionId: "24bb7202-05f9-413f-adb8-7c57a4d0af5a",
+      title: "Character-OS Connectivity Test And Model Check",
+      projectName: "character-os",
+      isCurrentVisible: false,
+      isBlankDraft: false,
+    });
+
+    assert.equal(res.status, "ok");
+    assert.equal(inspectCalls.length, 1);
+    assert.equal(inspectCalls[0].opts.targetId, "24bb7202-05f9-413f-adb8-7c57a4d0af5a");
+    assert.deepEqual(res.models[0].efforts, ["low", "medium", "high", "xhigh"]);
+    assert.equal(res.models[0].quotaGroup, "antigravity-gemini");
+    assert.equal(res.models[1].quotaGroup, "antigravity-claude-gpt");
+  });
 });

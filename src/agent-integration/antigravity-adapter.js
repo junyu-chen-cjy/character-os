@@ -3,6 +3,7 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { normalizeEffort } = require("./model-selection");
 
 const ANTIGRAVITY_CLIENT_ID = "antigravity";
 // Standalone Antigravity desktop app — NEVER Google Gemini App (com.google.GeminiMacOS).
@@ -270,7 +271,10 @@ function createAntigravityAdapter({
     return axRes;
   }
 
-  async function deliverMessage({ session, message, selection }) {
+  async function deliverMessage({ session, message, selection, restoreApp }) {
+    if (selection?.effort && !normalizeEffort(selection.effort)) {
+      return { status: "error", deliveryStatus: "model_not_verified", error: "Unsupported reasoning effort label." };
+    }
     return platformAdapter.deliverDesktopMessage({
       bundleId: ANTIGRAVITY_BUNDLE_ID,
       clientType: "antigravity",
@@ -279,6 +283,7 @@ function createAntigravityAdapter({
       isBlankDraft: Boolean(session?.isBlankDraft),
       expectedProject: session?.projectName,
       selection,
+      restoreApp,
       message,
     });
   }
@@ -288,15 +293,27 @@ function createAntigravityAdapter({
     name: "Antigravity",
     bundleId: ANTIGRAVITY_BUNDLE_ID,
     async listModels(session) {
-      if (session && !session.isCurrentVisible) return { status: "unavailable", models: [], current: null,
-        error: "Focus the exact Antigravity conversation before inspecting its composer." };
-      const live = await platformAdapter.inspectModels?.(ANTIGRAVITY_BUNDLE_ID, ANTIGRAVITY_CLIENT_ID, true);
-      if (session && live?.current && (session.axSessionId ? session.axSessionId !== live.sessionId
-        : !session.isBlankDraft || !live.isBlankDraft || session.projectName !== live.project)) {
+      const live = await platformAdapter.inspectModels?.(
+        ANTIGRAVITY_BUNDLE_ID,
+        ANTIGRAVITY_CLIENT_ID,
+        true,
+        session ? {
+          targetId: session.axSessionId || undefined,
+          targetTitle: session.isBlankDraft ? "" : (session.title || ""),
+          isBlankDraft: Boolean(session.isBlankDraft),
+          expectedProject: session.projectName || "",
+        } : {},
+      );
+      if (session && live?.status === "error") {
+        return { status: "unavailable", models: [], current: live.current || null, error: live.error || "Could not inspect Antigravity composer models." };
+      }
+      if (session && live?.current && (session.axSessionId ? live.sessionId && session.axSessionId !== live.sessionId
+        : session.isBlankDraft && (!live.isBlankDraft || (session.projectName && live.project && session.projectName !== live.project)))) {
         return { status: "unavailable", models: [], current: null, error: "The visible session changed." };
       }
       return { ...live, source: "desktop-accessibility", models: (live?.choices || []).map(c => ({
-        id: c.model, name: c.model, available: c.available, efforts: c.effort ? [c.effort] : [],
+        id: c.model, name: c.model, available: c.available,
+        efforts: Array.isArray(c.efforts) && c.efforts.length ? c.efforts : (c.effort ? [c.effort] : []),
         quotaGroup: /^Gemini\b/i.test(c.model) ? "antigravity-gemini"
           : /^(Claude|GPT)\b/i.test(c.model) ? "antigravity-claude-gpt" : null,
       })) };

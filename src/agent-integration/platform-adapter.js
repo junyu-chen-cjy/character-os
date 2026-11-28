@@ -31,26 +31,38 @@ function resolveMacAppBundleFromExecPath(execPath = process.execPath) {
 
 function runMacWorker(workerData, timeoutMs = 12_000) {
   return new Promise((resolve) => {
+    const cancelBuffer = typeof SharedArrayBuffer === "function" ? new SharedArrayBuffer(4) : null;
+    const cancelFlag = cancelBuffer ? new Int32Array(cancelBuffer) : null;
     let worker;
     try {
-      worker = new Worker(WORKER_PATH, { workerData });
+      worker = new Worker(WORKER_PATH, {
+        workerData: cancelBuffer ? { ...workerData, cancelBuffer } : workerData,
+      });
     } catch (err) {
       resolve({ status: "error", error: err?.message || "Failed to start macOS platform worker." });
       return;
     }
     let settled = false;
-    const finish = (value) => {
+    const finish = (value, { timedOut = false } = {}) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      try { void worker.terminate(); } catch {}
+      // Never call worker.terminate() while koffi native FFI (_Out_ void **) may
+      // still be unwinding on the worker thread — doing so triggers napi_fatal_error
+      // and crashes Electron. Signal cooperative cancellation and let the worker exit.
+      if (timedOut) {
+        if (cancelFlag) {
+          try { Atomics.store(cancelFlag, 0, 1); } catch {}
+        }
+        try { if (typeof worker.unref === "function") worker.unref(); } catch {}
+      }
       resolve(value);
     };
     const timer = setTimeout(() => {
-      finish({ status: "error", deliveryStatus: "timeout", error: "Desktop UI operation timed out." });
+      finish({ status: "error", deliveryStatus: "timeout", error: "Desktop UI operation timed out." }, { timedOut: true });
     }, timeoutMs);
     if (typeof timer.unref === "function") timer.unref();
-    worker.once("message", finish);
+    worker.once("message", (value) => finish(value));
     worker.once("error", (err) => finish({ status: "error", error: err?.message || "Worker error." }));
     worker.once("exit", (code) => finish({ status: "error", error: `Worker exited (${code}).` }));
   });
@@ -180,11 +192,40 @@ function createPlatformAdapter({
     return runWorkerFn({ command: "focus", bundleId, clientType, targetTitle, targetId, isBlankDraft }, 8000);
   }
 
-  async function deliverDesktopMessage({ bundleId, clientType, targetTitle, targetId, isBlankDraft, expectedProject, message, selection, verifyOnly = false, allowTitleMatch = false }) {
+  async function deliverDesktopMessage({
+    bundleId,
+    clientType,
+    targetTitle,
+    targetId,
+    isBlankDraft,
+    expectedProject,
+    expectedSnippet,
+    knownModels,
+    restoreApp,
+    message,
+    selection,
+    verifyOnly = false,
+    allowTitleMatch = false,
+  }) {
     if (!isMac) {
       return { status: "error", deliveryStatus: "unsupported_platform", error: "Desktop delegation requires macOS." };
     }
-    return runWorkerFn({ command: "deliver", bundleId, clientType, targetTitle, targetId, isBlankDraft, expectedProject, message, selection, verifyOnly, allowTitleMatch }, 27_000);
+    return runWorkerFn({
+      command: "deliver",
+      bundleId,
+      clientType,
+      targetTitle,
+      targetId,
+      isBlankDraft,
+      expectedProject,
+      expectedSnippet,
+      knownModels,
+      restoreApp,
+      message,
+      selection,
+      verifyOnly,
+      allowTitleMatch,
+    }, 30_000);
   }
 
   return {
@@ -196,12 +237,13 @@ function createPlatformAdapter({
     findInstalledAppPath,
     launchApp,
     openUrl,
-    createProjectDraft: (bundleId, clientType, project, cwd) => isMac
-      ? runWorkerFn({ command: "create-project-draft", bundleId, clientType, project, cwd }, 15000)
+    createProjectDraft: (bundleId, clientType, project, cwd, options = {}) => isMac
+      ? runWorkerFn({ command: "create-project-draft", bundleId, clientType, project, cwd, ...options }, 15_000)
       : Promise.resolve({ status: "unsupported" }),
     inspectDesktopApp,
-    inspectModels: (bundleId, clientType, inspectMenu = false) => isMac
-      ? runWorkerFn({ command: "models", bundleId, clientType, inspectMenu }) : Promise.resolve({ status: "unsupported" }),
+    inspectModels: (bundleId, clientType, inspectMenu = false, options = {}) => isMac
+      ? runWorkerFn({ command: "models", bundleId, clientType, inspectMenu, ...options }, 16_000)
+      : Promise.resolve({ status: "unsupported" }),
     focusDesktopSession,
     deliverDesktopMessage,
   };
