@@ -18,6 +18,7 @@ function normalizeClientId(raw) {
 function createAgentRegistry({
   platformAdapter,
   adapters = [],
+  taskStore = null,
   getHookSnapshot = () => ({ sessions: [] }),
   getPendingPermissions = () => [],
   cacheTtlMs = DEFAULT_CACHE_TTL_MS,
@@ -40,6 +41,7 @@ function createAgentRegistry({
   // Delegation lifecycle tracker:
   //   located -> confirmed -> delivered -> started -> awaiting_approval -> completed | failed
   const delegations = new Map();
+  let delivering = false;
 
   function observeDelegation(sessionKey, liveSession) {
     const rec = delegations.get(sessionKey);
@@ -53,9 +55,7 @@ function createAgentRegistry({
       } else if (liveSession.status === "done" && liveSession.updatedAt && liveSession.updatedAt > rec.deliveredAt) {
         rec.stage = "completed";
         rec.completedAt = rec.completedAt || liveSession.updatedAt;
-      } else if (rec.stage === "started" && (liveSession.status === "idle" || liveSession.status === "done")) {
-        rec.stage = "completed";
-        rec.completedAt = rec.completedAt || now();
+
       }
     }
     return {
@@ -78,17 +78,12 @@ function createAgentRegistry({
       if (!rec.wasBlankDraft || (rec.stage !== "delivered" && rec.stage !== "started" && rec.stage !== "awaiting_approval")) {
         continue;
       }
-      const draftStillPresent = sessions.some((s) => s.key === key);
-      // Prefer a brand-new session on the same client that received activity right after delivery!
-      const candidate = sessions.find((s) =>
-        s.clientId === rec.clientId
-        && !s.isBlankDraft
-        && (s.status === "running"
-          || s.status === "done"
-          || s.status === "awaiting_approval"
-          || (s.updatedAt && s.updatedAt >= rec.deliveredAt - 4000)
-          || (!draftStillPresent && s.isCurrentVisible))
-      );
+      if (sessions.some(s => s.key === key)) continue;
+      const candidates = sessions.filter(s => s.clientId === rec.clientId && s.kind === "desktop"
+        && !s.isBlankDraft && s.isCurrentVisible && !rec.previousKeys.includes(s.key)
+        && (!rec.project || s.projectName === rec.project)
+        && s.updatedAt >= rec.deliveredAt - 1000 && s.updatedAt < rec.deliveredAt + 60_000);
+      const candidate = candidates.length === 1 ? candidates[0] : null;
       if (candidate && !delegations.has(candidate.key)) {
         delegations.set(candidate.key, { ...rec, wasBlankDraft: false, promotedFromKey: key });
         delegations.delete(key);
@@ -103,7 +98,7 @@ function createAgentRegistry({
       const cleanCwd = typeof cwd === "string" ? cwd.trim() : "";
       const cleanName = typeof name === "string" ? name.trim() : "";
       if (!cleanName && !cleanCwd) return null;
-      const cwdKey = cleanCwd ? cleanCwd.toLowerCase() : "";
+      const cwdKey = cleanCwd;
       const nameKey = cleanName ? cleanName.toLowerCase() : "";
       const baseKey = cleanCwd ? cleanCwd.replace(/[\\/]+$/, "").split(/[\\/]/).pop().toLowerCase() : "";
 
@@ -112,6 +107,7 @@ function createAgentRegistry({
         || (baseKey && byName.get(baseKey))
         || null;
 
+      if (entry?.cwd && cleanCwd && entry.cwd !== cleanCwd) entry = null;
       if (!entry) {
         entry = { name: cleanName || baseKey || cleanCwd, cwd: cleanCwd, clients: new Set(), activeCount: 0, sessionCount: 0 };
         if (cwdKey) byKey.set(cwdKey, entry);
@@ -232,11 +228,14 @@ function createAgentRegistry({
   }
 
   async function focusTarget({ clientId, sessionKey, sessionId } = {}) {
-    const snap = latestSnapshot.updatedAt ? latestSnapshot : await refresh();
+    const snap = await refresh();
     let session = null;
     if (sessionKey) session = snap.sessions.find((s) => s.key === sessionKey) || null;
     if (!session && sessionId) {
       session = snap.sessions.find((s) => s.sessionId === sessionId || s.rawSessionId === sessionId) || null;
+    }
+    if ((sessionKey || sessionId) && (!session || (clientId && session.clientId !== clientId))) {
+      return { status: "error", error: "Session no longer matches the selected client." };
     }
     const targetClientId = session?.clientId || normalizeClientId(clientId);
     const adapter = adapterMap.get(targetClientId);
@@ -245,13 +244,14 @@ function createAgentRegistry({
   }
 
   function resolveSessionTarget(snap, { client, sessionId, sessionKey, project, message }) {
-    const cleanMsg = typeof message === "string" ? message.trim() : "";
-    if (!cleanMsg) return { error: "Message content cannot be empty." };
+    const cleanMsg = typeof message === "string" ? message : "";
+    if (!cleanMsg.trim()) return { error: "Message content cannot be empty." };
     if (cleanMsg.length > 8000) return { error: "Message exceeds the 8,000 character safety limit." };
 
     const clientId = normalizeClientId(client);
     const projectNeedle = typeof project === "string" ? project.trim().toLowerCase() : "";
 
+    if (client && client !== clientId) return { error: "Unknown desktop client." };
     // 1. Exact session key or sessionId match
     if (sessionKey || sessionId) {
       const exact = snap.sessions.find((s) =>
@@ -260,6 +260,15 @@ function createAgentRegistry({
       );
       if (!exact) {
         return { error: `Target session "${sessionKey || sessionId}" was not found. Call list_agent_sessions first.` };
+      }
+      if ((clientId && exact.clientId !== clientId)
+          || (sessionKey && exact.key !== sessionKey)
+          || (sessionId && ![exact.sessionId, exact.rawSessionId, exact.key].includes(sessionId))
+          || (projectNeedle && ![exact.projectName, exact.cwd].some(v => v?.toLowerCase() === projectNeedle))) {
+        return { error: "Client, project and session must identify the same target." };
+      }
+      if (exact.kind !== "desktop" || !exact.canDelegate || ["running","awaiting_approval"].includes(exact.status)) {
+        return { error: "Target is busy or unavailable for desktop delivery." };
       }
       const clientInfo = snap.clients.find((c) => c.id === exact.clientId);
       if (!clientInfo?.running) {
@@ -362,19 +371,8 @@ function createAgentRegistry({
   async function prepareDelegation(args = {}) {
     const snap = await refresh({ force: true });
     const resolved = resolveSessionTarget(snap, args);
-    if (resolved.error) return null; // execute() will return the structured error cleanly
+    if (resolved.error) return { status: "error", error: resolved.error };
     if (resolved.needsDisambiguation) return resolved;
-
-    delegations.set(resolved.session.key, {
-      stage: "located",
-      locatedAt: now(),
-      deliveredAt: 0,
-      startedAt: 0,
-      completedAt: 0,
-      verifiedInConversation: false,
-      messagePreview: resolved.message.slice(0, 120),
-      error: "",
-    });
 
     return {
       confirm: {
@@ -400,6 +398,13 @@ function createAgentRegistry({
     if (resolved.error) return { status: "error", stage: "failed", error: resolved.error };
     if (resolved.needsDisambiguation) return resolved;
 
+    if (args.expectedTarget && ["key", "cwd", "projectName", "isBlankDraft", "title"].some(k => resolved.session[k] !== args.expectedTarget[k])) {
+      return { status: "error", error: "Session or project changed since confirmation." };
+    }
+    if (!resolved.session.canDelegate || resolved.session.kind !== "desktop"
+        || ["running", "awaiting_approval"].includes(resolved.session.status) || delivering) {
+      return { status: "error", error: "Target unavailable or another delivery is in progress." };
+    }
     const ax = platformAdapter ? platformAdapter.getAccessibilityStatus() : { trusted: false };
     if (!ax.trusted) {
       return {
@@ -426,16 +431,30 @@ function createAgentRegistry({
       error: "",
     });
 
-    const outcome = await adapter.deliverMessage({
-      session: resolved.session,
-      message: resolved.message,
-    });
-
     const ts = now();
+    let task;
+    let outcome;
+    delivering = true;
+    try {
+      task = taskStore?.begin(resolved.session, resolved.message, args.originalRequest || resolved.message,
+        snap.sessions.filter(s => s.clientId === resolved.client.id).map(s => s.rawSessionId).filter(Boolean));
+      outcome = await adapter.deliverMessage({ session: resolved.session, message: resolved.message });
+    } catch (err) {
+      outcome = { status: "error", error: task ? "Delivery unconfirmed. Inspect the client before retrying." : err.message };
+    } finally {
+      delivering = false;
+    }
+    if (task) {
+      const uncertain = ["submit_not_verified", "queue_unconfirmed", "timeout"].includes(outcome?.deliveryStatus) || !outcome?.deliveryStatus;
+      const stage = outcome?.deliveryStatus === "delivered" ? "delivered" : uncertain ? "unconfirmed" : "failed";
+      taskStore.update(task.taskId, { stage, error: outcome?.error || "" });
+    }
     if (outcome && outcome.status === "ok" && outcome.deliveryStatus === "delivered") {
       delegations.set(resolved.session.key, {
         stage: "delivered",
         clientId: resolved.client.id,
+        project: resolved.session.projectName,
+        previousKeys: snap.sessions.map(s => s.key),
         wasBlankDraft: Boolean(resolved.session.isBlankDraft),
         deliveredAt: ts,
         startedAt: 0,
@@ -449,6 +468,7 @@ function createAgentRegistry({
         stage: "delivered",
         deliveryStatus: "delivered",
         executionStatus: "pending_observation",
+        taskId: task?.taskId,
         verifiedInConversation: Boolean(outcome.verifiedInConversation),
         composerCleared: Boolean(outcome.composerCleared),
         deliveredAt: new Date(ts).toISOString(),
@@ -476,6 +496,7 @@ function createAgentRegistry({
     return {
       status: "error",
       stage: "failed",
+      taskId: task?.taskId,
       deliveryStatus: outcome?.deliveryStatus || "failed",
       executionStatus: "not_started",
       client: resolved.client.id,

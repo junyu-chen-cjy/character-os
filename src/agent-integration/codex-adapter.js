@@ -3,8 +3,13 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { spawn } = require("node:child_process");
+const { execFile, spawn } = require("node:child_process");
 const { findCodexBinary } = require("../codex-app-server-quota");
+
+const { promisify } = require("node:util");
+const { CODEX_THREAD_ID_RE } = require("../codex-thread-id");
+const { isCodexDesktopOriginator } = require("../../hooks/codex-originator");
+const execFileAsync = promisify(execFile);
 
 const CODEX_CLIENT_ID = "codex";
 const CODEX_BUNDLE_ID = "com.openai.codex";
@@ -45,9 +50,8 @@ function readCodexLocalProjects(homeDir = os.homedir()) {
 }
 
 // Queries official `codex app-server` `thread/list` (read-only, zero inference tokens).
-function queryCodexAppServerThreads({
+function queryCodexMetadata(method, params, {
   binaryPath,
-  limit = 20,
   timeoutMs = 7000,
   spawnFn = spawn,
 } = {}) {
@@ -90,9 +94,9 @@ function queryCodexAppServerThreads({
         try {
           child.stdin.write(JSON.stringify({ method: "initialized", params: {} }) + "\n");
           child.stdin.write(JSON.stringify({
-            method: "thread/list",
+            method,
             id: 2,
-            params: { limit, sortKey: "updated_at" },
+            params,
           }) + "\n");
         } catch {
           finish({ status: "error", threads: [] });
@@ -100,28 +104,15 @@ function queryCodexAppServerThreads({
         return;
       }
       if (msg.id === 2) {
-        const list = Array.isArray(msg.result?.data) ? msg.result.data : [];
-        const threads = list
-          .filter((t) => t && typeof t.id === "string")
-          .map((t) => ({
-            id: t.id,
-            title: String(t.name || t.preview || "").replace(/\s+/g, " ").trim().slice(0, 120),
-            cwd: typeof t.cwd === "string" ? t.cwd : "",
-            projectName: projectNameFromPath(t.cwd),
-            originator: String(t.originator || ""),
-            kind: /desktop/i.test(String(t.originator || "")) || String(t.source || "") === "vscode"
-              ? "desktop"
-              : "cli",
-            model: typeof t.model === "string" ? t.model : "",
-            updatedAt: Number(t.updatedAt) > 0 ? (Number(t.updatedAt) < 1e12 ? Number(t.updatedAt) * 1000 : Number(t.updatedAt)) : 0,
-            loadedStatus: t.status?.type || "notLoaded",
-          }));
-        finish({ status: "ok", threads });
+        finish(msg.error ? { status: "error" } : { status: "ok", result: msg.result });
       }
     };
 
+    child.stdin?.on("error", () => finish({ status: "error" }));
+    child.stderr?.resume();
+    child.stdout?.setEncoding?.("utf8");
     child.stdout?.on("data", (chunk) => {
-      buf += chunk.toString("utf8");
+      buf += chunk;
       if (buf.length > 1024 * 1024) { finish({ status: "error", threads: [] }); return; }
       const lines = buf.split(/\r?\n/);
       buf = lines.pop() || "";
@@ -145,9 +136,51 @@ function queryCodexAppServerThreads({
   });
 }
 
+async function queryCodexAppServerThreads({ limit = 20, searchTerm, cwd, ...options } = {}) {
+  const { status, result } = await queryCodexMetadata("thread/list", { limit, sortKey: "updated_at", searchTerm, cwd }, options);
+  const list = Array.isArray(result?.data) ? result.data : [];
+  const threads = list
+    .filter((t) => t && typeof t.id === "string")
+    .map((t) => ({
+      id: t.id,
+      title: String(t.name || t.preview || "").replace(/\s+/g, " ").trim().slice(0, 120),
+      cwd: typeof t.cwd === "string" ? t.cwd : "",
+      projectName: projectNameFromPath(t.cwd),
+      originator: String(t.originator || ""),
+      kind: isCodexDesktopOriginator(t.originator)
+        ? "desktop"
+        : "cli",
+      model: typeof t.model === "string" ? t.model : "",
+      updatedAt: Number(t.updatedAt) > 0 ? (Number(t.updatedAt) < 1e12 ? Number(t.updatedAt) * 1000 : Number(t.updatedAt)) : 0,
+      loadedStatus: t.status?.type || "notLoaded",
+    }));
+  return { status, threads };
+}
+
+// Project only text messages from the requested page. Tool calls, command output,
+// reasoning, attachments and other threads never leave this adapter.
+async function readCodexTurns(threadId, limit = 3) {
+  if (!CODEX_THREAD_ID_RE.test(threadId)) throw new Error("Invalid Codex thread ID.");
+  const reply = await queryCodexMetadata("thread/turns/list", {
+    threadId, limit, sortDirection: "desc", itemsView: "full",
+  });
+  if (reply.status !== "ok" || !Array.isArray(reply.result?.data)) throw new Error("Codex turn history unavailable.");
+  return reply.result.data.map(turn => {
+    const items = turn.items || [];
+    const user = items.find(i => i.type === "userMessage");
+    const answer = items.findLast(i => i.type === "agentMessage" && (!i.phase || i.phase === "final_answer"));
+    return {
+      turnId: turn.id, status: turn.status, startedAt: Number(turn.startedAt) * 1000,
+      prompt: (user?.content || []).filter(c => c.type === "text").map(c => c.text).join("\n"),
+      answer: (answer?.text || "").slice(0, 4000),
+    };
+  });
+}
+
 function createCodexAdapter({
   platformAdapter,
   queryThreadsFn = queryCodexAppServerThreads,
+  executeFile = execFileAsync,
   readLocalProjectsFn = readCodexLocalProjects,
   focusHookSessionFn = null,
   now = Date.now,
@@ -174,7 +207,7 @@ function createCodexAdapter({
 
   async function discover({ hookSessions = [], pendingApprovals = [], force = false } = {}) {
     const appPath = resolveAppPath();
-    const installed = Boolean(appPath || findCodexBinary());
+    const installed = Boolean(appPath);
     const [desktop, threads] = await Promise.all([
       platformAdapter.inspectDesktopApp({ bundleId: CODEX_BUNDLE_ID, clientType: "codex" }),
       getThreads({ force }),
@@ -297,7 +330,7 @@ function createCodexAdapter({
         lastEvent: hook?.lastEvent || "",
         updatedAt: Math.max(Number(hook?.lastEventAt || 0), Number(thread.updatedAt || 0)),
         canFocus: Boolean(hook?.canFocus || desktopRunning || thread.kind === "desktop"),
-        canDelegate: Boolean(desktopRunning && thread.kind === "desktop" && (isVisible || inSidebar)),
+        canDelegate: Boolean(desktopRunning && thread.kind === "desktop" && (CODEX_THREAD_ID_RE.test(thread.id) || isVisible || inSidebar)),
         source: hook ? "app-server+hook" : "app-server",
         pendingApprovals: approvals.map((p) => ({ toolName: p.toolName || "", summary: p.summary || p.command || "" })),
       });
@@ -395,24 +428,36 @@ function createCodexAdapter({
         if (res && res.status === "ok") return res;
       } catch {}
     }
-    const axRes = await platformAdapter.focusDesktopSession({
-      bundleId: CODEX_BUNDLE_ID,
-      clientType: "codex",
-      targetTitle: session.isBlankDraft ? "" : session.title,
-      isBlankDraft: Boolean(session.isBlankDraft),
-    });
-    if (axRes && axRes.status === "ok") return axRes;
-    if (session.rawSessionId && !session.isBlankDraft) {
-      const urlRes = await platformAdapter.openUrl(`codex://threads/${encodeURIComponent(session.rawSessionId)}`);
-      if (urlRes && urlRes.status === "ok") return urlRes;
+    if (session.kind === "desktop" && CODEX_THREAD_ID_RE.test(session.rawSessionId)) {
+      const opened = await platformAdapter.openUrl(`codex://threads/${session.rawSessionId}`);
+      return { ...opened, evidence: "desktop-deep-link-requested" };
     }
-    return launchClient();
+    return platformAdapter.focusDesktopSession({
+      bundleId: CODEX_BUNDLE_ID, clientType: "codex",
+      targetTitle: session.title, isBlankDraft: Boolean(session.isBlankDraft),
+    });
+  }
+
+  async function openProject(cwd) {
+    const binary = findCodexBinary();
+    if (!resolveAppPath() || !binary) throw new Error("Codex desktop launcher unavailable.");
+    await executeFile(binary, ["app", cwd], { timeout: 10000 });
+    return { status: "ok", cwd, evidence: "desktop-open-requested" };
   }
 
   async function deliverMessage({ session, message }) {
+    if (session?.kind === "desktop" && session.source?.startsWith("app-server") && CODEX_THREAD_ID_RE.test(session.rawSessionId)) {
+      try {
+        await executeFile(findCodexBinary(), ["queue", `--thread=${session.rawSessionId}`, `--message=${message}`], { timeout: 8000 });
+        return { status: "ok", deliveryStatus: "delivered", transport: "codex-queue" };
+      } catch {
+        return { status: "error", deliveryStatus: "queue_unconfirmed", error: "Codex queue acknowledgement unavailable. Inspect the thread before retrying." };
+      }
+    }
     return platformAdapter.deliverDesktopMessage({
       bundleId: CODEX_BUNDLE_ID,
       clientType: "codex",
+      expectedProject: session?.projectName,
       targetTitle: session?.isBlankDraft ? "" : (session?.title || ""),
       isBlankDraft: Boolean(session?.isBlankDraft),
       message,
@@ -423,6 +468,7 @@ function createCodexAdapter({
     id: CODEX_CLIENT_ID,
     name: "Codex",
     bundleId: CODEX_BUNDLE_ID,
+    openProject,
     discover,
     launchClient,
     focusSession,
@@ -434,6 +480,7 @@ module.exports = {
   CODEX_CLIENT_ID,
   CODEX_BUNDLE_ID,
   CODEX_APP_PATHS,
+  readCodexTurns,
   queryCodexAppServerThreads,
   readCodexLocalProjects,
   createCodexAdapter,

@@ -70,19 +70,10 @@ function createAntigravityAdapter({
     const findMatchingHook = (title, projectName) => {
       const tLow = String(title || "").toLowerCase();
       const pLow = String(projectName || "").toLowerCase();
-      for (const h of agyHooks) {
-        if (matchedHookIds.has(h.id)) continue;
-        const hTitle = String(h.displayTitle || h.sessionTitle || "").toLowerCase();
-        const hProj = projectNameFromPath(h.cwd).toLowerCase();
-        if (tLow && hTitle && (hTitle === tLow || hTitle.includes(tLow) || tLow.includes(hTitle))) return h;
-        if (pLow && hProj && hProj === pLow) return h;
-      }
-      // If there's exactly one active desktop conversation and one active hook session, associate them.
-      const unmatched = agyHooks.filter((h) => !matchedHookIds.has(h.id));
-      if (unmatched.length === 1 && (desktop?.sidebarSessions?.length || 0) <= 1) {
-        return unmatched[0];
-      }
-      return null;
+      const matches = agyHooks.filter(h => !matchedHookIds.has(h.id)
+        && tLow && String(h.displayTitle || h.sessionTitle || "").toLowerCase() === tLow
+        && (!pLow || !h.cwd || projectNameFromPath(h.cwd).toLowerCase() === pLow));
+      return matches.length === 1 ? matches[0] : null;
     };
 
     // 1. Blank new conversation in standalone Antigravity App
@@ -128,7 +119,7 @@ function createAntigravityAdapter({
       seenTitles.add(low);
       desktopConvs.push({
         title: s.title,
-        projectName: desktop.activeProjectName || desktop.sidebarProjects?.[0] || "",
+        projectName: "",
         isCurrentVisible: false,
       });
     }
@@ -194,7 +185,7 @@ function createAntigravityAdapter({
         lastEvent: hook.lastEvent || "",
         updatedAt: Number(hook.lastEventAt || hook.updatedAt || 0),
         canFocus: Boolean(hook.canFocus || desktopRunning),
-        canDelegate: Boolean(!isCli && desktopRunning),
+        canDelegate: false,
         source: "hook",
         pendingApprovals: approvals.map((p) => ({ toolName: p.toolName || "", summary: p.summary || p.command || "" })),
       });
@@ -270,8 +261,7 @@ function createAntigravityAdapter({
       targetTitle: session.isBlankDraft ? "" : session.title,
       isBlankDraft: Boolean(session.isBlankDraft),
     });
-    if (axRes && axRes.status === "ok") return axRes;
-    return launchClient();
+    return axRes;
   }
 
   async function deliverMessage({ session, message }) {
@@ -280,6 +270,7 @@ function createAntigravityAdapter({
       clientType: "antigravity",
       targetTitle: session?.isBlankDraft ? "" : (session?.title || ""),
       isBlankDraft: Boolean(session?.isBlankDraft),
+      expectedProject: session?.projectName,
       message,
     });
   }

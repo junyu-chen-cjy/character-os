@@ -434,6 +434,7 @@ function inspectSnapshot(ax, { bundleId, clientType }) {
           }
           if (role === "AXButton" && /^Conversation:\s*/i.test(label)) {
             const convTitle = label.replace(/^Conversation:\s*/i, "").trim();
+            if (convTitle && seenSessions.has(convTitle)) (result.duplicateTitles ||= []).push(convTitle);
             if (convTitle && !seenSessions.has(convTitle)) {
               seenSessions.add(convTitle);
               result.sidebarSessions.push({ title: convTitle, label });
@@ -494,7 +495,7 @@ function inspectSnapshot(ax, { bundleId, clientType }) {
       if (clientType === "antigravity") {
         const parsed = parseAntigravityWebTitle(result.webAreaTitle || result.activeWindowTitle);
         result.activeConversationTitle = parsed.title;
-        result.activeProjectName = parsed.project || result.sidebarProjects[0] || "";
+        result.activeProjectName = parsed.project;
         result.isBlankDraft = parsed.isBlank;
       } else if (clientType === "codex") {
         // First check whether an existing sidebar conversation is visibly open in the main pane
@@ -588,7 +589,7 @@ function focusSessionWindow(ax, { bundleId, clientType, targetTitle, isBlankDraf
       const needle = normalizeLabel(targetTitle).toLowerCase();
       const btn = findButtonByTitle(ax, primary.el, (label) => {
         const clean = label.replace(/^Conversation:\s*/i, "").trim().toLowerCase();
-        return clean === needle || clean.includes(needle) || needle.includes(clean);
+        return clean === needle;
       });
       if (btn) {
         ax.performAction(btn, ax.cfStr("AXPress"));
@@ -598,9 +599,47 @@ function focusSessionWindow(ax, { bundleId, clientType, targetTitle, isBlankDraf
       }
     }
     for (const w of wins) ax.release(w.el);
-    return { status: "ok", switched, frontmost: ax.isAppFrontmost(axApp) };
+    const after = inspectSnapshot(ax, { bundleId, clientType });
+    const matched = isBlankDraft ? after.isBlankDraft : Boolean(targetTitle && after.activeConversationTitle === targetTitle);
+    return { status: matched ? "ok" : "error", switched, frontmost: ax.isAppFrontmost(axApp),
+      ...(matched ? {} : { error: "Could not verify the focused conversation." }) };
   } finally {
     ax.release(axApp);
+  }
+}
+
+function createProjectDraft(ax, { bundleId, clientType, project }) {
+  if (!ax.isTrusted() || !project) return { status: "error", error: "Project and Accessibility access required." };
+  const running = ax.findRunningApp(bundleId);
+  if (!running) return { status: "error", error: "Open the desktop client first." };
+  const app = ax.createApp(running.pid);
+  const windows = ax.getAppWindows(app);
+  try {
+    ax.activateRunningApp(running, bundleId, app);
+    sleepSync(300);
+    const win = windows.find(w => w.subrole === "AXStandardWindow") || windows[0];
+    if (!win || !ax.isAppFrontmost(app)) return { status: "error", error: "Client window unavailable." };
+    const snap = () => inspectSnapshot(ax, { bundleId, clientType });
+    const before = snap();
+    const matches = s => s.isBlankDraft && s.activeProjectName === project && s.hasComposer;
+    if (matches(before)) return { status: "ok", sessionKey: clientType + ":active-draft", existingBlank: true };
+    const labels = clientType === "codex"
+      ? [`Start new chat in ${project}`, `在 ${project} 中开始新聊天`]
+      : [`Project: ${project}`];
+    const button = findButtonByTitle(ax, win.el, label => labels.includes(label));
+    if (!button) return { status: "error", error: "The exact project is not available in the desktop sidebar." };
+    try { ax.performAction(button, ax.cfStr("AXPress")); } finally { ax.release(button); }
+    sleepSync(400);
+    const selected = snap();
+    if (!matches(selected) && clientType === "antigravity" && selected.activeProjectName === project && ax.isAppFrontmost(app)) {
+      ax.sendKey(45, K_CG_EVENT_FLAG_MASK_COMMAND); // Official macOS New Conversation shortcut.
+      sleepSync(400);
+    }
+    if (!matches(snap())) return { status: "error", error: "Could not verify a blank desktop conversation in the selected project." };
+    return { status: "ok", sessionKey: clientType + ":active-draft", project };
+  } finally {
+    for (const w of windows) ax.release(w.el);
+    ax.release(app);
   }
 }
 
@@ -623,7 +662,7 @@ function findSendButton(ax, winEl) {
   );
 }
 
-function deliverMessage(ax, { bundleId, clientType, targetTitle, isBlankDraft, message }) {
+function deliverMessage(ax, { bundleId, clientType, targetTitle, isBlankDraft, expectedProject, message }) {
   if (!ax.isTrusted()) {
     return { status: "error", deliveryStatus: "needs_accessibility", error: "Accessibility permission is required." };
   }
@@ -674,13 +713,13 @@ function deliverMessage(ax, { bundleId, clientType, targetTitle, isBlankDraft, m
     const wantTitle = normalizeLabel(targetTitle || "");
     const activeMatchesTitle = (snap) => {
       if (!wantTitle) return true;
-      const cur = normalizeLabel(snap.activeConversationTitle || snap.webAreaTitle || snap.activeWindowTitle).toLowerCase();
+      const cur = normalizeLabel(snap.activeConversationTitle).toLowerCase();
       const target = wantTitle.toLowerCase();
-      return Boolean(cur && (cur === target || cur.includes(target) || target.includes(cur)));
+      return Boolean(cur && cur === target);
     };
 
     if (isBlankDraft) {
-      if (!currentSnap.isBlankDraft) {
+      if (!currentSnap.isBlankDraft || (expectedProject && currentSnap.activeProjectName !== expectedProject)) {
         for (const w of wins) ax.release(w.el);
         return {
           status: "error",
@@ -692,7 +731,7 @@ function deliverMessage(ax, { bundleId, clientType, targetTitle, isBlankDraft, m
       const targetLower = wantTitle.toLowerCase();
       const btn = findButtonByTitle(ax, primary.el, (label) => {
         const clean = label.replace(/^Conversation:\s*/i, "").trim().toLowerCase();
-        return clean === targetLower || clean.includes(targetLower) || targetLower.includes(clean);
+        return clean === targetLower;
       });
       if (!btn) {
         for (const w of wins) ax.release(w.el);
@@ -722,6 +761,15 @@ function deliverMessage(ax, { bundleId, clientType, targetTitle, isBlankDraft, m
           error: `Switched sidebar item for "${wantTitle}", but could not confirm the active conversation identity. Aborted automatic send.`,
         };
       }
+    }
+
+    const selected = inspectSnapshot(ax, { bundleId, clientType });
+    if (selected.isGenerating || (!isBlankDraft && (!wantTitle || !activeMatchesTitle(selected)))
+        || (isBlankDraft && !selected.isBlankDraft)
+        || (expectedProject && selected.activeProjectName !== expectedProject)
+        || selected.duplicateTitles?.includes(wantTitle)) {
+      for (const w of wins) ax.release(w.el);
+      return { status: "error", deliveryStatus: "session_mismatch", error: "The desktop target is busy or ambiguous." };
     }
 
     // 2. Locate and focus the exact composer AXTextArea inside the verified window.
@@ -766,6 +814,7 @@ function deliverMessage(ax, { bundleId, clientType, targetTitle, isBlankDraft, m
       // 3. Preserve clipboard, paste confirmed message, and VERIFY it actually entered the composer before submitting!
       const snippet18 = normalizeLabel(message).slice(0, 18).toLowerCase();
       const preText = ax.readElementTextDeep(composer);
+      if (preText) return { status: "error", deliveryStatus: "draft_not_empty", error: "Composer already contains a draft." };
       prevClipboard = ax.readClipboardText();
       ax.writeClipboardText(message);
       clipboardTouched = true;
@@ -773,19 +822,13 @@ function deliverMessage(ax, { bundleId, clientType, targetTitle, isBlankDraft, m
 
       let pasteVerified = false;
       let observedComposerText = "";
-      for (let tryPaste = 0; tryPaste < 2 && !pasteVerified; tryPaste++) {
-        if (tryPaste > 0 && frame) {
-          ax.clickAt(frame.x + Math.min(frame.width * 0.5, 120), frame.y + Math.min(frame.height * 0.5, 24));
-          sleepSync(120);
-        }
-        ax.sendKey(KEYCODE_V, K_CG_EVENT_FLAG_MASK_COMMAND);
-        for (let waitIdx = 0; waitIdx < 4; waitIdx++) {
-          sleepSync(180);
-          observedComposerText = ax.readElementTextDeep(composer);
-          if (observedComposerText && (observedComposerText.toLowerCase().includes(snippet18) || observedComposerText.length >= preText.length + Math.min(8, message.length))) {
-            pasteVerified = true;
-            break;
-          }
+      ax.sendKey(KEYCODE_V, K_CG_EVENT_FLAG_MASK_COMMAND);
+      for (let waitIdx = 0; waitIdx < 6; waitIdx++) {
+        sleepSync(180);
+        observedComposerText = ax.readElementTextDeep(composer);
+        if (observedComposerText === normalizeLabel(message)) {
+          pasteVerified = true;
+          break;
         }
       }
 
@@ -805,6 +848,9 @@ function deliverMessage(ax, { bundleId, clientType, targetTitle, isBlankDraft, m
       }
 
       // 4. Submit with Return and verify composer cleared and/or transcript contains the message.
+      if (!ax.isAppFrontmost(axApp) || !ax.getBool(composer, "AXFocused")) {
+        return { status: "error", deliveryStatus: "focus_changed", error: "Focus changed before submission." };
+      }
       ax.sendKey(KEYCODE_RETURN, 0);
       let composerCleared = false;
       let verifiedInConversation = false;
@@ -814,14 +860,7 @@ function deliverMessage(ax, { bundleId, clientType, targetTitle, isBlankDraft, m
         composerCleared = !postVal || !postVal.toLowerCase().includes(snippet18);
         verifiedInConversation = checkConversationContainsSnippet(ax, primary.el, message);
         if (composerCleared && verifiedInConversation) break;
-        // If text is still sitting in composer after 2 checks, try clicking an explicit Send button if present.
-        if (attempt === 1 && !composerCleared) {
-          const sendBtn = findSendButton(ax, primary.el);
-          if (sendBtn) {
-            ax.performAction(sendBtn, ax.cfStr("AXPress"));
-            ax.release(sendBtn);
-          }
-        }
+
       }
 
       if (!composerCleared && !verifiedInConversation) {
@@ -860,6 +899,7 @@ function run() {
   try {
     const cmd = workerData?.command;
     if (cmd === "inspect") return inspectSnapshot(ax, workerData);
+    if (cmd === "create-project-draft") return createProjectDraft(ax, workerData);
     if (cmd === "focus") return focusSessionWindow(ax, workerData);
     if (cmd === "deliver") return deliverMessage(ax, workerData);
     return { status: "error", error: `Unknown worker command: ${cmd}` };
