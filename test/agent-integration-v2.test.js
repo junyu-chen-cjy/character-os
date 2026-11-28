@@ -102,6 +102,7 @@ describe("Agent Integration v2: Platform, Adapters & Unified Registry", () => {
           },
         ],
       }),
+      queryProjectsFn: async () => [],
       readLocalProjectsFn: () => [
         { id: "p1", name: "character-os", cwd: "/Users/cjy/projects/character-os" },
       ],
@@ -253,6 +254,7 @@ describe("Agent Integration v2: Platform, Adapters & Unified Registry", () => {
           },
         ],
       }),
+      queryProjectsFn: async () => [],
       readLocalProjectsFn: () => [{ id: "p1", name: "character-os", cwd: "/Users/cjy/projects/character-os" }],
       now: () => clock,
     });
@@ -338,6 +340,7 @@ describe("Agent Integration v2: Platform, Adapters & Unified Registry", () => {
     const codex = createCodexAdapter({
       platformAdapter,
       queryThreadsFn: async () => ({ status: "ok", threads: [] }),
+      queryProjectsFn: async () => [],
       readLocalProjectsFn: () => [],
     });
     const registry = createAgentRegistry({ platformAdapter, adapters: [codex] });
@@ -372,6 +375,7 @@ describe("Agent Integration v2: Platform, Adapters & Unified Registry", () => {
     const codex = createCodexAdapter({
       platformAdapter,
       queryThreadsFn: async () => ({ status: "ok", threads }),
+      queryProjectsFn: async () => [],
       readLocalProjectsFn: () => [],
       now: () => clock,
     });

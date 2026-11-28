@@ -233,7 +233,8 @@ describe("Phase B3: Agent session, quota, and delegation tools", () => {
         createCodexAdapter({
           platformAdapter,
           queryThreadsFn: async () => ({ status: "ok", threads: [] }),
-          readLocalProjectsFn: () => [],
+          queryProjectsFn: async () => [],
+      readLocalProjectsFn: () => [],
         }),
         createAntigravityAdapter({
           platformAdapter,

@@ -697,12 +697,16 @@ function createProjectDraft(ax, { bundleId, clientType, project }) {
       }
     } finally { ax.release(button); }
     sleepSync(500);
-    const selected = snap();
+    let selected = snap();
+    for (let attempt = 0; !matches(selected) && clientType === "codex" && attempt < 2; attempt++) {
+      sleepSync(400);
+      selected = snap();
+    }
     if (!matches(selected) && clientType === "antigravity" && selected.activeProjectName === project && ax.isAppFrontmost(app)) {
       ax.sendKey(45, K_CG_EVENT_FLAG_MASK_COMMAND); // Official macOS New Conversation shortcut.
       sleepSync(400);
     }
-    if (!matches(snap())) return { status: "error", error: "Could not verify a blank desktop conversation in the selected project." };
+    if (!matches(selected) && !matches(snap())) return { status: "error", error: "Could not verify a blank desktop conversation in the selected project." };
     return { status: "ok", sessionKey: clientType + ":active-draft", project };
   } finally {
     for (const w of windows) ax.release(w.el);

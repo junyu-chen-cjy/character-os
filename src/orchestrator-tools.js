@@ -58,12 +58,16 @@ function createOrchestratorTools({ registry, platform, adapters, taskStore, refr
     if (!adapter || !platform.isMac) return failure("Desktop client unavailable.");
     if (!create && !byName && adapter.openProject) return adapter.openProject(p.cwd);
     const { clients, projects: known } = await registry.refresh({ force: true });
-    const sameName = known.filter(x => x.clients.includes(args.client) && x.name === p.name);
+    const registered = known.filter(x => x.clients.includes(args.client));
+    const selected = byName ? registered.filter(x => x.name === p.name)
+      : (await Promise.all(registered.map(async project => ({ project, cwd: await canonical(project.cwd) }))))
+        .filter(x => x.cwd === p.cwd).map(x => x.project);
+    const sameName = selected.length === 1 ? registered.filter(x => x.name === selected[0].name) : [];
     if (!clients.find(c => c.id === args.client)?.running || sameName.length !== 1
         || (!byName && await canonical(sameName[0].cwd) !== p.cwd)) {
       return failure("The exact local folder must first be opened or registered in this desktop client.");
     }
-    return platform.createProjectDraft(adapter.bundleId, args.client, p.name);
+    return platform.createProjectDraft(adapter.bundleId, args.client, sameName[0].name);
   }
   const sessionFor = async key => (await snapshot()).sessions.find(s => s.key === key);
   const operations = [

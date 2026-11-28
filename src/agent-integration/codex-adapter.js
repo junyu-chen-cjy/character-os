@@ -53,6 +53,7 @@ function readCodexLocalProjects(homeDir = os.homedir()) {
 function queryCodexMetadata(method, params, {
   binaryPath,
   sharedDaemon = false,
+  experimentalApi = false,
   timeoutMs = 7000,
   spawnFn = spawn,
 } = {}) {
@@ -129,12 +130,20 @@ function queryCodexMetadata(method, params, {
       child.stdin.write(JSON.stringify({
         method: "initialize",
         id: 1,
-        params: { clientInfo: { name: "character-os", version: "1.0.0" } },
+        params: { clientInfo: { name: "character-os", version: "1.0.0" }, capabilities: { experimentalApi } },
       }) + "\n");
     } catch {
       finish({ status: "error", threads: [] });
     }
   });
+}
+
+async function queryCodexProjects() {
+  const { status, result } = await queryCodexMetadata("project/list", { limit: 100 }, { experimentalApi: true });
+  if (status !== "ok" || !Array.isArray(result?.data)) return [];
+  return result.data.flatMap(project => (project.roots || [])
+    .filter(root => typeof root.path === "string" && path.isAbsolute(root.path))
+    .map(root => ({ id: project.id, name: project.name, cwd: root.path })));
 }
 
 async function queryCodexAppServerThreads({ limit = 20, searchTerm, cwd, ...options } = {}) {
@@ -197,6 +206,7 @@ function createCodexAdapter({
   queryThreadsFn = queryCodexAppServerThreads,
   executeFile = execFileAsync,
   readLocalProjectsFn = readCodexLocalProjects,
+  queryProjectsFn = queryCodexProjects,
   focusHookSessionFn = null,
   now = Date.now,
 } = {}) {
@@ -205,6 +215,18 @@ function createCodexAdapter({
     const res = await queryThreadsFn({ limit: 40, searchTerm: searchTerm || undefined, cwd: cwd || undefined });
     if (res.status !== "ok") throw new Error("Codex thread search unavailable.");
     searchedThreads = res.threads;
+  }
+  let projectCache;
+  let projectCacheAt = 0;
+  async function getLocalProjects(force) {
+    if (force || !projectCache || now() - projectCacheAt >= 30_000) {
+      const official = await queryProjectsFn();
+      const merged = new Map(readLocalProjectsFn().map(p => [p.cwd, p]));
+      for (const p of official) merged.set(p.cwd, p);
+      projectCache = [...merged.values()];
+      projectCacheAt = now();
+    }
+    return projectCache;
   }
   let cachedThreads = [];
   let cachedThreadsAt = 0;
@@ -229,12 +251,13 @@ function createCodexAdapter({
   async function discover({ hookSessions = [], pendingApprovals = [], force = false } = {}) {
     const appPath = resolveAppPath();
     const installed = Boolean(appPath);
-    const [desktop, threads] = await Promise.all([
+    const [desktop, threads, knownProjects] = await Promise.all([
       platformAdapter.inspectDesktopApp({ bundleId: CODEX_BUNDLE_ID, clientType: "codex" }),
       getThreads({ force }),
+      getLocalProjects(false),
     ]);
 
-    const localProjects = readLocalProjectsFn();
+    const localProjects = knownProjects;
     const projectByName = new Map();
     for (const p of localProjects) {
       if (p.name) projectByName.set(p.name.toLowerCase(), p);
@@ -411,8 +434,7 @@ function createCodexAdapter({
     }
     for (const p of localProjects) {
       const low = (p.name || "").toLowerCase();
-      if (!low || seenProj.has(low)) continue;
-      seenProj.add(low);
+      if (!low || mergedProjects.some(existing => existing.cwd && existing.cwd === p.cwd)) continue;
       mergedProjects.push({ name: p.name, cwd: p.cwd });
     }
 
@@ -463,7 +485,10 @@ function createCodexAdapter({
     const binary = findCodexBinary();
     if (!resolveAppPath() || !binary) throw new Error("Codex desktop launcher unavailable.");
     await executeFile(binary, ["app", cwd], { timeout: 10000 });
-    return { status: "ok", cwd, evidence: "desktop-open-requested" };
+    const realPath = value => { try { return fs.realpathSync(value); } catch { return null; } };
+    const registered = (await getLocalProjects(true)).find(project => realPath(project.cwd) === cwd);
+    return { status: "ok", cwd, project: registered?.name || null,
+      evidence: registered ? "registered-project-and-open-request" : "desktop-open-requested" };
   }
 
   async function deliverMessage({ session, message }) {
@@ -504,6 +529,8 @@ module.exports = {
   CODEX_APP_PATHS,
   hasSharedCodexDaemon,
   interruptCodexTurn,
+  queryCodexMetadata,
+  queryCodexProjects,
   readCodexTurns,
   queryCodexAppServerThreads,
   readCodexLocalProjects,
