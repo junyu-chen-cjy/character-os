@@ -67,7 +67,8 @@ function createAntigravityAdapter({
     const sessions = [];
     const matchedHookIds = new Set();
 
-    const findMatchingHook = (title, projectName) => {
+    const findMatchingHook = (title, projectName, id) => {
+      if (id) return agyHooks.find(h => [h.rawSessionId, h.id?.replace(/^antigravity:/, "")].includes(id));
       const tLow = String(title || "").toLowerCase();
       const pLow = String(projectName || "").toLowerCase();
       const matches = agyHooks.filter(h => !matchedHookIds.has(h.id)
@@ -109,23 +110,24 @@ function createAntigravityAdapter({
       seenTitles.add(desktop.activeConversationTitle.toLowerCase());
       desktopConvs.push({
         title: desktop.activeConversationTitle,
+        id: desktop.activeSessionId,
         projectName: desktop.activeProjectName || "",
         isCurrentVisible: true,
       });
     }
     for (const s of desktop?.sidebarSessions || []) {
       const low = s.title.toLowerCase();
-      if (seenTitles.has(low)) continue;
+      if (s.id ? desktopConvs.some(c => c.id === s.id) : seenTitles.has(low)) continue;
       seenTitles.add(low);
       desktopConvs.push({
-        title: s.title,
-        projectName: "",
+        title: s.title, id: s.id,
+        projectName: s.projectName || "",
         isCurrentVisible: false,
       });
     }
 
     for (const conv of desktopConvs) {
-      const hook = findMatchingHook(conv.title, conv.projectName);
+      const hook = findMatchingHook(conv.title, conv.projectName, conv.id);
       if (hook) matchedHookIds.add(hook.id);
       const approvals = hook ? approvalsFor(hook.id, hook.rawSessionId) : [];
 
@@ -136,9 +138,9 @@ function createAntigravityAdapter({
       else if (hook?.badge === "interrupted") status = "interrupted";
 
       sessions.push({
-        key: hook?.id ? `antigravity:${hook.id}` : `antigravity:ui:${conv.title}`,
-        sessionId: hook?.id || null,
-        rawSessionId: hook?.rawSessionId || null,
+        key: conv.id ? `antigravity:${conv.id}` : hook?.id ? `antigravity:${hook.id}` : `antigravity:ui:${conv.title}`,
+        sessionId: conv.id || hook?.id || null,
+        rawSessionId: conv.id || hook?.rawSessionId || null,
         clientId: ANTIGRAVITY_CLIENT_ID,
         clientName: "Antigravity",
         agentId: "antigravity-cli",
@@ -146,6 +148,7 @@ function createAntigravityAdapter({
         isBlankDraft: false,
         isCurrentVisible: conv.isCurrentVisible,
         inSidebar: true,
+        axSessionId: conv.id || null,
         title: conv.title,
         cwd: hook?.cwd || "",
         projectName: conv.projectName || projectNameFromPath(hook?.cwd || ""),
@@ -258,6 +261,7 @@ function createAntigravityAdapter({
     const axRes = await platformAdapter.focusDesktopSession({
       bundleId: ANTIGRAVITY_BUNDLE_ID,
       clientType: "antigravity",
+      targetId: session?.axSessionId,
       targetTitle: session.isBlankDraft ? "" : session.title,
       isBlankDraft: Boolean(session.isBlankDraft),
     });
@@ -268,6 +272,7 @@ function createAntigravityAdapter({
     return platformAdapter.deliverDesktopMessage({
       bundleId: ANTIGRAVITY_BUNDLE_ID,
       clientType: "antigravity",
+      targetId: session?.axSessionId,
       targetTitle: session?.isBlankDraft ? "" : (session?.title || ""),
       isBlankDraft: Boolean(session?.isBlankDraft),
       expectedProject: session?.projectName,

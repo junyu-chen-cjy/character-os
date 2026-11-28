@@ -71,6 +71,10 @@ let lastWorkspaceRailSig = "";
 const WS_STRINGS = {
   en: {
     delegatedTasks: "Delegated tasks",
+    taskReplyObserved: "Reply received",
+    taskUnconfirmed: "Submission unconfirmed",
+    taskInterrupted: "Interrupted",
+    taskDispatching: "Submitting",
     quotaRefreshAll: "Refresh all quotas",
     quotaRefreshingAll: "Refreshing…",
     quotaRefreshDone: "Quotas refreshed.",
@@ -179,6 +183,10 @@ const WS_STRINGS = {
   },
   zh: {
     delegatedTasks: "委托任务",
+    taskReplyObserved: "已收到回复",
+    taskUnconfirmed: "投递待核实",
+    taskInterrupted: "已中断",
+    taskDispatching: "正在提交",
     quotaRefreshAll: "刷新全部额度",
     quotaRefreshingAll: "刷新中…",
     quotaRefreshDone: "全部可刷新额度已更新。",
@@ -2872,6 +2880,10 @@ function formatClientStatus(status) {
 
 function formatDelegationStage(stage) {
   switch (stage) {
+    case "reply_observed": return { text: wt("taskReplyObserved"), isWarn: false };
+    case "unconfirmed": return { text: wt("taskUnconfirmed"), isWarn: true };
+    case "interrupted": return { text: wt("taskInterrupted"), isWarn: true };
+    case "dispatching": return { text: wt("taskDispatching"), isWarn: false };
     case "located": return { text: wt("stageLocated"), isWarn: false };
     case "confirmed": return { text: wt("stageConfirmed"), isWarn: false };
     case "delivered": return { text: wt("stageDelivered"), isWarn: false };
@@ -3045,9 +3057,24 @@ function appendDelegatedTasks(fragment) {
   section.className = "group";
   section.append(createText("h2", "group-title", wt("delegatedTasks")));
   for (const task of tasks.slice(0, 12)) {
-    const row = createText("div", "card", [task.client, task.project, task.title || task.taskId, task.stage,
-      new Date(task.sentAt).toLocaleString(), task.error].filter(Boolean).join(" · "));
+    const row = document.createElement("article");
+    row.className = "card";
     row.title = task.taskId;
+    const body = document.createElement("div");
+    body.className = "main";
+    body.append(createText("div", "session-title", [task.client, task.project, task.title].filter(Boolean).join(" · ")));
+    const state = formatDelegationStage(task.stage);
+    body.append(createText("div", "meta", [state?.text || task.stage, new Date(task.sentAt).toLocaleString()].join(" · ")));
+    if (task.resultPreview || task.error) body.append(createText("div", "meta", task.resultPreview || task.error));
+    row.append(body);
+    if (workspaceCtx.agentRegistry?.sessions.some(s => s.key === task.sessionKey && s.canFocus && !s.isBlankDraft)) {
+      const focus = createText("button", "secondary-btn", wt("focusSession"));
+      focus.type = "button";
+      focus.addEventListener("click", () => {
+        void window.dashboardAPI?.workspaceAction({ type: "focus-registry-session", clientId: task.client, sessionKey: task.sessionKey });
+      });
+      row.append(focus);
+    }
     section.append(row);
   }
   fragment.append(section);

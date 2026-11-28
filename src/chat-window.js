@@ -60,6 +60,8 @@ function summarizeStepForUi(step) {
     } else if (step.tool === "get_quota") {
       out.serviceCount = Array.isArray(r.services) ? r.services.length : 0;
     } else if (step.tool === "send_agent_message") {
+      out.taskId = r.taskId || "";
+      out.transport = r.transport || "";
       out.stage = r.stage || "";
       out.deliveryStatus = r.deliveryStatus || r.status || "";
       out.executionStatus = r.executionStatus || "";

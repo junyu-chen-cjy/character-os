@@ -51,7 +51,7 @@ function serializeToolOutput(value) {
     json = JSON.stringify({ status: "error", error: "Unserializable tool output." });
   }
   if (json.length > MAX_TOOL_OUTPUT_CHARS) {
-    return json.slice(0, MAX_TOOL_OUTPUT_CHARS - 32) + "...(truncated)\"}";
+    return JSON.stringify({ status: "truncated", preview: json.slice(0, 7000) });
   }
   return json;
 }
@@ -208,7 +208,7 @@ async function runAgentTurn({
           const confirmation = await tool.prepareConfirmation(args);
           if (!confirmation?.confirm) {
             toolResult = confirmation || { status: "error", error: "Could not prepare confirmation." };
-            emitStep({ id: stepId, tool: toolName, status: "done", args, result: toolResult });
+            emitStep({ id: stepId, tool: toolName, status: toolResult.status === "error" ? "error" : "done", args, result: toolResult, error: toolResult.error });
             loopMessages.push({
               role: "tool",
               tool_call_id: stepId,

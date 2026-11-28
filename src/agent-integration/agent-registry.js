@@ -449,8 +449,10 @@ function createAgentRegistry({
     } finally {
       delivering = false;
     }
+    let deliveryUncertain = false;
     if (task) {
       const uncertain = ["submit_not_verified", "queue_unconfirmed", "timeout"].includes(outcome?.deliveryStatus) || !outcome?.deliveryStatus;
+      deliveryUncertain = uncertain;
       const stage = outcome?.deliveryStatus === "delivered" ? "delivered" : uncertain ? "unconfirmed" : "failed";
       taskStore.update(task.taskId, { stage, error: outcome?.error || "" });
       onDispatch();
@@ -475,6 +477,7 @@ function createAgentRegistry({
         deliveryStatus: "delivered",
         executionStatus: "pending_observation",
         taskId: task?.taskId,
+        transport: outcome.transport || "desktop",
         verifiedInConversation: Boolean(outcome.verifiedInConversation),
         composerCleared: Boolean(outcome.composerCleared),
         deliveredAt: new Date(ts).toISOString(),
@@ -485,7 +488,9 @@ function createAgentRegistry({
         sessionTitle: resolved.session.isBlankDraft ? "(Current blank chat)" : resolved.session.title,
         isBlankDraft: resolved.session.isBlankDraft,
         project: resolved.session.projectName || "",
-        note: "Message delivered into the verified desktop session. Task start and completion are observed separately via live hooks/logs; call get_agent_status to monitor progress.",
+        note: outcome.transport === "codex-queue"
+          ? "Codex acknowledged queueing the prompt for the exact thread. Check the task record for execution evidence."
+          : "Prompt observed in the desktop conversation. Check the task record for execution evidence.",
       };
     }
 
@@ -501,10 +506,10 @@ function createAgentRegistry({
 
     return {
       status: "error",
-      stage: "failed",
+      stage: deliveryUncertain ? "unconfirmed" : "failed",
       taskId: task?.taskId,
       deliveryStatus: outcome?.deliveryStatus || "failed",
-      executionStatus: "not_started",
+      executionStatus: deliveryUncertain ? "pending_observation" : "not_started",
       client: resolved.client.id,
       clientLabel: resolved.client.name,
       sessionKey: resolved.session.key,

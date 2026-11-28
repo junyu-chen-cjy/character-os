@@ -70,7 +70,7 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers } = {}
       for (const turn of turns) {
         const matched = task.turnId ? turn.turnId === task.turnId : (
           turn.startedAt >= task.sentAt - 999 && turn.startedAt < task.sentAt + 5 * 60_000
-          && turn.prompt === task.prompt.trim()
+          && turn.prompt.trim() === task.prompt.trim()
         );
         if (matched) matches.push({ id, turn });
       }
@@ -78,7 +78,13 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers } = {}
     if (matches.length !== 1) return;
     const { id, turn } = matches[0];
     const session = scoped.find(s => s.rawSessionId === id);
-    const stage = terminal.has(turn.status) ? turn.status : "started";
+    const live = scoped.find(s => s.rawSessionId === id);
+    let stage = terminal.has(turn.status) ? turn.status : "started";
+    if (live?.status === "awaiting_approval" && stage === "started" && live.updatedAt >= turn.startedAt) {
+      stage = "awaiting_approval";
+    }
+    if (task.client === "antigravity" && live?.lastEvent === "Stop"
+        && live.updatedAt >= turn.startedAt && stage === "reply_observed") stage = "completed";
     update(task.taskId, { sessionId: id, sessionKey: session?.key || `${task.client}:${id}`,
       title: session?.title || task.title, turnId: turn.turnId, stage,
       result: turn.answer, error: stage === "failed" ? "Client reported turn failure." : "" });
@@ -86,7 +92,7 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers } = {}
   function refresh(sessions, recent = []) {
     if (refreshing) return refreshing;
     refreshing = (async () => {
-      for (const t of load().filter(t => !terminal.has(t.stage) || (t.stage === "completed" && !t.result))) {
+      for (const t of load().filter(t => (t.stage !== "dispatching" || now() - t.sentAt > 30_000) && !terminal.has(t.stage))) {
         await reconcileOne(t, sessions, recent);
       }
     })().finally(() => { refreshing = null; });

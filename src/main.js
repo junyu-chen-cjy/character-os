@@ -5276,7 +5276,9 @@ function buildWorkspaceContextPayload() {
     agents: productAgentList,
     clients,
     agentRegistry: regSnap,
-    delegatedTasks: taskStore.list().slice(0, 30),
+    delegatedTasks: taskStore.list().slice(0, 30).map(task => ({
+      ...task, resultPreview: taskStore.get(task.taskId)?.result.slice(0, 280) || "",
+    })),
     system: {
       platform: process.platform,
       arch: process.arch,

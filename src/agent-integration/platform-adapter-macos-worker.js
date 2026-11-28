@@ -36,6 +36,8 @@ function createAxRuntime() {
   const getString = foundation.func("bool CFStringGetCString(void *, void *, long, uint32_t)");
   const getType = foundation.func("unsigned long CFGetTypeID(void *)");
   const stringType = foundation.func("unsigned long CFStringGetTypeID()")();
+  const urlType = foundation.func("unsigned long CFURLGetTypeID()")();
+  const urlString = foundation.func("void *CFURLGetString(void *)");
   const arrayType = foundation.func("unsigned long CFArrayGetTypeID()")();
   const boolType = foundation.func("unsigned long CFBooleanGetTypeID()")();
   const boolVal = foundation.func("bool CFBooleanGetValue(void *)");
@@ -87,9 +89,10 @@ function createAxRuntime() {
     const val = getAttr(el, name);
     if (!val) return "";
     try {
-      if (getType(val) !== stringType) return "";
+      const str = name === "AXURL" && getType(val) === urlType ? urlString(val) : val;
+      if (!str || getType(str) !== stringType) return "";
       const buf = Buffer.alloc(8192);
-      if (!getString(val, buf, buf.length, K_UTF8)) return "";
+      if (!getString(str, buf, buf.length, K_UTF8)) return "";
       const end = buf.indexOf(0);
       return buf.subarray(0, end === -1 ? buf.length : end).toString("utf8").trim();
     } finally {
@@ -175,7 +178,7 @@ function createAxRuntime() {
     if (!el) return "";
     const parts = [];
     const direct = getText(el, "AXValue");
-    if (direct) parts.push(direct);
+    if (direct) return normalizeLabel(direct);
     walkTree(el, (node) => {
       if (node === el) return null;
       const role = getText(node, "AXRole");
@@ -361,6 +364,47 @@ function parseAntigravityWebTitle(webAreaTitle) {
   return { title: stripped, project: "", isBlank: /^new conversation$/i.test(stripped) };
 }
 
+// The standalone client exposes these links to assistive technologies. Read the
+// selected link identity only; never contact the embedded web server.
+function desktopRoute(ax, el) {
+  try {
+    const href = ax.getText(el, "AXURL") || ax.getText(el, "AXValue");
+    const url = new URL(href);
+    if (!["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) return {};
+    return { id: /^\/c\/([a-f\d-]{36})\/?$/i.exec(url.pathname)?.[1],
+      blank: url.pathname === "/", projectId: url.searchParams.get("project") };
+  } catch { return {}; }
+}
+
+function inspectAntigravitySidebar(ax, win) {
+  const { found } = ax.walkTree(win, el => {
+    const label = ax.getText(el, "AXDescription") || ax.getText(el, "AXTitle");
+    return label === "Sidebar" ? ax.retain(el) : null;
+  });
+  const projects = [], sessions = [];
+  if (found) {
+    let name = "";
+    try {
+      ax.walkTree(found, el => {
+        const role = ax.getText(el, "AXRole");
+        const label = ax.getText(el, "AXDescription") || ax.getText(el, "AXTitle");
+        if (role === "AXHeading") {
+          const heading = ax.walkTree(el, n => ax.getText(n, "AXRole") === "AXButton"
+            && (ax.getText(n, "AXTitle") || ax.getText(n, "AXDescription")));
+          name = heading.found || label;
+        }
+        if (role === "AXLink") {
+          const route = desktopRoute(ax, el);
+          if (route.blank && route.projectId && name) projects.push({ name, id: route.projectId });
+          if (route.id && label) sessions.push({ title: label, id: route.id, projectName: name });
+        }
+        return null;
+      });
+    } finally { ax.release(found); }
+  }
+  return { projects, sessions };
+}
+
 function inspectSnapshot(ax, { bundleId, clientType }) {
   const trusted = Boolean(ax.isTrusted());
   const running = ax.findRunningApp(bundleId);
@@ -410,6 +454,8 @@ function inspectSnapshot(ax, { bundleId, clientType }) {
       const seenProjects = new Set();
       const seenSessions = new Set();
       const staticTexts = [];
+      let route = {};
+      let breadcrumbProject = "";
       let blankSignals = 0;
       let isGenerating = false;
 
@@ -422,6 +468,7 @@ function inspectSnapshot(ax, { bundleId, clientType }) {
 
         if (role === "AXWebArea" && title && !result.webAreaTitle) {
           result.webAreaTitle = title;
+          if (clientType === "antigravity") route = desktopRoute(ax, el);
         }
         if (role === "AXButton" && /^(Stop|Stop generating|Cancel|停止|停止生成|中止)$/i.test(label)) {
           isGenerating = true;
@@ -442,6 +489,7 @@ function inspectSnapshot(ax, { bundleId, clientType }) {
           }
           if ((role === "AXLink" || role === "AXButton") && /^Project:\s*/i.test(label)) {
             const proj = label.replace(/^Project:\s*/i, "").trim();
+            breadcrumbProject = proj;
             if (proj && !seenProjects.has(proj)) {
               seenProjects.add(proj);
               result.sidebarProjects.push(proj);
@@ -494,9 +542,14 @@ function inspectSnapshot(ax, { bundleId, clientType }) {
 
       if (clientType === "antigravity") {
         const parsed = parseAntigravityWebTitle(result.webAreaTitle || result.activeWindowTitle);
-        result.activeConversationTitle = parsed.title;
-        result.activeProjectName = parsed.project;
-        result.isBlankDraft = parsed.isBlank;
+        const sidebar = inspectAntigravitySidebar(ax, primary.el);
+        result.projectLinks = sidebar.projects;
+        if (sidebar.sessions.length) result.sidebarSessions = sidebar.sessions;
+        result.sidebarProjects = [...new Set([...result.sidebarProjects, ...sidebar.projects.map(p => p.name)])];
+        result.activeSessionId = route.id || "";
+        result.activeProjectName = sidebar.projects.find(p => p.id === route.projectId)?.name || parsed.project || breadcrumbProject;
+        result.isBlankDraft = !route.id && (parsed.isBlank || (route.blank && Boolean(route.projectId) && result.hasComposer));
+        result.activeConversationTitle = result.isBlankDraft ? "" : parsed.title;
       } else if (clientType === "codex") {
         // First check whether an existing sidebar conversation is visibly open in the main pane
         // (its title appears both in the sidebar and the main thread header).
@@ -508,7 +561,7 @@ function inspectSnapshot(ax, { bundleId, clientType }) {
             break;
           }
         }
-        if (matchedActiveTitle) {
+        if (matchedActiveTitle && !blankSignals) {
           result.isBlankDraft = false;
           result.activeConversationTitle = matchedActiveTitle;
         } else {
@@ -541,7 +594,7 @@ function findButtonByTitle(ax, winEl, matcher) {
     const role = ax.getText(el, "AXRole");
     if (role !== "AXButton" && role !== "AXLink") return null;
     const label = normalizeLabel(ax.getText(el, "AXTitle") || ax.getText(el, "AXDescription"));
-    if (label && matcher(label)) return ax.retain(el);
+    if (label && matcher(label, el)) return ax.retain(el);
     return null;
   });
   return found;
@@ -562,7 +615,7 @@ function findComposerElement(ax, winEl, clientType) {
   return found;
 }
 
-function focusSessionWindow(ax, { bundleId, clientType, targetTitle, isBlankDraft }) {
+function focusSessionWindow(ax, { bundleId, clientType, targetTitle, targetId, isBlankDraft }) {
   if (!ax.isTrusted()) return { status: "needs_accessibility" };
   const running = ax.findRunningApp(bundleId);
   if (!running || running.pid <= 0) return { status: "app_not_running" };
@@ -587,7 +640,8 @@ function focusSessionWindow(ax, { bundleId, clientType, targetTitle, isBlankDraf
     let switched = false;
     if (targetTitle && !isBlankDraft) {
       const needle = normalizeLabel(targetTitle).toLowerCase();
-      const btn = findButtonByTitle(ax, primary.el, (label) => {
+      const btn = findButtonByTitle(ax, primary.el, (label, el) => {
+        if (targetId) return desktopRoute(ax, el).id === targetId;
         const clean = label.replace(/^Conversation:\s*/i, "").trim().toLowerCase();
         return clean === needle;
       });
@@ -600,7 +654,7 @@ function focusSessionWindow(ax, { bundleId, clientType, targetTitle, isBlankDraf
     }
     for (const w of wins) ax.release(w.el);
     const after = inspectSnapshot(ax, { bundleId, clientType });
-    const matched = isBlankDraft ? after.isBlankDraft : Boolean(targetTitle && after.activeConversationTitle === targetTitle);
+    const matched = isBlankDraft ? after.isBlankDraft : targetId ? after.activeSessionId === targetId : Boolean(targetTitle && after.activeConversationTitle === targetTitle);
     return { status: matched ? "ok" : "error", switched, frontmost: ax.isAppFrontmost(axApp),
       ...(matched ? {} : { error: "Could not verify the focused conversation." }) };
   } finally {
@@ -626,10 +680,23 @@ function createProjectDraft(ax, { bundleId, clientType, project }) {
     const labels = clientType === "codex"
       ? [`Start new chat in ${project}`, `在 ${project} 中开始新聊天`]
       : [`Project: ${project}`];
-    const button = findButtonByTitle(ax, win.el, label => labels.includes(label));
+    const links = before.projectLinks?.filter(p => p.name === project) || [];
+    if (links.length > 1) return { status: "error", error: "Multiple registered projects have this name." };
+    const button = findButtonByTitle(ax, win.el, (label, el) => {
+      if (links.length) {
+        const route = desktopRoute(ax, el);
+        return label === "New Conversation in Project" && route.blank && route.projectId === links[0].id;
+      }
+      return labels.includes(label);
+    });
     if (!button) return { status: "error", error: "The exact project is not available in the desktop sidebar." };
-    try { ax.performAction(button, ax.cfStr("AXPress")); } finally { ax.release(button); }
-    sleepSync(400);
+    try {
+      const code = ax.performAction(button, ax.cfStr("AXPress"));
+      if (code !== 0) {
+        return { status: "error", error: `Client rejected the project control (AX ${code}).` };
+      }
+    } finally { ax.release(button); }
+    sleepSync(500);
     const selected = snap();
     if (!matches(selected) && clientType === "antigravity" && selected.activeProjectName === project && ax.isAppFrontmost(app)) {
       ax.sendKey(45, K_CG_EVENT_FLAG_MASK_COMMAND); // Official macOS New Conversation shortcut.
@@ -644,7 +711,7 @@ function createProjectDraft(ax, { bundleId, clientType, project }) {
 }
 
 function checkConversationContainsSnippet(ax, winEl, snippet) {
-  const needle = normalizeLabel(snippet).slice(0, 36).toLowerCase();
+  const needle = normalizeLabel(snippet).toLowerCase();
   if (!needle) return false;
   const { found } = ax.walkTree(winEl, (el) => {
     const role = ax.getText(el, "AXRole");
@@ -656,13 +723,7 @@ function checkConversationContainsSnippet(ax, winEl, snippet) {
   return Boolean(found);
 }
 
-function findSendButton(ax, winEl) {
-  return findButtonByTitle(ax, winEl, (label) =>
-    /^(Send|Send message|Submit|发送|发送消息|提交)$/i.test(label)
-  );
-}
-
-function deliverMessage(ax, { bundleId, clientType, targetTitle, isBlankDraft, expectedProject, message }) {
+function deliverMessage(ax, { bundleId, clientType, targetTitle, targetId, isBlankDraft, expectedProject, message }) {
   if (!ax.isTrusted()) {
     return { status: "error", deliveryStatus: "needs_accessibility", error: "Accessibility permission is required." };
   }
@@ -712,6 +773,7 @@ function deliverMessage(ax, { bundleId, clientType, targetTitle, isBlankDraft, e
     const currentSnap = inspectSnapshot(ax, { bundleId, clientType });
     const wantTitle = normalizeLabel(targetTitle || "");
     const activeMatchesTitle = (snap) => {
+      if (targetId) return snap.activeSessionId === targetId;
       if (!wantTitle) return true;
       const cur = normalizeLabel(snap.activeConversationTitle).toLowerCase();
       const target = wantTitle.toLowerCase();
@@ -729,7 +791,8 @@ function deliverMessage(ax, { bundleId, clientType, targetTitle, isBlankDraft, e
       }
     } else if (wantTitle && !activeMatchesTitle(currentSnap)) {
       const targetLower = wantTitle.toLowerCase();
-      const btn = findButtonByTitle(ax, primary.el, (label) => {
+      const btn = findButtonByTitle(ax, primary.el, (label, el) => {
+        if (targetId) return desktopRoute(ax, el).id === targetId;
         const clean = label.replace(/^Conversation:\s*/i, "").trim().toLowerCase();
         return clean === targetLower;
       });
@@ -811,26 +874,29 @@ function deliverMessage(ax, { bundleId, clientType, targetTitle, isBlankDraft, e
         };
       }
 
-      // 3. Preserve clipboard, paste confirmed message, and VERIFY it actually entered the composer before submitting!
-      const snippet18 = normalizeLabel(message).slice(0, 18).toLowerCase();
+      // Accept an exact confirmed draft without touching the clipboard.
+      const expectedText = normalizeLabel(message);
       const preText = ax.readElementTextDeep(composer);
-      if (preText) return { status: "error", deliveryStatus: "draft_not_empty", error: "Composer already contains a draft." };
-      prevClipboard = ax.readClipboardText();
-      ax.writeClipboardText(message);
-      clipboardTouched = true;
-      sleepSync(80);
-
-      let pasteVerified = false;
-      let observedComposerText = "";
-      ax.sendKey(KEYCODE_V, K_CG_EVENT_FLAG_MASK_COMMAND);
-      for (let waitIdx = 0; waitIdx < 6; waitIdx++) {
-        sleepSync(180);
-        observedComposerText = ax.readElementTextDeep(composer);
-        if (observedComposerText === normalizeLabel(message)) {
-          pasteVerified = true;
-          break;
+      if (preText && preText !== expectedText) {
+        return { status: "error", deliveryStatus: "draft_not_empty", error: "Composer contains a different draft." };
+      }
+      let observedComposerText = preText;
+      if (!preText) {
+        prevClipboard = ax.readClipboardText();
+        if (prevClipboard === null) {
+          return { status: "error", deliveryStatus: "clipboard_unavailable", error: "Could not preserve clipboard text." };
+        }
+        ax.writeClipboardText(message);
+        clipboardTouched = true;
+        sleepSync(80);
+        ax.sendKey(KEYCODE_V, K_CG_EVENT_FLAG_MASK_COMMAND);
+        for (let i = 0; i < 6; i++) {
+          sleepSync(180);
+          observedComposerText = ax.readElementTextDeep(composer);
+          if (observedComposerText === expectedText) break;
         }
       }
+      const pasteVerified = observedComposerText === expectedText;
 
       if (!pasteVerified) {
         return {
@@ -851,26 +917,29 @@ function deliverMessage(ax, { bundleId, clientType, targetTitle, isBlankDraft, e
       if (!ax.isAppFrontmost(axApp) || !ax.getBool(composer, "AXFocused")) {
         return { status: "error", deliveryStatus: "focus_changed", error: "Focus changed before submission." };
       }
+      if (ax.readElementTextDeep(composer) !== expectedText) {
+        return { status: "error", deliveryStatus: "draft_changed", error: "Composer changed before submission." };
+      }
       ax.sendKey(KEYCODE_RETURN, 0);
       let composerCleared = false;
       let verifiedInConversation = false;
       for (let attempt = 0; attempt < 5; attempt++) {
         sleepSync(450);
         const postVal = ax.readElementTextDeep(composer);
-        composerCleared = !postVal || !postVal.toLowerCase().includes(snippet18);
+        composerCleared = !postVal;
         verifiedInConversation = checkConversationContainsSnippet(ax, primary.el, message);
         if (composerCleared && verifiedInConversation) break;
 
       }
 
-      if (!composerCleared && !verifiedInConversation) {
+      if (!verifiedInConversation) {
         return {
           status: "error",
           deliveryStatus: "submit_not_verified",
           pasteVerified: true,
           composerCleared: false,
           verifiedInConversation: false,
-          error: "Pasted text into composer, but neither composer clear nor message appearance in conversation was observed after Return.",
+          error: "Pasted text into composer, but the message could not be verified in the conversation after Return.",
         };
       }
 
@@ -885,7 +954,7 @@ function deliverMessage(ax, { bundleId, clientType, targetTitle, isBlankDraft, e
     } finally {
       ax.release(composer);
       if (clipboardTouched && prevClipboard !== null) {
-        try { ax.writeClipboardText(prevClipboard); } catch {}
+        try { if (ax.readClipboardText() === message) ax.writeClipboardText(prevClipboard); } catch {}
       }
       for (const w of wins) ax.release(w.el);
     }

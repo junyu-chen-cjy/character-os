@@ -175,16 +175,16 @@ function createPlatformAdapter({
     return runWorkerFn({ command: "inspect", bundleId, clientType }, 6500);
   }
 
-  async function focusDesktopSession({ bundleId, clientType, targetTitle, isBlankDraft }) {
+  async function focusDesktopSession({ bundleId, clientType, targetTitle, targetId, isBlankDraft }) {
     if (!isMac) return { status: "unsupported" };
-    return runWorkerFn({ command: "focus", bundleId, clientType, targetTitle, isBlankDraft }, 8000);
+    return runWorkerFn({ command: "focus", bundleId, clientType, targetTitle, targetId, isBlankDraft }, 8000);
   }
 
-  async function deliverDesktopMessage({ bundleId, clientType, targetTitle, isBlankDraft, expectedProject, message }) {
+  async function deliverDesktopMessage({ bundleId, clientType, targetTitle, targetId, isBlankDraft, expectedProject, message }) {
     if (!isMac) {
       return { status: "error", deliveryStatus: "unsupported_platform", error: "Desktop delegation requires macOS." };
     }
-    return runWorkerFn({ command: "deliver", bundleId, clientType, targetTitle, isBlankDraft, expectedProject, message }, 18_000);
+    return runWorkerFn({ command: "deliver", bundleId, clientType, targetTitle, targetId, isBlankDraft, expectedProject, message }, 18_000);
   }
 
   return {

@@ -48,7 +48,8 @@ const STRINGS = {
     stepConfirmTitle: "Confirm Agent delegation",
     stepConfirmSend: "Send",
     confirmCreate: "Create folder", shareExcerpt: "Share this excerpt with the configured model", chooseTarget: "Choose project and conversation",
-    stepTaskSent: "Delivered to desktop composer (awaiting Agent start)",
+    stepTaskSent: "Submitted (awaiting Agent start)",
+    stepTaskQueued: "Codex queued the task",
     stepBlankDraftLabel: "Current blank chat",
     stepCancelled: "Cancelled",
     stepFailed: "Failed",
@@ -103,7 +104,8 @@ const STRINGS = {
     stepConfirmTitle: "等待确认 · 发送任务",
     stepConfirmSend: "确认发送",
     confirmCreate: "创建文件夹", shareExcerpt: "向当前模型提供以下摘录", chooseTarget: "选择项目和会话",
-    stepTaskSent: "已投递到目标输入框（等待 Agent 开始执行）",
+    stepTaskSent: "已提交任务（等待 Agent 开始执行）",
+    stepTaskQueued: "Codex 已将任务加入队列",
     stepBlankDraftLabel: "当前空白对话",
     stepCancelled: "已取消",
     stepFailed: "执行失败",
@@ -158,7 +160,8 @@ const STRINGS = {
     stepConfirmTitle: "等待確認 · 傳送任務",
     stepConfirmSend: "確認傳送",
     confirmCreate: "建立資料夾", shareExcerpt: "向目前模型提供以下摘錄", chooseTarget: "選擇專案及對話",
-    stepTaskSent: "已投遞至目標輸入框（等待 Agent 開始執行）",
+    stepTaskSent: "已提交任務（等待 Agent 開始執行）",
+    stepTaskQueued: "Codex 已將任務加入佇列",
     stepBlankDraftLabel: "目前空白對話",
     stepCancelled: "已取消",
     stepFailed: "執行失敗",
@@ -378,6 +381,7 @@ function stepHeadline(step) {
   }
   if (step.tool === "send_agent_message") {
     if (step.status === "running") return t("stepSendingAgent");
+    if (step.transport === "codex-queue") return t("stepTaskQueued");
     if (step.deliveryStatus === "delivered" || step.deliveryStatus === "sent") return t("stepTaskSent");
     if (step.ambiguousCount) return t("stepFoundSessions").replace("{n}", String(step.ambiguousCount));
     return step.error ? t("stepFailed") : t("stepTaskSent");
@@ -401,6 +405,14 @@ function renderStepsBlock(steps) {
     title.textContent = stepHeadline(step);
     head.append(dot, title);
     card.appendChild(head);
+
+    if (step.taskId && step.clientLabel) {
+      const target = document.createElement("div");
+      target.className = "confirm-meta";
+      target.textContent = [step.clientLabel, step.project, step.sessionTitle].filter(Boolean).join(" · ");
+      target.title = step.taskId;
+      card.appendChild(target);
+    }
 
     if (step.status === "error" && step.error) {
       const err = document.createElement("div");
