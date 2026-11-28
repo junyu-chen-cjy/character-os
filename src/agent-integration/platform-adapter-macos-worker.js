@@ -476,7 +476,7 @@ function readCodexSlider(ax, popover) {
   return found;
 }
 
-function switchCodexModel(ax, app, root, wanted) {
+function switchCodexModel(ax, app, root, wanted, initialSelection) {
   const isForeground = () => ax.isAppFrontmost(app);
   const open = () => {
     if (!isForeground()) return null;
@@ -496,8 +496,8 @@ function switchCodexModel(ax, app, root, wanted) {
     ax.getText(el, "AXRole") === "AXMenuItem" && match(nativeLabel(ax, el)));
   let menu = open();
   if (!menu) return false;
+  let previous = initialSelection;
   try {
-    const previous = readCodexSlider(ax, menu);
     if (wanted.model && !matchesModel({ model: wanted.model }, previous)) {
       if (!pressNode(ax, menuItem(menu, label => /^(选择模型|選擇模型|Select model|Choose model)$/i.test(label)))) return false;
       ax.release(menu);
@@ -517,12 +517,13 @@ function switchCodexModel(ax, app, root, wanted) {
       }
       if (matchesModel(wanted, current)) return true;
       if (!matchesModel({ model: wanted.model }, current)) return false;
+      previous = current;
       menu = open();
       if (!menu) return false;
     }
     if (!wanted.effort) return true;
     const effortOrder = wanted.efforts?.length ? wanted.efforts : ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
-    let actual = readCodexSlider(ax, menu);
+    let actual = readCodexSlider(ax, menu) || previous;
     if (!actual) return false;
     const slider = menuItem(menu, label => /^(强度|強度|Effort|Reasoning effort)$/i.test(label));
     if (!slider) return false;
@@ -1023,7 +1024,7 @@ function deliverMessage(ax, { bundleId, clientType, targetTitle, targetId, isBla
     sleepSync(180);
 
     // 1. Verify or switch to the requested conversation before touching the composer.
-    const currentSnap = inspectSnapshot(ax, { bundleId, clientType });
+    let currentSnap = inspectSnapshot(ax, { bundleId, clientType });
     const wantTitle = normalizeLabel(targetTitle || "");
     const activeMatchesTitle = (snap) => {
       if (targetId && (snap.activeSessionId || !allowTitleMatch)) return snap.activeSessionId === targetId;
@@ -1033,6 +1034,12 @@ function deliverMessage(ax, { bundleId, clientType, targetTitle, targetId, isBla
       return Boolean(cur && cur === target);
     };
 
+    if (clientType === "codex" && targetId && !isBlankDraft) {
+      for (let attempt = 0; !activeMatchesTitle(currentSnap) && attempt < 5; attempt++) {
+        sleepSync(250);
+        currentSnap = inspectSnapshot(ax, { bundleId, clientType });
+      }
+    }
     if (isBlankDraft) {
       if (!currentSnap.isBlankDraft || (expectedProject && currentSnap.activeProjectName !== expectedProject)) {
         for (const w of wins) ax.release(w.el);
@@ -1094,7 +1101,7 @@ function deliverMessage(ax, { bundleId, clientType, targetTitle, targetId, isBla
     if (selection?.model || selection?.effort) {
       const actual = selected.currentModel;
       if (!matchesModel(selection, actual)) {
-        if (clientType === "codex") switchCodexModel(ax, axApp, primary.el, selection);
+        if (clientType === "codex") switchCodexModel(ax, axApp, primary.el, selection, actual);
         else if ((targetId || isBlankDraft && expectedProject) && ax.isAppFrontmost(axApp)) {
           inspectModelOptions(ax, primary.el, selection, axApp);
         }

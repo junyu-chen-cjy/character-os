@@ -6174,6 +6174,7 @@ if (!gotTheLock) {
     }
     codexPetMain.enqueueImportUrlsFromArgv(commandLine);
     reapplyMacVisibility();
+    if (commandLine.includes("--open-chat")) void app.whenReady().then(() => chatWindow.open());
   });
 
   // macOS: hide dock icon early if user previously disabled it

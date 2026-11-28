@@ -516,7 +516,7 @@ function createCodexAdapter({
       })) };
   }
 
-  async function deliverMessage({ session, message, selection }) {
+  async function deliverMessage({ session, message, selection, verifyOnly = false }) {
     const canQueue = session?.kind === "desktop" && session.source?.startsWith("app-server") && CODEX_THREAD_ID_RE.test(session.rawSessionId);
     const explicit = Boolean(selection?.model || selection?.effort);
     let modelChoice;
@@ -532,6 +532,7 @@ function createCodexAdapter({
         }
       }
     }
+    if (verifyOnly && !explicit) return { status: "error", error: "Specify a model or effort to verify." };
     if (canQueue && !explicit) {
       try {
         await executeFile(findCodexBinary(), ["queue", `--thread=${session.rawSessionId}`, `--message=${message}`], { timeout: 8000 });
@@ -559,6 +560,7 @@ function createCodexAdapter({
       selection: explicit ? { model: modelChoice?.name || "", effort, efforts: modelChoice?.efforts } : undefined,
       targetId,
       allowTitleMatch: Boolean(targetId),
+      verifyOnly,
       targetTitle: session?.isBlankDraft ? "" : targetTitle,
       isBlankDraft: Boolean(session?.isBlankDraft),
       message,
