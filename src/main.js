@@ -3047,6 +3047,7 @@ const agentRegistry = createAgentRegistry({
   adapters: [codexAdapter, antigravityAdapter],
   getHookSnapshot: () => (_state ? _state.buildSessionSnapshot() : { sessions: [] }),
   getPendingPermissions: () => pendingPermissions,
+  getRestoreApp: () => (typeof chatWindow !== "undefined" && chatWindow?.getLastExternalFrontApp ? chatWindow.getLastExternalFrontApp() : null),
 });
 
 const _petHalo = initPetHalo({

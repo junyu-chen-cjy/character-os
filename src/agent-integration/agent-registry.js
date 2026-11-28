@@ -22,6 +22,7 @@ function createAgentRegistry({
   onDispatch = () => {},
   getHookSnapshot = () => ({ sessions: [] }),
   getPendingPermissions = () => [],
+  getRestoreApp = null,
   cacheTtlMs = DEFAULT_CACHE_TTL_MS,
   now = Date.now,
 } = {}) {
@@ -448,10 +449,16 @@ function createAgentRegistry({
     let task;
     let outcome;
     delivering = true;
+    const restoreApp = args.restoreApp || (typeof getRestoreApp === "function" ? getRestoreApp() : null);
     try {
       task = taskStore?.begin(resolved.session, resolved.message, args.originalRequest || resolved.message,
         snap.sessions.filter(s => s.clientId === resolved.client.id).map(s => s.rawSessionId).filter(Boolean));
-      outcome = await adapter.deliverMessage({ session: resolved.session, message: resolved.message, selection: args.selection });
+      outcome = await adapter.deliverMessage({
+        session: resolved.session,
+        message: resolved.message,
+        selection: args.selection,
+        restoreApp,
+      });
     } catch (err) {
       outcome = { status: "error", error: task ? "Delivery unconfirmed. Inspect the client before retrying." : err.message };
     } finally {
@@ -466,6 +473,7 @@ function createAgentRegistry({
       onDispatch();
     }
     if (outcome && outcome.status === "ok" && outcome.deliveryStatus === "delivered") {
+      const deliveryMode = outcome.deliveryMode || (outcome.transport === "codex-queue" ? "background" : "foreground");
       delegations.set(resolved.session.key, {
         stage: "delivered",
         clientId: resolved.client.id,
@@ -475,6 +483,7 @@ function createAgentRegistry({
         deliveredAt: ts,
         startedAt: 0,
         completedAt: 0,
+        deliveryMode,
         verifiedInConversation: Boolean(outcome.verifiedInConversation),
         messagePreview: resolved.message.slice(0, 120),
         error: "",
@@ -483,9 +492,16 @@ function createAgentRegistry({
         status: "ok",
         stage: "delivered",
         deliveryStatus: "delivered",
+        deliveryMode,
         executionStatus: "pending_observation",
         taskId: task?.taskId,
         transport: outcome.transport || "desktop",
+        focusRestored: Boolean(outcome.focusRestored),
+        ...(outcome.focusRestoreReason ? { focusRestoreReason: outcome.focusRestoreReason } : {}),
+        ...(outcome.restoredAppBundleId ? { restoredAppBundleId: outcome.restoredAppBundleId } : {}),
+        ...(Number.isFinite(outcome.foregroundDurationMs) ? { foregroundDurationMs: outcome.foregroundDurationMs } : {}),
+        ...(outcome.selectedModel ? { selectedModel: outcome.selectedModel } : {}),
+        ...(outcome.previousSelection ? { previousSelection: outcome.previousSelection } : {}),
         verifiedInConversation: Boolean(outcome.verifiedInConversation),
         composerCleared: Boolean(outcome.composerCleared),
         deliveredAt: new Date(ts).toISOString(),
@@ -497,8 +513,10 @@ function createAgentRegistry({
         isBlankDraft: resolved.session.isBlankDraft,
         project: resolved.session.projectName || "",
         note: outcome.transport === "codex-queue"
-          ? "Codex acknowledged queueing the prompt for the exact thread. Check the task record for execution evidence."
-          : "Prompt observed in the desktop conversation. Check the task record for execution evidence.",
+          ? "Codex acknowledged queueing the prompt in the background for the exact thread. Check the task record for execution evidence."
+          : deliveryMode === "brief_foreground_restored"
+            ? "Prompt observed in the desktop conversation after a brief foreground switch, and your previous app focus was restored. Check the task record for execution evidence."
+            : "Prompt observed in the desktop conversation. Check the task record for execution evidence.",
       };
     }
 

@@ -626,4 +626,62 @@ describe("Agent Integration v2: Platform, Adapters & Unified Registry", () => {
     assert.equal(res.models[0].quotaGroup, "antigravity-gemini");
     assert.equal(res.models[1].quotaGroup, "antigravity-claude-gpt");
   });
+
+  it("forwards restoreApp to desktop delivery and surfaces brief_foreground_restored metadata honestly", async () => {
+    const deliverCalls = [];
+    const platformAdapter = makeStubPlatformAdapter({
+      trusted: true,
+      installedPaths: { "/Applications/Antigravity.app": true },
+      desktopByBundle: {
+        [ANTIGRAVITY_BUNDLE_ID]: {
+          status: "ok",
+          running: true,
+          pid: 37274,
+          isBlankDraft: false,
+          hasComposer: true,
+          activeConversationTitle: "Test Conv",
+          activeProjectName: "character-os",
+          activeSessionId: "11111111-1111-4111-8111-111111111111",
+          sidebarProjects: ["character-os"],
+          sidebarSessions: [{ title: "Test Conv", id: "11111111-1111-4111-8111-111111111111", projectName: "character-os" }],
+        },
+      },
+    });
+    platformAdapter.deliverDesktopMessage = async (opts) => {
+      deliverCalls.push(opts);
+      return {
+        status: "ok",
+        deliveryStatus: "delivered",
+        deliveryMode: "brief_foreground_restored",
+        focusRestored: true,
+        restoredAppBundleId: "com.google.Chrome",
+        foregroundDurationMs: 820,
+        verifiedInConversation: true,
+        composerCleared: true,
+      };
+    };
+
+    const agy = createAntigravityAdapter({ platformAdapter, readLocalConversationsFn: () => [] });
+    const registry = createAgentRegistry({
+      platformAdapter,
+      adapters: [agy],
+      getRestoreApp: () => ({ pid: 9999, bundleId: "com.google.Chrome" }),
+    });
+
+    await registry.refresh({ force: true });
+    const res = await registry.delegateMessage({
+      client: "antigravity",
+      sessionKey: "antigravity:11111111-1111-4111-8111-111111111111",
+      message: "Ping",
+    });
+
+    assert.equal(res.status, "ok");
+    assert.equal(deliverCalls.length, 1);
+    assert.deepEqual(deliverCalls[0].restoreApp, { pid: 9999, bundleId: "com.google.Chrome" });
+    assert.equal(res.deliveryMode, "brief_foreground_restored");
+    assert.equal(res.focusRestored, true);
+    assert.equal(res.restoredAppBundleId, "com.google.Chrome");
+    assert.equal(res.foregroundDurationMs, 820);
+    assert.match(res.note, /brief foreground/i);
+  });
 });

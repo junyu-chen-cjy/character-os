@@ -9,7 +9,7 @@ const { atomicWriteJson } = require("./quota-credential-store");
 const { ChatError, parseEndpoint, streamReply } = require("./chat-provider");
 const { DEFAULT_PROFILE, loadProfiles, publicProfile, validateModelProfile, discoverCompatibleModels, testCompatibleConnection } = require("./chat-model-profiles");
 const { runAgentTurn } = require("./personal-agent-core");
-const { applyActiveSpaceWindowBehavior } = require("./mac-window");
+const { applyActiveSpaceWindowBehavior, getFrontmostMacApp } = require("./mac-window");
 
 const PAGE = path.join(__dirname, "chat.html");
 const PAGE_URL = pathToFileURL(PAGE).href;
@@ -63,6 +63,8 @@ function summarizeStepForUi(step) {
     } else if (step.tool === "send_agent_message") {
       out.taskId = r.taskId || "";
       out.transport = r.transport || "";
+      out.deliveryMode = r.deliveryMode || "";
+      out.focusRestored = Boolean(r.focusRestored);
       out.stage = r.stage || "";
       out.deliveryStatus = r.deliveryStatus || r.status || "";
       out.executionStatus = r.executionStatus || "";
@@ -561,6 +563,22 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
   let blurHideTimer = null;
   let isOpening = false;
   let openedAt = 0;
+  let lastExternalFrontApp = null;
+
+  function captureExternalFrontApp() {
+    if (process.platform !== "darwin") return;
+    try {
+      const front = getFrontmostMacApp();
+      if (front && front.pid && front.pid !== process.pid) {
+        lastExternalFrontApp = { pid: front.pid, bundleId: front.bundleId || "", capturedAt: Date.now() };
+      }
+    } catch {}
+  }
+
+  function getLastExternalFrontApp() {
+    if (!lastExternalFrontApp || !lastExternalFrontApp.pid) return null;
+    return { pid: lastExternalFrontApp.pid, bundleId: lastExternalFrontApp.bundleId };
+  }
 
   function clearBlurHideTimer() {
     if (!blurHideTimer) return;
@@ -626,6 +644,7 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
   }
 
   function open() {
+    captureExternalFrontApp();
     openedAt = Date.now();
     clearBlurHideTimer();
     if (win && !win.isDestroyed()) {
@@ -773,7 +792,7 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
     if (!win?.webContents.isLoading()) showRequestedModelSettings();
   }
 
-  return { open, hide, openModelSettings, stop, syncLang };
+  return { open, hide, openModelSettings, stop, syncLang, getLastExternalFrontApp };
 }
 
 module.exports = { createChatWindow };

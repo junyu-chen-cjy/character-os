@@ -39,6 +39,11 @@ let selIsActive = null;
 let selWindowNumber = null;
 let selNumberWithInt = null;
 let selArrayWithObject = null;
+let selSharedWorkspace = null;
+let selFrontmostApplication = null;
+let selProcessIdentifier = null;
+let selBundleIdentifier = null;
+let selUTF8String = null;
 let warnedApplyFailure = false;
 let warnedSkyLightFailure = false;
 let skyLight = null;
@@ -48,16 +53,20 @@ function initObjc() {
   if (objc) return objc;
 
   const koffi = require("koffi");
+  try { koffi.load("/System/Library/Frameworks/AppKit.framework/AppKit"); } catch {}
   const libobjc = koffi.load("/usr/lib/libobjc.A.dylib");
   const objc_getClass = libobjc.func("void *objc_getClass(const char *name)");
   const sel_registerName = libobjc.func("void *sel_registerName(const char *name)");
 
   objc = {
     NSApplication: objc_getClass("NSApplication"),
+    NSWorkspace: objc_getClass("NSWorkspace"),
     NSNumber: objc_getClass("NSNumber"),
     NSArray: objc_getClass("NSArray"),
     msgPtr: libobjc.func("objc_msgSend", "void *", ["void *", "void *"]),
     msgBool: libobjc.func("objc_msgSend", "bool", ["void *", "void *"]),
+    msgInt: libobjc.func("objc_msgSend", "int", ["void *", "void *"]),
+    msgStr: libobjc.func("objc_msgSend", "const char *", ["void *", "void *"]),
     msgULong: libobjc.func("objc_msgSend", "ulong", ["void *", "void *"]),
     msgLong: libobjc.func("objc_msgSend", "long", ["void *", "void *"]),
     msgPtrInt: libobjc.func("objc_msgSend", "void *", ["void *", "void *", "int"]),
@@ -82,6 +91,11 @@ function initObjc() {
   selWindowNumber = sel_registerName("windowNumber");
   selNumberWithInt = sel_registerName("numberWithInt:");
   selArrayWithObject = sel_registerName("arrayWithObject:");
+  selSharedWorkspace = sel_registerName("sharedWorkspace");
+  selFrontmostApplication = sel_registerName("frontmostApplication");
+  selProcessIdentifier = sel_registerName("processIdentifier");
+  selBundleIdentifier = sel_registerName("bundleIdentifier");
+  selUTF8String = sel_registerName("UTF8String");
   return objc;
 }
 
@@ -127,6 +141,25 @@ function isMacAppActive() {
     return Boolean(msgBool(nsApp, selIsActive));
   } catch {
     return false;
+  }
+}
+
+function getFrontmostMacApp() {
+  if (!isMac) return null;
+  try {
+    const { NSWorkspace, msgPtr, msgInt, msgStr } = initObjc();
+    if (!NSWorkspace) return null;
+    const workspace = msgPtr(NSWorkspace, selSharedWorkspace);
+    if (!workspace) return null;
+    const front = msgPtr(workspace, selFrontmostApplication);
+    if (!front) return null;
+    const pid = Number(msgInt(front, selProcessIdentifier)) || 0;
+    if (pid <= 0) return null;
+    const nsBid = msgPtr(front, selBundleIdentifier);
+    const bundleId = nsBid ? String(msgStr(nsBid, selUTF8String) || "") : "";
+    return { pid, bundleId };
+  } catch {
+    return null;
   }
 }
 
@@ -546,6 +579,7 @@ module.exports = {
   isNativeKeyWindow,
   isActiveMacSpaceFullscreen,
   isMacAppActive,
+  getFrontmostMacApp,
   moveWindowToWorkAreaIfNeeded,
   summonMacWindowToActiveSpace,
   __test: {

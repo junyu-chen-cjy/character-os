@@ -1062,10 +1062,22 @@ function createProjectDraft(ax, { bundleId, clientType, project, cwd }) {
   if (!running) return { status: "error", error: "Open the desktop client first." };
   const app = ax.createApp(running.pid);
   if (!app) return { status: "error", error: "Desktop accessibility handle unavailable." };
-  const windows = ax.getAppWindows(app);
+  const callerPrevApp = ax.getFrontmostApp();
+  const wasFrontmost = ax.isAppFrontmost(app);
+  const shouldRestore = !wasFrontmost && Boolean(callerPrevApp && callerPrevApp.pid && callerPrevApp.pid !== running.pid);
+  let activatedByUs = false;
+  let windows = [];
   try {
-    ax.activateRunningApp(running, bundleId, app);
-    sleepSync(300);
+    ax.enableManualAccessibility(app);
+    if (!wasFrontmost) {
+      ax.activateRunningApp(running, bundleId, app);
+      activatedByUs = true;
+      for (let i = 0; i < 12 && !isCancelled(); i++) {
+        sleepSync(80);
+        if (ax.isAppFrontmost(app)) break;
+      }
+    }
+    windows = ax.getAppWindows(app);
     const win = windows.find(w => w.subrole === "AXStandardWindow") || windows[0];
     if (!win || !ax.isAppFrontmost(app)) return { status: "error", error: "Client window unavailable." };
     const snap = () => inspectSnapshot(ax, { bundleId, clientType });
@@ -1076,8 +1088,8 @@ function createProjectDraft(ax, { bundleId, clientType, project, cwd }) {
       const url = new URL("codex://new");
       url.searchParams.set("path", cwd);
       try { execFileSync("/usr/bin/open", ["-b", bundleId, url.href], { timeout: 5000 }); } catch {}
-      for (let attempt = 0; attempt < 5; attempt++) {
-        sleepSync(320);
+      for (let attempt = 0; attempt < 8 && !isCancelled(); attempt++) {
+        sleepSync(220);
         if (matches(snap())) return { status: "ok", sessionKey: "codex:active-draft", project, cwd };
       }
       return { status: "error", error: "Codex opened the draft link, but the selected project could not be verified." };
@@ -1102,21 +1114,24 @@ function createProjectDraft(ax, { bundleId, clientType, project, cwd }) {
         return { status: "error", error: `Client rejected the project control (AX ${code}).` };
       }
     } finally { ax.release(button); }
-    sleepSync(500);
+    sleepSync(320);
     let selected = snap();
-    for (let attempt = 0; !matches(selected) && clientType === "codex" && attempt < 2; attempt++) {
-      sleepSync(400);
+    for (let attempt = 0; !matches(selected) && clientType === "codex" && attempt < 4 && !isCancelled(); attempt++) {
+      sleepSync(240);
       selected = snap();
     }
     if (!matches(selected) && clientType === "antigravity" && selected.activeProjectName === project && ax.isAppFrontmost(app)) {
       ax.sendKey(45, K_CG_EVENT_FLAG_MASK_COMMAND); // Official macOS New Conversation shortcut.
-      sleepSync(400);
+      sleepSync(300);
     }
     if (!matches(selected) && !matches(snap())) return { status: "error", error: "Could not verify a blank desktop conversation in the selected project." };
     return { status: "ok", sessionKey: clientType + ":active-draft", project };
   } finally {
     for (const w of windows) ax.release(w.el);
     ax.release(app);
+    if (activatedByUs && shouldRestore) {
+      ax.restoreFrontmostApp(callerPrevApp, running.pid);
+    }
   }
 }
 
@@ -1150,6 +1165,7 @@ function deliverMessage(ax, {
   expectedProject,
   expectedSnippet,
   knownModels,
+  restoreApp,
   message,
   selection,
   verifyOnly = false,
@@ -1171,37 +1187,49 @@ function deliverMessage(ax, {
     return { status: "error", deliveryStatus: "unavailable", error: "Failed to attach Accessibility handle." };
   }
 
+  const callerPrevApp = ax.getFrontmostApp();
+  const wasFrontmost = ax.isAppFrontmost(axApp);
+  const restoreTarget = (!wasFrontmost && restoreApp && restoreApp.pid && restoreApp.pid !== running.pid)
+    ? restoreApp
+    : (!wasFrontmost && callerPrevApp && callerPrevApp.pid && callerPrevApp.pid !== running.pid)
+      ? callerPrevApp
+      : null;
+
   let prevClipboard = null;
   let clipboardTouched = false;
+  let activatedByUs = false;
+  let foregroundStartedAt = 0;
+  let outcome = null;
   try {
     ax.enableManualAccessibility(axApp);
-    const wasFrontmost = ax.isAppFrontmost(axApp);
     if (!wasFrontmost) {
+      foregroundStartedAt = Date.now();
       ax.activateRunningApp(running, bundleId, axApp);
-      // Wait for macOS activation + cross-Space animation to complete.
-      sleepSync(650);
-      for (let i = 0; i < 10; i++) {
+      activatedByUs = true;
+      for (let i = 0; i < 16 && !isCancelled(); i++) {
+        sleepSync(80);
         if (ax.isAppFrontmost(axApp)) break;
-        ax.activateRunningApp(running, bundleId, axApp);
-        sleepSync(220);
+        if (i === 6 || i === 11) ax.activateRunningApp(running, bundleId, axApp);
       }
     }
     if (!ax.isAppFrontmost(axApp)) {
-      return {
+      outcome = {
         status: "error",
         deliveryStatus: "activation_failed",
         error: `Could not bring target app (${bundleId}) to the foreground. Aborted before touching clipboard or keyboard.`,
       };
+      return outcome;
     }
 
     const wins = ax.getAppWindows(axApp);
     const primary = wins.find((w) => w.subrole === "AXStandardWindow") || wins[0];
     if (!primary) {
-      return { status: "error", deliveryStatus: "window_not_found", error: "No open standard window found for target app." };
+      outcome = { status: "error", deliveryStatus: "window_not_found", error: "No open standard window found for target app." };
+      return outcome;
     }
     ax.performAction(primary.el, ax.cfStr("AXRaise"));
     ax.setAttr(primary.el, ax.cfStr("AXMain"), ax.cfTrue);
-    sleepSync(180);
+    sleepSync(90);
 
     // 1. Verify or switch to the requested conversation before touching the composer.
     const snapOpts = { bundleId, clientType, knownModels };
@@ -1381,10 +1409,10 @@ function deliverMessage(ax, {
         }
         ax.writeClipboardText(message);
         clipboardTouched = true;
-        sleepSync(80);
+        sleepSync(50);
         ax.sendKey(KEYCODE_V, K_CG_EVENT_FLAG_MASK_COMMAND);
-        for (let i = 0; i < 6; i++) {
-          sleepSync(180);
+        for (let i = 0; i < 10 && !isCancelled(); i++) {
+          sleepSync(90);
           observedComposerText = composerText(ax, composer);
           if (observedComposerText === expectedText) break;
         }
@@ -1422,13 +1450,12 @@ function deliverMessage(ax, {
       ax.sendKey(KEYCODE_RETURN, 0);
       let composerCleared = false;
       let verifiedInConversation = false;
-      for (let attempt = 0; attempt < 5; attempt++) {
-        sleepSync(450);
+      for (let attempt = 0; attempt < 12 && !isCancelled(); attempt++) {
+        sleepSync(160);
         const postVal = composerText(ax, composer);
         composerCleared = !postVal;
         verifiedInConversation = checkConversationContainsSnippet(ax, primary.el, message);
         if (composerCleared && verifiedInConversation) break;
-
       }
 
       if (!verifiedInConversation) {
@@ -1442,7 +1469,7 @@ function deliverMessage(ax, {
         };
       }
 
-      return {
+      outcome = {
         status: "ok",
         deliveryStatus: "delivered",
         pasteVerified: true,
@@ -1452,6 +1479,7 @@ function deliverMessage(ax, {
         previousSelection: selected.currentModel || null,
         selectedModel: ready.currentModel || null,
       };
+      return outcome;
     } finally {
       ax.release(composer);
       if (clipboardTouched && prevClipboard !== null) {
@@ -1460,7 +1488,23 @@ function deliverMessage(ax, {
       for (const w of wins) ax.release(w.el);
     }
   } finally {
+    const foregroundDurationMs = foregroundStartedAt ? Date.now() - foregroundStartedAt : 0;
+    let restoreOutcome = null;
+    if (activatedByUs && restoreTarget) {
+      restoreOutcome = ax.restoreFrontmostApp(restoreTarget, running.pid);
+    }
     ax.release(axApp);
+    if (outcome && outcome.status === "ok") {
+      outcome.foregroundDurationMs = foregroundDurationMs;
+      outcome.focusRestored = Boolean(restoreOutcome?.restored);
+      outcome.focusRestoreReason = restoreOutcome?.reason || "";
+      outcome.restoredAppBundleId = restoreOutcome?.bundleId || "";
+      outcome.deliveryMode = !activatedByUs
+        ? "foreground"
+        : restoreOutcome?.restored
+          ? "brief_foreground_restored"
+          : "foreground";
+    }
   }
 }
 
