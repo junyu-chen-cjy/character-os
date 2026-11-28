@@ -201,6 +201,9 @@ core.tabs.data = { render(parent) {
     actionRow("productLocalData", "productOpenFolder", "openLocalDataFolder", undefined, {
       descriptionKey: "productDataDesc",
     }),
+    actionRow("productChromeExtension", "productOpenFolder", "openChromeExtensionFolder", undefined, {
+      descriptionKey: "productChromeExtensionDesc",
+    }),
   ]);
 } };
 

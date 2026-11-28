@@ -2,6 +2,7 @@
 
 const { app, BrowserWindow, dialog, screen, Menu, Tray, nativeImage } = require("electron");
 const { execFile } = require("node:child_process");
+const fs = require("node:fs");
 const path = require("path");
 const { keepOutOfTaskbar } = require("./taskbar");
 const { loadTrayNormalIcon } = require("./tray-flash-icon");
@@ -53,10 +54,11 @@ function joinGroups(groups) {
 module.exports = function initMenu(ctx) {
   // ── Translation helper (bound to ctx.lang via the shared i18n module) ──
   const t = createTranslator(() => ctx.lang);
+  const characterDockIcon = path.join(__dirname, "../assets/character-os-dock.png");
   const macDockVisibility = isMac ? createMacDockVisibilityCoordinator({
     app,
     dock: app.dock,
-    dockIconPath: path.join(__dirname, "../assets/dock-icon.png"),
+    dockIconPath: fs.existsSync(characterDockIcon) ? characterDockIcon : path.join(__dirname, "../assets/dock-icon.png"),
     shouldInstallDockIcon: () => resolveRuntimeDockIconPolicy({
       platform,
       isPackaged: app.isPackaged === true,
@@ -104,9 +106,7 @@ module.exports = function initMenu(ctx) {
   function buildAgentClientsMenuItem() {
     const clients = [
       { label: "Codex", args: ["-b", "com.openai.codex"] },
-      { label: "Gemini", args: ["-b", "com.google.GeminiMacOS"] },
-      { label: "Antigravity", args: ["-a", "Antigravity.app"] },
-      { label: "Antigravity IDE", args: ["-a", "Antigravity IDE.app"] },
+      { label: "Antigravity", args: ["-b", "com.google.antigravity"] },
     ];
     return {
       label: t("openAgentClient"),
@@ -313,7 +313,10 @@ module.exports = function initMenu(ctx) {
       buildWorkGroup(),
       [buildSleepItem(), buildPetVisibilityItem()],
       [{ label: t("settings"), click: () => ctx.openSettingsWindow() }],
-      [{ label: t("quit"), click: () => requestAppQuit() }],
+      [
+        ...(typeof ctx.restartApp === "function" ? [{ label: t("restart"), click: () => ctx.restartApp() }] : []),
+        { label: t("quit"), click: () => requestAppQuit() },
+      ],
     ]);
   }
 

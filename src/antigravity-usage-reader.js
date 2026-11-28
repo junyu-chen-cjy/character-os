@@ -44,7 +44,9 @@ function readQuotaPanel(workerData) {
   return new Promise(resolve => {
     let worker;
     try {
-      worker = new Worker(path.join(__dirname, "antigravity-usage-worker.js"), { workerData });
+      const workerPath = path.join(__dirname, "antigravity-usage-worker.js")
+        .replace(/app\.asar(?=[\\/])/, "app.asar.unpacked");
+      worker = new Worker(workerPath, { workerData });
     } catch {
       resolve({ status: "unavailable" });
       return;

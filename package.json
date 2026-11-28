@@ -1,7 +1,7 @@
 {
   "name": "clawd-on-desk",
-  "version": "1.7.0",
-  "description": "A desktop pet that reacts to your Claude Code sessions in real-time.",
+  "version": "0.1.0-alpha.1",
+  "description": "Character OS — desktop companion and local AI coding agent control center (derived from Clawd on Desk under AGPL-3.0-only).",
   "main": "src/main.js",
   "scripts": {
     "start": "node launch.js",
@@ -9,9 +9,12 @@
     "build:win:x64": "electron-builder --win nsis:x64",
     "build:win:arm64": "electron-builder --win nsis:arm64",
     "build:win:all": "electron-builder --win nsis:x64 nsis:arm64",
-    "build:mac": "electron-builder --mac",
+    "build:mac": "electron-builder --mac dmg:arm64 zip:arm64",
+    "build:mac:alpha": "electron-builder --mac dmg:arm64",
     "build:mac:x64": "electron-builder --mac dmg:x64 zip:x64",
     "build:mac:arm64": "electron-builder --mac dmg:arm64 zip:arm64",
+    "build:mac:all": "electron-builder --mac",
+    "generate:icon": "node scripts/generate-character-os-icon.js",
     "build:linux": "electron-builder --linux",
     "build:linux:x64": "electron-builder --linux AppImage:x64 deb:x64",
     "build:all": "electron-builder --win --mac --linux",
@@ -91,41 +94,64 @@
   "license": "AGPL-3.0-only",
   "type": "commonjs",
   "build": {
-    "appId": "com.clawd.on-desk",
-    "productName": "Clawd on Desk",
+    "appId": "ai.junyuchen.characteros",
+    "productName": "Character OS",
+    "copyright": "Character OS (derived from Clawd on Desk by rullerzhou-afk under AGPL-3.0-only)",
     "afterPack": "scripts/after-pack-koffi.js",
     "protocols": [
       {
-        "name": "Clawd Import Protocol",
+        "name": "Character OS Protocol",
         "schemes": [
           "clawd"
         ]
       }
     ],
     "mac": {
-      "icon": "assets/icon.png",
+      "icon": "assets/character-os-icon.icns",
       "identity": "-",
-      "artifactName": "Clawd-on-Desk-${version}-${arch}.${ext}",
+      "hardenedRuntime": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
+      "artifactName": "Character-OS-${version}-${arch}.${ext}",
       "target": [
         {
           "target": "dmg",
           "arch": [
-            "x64",
-            "arm64"
+            "arm64",
+            "x64"
           ]
         },
         {
           "target": "zip",
           "arch": [
-            "x64",
-            "arm64"
+            "arm64",
+            "x64"
           ]
         }
       ],
-      "category": "public.app-category.entertainment",
+      "category": "public.app-category.developer-tools",
       "extendInfo": {
-        "LSUIElement": true
+        "LSUIElement": true,
+        "NSAppleEventsUsageDescription": "Character OS uses Apple Events only when you explicitly launch or delegate tasks to desktop coding agents.",
+        "NSDesktopFolderUsageDescription": "Character OS searches files in your Desktop folder only when you use the file search tool.",
+        "NSDocumentsFolderUsageDescription": "Character OS searches files in your Documents folder only when you use the file search tool.",
+        "NSDownloadsFolderUsageDescription": "Character OS searches files in your Downloads folder only when you use the file search tool."
       }
+    },
+    "dmg": {
+      "title": "Character OS ${version}",
+      "contents": [
+        {
+          "x": 140,
+          "y": 170
+        },
+        {
+          "x": 400,
+          "y": 170,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ]
     },
     "win": {
       "icon": "assets/icon.ico",
@@ -170,8 +196,13 @@
       "include": "build/installer.nsh"
     },
     "files": [
+      "LICENSE",
       "NOTICE.md",
       "src/**/*",
+      "assets/LICENSE",
+      "assets/character-os-icon.png",
+      "assets/character-os-icon.icns",
+      "assets/character-os-dock.png",
       "assets/icon.png",
       "assets/icons/**/*",
       "assets/icons/agents/**/*",
@@ -188,6 +219,8 @@
       "pwa/**/*"
     ],
     "asarUnpack": [
+      "src/agent-integration/**/*",
+      "src/antigravity-usage-worker.js",
       "assets/svg/**/*",
       "assets/accessories/**/*",
       "hooks/**/*",

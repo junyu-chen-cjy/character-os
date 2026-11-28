@@ -734,6 +734,10 @@ function registerSettingsIpc(options = {}) {
         const error = await product.openDataFolder();
         return error ? { status: "error", message: error } : { status: "ok" };
       }
+      if (payload.action === "openChromeExtensionFolder") {
+        const error = await product.openChromeExtensionFolder?.();
+        return error ? { status: "error", message: error } : { status: "ok" };
+      }
       if (payload.action === "recoverPetPosition") {
         return product.recoverPet()
           ? { status: "ok" } : { status: "error", message: "The pet could not be moved." };

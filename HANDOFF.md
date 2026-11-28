@@ -1,31 +1,38 @@
-# Character OS · Companion Chat & Agent Orchestrator v1
+# Character OS · macOS App Alpha
 
-分支 `feature/agent-orchestrator-v1`，最新功能提交 `98096e59`（Phase B）与 `9ea02fd7`（Phase A）。本文另有交接提交。
+分支 `feature/macos-alpha-packaging`（基于 `feature/agent-orchestrator-v1` `a178fe93`）。
 
-## 最近关键提交
+## 本轮完成内容
 
-- `98096e59`（Phase B）：重构 Agent 委托为显式六阶段事务流（Prepare → Confirm → Execute → Verify → Restore → Observe）：
-  - Prepare 100% 后台执行：`antigravityAdapter.listModels` 改为纯后台 AX + 真实观测缓存（`antigravity-model-cache.json`），绝不在确认前激活 Antigravity 或打开下拉菜单；`send_agent_message` 支持 `create_new_session: true` + `project`，把新会话草稿创建、模型切换、核验与提交合并进确认后的单次前台事务（禁止在确认前调用 `create_agent_session`）。
-  - Confirm 卡片补齐完整披露：显示新建/已有会话、模型与档位、实时核验状态标签、后台直投 vs 短暂 1 次切前台并自动恢复的明确提示，并在准备阶段拦截不可用/未广告的模型（`model_unavailable`）。
-  - Execute 串行队列隔离：`agent-registry.js` 实现按客户端 FIFO 队列与全局前台 GUI 事务互斥锁（纯后台 `codex queue` 与前台 GUI 事务互不阻塞），同时严格检测不可用/灰显模型选项并逐阶段回调（`preparing` / `confirming` / `locating` / `switching_model` / `delivered` / `unconfirmed` / `started` / `awaiting_approval` / `completed` / `failed`）。
-- `9ea02fd7`（Phase A）：
-  - Workspace（`src/dashboard.js`）与 Settings（`src/settings-window.js`）恢复为普通 macOS 应用窗口（`level=0`、非置顶、不强制覆盖全屏 Space、支持正常移动/缩放/最小化/退居后台，关闭仅隐藏不退出桌宠）。
-  - 聊天浮窗重构为「桌宠伴随式三态面板」（`collapsed` / `compact` / `expanded`）：独立纯色 Graphite 表面（`transparent: false`、无 `vibrancy`、无 `-webkit-app-region: drag`）、`NSFloatingWindowLevel` 跨普通/全屏 Space 悬浮且不遮挡中文输入法、失焦不自动隐藏且立刻释放键盘焦点、严格锚定在桌宠 `union(spriteRect, hitWin)` 与 Halo 之外并跟随桌宠移动，同时在 `topmost-runtime.js` 注册避让防止 SkyLight `hitWin`（level 1500）抢占点击。
-- 前序稳定性提交：`246d2e27`（Gemini Chrome 扩展零标签探测与窗口路由）、`913f56a5`（去除 drag region 与交互诊断）、`6767d1fb`（`codex queue` 后台匹配与焦点自动恢复）、`a656060d`（协作取消 worker 与历史线程/模型解析）。
+- **独立 macOS App 封装（Apple Silicon `arm64`）**：
+  - 应用名 `Character OS`（`Character OS.app`），Bundle ID `ai.junyuchen.characteros`，版本 `0.1.0-alpha.1`。
+  - 纯代码生成独立临时应用图标（`scripts/generate-character-os-icon.js` → `assets/character-os-icon.icns` / `.png` / `character-os-dock.png`）。
+  - 复用 `electron-builder` 构建链，提供 `npm run build:mac:arm64` / `npm run build:mac:alpha`（保留 `x64`/Win/Linux 构建脚本与 `npm start` 开发模式）；`publish: null` 暂不启用自动更新；预留 `build/entitlements.mac.plist` 供后续 Developer ID 签名与公证使用。
+- **独立数据目录与安全迁移（`src/user-data-migration.js`）**：
+  - 正式版 `Character OS.app` 使用独立目录 `~/Library/Application Support/Character OS/`（开发版 `npm start` 仍保留在 `~/Library/Application Support/clawd-on-desk/`，绝不修改或删除旧数据）。
+  - 首次启动先创建完整回滚备份（`migration-backups/<timestamp>/`，含旧数据与 `~/.clawd/account-quota.json` 快照及 `manifest.json`），再迁移 `clawd-prefs.json`、`chat/model.json`、`chat/history.json`、`chat/delegations.json`、`chat/panel-state.json`、`chat/antigravity-model-cache.json`、`gemini-quota-sync.json` 与 `themes/`，并写入 `migration-v1.json` 幂等回执。
+  - **Keychain / `safeStorage` 安全处理**：绝不明文导出密钥；检测到旧开发版加密密钥无法被新应用身份解密时，保留全部模型配置并在界面清晰提示重新输入一次 API Key（`src/chat-window.js`、`src/chat-renderer.js`）。
+- **脱离终端运行的打包适配**：
+  - `src/mac-env.js` 在启动最早期补齐 macOS Finder/Spotlight 缺失的 `PATH`（Homebrew、`/usr/local/bin`、`~/.gemini/bin`、`ChatGPT.app`/`Codex.app` 内置 `codex`、nvm 等），零阻塞 shell 启动。
+  - 将 `src/agent-integration/**/*` 与 `src/antigravity-usage-worker.js` 加入 `asarUnpack`，并在 `platform-adapter.js` 与 `antigravity-usage-reader.js` 中显式解析 `app.asar.unpacked` 物理路径，确保原生 Koffi Worker 稳定运行。
+  - `src/chrome-extension-sync.js` 自动将内置 Chrome Gemini 额度扩展同步到永久目录 `~/Library/Application Support/Character OS/extensions/gemini-quota/`，并在 **设置 → 数据** 提供一键打开入口，脱离源码仓库路径。
+  - 菜单栏与右键菜单新增「重新启动 / Restart」，主进程增加未捕获异常日志与原生错误弹窗保护；Workspace 辅助功能卡片补充正式版首次授权提示。
+- **安装与构建文档**：见 [docs/guides/macos-alpha-build.md](docs/guides/macos-alpha-build.md)。
 
-## 实机与自动化验收
+## 实机验收摘要（`/Applications/Character OS.app`）
 
-| 范围 | 结果 |
+| 验收项 | 结果 |
 | --- | --- |
-| 伴随式聊天面板实机 OS 级点击（Electron + `CGEvent`） | 连续 2 轮「失焦切到 Antigravity → 首次点击回面板 → 展开 → 打开模型菜单 → 聚焦输入框 → 收窄 → 收起到桌宠」：9/9 次 OS 级鼠标点击精准命中目标控件，失焦后保持可见且释放焦点，`dragRegions === 0` |
-| Workspace 普通窗口实机验证 | 实机 Electron 检查 `level === 0`、`alwaysOnTop === false`、`minimizable/resizable/movable === true`、`hidesOnDeactivate === false` |
-| Phase B 实机 Prepare 零切前台验证 | 对真实运行的 Codex（6 项目 / 9 会话 / 10 模型）与独立 Antigravity（5 项目 / 8 会话 / 后台读取 `Gemini 4 Neon / xhigh`）完整执行 discover、listModels、新建会话准备、已有会话准备、不存在模型拒绝：`switchedForeground === false`（0 次切前台）；无效 Codex 模型确认前即返回 `model_unavailable`；已有 Codex 线程无改模返回 `willSwitchForeground: false`（`Codex background queue`） |
-| 定向单元测试 | 46 项测试全通过（`agent-model-selection`、`agent-integration-v2`、`orchestrator-tasks`、`personal-agent-*`、`phase-a-window-quota`、`chat-model-profiles`、`quota-*`） |
-| 4 组主动切模真实端到端发消息 | 按约束未擅自向用户测试会话或当前开发会话（`Character OS UI/UX Redesign`）注入测试消息，等待用户确认目标会话后即可执行实机 4 场景发送验收 |
+| 原生包审计（`npm run audit:native-package`） | `darwin-arm64` 16/16 二进制全为 arm64 Mach-O，0 错误，Koffi 外来架构已裁剪（节省 25.3 MB） |
+| 打包版 Koffi 原生冒烟测试 | `ok: true`，直接从 `app.asar.unpacked/.../darwin_arm64/koffi.node` 加载并完成 AppKit 原生调用 |
+| DMG 校验与签名校验 | `dist/Character-OS-0.1.0-alpha.1-arm64.dmg`（129 MB）CRC32 校验 VALID；`/Applications/Character OS.app` `codesign --verify` 通过（Ad-hoc） |
+| Finder/Spotlight 启动与单实例 | `/usr/bin/open -a "/Applications/Character OS.app"` 脱离终端独立运行；Spotlight 索引命中；`open -n` 保持单实例 PID 不变 |
+| 数据迁移与退出重启持久化 | 6 项核心用户数据全部迁移至 `~/Library/Application Support/Character OS/`（含 4 条聊天历史与全部设置），回滚备份完整，旧 `clawd-on-desk` 零改动；退出并重新启动后健康检查 `200` 且数据完整保留 |
+| Finder 最小 PATH 环境实测 | 补齐后正确定位 `codex`（ChatGPT.app）、`agy`（`~/.gemini/bin/agy`）、Homebrew 与 Spotlight `mdfind` 文件搜索；Chrome 扩展已同步至独立目录；主进程错误日志为空 |
+| 单元测试 | `macos-alpha-packaging`、`phase-a-window-quota`、`agent-integration-v2`、`quota-cli-browser`、`menu-autostart`、`settings-i18n` 共 30 项定向测试全通过 |
 
-## 已知边界与平台限制
+## 已知限制
 
-- **Codex 后台与前台边界**：已有线程不切换模型或已保存模型+档位完全一致时，走 `codex queue` 真后台（0 次切前台）；新建会话或主动切换模型/档位因桌面客户端无对应后台协议，仍需在用户确认后短暂切换 1 次前台并在提交后自动切回原应用。
-- **Antigravity 后台与前台边界**：查询状态与 Prepare 阶段 100% 纯后台（0 次切前台）；Antigravity 暂无官方后台派发/切模协议，确认后的执行阶段（新建草稿/切换模型/核验/发送）合并为单次短暂前台事务，并在提交后立刻恢复原应用与剪贴板。
-- **macOS 跨 Space 恢复限制**：若原前台应用位于另一全屏 Space，恢复前台焦点会触发系统 Space 切换动画；若执行期间用户主动切换到了其他应用，系统会自动跳过恢复，绝不抢回焦点。
-- **Gemini Chrome 扩展**：更新 `extensions/gemini-quota/` 后需在 `chrome://extensions` 手动点一次刷新（Reload）生效；可在 Workspace 切换为「仅复用已开标签页」或「暂停后台同步」。
+- 当前采用本机 Ad-hoc 临时签名（无 Apple Developer ID），未做 Apple 公证，仅限本机个人使用；每次重新打包覆盖 `/Applications/Character OS.app` 后需在系统辅助功能列表中重新勾选。
+- 首次从开发版切换到正式版时，因 macOS 系统钥匙串应用身份隔离，需在模型配置中重新输入一次 API Key，以及在系统设置中为 `/Applications/Character OS.app` 单独授予一次辅助功能权限。
+- 内置桌宠主题角色素材受 `assets/LICENSE` 限制，仅限个人使用，替换为原创角色前不得公开发行安装包。

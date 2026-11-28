@@ -9,7 +9,9 @@ const { Worker } = require("node:worker_threads");
 const execFileAsync = promisify(execFile);
 
 const MAC_ACCESSIBILITY_SETTINGS_URL = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
-const WORKER_PATH = path.join(__dirname, "platform-adapter-macos-worker.js");
+// In packaged ASAR builds, worker_threads + native koffi load most reliably from app.asar.unpacked.
+const WORKER_PATH = path.join(__dirname, "platform-adapter-macos-worker.js")
+  .replace(/app\.asar(?=[\\/])/, "app.asar.unpacked");
 
 function resolveMacAppBundleFromExecPath(execPath = process.execPath) {
   const normalized = String(execPath || "");

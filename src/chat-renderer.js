@@ -15,7 +15,9 @@ const STRINGS = {
     connectModel: "Connect model",
     editModelTitle: "Model settings",
     unconfiguredNotice: "No model connected.",
+    keyNeedsReentryNotice: "Profile migrated — re-enter API key once for Character OS Keychain.",
     configureButton: "Configure model",
+    reenterKeyButton: "Re-enter key",
     placeholder: "Ask anything or give a command…",
     moreTitle: "More",
     closeTitle: "Close (Esc)",
@@ -93,7 +95,9 @@ const STRINGS = {
     connectModel: "未配置模型",
     editModelTitle: "模型配置",
     unconfiguredNotice: "尚未配置模型接口。",
+    keyNeedsReentryNotice: "模型配置已迁移 — 因正式版使用独立系统钥匙串身份，请重新输入一次 API Key。",
     configureButton: "配置模型",
+    reenterKeyButton: "重新输入密钥",
     placeholder: "输入问题或指令…",
     moreTitle: "更多",
     closeTitle: "关闭 (Esc)",
@@ -171,7 +175,9 @@ const STRINGS = {
     connectModel: "未設定模型",
     editModelTitle: "模型設定",
     unconfiguredNotice: "尚未設定模型介面。",
+    keyNeedsReentryNotice: "模型設定已遷移 — 因正式版使用獨立系統鑰匙圈身分，請重新輸入一次 API 金鑰。",
     configureButton: "設定模型",
+    reenterKeyButton: "重新輸入金鑰",
     placeholder: "輸入問題或指令…",
     moreTitle: "更多",
     closeTitle: "關閉 (Esc)",
@@ -893,7 +899,10 @@ function render(next) {
   const messagesChanged = patchTranscriptMessages(state.selectedId || "", state.messages || []);
 
   const configured = Boolean(state.model.baseUrl && state.model.model);
-  el("setup").hidden = configured;
+  const needsKeyReentry = Boolean(configured && state.model.keyNeedsReentry);
+  el("setup").hidden = configured && !needsKeyReentry;
+  el("setup-message").textContent = needsKeyReentry ? t("keyNeedsReentryNotice") : t("unconfiguredNotice");
+  el("configure").textContent = needsKeyReentry ? t("reenterKeyButton") : t("configureButton");
   const mode = state.panelMode === "expanded" ? "expanded" : "compact";
   if (cmd.dataset.panelMode !== mode) {
     cmd.dataset.panelMode = mode;
@@ -1056,7 +1065,7 @@ el("history-search").addEventListener("input", event => {
   searchTimer = setTimeout(() => void action(() => window.chat.search(query), el("history-error")), 180);
 });
 el("new-chat").addEventListener("click", newConversation);
-el("configure").addEventListener("click", () => showSettings(""));
+el("configure").addEventListener("click", () => showSettings(state?.model?.keyNeedsReentry ? (state.model.id || "") : ""));
 el("model-settings").addEventListener("click", () => showSettings());
 el("add-model").addEventListener("click", () => showSettings(""));
 el("model-picker-button").addEventListener("click", () => setModelPickerOpen(!modelPickerOpen));

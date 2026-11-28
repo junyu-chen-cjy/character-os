@@ -1,7 +1,20 @@
 const { app, BrowserWindow, Notification, screen, ipcMain, globalShortcut, nativeTheme, dialog, shell, nativeImage, powerSaveBlocker, powerMonitor, clipboard, safeStorage, systemPreferences } = require("electron");
+// Enrich macOS PATH before any adapters, hooks, or CLI probes run (essential
+// when Character OS.app launches from Finder / Spotlight / Launchpad).
+const { ensureMacRuntimePath } = require("./mac-env");
+ensureMacRuntimePath();
+const { migrateLegacyUserData } = require("./user-data-migration");
+const { syncStableChromeExtension } = require("./chrome-extension-sync");
 const { maybeRunPackageKoffiSmoke } = require("./package-koffi-smoke");
 if (maybeRunPackageKoffiSmoke({ app, BrowserWindow })) {
   return;
+}
+// Use an independent, stable data directory for the packaged Character OS app
+// (leaving the dev `clawd-on-desk` directory untouched for safe migration & rollback).
+if (app.isPackaged) {
+  const _path = require("path");
+  app.setName("Character OS");
+  app.setPath("userData", _path.join(app.getPath("appData"), "Character OS"));
 }
 // ── Linux/Wayland: relaunch under XWayland so the pet is draggable (issue #441) ──
 // Native Wayland ignores client-side window positioning and blocks global cursor
@@ -363,6 +376,60 @@ const loginItemHelpers = require("./login-item");
 const { writeCodexAutoStartGate } = require("../hooks/server-config");
 const { effectiveClaudeConfigDirs, claudeConfigDirKey } = require("../hooks/claude-config-dirs");
 const { createCodexAutoStartGateEvaluator } = require("./agent-gate");
+// Migrate existing dev userData (clawd-on-desk) into independent Character OS
+// userData on first packaged launch — creating a rollback backup first and never
+// modifying or deleting the original legacy folder.
+try {
+  const _migration = migrateLegacyUserData({ targetUserDataDir: app.getPath("userData") });
+  if (_migration?.status === "migrated") {
+    console.log(
+      `Character OS: migrated ${_migration.receipt?.migratedFiles?.length || 0} user data file(s) from ${_migration.receipt?.sourceDir} (backup: ${_migration.receipt?.backupDir})`
+    );
+  }
+} catch (err) {
+  console.warn("Character OS: legacy user data migration warning:", err && err.message ? err.message : err);
+}
+
+// Keep a permanent, repo-independent copy of the Chrome Gemini Quota extension
+// inside Character OS's own userData directory.
+let _stableChromeExtensionDir = path.join(app.getPath("userData"), "extensions", "gemini-quota");
+try {
+  const _extSync = syncStableChromeExtension({
+    userDataDir: app.getPath("userData"),
+    appDir: path.join(__dirname, ".."),
+    isPackaged: app.isPackaged === true,
+    resourcesPath: process.resourcesPath,
+  });
+  if (_extSync?.path) _stableChromeExtensionDir = _extSync.path;
+} catch (err) {
+  console.warn("Character OS: Chrome extension sync warning:", err && err.message ? err.message : err);
+}
+
+// Surface unexpected main-process crashes cleanly to disk log and native alert
+// when launched as a standalone app without a terminal window.
+let _lastFatalDialogAt = 0;
+function _recordMainProcessError(kind, err) {
+  const detail = err && err.stack ? err.stack : String(err || "Unknown error");
+  console.error(`Character OS [${kind}]:`, detail);
+  try {
+    fs.appendFileSync(
+      path.join(app.getPath("userData"), "clawd-main.log"),
+      `[${new Date().toISOString()}] [${kind}] ${detail}\n`
+    );
+  } catch {}
+  if (kind === "uncaughtException" && app.isReady() && Date.now() - _lastFatalDialogAt > 15_000) {
+    _lastFatalDialogAt = Date.now();
+    try {
+      dialog.showErrorBox(
+        "Character OS",
+        `${err && err.message ? err.message : String(err)}\n\nLog: ${path.join(app.getPath("userData"), "clawd-main.log")}`
+      );
+    } catch {}
+  }
+}
+process.on("uncaughtException", (err) => _recordMainProcessError("uncaughtException", err));
+process.on("unhandledRejection", (reason) => _recordMainProcessError("unhandledRejection", reason));
+
 const PREFS_PATH = path.join(app.getPath("userData"), "clawd-prefs.json");
 const _initialPrefsLoad = prefsModule.load(PREFS_PATH);
 // Recovery from readable invalid contents is writable only after the original
@@ -4839,6 +4906,7 @@ const _menuCtx = {
   miniHandleResize: (sizeKey) => _mini.handleResize(sizeKey),
   openDashboard: () => showDashboard(),
   openChat: chatWindow.open,
+  restartApp: () => _restartClawdNow(),
   launchClaudeSession: (mode, cwd, sessionId) => launchClaudeSession(mode, cwd, sessionId),
   newSessionWithFolder: async (t) => {
     const parent = win && !win.isDestroyed() ? win : null;
@@ -5166,6 +5234,19 @@ const settingsIpcRuntime = registerSettingsIpc({
     isAgentAvailable: isProductAgent,
     openModelSettings: () => chatWindow.openModelSettings(),
     openDataFolder: () => shell.openPath(app.getPath("userData")),
+    openChromeExtensionFolder: () => {
+      try {
+        const res = syncStableChromeExtension({
+          userDataDir: app.getPath("userData"),
+          appDir: path.join(__dirname, ".."),
+          isPackaged: app.isPackaged === true,
+          resourcesPath: process.resourcesPath,
+        });
+        const dir = res?.path || _stableChromeExtensionDir;
+        if (dir && fs.existsSync(dir)) return shell.openPath(dir);
+      } catch {}
+      return shell.openPath(app.getPath("userData"));
+    },
     recoverPet: () => {
       if (!win || win.isDestroyed() || _mini.getMiniMode() || _mini.getMiniTransitioning()) return false;
       bringPetToPrimaryDisplay();

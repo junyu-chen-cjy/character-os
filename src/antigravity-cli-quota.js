@@ -2,10 +2,39 @@
 
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
+const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const run = promisify(execFile);
 const SOURCE = "antigravity-cli-usage";
+
+function findAntigravityBinary({
+  existsSync = fs.existsSync,
+  env = process.env,
+  homeDir = os.homedir(),
+  platform = process.platform,
+} = {}) {
+  const defaultPath = path.join(homeDir, ".gemini/bin/agy");
+  const candidates = [];
+  if (typeof env.AGY_BIN === "string" && env.AGY_BIN.trim()) {
+    candidates.push(env.AGY_BIN.trim());
+  }
+  candidates.push(defaultPath);
+  if (platform === "darwin") {
+    candidates.push("/opt/homebrew/bin/agy", "/usr/local/bin/agy");
+  }
+  candidates.push(path.join(homeDir, ".local", "bin", "agy"));
+  const sep = platform === "win32" ? ";" : ":";
+  for (const dir of String(env.PATH || "").split(sep)) {
+    if (dir) candidates.push(path.join(dir, platform === "win32" ? "agy.exe" : "agy"));
+  }
+  for (const candidate of candidates) {
+    try {
+      if (candidate && existsSync(candidate)) return candidate;
+    } catch {}
+  }
+  return defaultPath;
+}
 
 function normalizeCliGroup(input) {
   const { normalizeQuotaBucket } = require("../hooks/quota-bucket");
@@ -73,7 +102,8 @@ function createCliQuotaRefresh({ publish, execute = run, now = Date.now, minInte
     if (!force && minIntervalMs > 0 && now() < nextAttempt) return Promise.resolve(lastResult);
     pending = (async () => {
       try {
-        const { stdout } = await execute(path.join(os.homedir(), ".gemini/bin/agy"),
+        const binaryPath = findAntigravityBinary();
+        const { stdout } = await execute(binaryPath,
           ["-p", "/usage", "--output-format", "json", "--print-timeout", "30s"], {
             timeout: 40000, maxBuffer: 512 * 1024, windowsHide: true,
             env: { ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: "true", CI: "true", BROWSER: "false" },
@@ -101,4 +131,4 @@ function createCliQuotaRefresh({ publish, execute = run, now = Date.now, minInte
     return pending;
   };
 }
-module.exports = { SOURCE, parseCliUsage, createCliQuotaRefresh, normalizeCliGroup, classifyCliError };
+module.exports = { SOURCE, findAntigravityBinary, parseCliUsage, createCliQuotaRefresh, normalizeCliGroup, classifyCliError };

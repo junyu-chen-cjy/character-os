@@ -184,6 +184,7 @@ const WS_STRINGS = {
     axTitle: "macOS Accessibility permission required",
     axBody: "Grant {app} access in macOS Privacy & Security → Accessibility to inspect active desktop conversations and deliver delegated tasks.",
     axDevNote: "Running in development mode — authorize Electron.app below (re-toggle if updated).",
+    axPackagedNote: "First run after installing Character OS.app: macOS does not carry over permissions from dev Electron.app. Add & enable Character OS.app below (file search may also request standard macOS Folder access on first use).",
     axOpenSettings: "Open Accessibility Settings",
     axRevealApp: "Show App in Finder",
     axRecheck: "Re-check",
@@ -302,6 +303,7 @@ const WS_STRINGS = {
     axTitle: "需要 macOS 辅助功能权限",
     axBody: "请在「系统设置 → 隐私与安全性 → 辅助功能」中勾选 {app}，以识别 Codex / Antigravity 当前对话并向目标会话可靠发送消息。",
     axDevNote: "当前处于开发运行模式，请在列表中授权下方 Electron.app（如已添加可取消后重新勾选）。",
+    axPackagedNote: "首次运行独立安装版 Character OS.app 时，macOS 不会自动继承开发版 Electron.app 的辅助功能授权，请在下方勾选 Character OS.app（首次使用文件搜索时系统可能按需弹出文件夹访问确认）。",
     axOpenSettings: "打开辅助功能设置",
     axRevealApp: "在 Finder 中显示应用",
     axRecheck: "重新检测",
@@ -2954,6 +2956,8 @@ function appendAccessibilityGuideBanner(fragment) {
   card.appendChild(createText("div", "ax-guide-body", wt("axBody").replace("{app}", appLabel)));
   if (ax.isDevElectron) {
     card.appendChild(createText("div", "ax-guide-body", wt("axDevNote")));
+  } else {
+    card.appendChild(createText("div", "ax-guide-body", wt("axPackagedNote")));
   }
   if (ax.appBundlePath) {
     card.appendChild(createText("div", "ax-guide-path", ax.appBundlePath));

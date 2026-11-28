@@ -236,6 +236,26 @@ function createChatWindow({
     history = next;
   }
 
+  function canDecryptProfileKey(profile) {
+    if (!profile?.encryptedKey) return true;
+    try {
+      if (!safeStorage.isEncryptionAvailable()
+          || ["basic_text", "plaintext"].includes(safeStorage.getSelectedStorageBackend?.())) {
+        return false;
+      }
+      safeStorage.decryptString(Buffer.from(profile.encryptedKey, "base64"));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function publicProfileWithKeyStatus(profile) {
+    const pub = publicProfile(profile);
+    const keyNeedsReentry = Boolean(profile?.encryptedKey && !canDecryptProfileKey(profile));
+    return keyNeedsReentry ? { ...pub, keyNeedsReentry: true } : pub;
+  }
+
   function snapshot() {
     const session = history.sessions.find(item => item.id === history.selectedId);
     const messages = (session?.messages || []).map(message => {
@@ -259,6 +279,7 @@ function createChatWindow({
       });
     }
     loadPanelState();
+    const activePub = publicProfileWithKeyStatus(activeProfile());
     return {
       revision: ++revision,
       lang: resolveLang(),
@@ -272,8 +293,8 @@ function createChatWindow({
       messages,
       generating: Boolean(active),
       notice,
-      model: publicProfile(activeProfile()),
-      models: settings.profiles.map(publicProfile),
+      model: activePub,
+      models: settings.profiles.map(publicProfileWithKeyStatus),
       defaultModelId: settings.defaultId,
     };
   }
@@ -376,7 +397,11 @@ function createChatWindow({
     if (!profile.encryptedKey) return "";
     requireSecureStorage();
     try { return safeStorage.decryptString(Buffer.from(profile.encryptedKey, "base64")); } catch {
-      throw new ChatError("The API key could not be read. Enter it again in model settings.");
+      throw new ChatError(
+        resolveLang().startsWith("zh")
+          ? "已保留模型配置，但当前正式版应用使用独立的系统钥匙串身份，无法解密旧开发版的 API Key。请打开模型配置重新输入一次 API Key。"
+          : "Model profile migrated, but this packaged app uses an independent macOS Keychain identity and cannot decrypt keys saved by the dev Electron app. Re-enter your API key once in Model Settings."
+      );
     }
   }
 
