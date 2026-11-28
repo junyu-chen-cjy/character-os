@@ -1,21 +1,38 @@
 "use strict";
 
+const EFFORT_ALIASES = new Map(Object.entries({
+  "none": "none", "minimal": "minimal", "low": "low", "medium": "medium", "high": "high",
+  "extra": "xhigh", "extra high": "xhigh", "xhigh": "xhigh", "max": "max", "ultra": "ultra", "thinking": "thinking",
+  "轻度": "low", "輕度": "low", "低": "low", "低度": "low", "中": "medium", "中度": "medium", "中等": "medium",
+  "高": "high", "高度": "high", "高強度": "high", "高强度": "high",
+  "超高": "xhigh", "极高": "xhigh", "極高": "xhigh", "特高": "xhigh", "最高": "max", "最大": "max", "极限": "ultra", "極限": "ultra",
+}));
+
 function comparable(value) {
   return String(value || "").trim().toLowerCase().replace(/[\s_-]+/g, " ");
 }
 
+function normalizeEffort(value) {
+  return EFFORT_ALIASES.get(comparable(value)) || "";
+}
+
 function splitModelLabel(label) {
   const text = String(label || "").trim();
-  const match = /^(.*?)\s+\((low|medium|high|thinking|max|ultra|extra high|extra)\)$|^(.*?)\s+(extra high|extra|low|medium|high|max|ultra)$/i.exec(text);
-  const effort = comparable(match?.[2] || match?.[4]);
-  return { model: match ? match[1] || match[3] || text : text,
-    effort: ["extra", "extra high"].includes(effort) ? "xhigh" : effort };
+  const parts = /^(.*?)\s+\(([^()]+)\)$/.exec(text);
+  if (parts && normalizeEffort(parts[2])) return { model: parts[1], effort: normalizeEffort(parts[2]) };
+  const tokens = text.split(/\s+/);
+  for (const count of [2, 1]) {
+    if (tokens.length <= count) continue;
+    const effort = normalizeEffort(tokens.slice(-count).join(" "));
+    if (effort) return { model: tokens.slice(0, -count).join(" "), effort };
+  }
+  return { model: text, effort: "" };
 }
 
 function matchesModel(selection, actual) {
   if (!actual?.model) return false;
   return (!selection.model || comparable(selection.model) === comparable(actual.model))
-    && (!selection.effort || comparable(selection.effort) === comparable(actual.effort));
+    && (!selection.effort || Boolean(normalizeEffort(actual.effort) && normalizeEffort(selection.effort) === normalizeEffort(actual.effort)));
 }
 
-module.exports = { comparable, splitModelLabel, matchesModel };
+module.exports = { comparable, normalizeEffort, splitModelLabel, matchesModel };

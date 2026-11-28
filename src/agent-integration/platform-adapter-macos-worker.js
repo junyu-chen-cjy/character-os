@@ -6,7 +6,7 @@
 const { parentPort, workerData } = require("node:worker_threads");
 const { execFileSync } = require("node:child_process");
 const koffi = require("koffi");
-const { matchesModel, splitModelLabel } = require("./model-selection");
+const { comparable, matchesModel, normalizeEffort, splitModelLabel } = require("./model-selection");
 
 const K_UTF8 = 0x08000100;
 const K_AX_VALUE_CGPOINT = 1;
@@ -18,6 +18,10 @@ const K_CG_MOUSE_BUTTON_LEFT = 0;
 const K_CG_EVENT_FLAG_MASK_COMMAND = 0x00100000;
 const KEYCODE_V = 9;
 const KEYCODE_RETURN = 36;
+const KEYCODE_ESCAPE = 53;
+const KEYCODE_LEFT = 123;
+const KEYCODE_RIGHT = 124;
+const K_CG_EVENT_MOUSE_MOVED = 5;
 
 const CGPoint = koffi.struct("CGPoint", { x: "double", y: "double" });
 const CGSize = koffi.struct("CGSize", { width: "double", height: "double" });
@@ -48,6 +52,7 @@ function createAxRuntime() {
   const retain = foundation.func("void *CFRetain(void *)");
 
   const isTrusted = appServices.func("bool AXIsProcessTrusted()");
+  const getElementPid = appServices.func("int AXUIElementGetPid(void *, _Out_ int *)");
   const createApp = appServices.func("void *AXUIElementCreateApplication(int)");
   const setMessagingTimeout = appServices.func("int AXUIElementSetMessagingTimeout(void *, float)");
   const copyAttr = appServices.func("int AXUIElementCopyAttributeValue(void *, void *, _Out_ void **)");
@@ -172,7 +177,11 @@ function createAxRuntime() {
 
   function isAppFrontmost(axApp) {
     if (!axApp) return false;
-    return getBool(axApp, "AXFrontmost") === true;
+    const pid = [0];
+    if (getElementPid(axApp, pid) !== 0 || !pid[0]) return false;
+    const workspace = msg(getClass("NSWorkspace"), selector("sharedWorkspace"));
+    const frontmost = workspace && msg(workspace, selector("frontmostApplication"));
+    return Boolean(frontmost && msgInt(frontmost, selector("processIdentifier")) === pid[0]);
   }
 
   function readElementTextDeep(el) {
@@ -271,6 +280,11 @@ function createAxRuntime() {
     if (up) { cgPost(K_CG_HID_EVENT_TAP, up); release(up); }
   }
 
+  function hoverAt(x, y) {
+    const move = cgCreateMouse(null, K_CG_EVENT_MOUSE_MOVED, { x, y }, K_CG_MOUSE_BUTTON_LEFT);
+    if (move) { cgPost(K_CG_HID_EVENT_TAP, move); release(move); }
+  }
+
   function sendKey(keycode, flags = 0) {
     const down = cgCreateKey(null, keycode, true);
     const up = cgCreateKey(null, keycode, false);
@@ -323,6 +337,7 @@ function createAxRuntime() {
     enableManualAccessibility,
     clickAt,
     sendKey,
+    hoverAt,
     readClipboardText,
     writeClipboardText,
     cleanup,
@@ -406,20 +421,145 @@ function inspectAntigravitySidebar(ax, win) {
   return { projects, sessions };
 }
 
-function modelPicker(ax, root, expandedOnly = false) {
-  const { found } = ax.walkTree(root, el => {
-    const label = normalizeLabel(ax.getText(el, "AXDescription") || ax.getText(el, "AXTitle"));
-    const current = /^(?:Select model, current:|选择模型，当前[：:])\s*(.+)$/i.exec(label);
-    if (!current) return null;
-    const role = ax.getText(el, "AXRole");
-    const roles = expandedOnly ? ["AXGroup", "AXMenu"] : ["AXPopUpButton", "AXButton"];
-    if (!roles.includes(role)) return null;
-    return { el: ax.retain(el), role, selection: splitModelLabel(current[1]) };
+function modelLabel(label, clientType) {
+  const agy = /^(?:Select model, current:|选择模型，当前[：:])\s*(.+)$/i.exec(label);
+  if (agy) return splitModelLabel(agy[1]);
+  if (clientType === "codex" && /^(?:GPT[- .]|Codex[ -][\w.])/i.test(label)) {
+    const parsed = splitModelLabel(label);
+    if (parsed.effort) return parsed;
+  }
+  return null;
+}
+
+function nativeLabel(ax, el) {
+  return normalizeLabel(ax.getText(el, "AXTitle") || ax.getText(el, "AXDescription"));
+}
+
+function findUniqueNode(ax, root, predicate) {
+  let selected;
+  ax.walkTree(root, el => {
+    if (!predicate(el)) return null;
+    if (selected) {
+      ax.release(selected);
+      selected = null;
+      return true;
+    }
+    selected = ax.retain(el);
+    return null;
+  });
+  return selected;
+}
+
+function pressNode(ax, node) {
+  if (!node) return false;
+  try {
+    return ax.getBool(node, "AXEnabled") !== false && ax.performAction(node, ax.cfStr("AXPress")) === 0;
+  } finally { ax.release(node); }
+}
+
+function codexModelPopover(ax, root) {
+  return findUniqueNode(ax, root, el => {
+    const label = nativeLabel(ax, el);
+    return ax.getText(el, "AXRole") === "AXGroup"
+      && (/^(选择推理强度|選擇推理強度|Select reasoning effort|Choose reasoning effort)$/i.test(label)
+        || Boolean(modelLabel(label, "codex")));
+  });
+}
+
+function readCodexSlider(ax, popover) {
+  const { found } = ax.walkTree(popover, el => {
+    if (ax.getText(el, "AXRole") !== "AXStaticText") return null;
+    const raw = ax.getText(el, "AXValue");
+    const text = raw.split(/[，,]/, 1)[0];
+    return raw !== text && modelLabel(text, "codex");
   });
   return found;
 }
 
-function inspectModelOptions(ax, root, wanted) {
+function switchCodexModel(ax, app, root, wanted) {
+  const isForeground = () => ax.isAppFrontmost(app);
+  const open = () => {
+    if (!isForeground()) return null;
+    const picker = modelPicker(ax, root, false, "codex");
+    if (!picker || !pressNode(ax, picker.el)) return null;
+    sleepSync(220);
+    return codexModelPopover(ax, root);
+  };
+  const close = () => {
+    const expanded = codexModelPopover(ax, root);
+    if (expanded) {
+      ax.release(expanded);
+      if (isForeground()) ax.sendKey(KEYCODE_ESCAPE);
+    }
+  };
+  const menuItem = (popover, match) => findUniqueNode(ax, popover, el =>
+    ax.getText(el, "AXRole") === "AXMenuItem" && match(nativeLabel(ax, el)));
+  let menu = open();
+  if (!menu) return false;
+  try {
+    const previous = readCodexSlider(ax, menu);
+    if (wanted.model && !matchesModel({ model: wanted.model }, previous)) {
+      if (!pressNode(ax, menuItem(menu, label => /^(选择模型|選擇模型|Select model|Choose model)$/i.test(label)))) return false;
+      ax.release(menu);
+      menu = null;
+      sleepSync(250);
+      menu = codexModelPopover(ax, root);
+      if (!menu || !isForeground() || !pressNode(ax, menuItem(menu, label => comparable(label) === comparable(wanted.model)))) return false;
+      ax.release(menu);
+      menu = null;
+      let current;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        sleepSync(220);
+        const next = modelPicker(ax, root, false, "codex");
+        if (next) ax.release(next.el);
+        current = next?.selection;
+        if (matchesModel({ model: wanted.model }, current)) break;
+      }
+      if (matchesModel(wanted, current)) return true;
+      if (!matchesModel({ model: wanted.model }, current)) return false;
+      menu = open();
+      if (!menu) return false;
+    }
+    if (!wanted.effort) return true;
+    const effortOrder = wanted.efforts?.length ? wanted.efforts : ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+    let actual = readCodexSlider(ax, menu);
+    if (!actual) return false;
+    const slider = menuItem(menu, label => /^(强度|強度|Effort|Reasoning effort)$/i.test(label));
+    if (!slider) return false;
+    try {
+      ax.setAttr(slider, ax.cfStr("AXFocused"), ax.cfTrue);
+      for (let i = 0; i < 8 && !matchesModel(wanted, actual); i++) {
+        const from = effortOrder.indexOf(actual.effort);
+        const to = effortOrder.indexOf(normalizeEffort(wanted.effort));
+        if (!isForeground() || from < 0 || to < 0 || from === to || ax.getBool(slider, "AXFocused") !== true) return false;
+        ax.sendKey(to > from ? KEYCODE_RIGHT : KEYCODE_LEFT);
+        sleepSync(210);
+        const next = readCodexSlider(ax, menu);
+        if (!next || next.effort === actual.effort) return false;
+        actual = next;
+      }
+      return matchesModel(wanted, actual);
+    } finally { ax.release(slider); }
+  } finally {
+    if (menu) ax.release(menu);
+    close();
+  }
+}
+
+function modelPicker(ax, root, expandedOnly = false, clientType = "antigravity") {
+  const { found } = ax.walkTree(root, el => {
+    const label = normalizeLabel(ax.getText(el, "AXDescription") || ax.getText(el, "AXTitle"));
+    const current = modelLabel(label, clientType);
+    if (!current) return null;
+    const role = ax.getText(el, "AXRole");
+    const roles = expandedOnly ? ["AXGroup", "AXMenu"] : ["AXPopUpButton", "AXButton"];
+    if (!roles.includes(role)) return null;
+    return { el: ax.retain(el), role, selection: current };
+  });
+  return found;
+}
+
+function inspectModelOptions(ax, root, wanted, app) {
   const picker = modelPicker(ax, root);
   if (!picker) return { status: "error", error: "The client did not expose a readable model selector." };
   const current = picker.selection;
@@ -431,34 +571,62 @@ function inspectModelOptions(ax, root, wanted) {
   sleepSync(240);
   const menu = modelPicker(ax, root, true);
   if (!menu) return { status: "error", current, choices, error: "Client model menu could not be verified." };
+  let modelRow;
+  let modelLabelText = "";
+  let ambiguousModel = false;
   ax.walkTree(menu.el, el => {
     const role = ax.getText(el, "AXRole");
     if (!["AXMenuItem", "AXRadioButton", "AXOption", "AXMenuItemRadio"].includes(role)) return null;
-    const label = normalizeLabel(ax.getText(el, "AXTitle") || ax.getText(el, "AXDescription"))
-      .replace(/\s+(New|Leaving Soon|Notice)$/i, "");
-    if (!label || /^View Usage$/i.test(label)) return null;
+    const rawLabel = nativeLabel(ax, el);
+    const label = rawLabel.replace(/\s+(New|Leaving Soon|Notice)$/i, "");
+    if (!label || /^View Usage$/i.test(label) || normalizeEffort(label)) return null;
     const candidate = splitModelLabel(label);
     const available = ax.getBool(el, "AXEnabled") !== false;
     choices.push({ ...candidate, available });
-    if (wanted && available && matchesModel(wanted, candidate)) {
-      if (matching) { ax.release(matching); matching = null; return true; }
-      matching = ax.retain(el);
+    if (wanted && available && comparable(wanted.model || current.model) === comparable(candidate.model)) {
+      if (modelRow) {
+        ambiguousModel = true;
+        return true;
+      }
+      modelRow = ax.retain(el);
+      modelLabelText = rawLabel;
+      if (matchesModel(wanted, candidate)) matching = ax.retain(el);
     }
     return null;
-  }, { maxNodes: 4600, timeoutMs: 2400 });
+  }, { maxNodes: 140, timeoutMs: 1100 });
   ax.release(menu.el);
-  if (wanted && matching) {
-    ax.performAction(matching, ax.cfStr("AXPress"));
-    ax.release(matching);
-    sleepSync(240);
-    const after = modelPicker(ax, root);
-    if (after) ax.release(after.el);
-    if (matchesModel(wanted, after?.selection)) return { status: "ok", current: after.selection, choices };
+  if (!ambiguousModel && modelRow && !matching && wanted?.effort && app && ax.isAppFrontmost(app)) {
+    const frame = ax.getFrame(modelRow);
+    if (frame) {
+      ax.hoverAt(frame.x + frame.width / 2, frame.y + frame.height / 2);
+      for (let attempt = 0; attempt < 4 && !matching; attempt++) {
+        sleepSync(170);
+        const submenu = findUniqueNode(ax, root, el => ax.getText(el, "AXRole") === "AXMenu" && nativeLabel(ax, el) === modelLabelText);
+        if (!submenu) continue;
+        try {
+          matching = findUniqueNode(ax, submenu, el => ax.getText(el, "AXRole") === "AXMenuItem"
+            && normalizeEffort(nativeLabel(ax, el)) === normalizeEffort(wanted.effort));
+        } finally { ax.release(submenu); }
+      }
+    }
+  }
+  if (modelRow) ax.release(modelRow);
+  if (matching) {
+    if (!ambiguousModel && (!app || ax.isAppFrontmost(app))) {
+      pressNode(ax, matching);
+      sleepSync(240);
+      const after = modelPicker(ax, root);
+      if (after) ax.release(after.el);
+      if (matchesModel({ ...wanted, model: wanted.model || current.model }, after?.selection)) {
+        return { status: "ok", current: after.selection, choices };
+      }
+    } else ax.release(matching);
   }
   const expanded = modelPicker(ax, root, true);
   if (expanded) {
-    ax.performAction(expanded.el, ax.cfStr("AXCancel"));
+    const closed = ax.performAction(expanded.el, ax.cfStr("AXCancel")) === 0;
     ax.release(expanded.el);
+    if (!closed && app && ax.isAppFrontmost(app)) ax.sendKey(KEYCODE_ESCAPE);
   }
   return wanted ? { status: "error", current, choices, error: "The exact model and effort could not be selected and verified." }
     : { status: "ok", current, choices };
@@ -526,8 +694,9 @@ function inspectSnapshot(ax, { bundleId, clientType }) {
         const ph = ax.getText(el, "AXPlaceholderValue");
         const label = normalizeLabel(title || desc);
 
-        const selected = /^(?:Select model, current:|选择模型，当前[：:])\s*(.+)$/i.exec(label);
-        if (selected && !result.currentModel) result.currentModel = splitModelLabel(selected[1]);
+        if (["AXButton", "AXPopUpButton"].includes(role) && !result.currentModel) {
+          result.currentModel = modelLabel(label, clientType);
+        }
 
         if (role === "AXWebArea" && title && !result.webAreaTitle) {
           result.webAreaTitle = title;
@@ -796,7 +965,18 @@ function checkConversationContainsSnippet(ax, winEl, snippet) {
   return Boolean(found);
 }
 
-function deliverMessage(ax, { bundleId, clientType, targetTitle, targetId, isBlankDraft, expectedProject, message, selection }) {
+function composerText(ax, composer) {
+  const text = ax.readElementTextDeep(composer);
+  const description = normalizeLabel(ax.getText(composer, "AXDescription"));
+  const placeholder = normalizeLabel(ax.getText(composer, "AXPlaceholderValue"));
+  if (text && (text === placeholder || text === description && /^(随心输入|隨心輸入|Ask anything|Type a prompt)$/i.test(description))) return "";
+  return text;
+}
+
+function deliverMessage(ax, { bundleId, clientType, targetTitle, targetId, isBlankDraft, expectedProject, message, selection, verifyOnly = false, allowTitleMatch = false }) {
+  if (selection?.effort && !normalizeEffort(selection.effort)) {
+    return { status: "error", deliveryStatus: "model_not_verified", error: "Unsupported reasoning effort label." };
+  }
   if (!ax.isTrusted()) {
     return { status: "error", deliveryStatus: "needs_accessibility", error: "Accessibility permission is required." };
   }
@@ -846,7 +1026,7 @@ function deliverMessage(ax, { bundleId, clientType, targetTitle, targetId, isBla
     const currentSnap = inspectSnapshot(ax, { bundleId, clientType });
     const wantTitle = normalizeLabel(targetTitle || "");
     const activeMatchesTitle = (snap) => {
-      if (targetId) return snap.activeSessionId === targetId;
+      if (targetId && (snap.activeSessionId || !allowTitleMatch)) return snap.activeSessionId === targetId;
       if (!wantTitle) return true;
       const cur = normalizeLabel(snap.activeConversationTitle).toLowerCase();
       const target = wantTitle.toLowerCase();
@@ -865,7 +1045,8 @@ function deliverMessage(ax, { bundleId, clientType, targetTitle, targetId, isBla
     } else if (wantTitle && !activeMatchesTitle(currentSnap)) {
       const targetLower = wantTitle.toLowerCase();
       const btn = findButtonByTitle(ax, primary.el, (label, el) => {
-        if (targetId) return desktopRoute(ax, el).id === targetId;
+        if (targetId && !allowTitleMatch) return desktopRoute(ax, el).id === targetId;
+        if (clientType === "codex" && allowTitleMatch) return false; // The exact Codex deep link has already been opened.
         const clean = label.replace(/^Conversation:\s*/i, "").trim().toLowerCase();
         return clean === targetLower;
       });
@@ -899,11 +1080,13 @@ function deliverMessage(ax, { bundleId, clientType, targetTitle, targetId, isBla
       }
     }
 
+    const sameTarget = snap => !snap.isGenerating
+      && (isBlankDraft ? snap.isBlankDraft : !snap.isBlankDraft && Boolean(targetId || wantTitle) && activeMatchesTitle(snap))
+      && (!expectedProject || (clientType === "codex" && !isBlankDraft && !snap.activeProjectName)
+        || snap.activeProjectName === expectedProject)
+      && (!snap.duplicateTitles?.includes(wantTitle) || Boolean(targetId && snap.activeSessionId === targetId));
     const selected = inspectSnapshot(ax, { bundleId, clientType });
-    if (selected.isGenerating || (!isBlankDraft && (!wantTitle || !activeMatchesTitle(selected)))
-        || (isBlankDraft && !selected.isBlankDraft)
-        || (expectedProject && selected.activeProjectName !== expectedProject)
-        || selected.duplicateTitles?.includes(wantTitle)) {
+    if (!sameTarget(selected)) {
       for (const w of wins) ax.release(w.el);
       return { status: "error", deliveryStatus: "session_mismatch", error: "The desktop target is busy or ambiguous." };
     }
@@ -911,16 +1094,41 @@ function deliverMessage(ax, { bundleId, clientType, targetTitle, targetId, isBla
     if (selection?.model || selection?.effort) {
       const actual = selected.currentModel;
       if (!matchesModel(selection, actual)) {
-        const switched = clientType === "antigravity" && targetId && !isBlankDraft && selection.model
-          && ax.isAppFrontmost(axApp) && inspectModelOptions(ax, primary.el, selection).status === "ok";
-        const confirmed = switched && inspectSnapshot(ax, { bundleId, clientType });
-        if (!confirmed || confirmed.activeSessionId !== targetId || confirmed.isGenerating
-            || !matchesModel(selection, confirmed.currentModel)) {
+        if (clientType === "codex") switchCodexModel(ax, axApp, primary.el, selection);
+        else if ((targetId || isBlankDraft && expectedProject) && ax.isAppFrontmost(axApp)) {
+          inspectModelOptions(ax, primary.el, selection, axApp);
+        }
+        let confirmed;
+        for (let attempt = 0; attempt < 4; attempt++) {
+          sleepSync(200);
+          confirmed = inspectSnapshot(ax, { bundleId, clientType });
+          if (!sameTarget(confirmed) || matchesModel(selection, confirmed.currentModel)) break;
+        }
+        if (!confirmed || !sameTarget(confirmed) || !matchesModel(selection, confirmed.currentModel)) {
           for (const w of wins) ax.release(w.el);
           return { status: "error", deliveryStatus: "model_not_verified",
-            error: "Select the requested model and effort in the target conversation before confirming again." };
+            previousSelection: actual, selectedModel: confirmed?.currentModel || null,
+            error: "The client did not verify the requested model and effort in the target conversation." };
         }
       }
+    }
+
+    if (!ax.isAppFrontmost(axApp)) {
+      ax.activateRunningApp(running, bundleId, axApp);
+      sleepSync(320);
+      const focused = inspectSnapshot(ax, { bundleId, clientType });
+      if (!ax.isAppFrontmost(axApp) || !sameTarget(focused)) {
+        for (const w of wins) ax.release(w.el);
+        return { status: "error", deliveryStatus: "activation_failed", error: "The verified conversation lost foreground focus before opening its composer." };
+      }
+    }
+    if (verifyOnly) {
+      const actual = inspectSnapshot(ax, { bundleId, clientType });
+      for (const w of wins) ax.release(w.el);
+      return sameTarget(actual) && matchesModel(selection, actual.currentModel)
+        ? { status: "ok", previousSelection: selected.currentModel, selectedModel: actual.currentModel,
+          project: actual.activeProjectName, sessionId: actual.activeSessionId || null }
+        : { status: "error", error: "Model selection or target changed." };
     }
 
     // 2. Locate and focus the exact composer AXTextArea inside the verified window.
@@ -964,7 +1172,7 @@ function deliverMessage(ax, { bundleId, clientType, targetTitle, targetId, isBla
 
       // Accept an exact confirmed draft without touching the clipboard.
       const expectedText = normalizeLabel(message);
-      const preText = ax.readElementTextDeep(composer);
+      const preText = composerText(ax, composer);
       if (preText && preText !== expectedText) {
         return { status: "error", deliveryStatus: "draft_not_empty", error: "Composer contains a different draft." };
       }
@@ -980,7 +1188,7 @@ function deliverMessage(ax, { bundleId, clientType, targetTitle, targetId, isBla
         ax.sendKey(KEYCODE_V, K_CG_EVENT_FLAG_MASK_COMMAND);
         for (let i = 0; i < 6; i++) {
           sleepSync(180);
-          observedComposerText = ax.readElementTextDeep(composer);
+          observedComposerText = composerText(ax, composer);
           if (observedComposerText === expectedText) break;
         }
       }
@@ -1005,15 +1213,21 @@ function deliverMessage(ax, { bundleId, clientType, targetTitle, targetId, isBla
       if (!ax.isAppFrontmost(axApp) || !ax.getBool(composer, "AXFocused")) {
         return { status: "error", deliveryStatus: "focus_changed", error: "Focus changed before submission." };
       }
-      if (ax.readElementTextDeep(composer) !== expectedText) {
+      if (composerText(ax, composer) !== expectedText) {
         return { status: "error", deliveryStatus: "draft_changed", error: "Composer changed before submission." };
+      }
+      const ready = inspectSnapshot(ax, { bundleId, clientType });
+      if (!sameTarget(ready) || (selection?.model || selection?.effort) && !matchesModel(selection, ready.currentModel)
+          || !ax.isAppFrontmost(axApp) || !ax.getBool(composer, "AXFocused")
+          || composerText(ax, composer) !== expectedText) {
+        return { status: "error", deliveryStatus: "draft_changed", error: "Target or model changed before submission." };
       }
       ax.sendKey(KEYCODE_RETURN, 0);
       let composerCleared = false;
       let verifiedInConversation = false;
       for (let attempt = 0; attempt < 5; attempt++) {
         sleepSync(450);
-        const postVal = ax.readElementTextDeep(composer);
+        const postVal = composerText(ax, composer);
         composerCleared = !postVal;
         verifiedInConversation = checkConversationContainsSnippet(ax, primary.el, message);
         if (composerCleared && verifiedInConversation) break;
@@ -1038,6 +1252,8 @@ function deliverMessage(ax, { bundleId, clientType, targetTitle, targetId, isBla
         verifiedInConversation,
         composerCleared,
         activeTitle: wantTitle || currentSnap.activeConversationTitle || "",
+        previousSelection: selected.currentModel || null,
+        selectedModel: ready.currentModel || null,
       };
     } finally {
       ax.release(composer);
@@ -1063,7 +1279,7 @@ function discoverModelOptions(ax, input) {
   try {
     const win = windows.find(w => w.subrole === "AXStandardWindow") || windows[0];
     if (!win || !ax.isAppFrontmost(app)) return { status: "ok", current: snap.currentModel, choices: [], ...identity };
-    return { ...inspectModelOptions(ax, win.el), ...identity };
+    return { ...inspectModelOptions(ax, win.el, null, app), ...identity };
   } finally {
     for (const w of windows) ax.release(w.el);
     ax.release(app);

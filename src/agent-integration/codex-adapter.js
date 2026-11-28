@@ -8,7 +8,7 @@ const { findCodexBinary } = require("../codex-app-server-quota");
 
 const { promisify } = require("node:util");
 const { CODEX_THREAD_ID_RE } = require("../codex-thread-id");
-const { comparable, matchesModel } = require("./model-selection");
+const { comparable, normalizeEffort } = require("./model-selection");
 const { isCodexDesktopOriginator } = require("../../hooks/codex-originator");
 const execFileAsync = promisify(execFile);
 
@@ -377,6 +377,7 @@ function createCodexAdapter({
         isCurrentVisible: isVisible,
         inSidebar,
         title: hook?.displayTitle || thread.title || thread.projectName || thread.id,
+        desktopTitle: thread.title,
         currentModel: thread.model ? { model: thread.model, effort: thread.effort } : null,
         cwd: hook?.cwd || thread.cwd,
         projectName: projectNameFromPath(hook?.cwd || thread.cwd) || thread.projectName,
@@ -517,22 +518,21 @@ function createCodexAdapter({
 
   async function deliverMessage({ session, message, selection }) {
     const canQueue = session?.kind === "desktop" && session.source?.startsWith("app-server") && CODEX_THREAD_ID_RE.test(session.rawSessionId);
+    const explicit = Boolean(selection?.model || selection?.effort);
     let modelChoice;
-    if (selection?.model) {
-      const { models } = await listModels();
-      modelChoice = models.find(m => [m.id, m.name].some(value => comparable(value) === comparable(selection.model)));
-      if (!modelChoice || (selection.effort && !modelChoice.efforts.includes(selection.effort))) {
-        return { status: "error", deliveryStatus: "model_not_verified", error: "The official Codex catalog did not advertise this model and effort." };
-      }
-    }
-    if (canQueue) {
-      if (selection?.model || selection?.effort) {
-        const requested = { ...selection, model: modelChoice?.id || "" };
-        if (!matchesModel(requested, await readCodexSessionModel(session.rawSessionId))) {
-          return { status: "error", deliveryStatus: "model_not_verified",
-            error: "Codex's saved thread model or effort differs. The queue cannot change it. Select the desired configuration in Codex first." };
+    let effort = "";
+    if (explicit) {
+      effort = normalizeEffort(selection.effort);
+      if (selection.effort && !effort) return { status: "error", deliveryStatus: "model_not_verified", error: "Unsupported reasoning effort label." };
+      if (selection.model) {
+        const { models } = await listModels();
+        modelChoice = models.find(m => [m.id, m.name].some(value => comparable(value) === comparable(selection.model)));
+        if (!modelChoice || (effort && !modelChoice.efforts.includes(effort))) {
+          return { status: "error", deliveryStatus: "model_not_verified", error: "The official Codex catalog did not advertise this model and effort." };
         }
       }
+    }
+    if (canQueue && !explicit) {
       try {
         await executeFile(findCodexBinary(), ["queue", `--thread=${session.rawSessionId}`, `--message=${message}`], { timeout: 8000 });
         return { status: "ok", deliveryStatus: "delivered", transport: "codex-queue" };
@@ -540,12 +540,26 @@ function createCodexAdapter({
         return { status: "error", deliveryStatus: "queue_unconfirmed", error: "Codex queue acknowledgement unavailable. Inspect the thread before retrying." };
       }
     }
+    let targetId;
+    let targetTitle = session?.desktopTitle || session?.title || "";
+    if (explicit && !session?.isBlankDraft) {
+      const result = canQueue && targetTitle && await queryThreadsFn({ limit: 40, searchTerm: targetTitle });
+      const matches = result?.threads?.filter(t => comparable(t.title) === comparable(targetTitle)) || [];
+      if (matches.length !== 1 || matches[0].id !== session.rawSessionId) {
+        return { status: "error", deliveryStatus: "session_mismatch", error: "Could not prove a unique desktop title for this Codex thread." };
+      }
+      targetId = session.rawSessionId;
+      const opened = await platformAdapter.openUrl(`codex://threads/${targetId}`);
+      if (opened?.status !== "ok") return { status: "error", deliveryStatus: "session_mismatch", error: "Could not open the exact Codex desktop thread." };
+    }
     return platformAdapter.deliverDesktopMessage({
       bundleId: CODEX_BUNDLE_ID,
       clientType: "codex",
       expectedProject: session?.projectName,
-      selection: modelChoice ? { ...selection, model: modelChoice.name } : selection,
-      targetTitle: session?.isBlankDraft ? "" : (session?.title || ""),
+      selection: explicit ? { model: modelChoice?.name || "", effort, efforts: modelChoice?.efforts } : undefined,
+      targetId,
+      allowTitleMatch: Boolean(targetId),
+      targetTitle: session?.isBlankDraft ? "" : targetTitle,
       isBlankDraft: Boolean(session?.isBlankDraft),
       message,
     });
