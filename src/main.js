@@ -3037,7 +3037,12 @@ const antigravityAdapter = createAntigravityAdapter({
   platformAdapter,
   focusHookSessionFn: (sessionId, options) => focusDashboardSession(sessionId, options),
 });
+const { createDelegatedTasks } = require("./agent-integration/delegated-tasks");
+const { readAntigravityLocalConversationIds } = require("./agent-integration/antigravity-adapter");
+const taskStore = createDelegatedTasks({ file: path.join(app.getPath("userData"), "chat", "delegations.json") });
 const agentRegistry = createAgentRegistry({
+  taskStore,
+  onDispatch: () => scheduleTaskObservation(),
   platformAdapter,
   adapters: [codexAdapter, antigravityAdapter],
   getHookSnapshot: () => (_state ? _state.buildSessionSnapshot() : { sessions: [] }),
@@ -4680,7 +4685,41 @@ function showResumeInput(t) {
 const { createFileTools } = require("./personal-agent-files");
 const { createAgentTools } = require("./personal-agent-tools");
 
+let taskPollTimer;
+let taskPollActive = true;
+function pendingTasks() {
+  return taskStore.list().filter(t => !["completed", "failed", "interrupted", "reply_observed"].includes(t.stage));
+}
+
+async function refreshDelegatedTasks() {
+  if (!pendingTasks().length) return;
+  const snap = await agentRegistry.refresh();
+  await taskStore.refresh(snap.sessions, readAntigravityLocalConversationIds());
+}
+
+// No permanent poller. Follow recent delegations until client evidence arrives.
+// Older unconfirmed records remain queryable on demand after sleep or restart.
+function scheduleTaskObservation() {
+  if (!taskPollActive || taskPollTimer) return;
+  const latest = pendingTasks()[0];
+  if (!latest || Date.now() - latest.sentAt > 24 * 60 * 60_000) return;
+  taskPollTimer = setTimeout(async () => {
+    try { await refreshDelegatedTasks(); } catch (err) { console.warn("Task observation unavailable:", err.code || "read-error"); }
+    finally {
+      taskPollTimer = null;
+      scheduleTaskObservation();
+    }
+  }, Date.now() - latest.sentAt < 120_000 ? 6000 : 60_000);
+  taskPollTimer.unref();
+}
+app.once("before-quit", () => { taskPollActive = false; clearTimeout(taskPollTimer); });
+app.whenReady().then(scheduleTaskObservation).catch(() => {});
+
 const personalAgentTools = {
+  ...require("./orchestrator-tools").createOrchestratorTools({
+    registry: agentRegistry, platform: platformAdapter, adapters: { codex: codexAdapter, antigravity: antigravityAdapter },
+    taskStore, refreshTasks: refreshDelegatedTasks,
+  }),
   ...createFileTools({
     openPathFn: (targetPath) => shell.openPath(targetPath),
     showItemInFolderFn: (targetPath) => shell.showItemInFolder(targetPath),
@@ -5237,6 +5276,7 @@ function buildWorkspaceContextPayload() {
     agents: productAgentList,
     clients,
     agentRegistry: regSnap,
+    delegatedTasks: taskStore.list().slice(0, 30),
     system: {
       platform: process.platform,
       arch: process.arch,

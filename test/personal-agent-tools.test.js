@@ -263,11 +263,9 @@ describe("Phase B3: Agent session, quota, and delegation tools", () => {
     assert.equal(confirm.confirm.isBlankDraft, true);
     assert.equal(confirm.confirm.bundleId, "com.openai.codex");
 
-    const sent = await tools.send_agent_message.execute({
-      client: "codex",
-      session_key: "codex:active-draft",
-      message: "Connectivity ping",
-    });
+    const refused = await tools.send_agent_message.execute({ client: "codex", message: "Unconfirmed" });
+    assert.equal(refused.status, "error");
+    const sent = await tools.send_agent_message.execute({}, { confirmation: confirm.confirm });
     assert.equal(sent.status, "ok");
     assert.equal(sent.stage, "delivered");
     assert.equal(sent.executionStatus, "pending_observation");
@@ -276,10 +274,8 @@ describe("Phase B3: Agent session, quota, and delegation tools", () => {
     assert.equal(deliveredCalls[0].isBlankDraft, true);
 
     // Target standalone Antigravity strictly via com.google.antigravity
-    const agySent = await tools.send_agent_message.execute({
-      client: "antigravity",
-      message: "Ping Antigravity",
-    });
+    const agy = await tools.send_agent_message.prepareConfirmation({ client: "antigravity", message: "Ping Antigravity" });
+    const agySent = await tools.send_agent_message.execute({}, { confirmation: agy.confirm });
     assert.equal(agySent.status, "ok");
     assert.equal(deliveredCalls[1].bundleId, "com.google.antigravity");
   });

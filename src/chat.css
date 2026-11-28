@@ -330,3 +330,6 @@ html:not([data-platform="mac"]) .cmd { box-shadow: var(--shadow-float); }
 }
 .confirm-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 2px; }
 .confirm-actions .ui-btn { height: 26px; padding: 0 12px; font-size: var(--fs-xs); }
+
+textarea.confirm-msg, .confirm-meta select { box-sizing: border-box; width: 100%; font: inherit; color: inherit; }
+textarea.confirm-msg { resize: vertical; }

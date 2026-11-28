@@ -37,7 +37,7 @@ function summarizeStepForUi(step) {
   };
   if (step.code) out.code = String(step.code);
   if (step.error) out.error = String(step.error).slice(0, 300);
-  if (step.confirmation) out.confirmation = step.confirmation;
+  if (step.status === "confirming" && step.confirmation) out.confirmation = step.confirmation;
   const r = step.result;
   if (r && typeof r === "object") {
     if (step.tool === "search_files" && Array.isArray(r.results)) {
@@ -286,7 +286,8 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
     const resolver = pendingConfirmations.get(stepId);
     if (!resolver) return;
     pendingConfirmations.delete(stepId);
-    resolver(approved);
+    resolver(approved ? { message: typeof payload.message === "string" ? payload.message : undefined,
+      sessionKey: typeof payload.sessionKey === "string" ? payload.sessionKey : undefined } : false);
   }
 
   async function openFileFromUi(payload) {
@@ -365,7 +366,7 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
             if (sig?.aborted) { resolve(false); return; }
             const done = (val) => {
               pendingConfirmations.delete(stepId);
-              resolve(Boolean(val));
+              resolve(val);
             };
             pendingConfirmations.set(stepId, done);
             if (sig) sig.addEventListener("abort", () => done(false), { once: true });

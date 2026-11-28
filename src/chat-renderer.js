@@ -47,6 +47,7 @@ const STRINGS = {
     stepSendingAgent: "Sending task to Agent…",
     stepConfirmTitle: "Confirm Agent delegation",
     stepConfirmSend: "Send",
+    confirmCreate: "Create folder", shareExcerpt: "Share this excerpt with the configured model", chooseTarget: "Choose project and conversation",
     stepTaskSent: "Delivered to desktop composer (awaiting Agent start)",
     stepBlankDraftLabel: "Current blank chat",
     stepCancelled: "Cancelled",
@@ -101,6 +102,7 @@ const STRINGS = {
     stepSendingAgent: "正在向 Agent 发送任务…",
     stepConfirmTitle: "等待确认 · 发送任务",
     stepConfirmSend: "确认发送",
+    confirmCreate: "创建文件夹", shareExcerpt: "向当前模型提供以下摘录", chooseTarget: "选择项目和会话",
     stepTaskSent: "已投递到目标输入框（等待 Agent 开始执行）",
     stepBlankDraftLabel: "当前空白对话",
     stepCancelled: "已取消",
@@ -155,6 +157,7 @@ const STRINGS = {
     stepSendingAgent: "正在向 Agent 傳送任務…",
     stepConfirmTitle: "等待確認 · 傳送任務",
     stepConfirmSend: "確認傳送",
+    confirmCreate: "建立資料夾", shareExcerpt: "向目前模型提供以下摘錄", chooseTarget: "選擇專案及對話",
     stepTaskSent: "已投遞至目標輸入框（等待 Agent 開始執行）",
     stepBlankDraftLabel: "目前空白對話",
     stepCancelled: "已取消",
@@ -345,7 +348,12 @@ function isPristine() {
 
 function stepHeadline(step) {
   if (step.tool === "system" && step.code === "tools-unsupported") return t("stepToolsUnsupported");
-  if (step.status === "confirming") return t("stepConfirmTitle");
+  if (step.status === "confirming") {
+    if (step.confirmation?.action === "interrupt") return t("stop");
+    if (step.confirmation?.action === "create_project") return t("confirmCreate");
+    if (step.confirmation?.action === "share_excerpt") return t("shareExcerpt");
+    return t("stepConfirmTitle");
+  }
   if (step.status === "cancelled") return t("stepCancelled");
   if (step.status === "error") return `${t("stepFailed")}`;
   if (step.tool === "search_files") {
@@ -438,10 +446,25 @@ function renderStepsBlock(steps) {
       const meta = document.createElement("div");
       meta.className = "confirm-meta";
       const sessionLabel = c.isBlankDraft ? t("stepBlankDraftLabel") : c.sessionTitle;
-      meta.textContent = [c.clientLabel || c.client, c.project, sessionLabel].filter(Boolean).join(" · ");
-      const preview = document.createElement("div");
+      meta.textContent = [c.clientLabel || c.client, c.cwd || c.project, sessionLabel].filter(Boolean).join(" · ");
+      const selector = document.createElement("select");
+      if (c.choices?.length) {
+        selector.setAttribute("aria-label", t("chooseTarget"));
+        selector.add(new Option(t("chooseTarget"), ""));
+        for (const item of c.choices) {
+          selector.add(new Option([item.client, item.cwd || item.project, item.sessionTitle || t("stepBlankDraftLabel"), item.sessionKey].filter(Boolean).join(" · "), item.sessionKey));
+        }
+        meta.append(selector);
+      }
+      const editable = c.action === "send_agent_message";
+      const preview = document.createElement(editable ? "textarea" : "div");
       preview.className = "confirm-msg";
-      preview.textContent = c.message || "";
+      if (editable) {
+        preview.value = c.message || "";
+        preview.maxLength = 8000;
+        preview.rows = 4;
+        preview.setAttribute("aria-label", "Prompt");
+      } else preview.textContent = c.message || "";
       const actions = document.createElement("div");
       actions.className = "confirm-actions";
 
@@ -458,10 +481,14 @@ function renderStepsBlock(steps) {
       const okBtn = document.createElement("button");
       okBtn.type = "button";
       okBtn.className = "ui-btn primary";
-      okBtn.textContent = t("stepConfirmSend");
+      okBtn.textContent = t(editable ? "stepConfirmSend" : c.action === "create_project" ? "confirmCreate" : c.action === "interrupt" ? "stop" : "shareExcerpt");
+      const validate = () => { okBtn.disabled = (editable && !preview.value.trim()) || (c.choices?.length && !selector.value); };
+      selector.addEventListener("change", validate);
+      preview.addEventListener("input", validate);
+      validate();
       okBtn.addEventListener("click", () => {
         if (typeof window.chat.confirmTool === "function") {
-          void window.chat.confirmTool({ stepId: step.id, approved: true });
+          void window.chat.confirmTool({ stepId: step.id, approved: true, message: editable ? preview.value : undefined, sessionKey: selector.value });
         }
       });
 
@@ -742,7 +769,7 @@ function hasTranscriptSelection() {
 
 function focusComposerSafely() {
   if (view === "model") return;
-  if (hasTranscriptSelection()) return;
+  if (hasTranscriptSelection() || document.activeElement?.closest(".confirm-msg, .confirm-meta select")) return;
   if (document.activeElement !== messageInput) {
     messageInput.focus({ preventScroll: true });
   }

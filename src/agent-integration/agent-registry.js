@@ -19,6 +19,7 @@ function createAgentRegistry({
   platformAdapter,
   adapters = [],
   taskStore = null,
+  onDispatch = () => {},
   getHookSnapshot = () => ({ sessions: [] }),
   getPendingPermissions = () => [],
   cacheTtlMs = DEFAULT_CACHE_TTL_MS,
@@ -44,6 +45,10 @@ function createAgentRegistry({
   let delivering = false;
 
   function observeDelegation(sessionKey, liveSession) {
+    if (taskStore) {
+      const actual = taskStore.list().find(t => t.sessionKey === sessionKey);
+      return actual ? { stage: actual.stage, deliveredAt: new Date(actual.sentAt).toISOString(), error: actual.error } : null;
+    }
     const rec = delegations.get(sessionKey);
     if (!rec) return null;
     if (liveSession && (rec.stage === "delivered" || rec.stage === "started" || rec.stage === "awaiting_approval")) {
@@ -448,6 +453,7 @@ function createAgentRegistry({
       const uncertain = ["submit_not_verified", "queue_unconfirmed", "timeout"].includes(outcome?.deliveryStatus) || !outcome?.deliveryStatus;
       const stage = outcome?.deliveryStatus === "delivered" ? "delivered" : uncertain ? "unconfirmed" : "failed";
       taskStore.update(task.taskId, { stage, error: outcome?.error || "" });
+      onDispatch();
     }
     if (outcome && outcome.status === "ok" && outcome.deliveryStatus === "delivered") {
       delegations.set(resolved.session.key, {

@@ -52,6 +52,7 @@ function readCodexLocalProjects(homeDir = os.homedir()) {
 // Queries official `codex app-server` `thread/list` (read-only, zero inference tokens).
 function queryCodexMetadata(method, params, {
   binaryPath,
+  sharedDaemon = false,
   timeoutMs = 7000,
   spawnFn = spawn,
 } = {}) {
@@ -74,7 +75,7 @@ function queryCodexMetadata(method, params, {
     if (typeof timer.unref === "function") timer.unref();
 
     try {
-      child = spawnFn(bin, ["app-server"], {
+      child = spawnFn(bin, sharedDaemon ? ["app-server", "proxy"] : ["app-server"], {
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
         env: { ...process.env, CI: "true", NO_COLOR: "1" },
@@ -177,6 +178,20 @@ async function readCodexTurns(threadId, limit = 3) {
   });
 }
 
+function hasSharedCodexDaemon() {
+  try { return fs.statSync(path.join(process.env.CODEX_HOME || path.join(os.homedir(), ".codex"),
+    "app-server-control", "app-server-control.sock")).isSocket(); } catch { return false; }
+}
+
+async function interruptCodexTurn(threadId, turnId) {
+  if (!hasSharedCodexDaemon() || !CODEX_THREAD_ID_RE.test(threadId) || !CODEX_THREAD_ID_RE.test(turnId)) {
+    throw new Error("No shared Codex daemon or confirmed desktop turn. Use Stop in the client.");
+  }
+  const reply = await queryCodexMetadata("turn/interrupt", { threadId, turnId }, { sharedDaemon: true });
+  if (reply.status !== "ok") throw new Error("The shared daemon did not acknowledge this exact turn.");
+  return { status: "ok", stage: "interrupt_requested", turnId };
+}
+
 function createCodexAdapter({
   platformAdapter,
   queryThreadsFn = queryCodexAppServerThreads,
@@ -185,6 +200,12 @@ function createCodexAdapter({
   focusHookSessionFn = null,
   now = Date.now,
 } = {}) {
+  let searchedThreads = [];
+  async function searchThreads(searchTerm, cwd) {
+    const res = await queryThreadsFn({ limit: 40, searchTerm: searchTerm || undefined, cwd: cwd || undefined });
+    if (res.status !== "ok") throw new Error("Codex thread search unavailable.");
+    searchedThreads = res.threads;
+  }
   let cachedThreads = [];
   let cachedThreadsAt = 0;
 
@@ -281,7 +302,7 @@ function createCodexAdapter({
     const activeTitleLower = String(desktop?.activeConversationTitle || "").trim().toLowerCase();
     const sidebarSet = new Set((desktop?.sidebarSessions || []).map((s) => s.title.toLowerCase()));
 
-    for (const thread of threads) {
+    for (const thread of [...threads, ...searchedThreads.filter(t => !threads.some(recent => recent.id === t.id))]) {
       const bareThreadId = stripCodexPrefix(thread.id);
       const hook = hookById.get(bareThreadId) || hookById.get(thread.id) || null;
       if (hook) {
@@ -468,6 +489,7 @@ function createCodexAdapter({
     id: CODEX_CLIENT_ID,
     name: "Codex",
     bundleId: CODEX_BUNDLE_ID,
+    searchThreads,
     openProject,
     discover,
     launchClient,
@@ -480,6 +502,8 @@ module.exports = {
   CODEX_CLIENT_ID,
   CODEX_BUNDLE_ID,
   CODEX_APP_PATHS,
+  hasSharedCodexDaemon,
+  interruptCodexTurn,
   readCodexTurns,
   queryCodexAppServerThreads,
   readCodexLocalProjects,

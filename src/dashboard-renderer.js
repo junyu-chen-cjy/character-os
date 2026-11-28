@@ -70,6 +70,7 @@ let lastWorkspaceRailSig = "";
 
 const WS_STRINGS = {
   en: {
+    delegatedTasks: "Delegated tasks",
     quotaRefreshAll: "Refresh all quotas",
     quotaRefreshingAll: "Refreshing…",
     quotaRefreshDone: "Quotas refreshed.",
@@ -177,6 +178,7 @@ const WS_STRINGS = {
     axRecheck: "Re-check",
   },
   zh: {
+    delegatedTasks: "委托任务",
     quotaRefreshAll: "刷新全部额度",
     quotaRefreshingAll: "刷新中…",
     quotaRefreshDone: "全部可刷新额度已更新。",
@@ -3036,6 +3038,21 @@ function getDeduplicatedRegistrySessions(hookSessions) {
   });
 }
 
+function appendDelegatedTasks(fragment) {
+  const tasks = workspaceCtx?.delegatedTasks || [];
+  if (!tasks.length) return;
+  const section = document.createElement("section");
+  section.className = "group";
+  section.append(createText("h2", "group-title", wt("delegatedTasks")));
+  for (const task of tasks.slice(0, 12)) {
+    const row = createText("div", "card", [task.client, task.project, task.title || task.taskId, task.stage,
+      new Date(task.sentAt).toLocaleString(), task.error].filter(Boolean).join(" · "));
+    row.title = task.taskId;
+    section.append(row);
+  }
+  fragment.append(section);
+}
+
 function appendRegistrySessionsSection(fragment, hookSessions, now) {
   const items = getDeduplicatedRegistrySessions(hookSessions);
   if (!items.length) return;
@@ -3767,6 +3784,7 @@ function render(options = {}) {
         createText("div", "empty-body", wt("emptyBody"))
       );
       layout.main.appendChild(empty);
+      appendDelegatedTasks(layout.main);
       appendSessionHistory(layout.main, now);
       appendOverviewQuotasSection(layout.rail, now);
       appendProjectsSection(layout.rail, sessions);
@@ -3796,6 +3814,7 @@ function render(options = {}) {
     appendSessionGroups(mainHost, byId, now);
   }
   if (isWsDom) {
+    appendDelegatedTasks(mainHost);
     appendRegistrySessionsSection(mainHost, sessions, now);
   }
   if (layout) appendProjectsSection(layout.rail, sessions);

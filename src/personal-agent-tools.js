@@ -563,13 +563,20 @@ function createAgentTools({
 
   async function prepareSendConfirmation(args = {}) {
     if (agentRegistry && typeof agentRegistry.prepareDelegation === "function") {
-      return agentRegistry.prepareDelegation({
+      const prepared = await agentRegistry.prepareDelegation({
         client: args.client,
         sessionId: args.session_id,
         sessionKey: args.session_key,
         project: args.project,
         message: args.message,
       });
+      if (prepared?.needsDisambiguation) {
+        const choices = prepared.candidates.filter(c => (!args.client || c.client === args.client)
+          && (!args.project || [c.project, c.cwd].some(v => v?.toLowerCase() === args.project.toLowerCase()))
+          && !["running", "awaiting_approval"].includes(c.status)).map(c => ({ ...c, sessionTitle: c.title }));
+        if (choices.length) return { confirm: { action: "send_agent_message", choices, message: args.message } };
+      }
+      return prepared;
     }
     const resolved = resolveMessageTarget(args);
     if (resolved.error) {
@@ -594,14 +601,17 @@ function createAgentTools({
     };
   }
 
-  async function sendAgentMessage(args = {}, { signal } = {}) {
+  async function sendAgentMessage(args = {}, { signal, confirmation, originalRequest } = {}) {
     if (agentRegistry && typeof agentRegistry.delegateMessage === "function") {
+      if (confirmation?.action !== "send_agent_message" || !confirmation.sessionKey) {
+        return { status: "error", error: "A confirmed desktop session is required." };
+      }
       return agentRegistry.delegateMessage({
-        client: args.client,
-        sessionId: args.session_id,
-        sessionKey: args.session_key,
-        project: args.project,
-        message: args.message,
+        client: confirmation.client, sessionKey: confirmation.sessionKey, message: confirmation.message,
+        originalRequest,
+        expectedTarget: { key: confirmation.sessionKey, cwd: confirmation.cwd || "",
+          projectName: confirmation.project || "", isBlankDraft: Boolean(confirmation.isBlankDraft),
+          title: confirmation.isBlankDraft ? "" : confirmation.sessionTitle },
       });
     }
     const resolved = resolveMessageTarget(args);
