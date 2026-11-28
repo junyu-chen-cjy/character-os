@@ -196,8 +196,8 @@ function createPlatformAdapter({
     findInstalledAppPath,
     launchApp,
     openUrl,
-    createProjectDraft: (bundleId, clientType, project) => isMac
-      ? runWorkerFn({ command: "create-project-draft", bundleId, clientType, project }, 15000)
+    createProjectDraft: (bundleId, clientType, project, cwd) => isMac
+      ? runWorkerFn({ command: "create-project-draft", bundleId, clientType, project, cwd }, 15000)
       : Promise.resolve({ status: "unsupported" }),
     inspectDesktopApp,
     inspectModels: (bundleId, clientType, inspectMenu = false) => isMac

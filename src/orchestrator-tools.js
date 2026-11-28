@@ -67,7 +67,7 @@ function createOrchestratorTools({ registry, platform, adapters, taskStore, refr
         || (!byName && await canonical(sameName[0].cwd) !== p.cwd)) {
       return failure("The exact local folder must first be opened or registered in this desktop client.");
     }
-    return platform.createProjectDraft(adapter.bundleId, args.client, sameName[0].name);
+    return platform.createProjectDraft(adapter.bundleId, args.client, sameName[0].name, await canonical(sameName[0].cwd));
   }
   const sessionFor = async key => (await snapshot()).sessions.find(s => s.key === key);
   const operations = [

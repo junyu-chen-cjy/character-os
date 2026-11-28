@@ -513,6 +513,7 @@ function inspectSnapshot(ax, { bundleId, clientType }) {
       const seenProjects = new Set();
       const seenSessions = new Set();
       const staticTexts = [];
+      const projectPickers = new Set();
       let route = {};
       let breadcrumbProject = "";
       let blankSignals = 0;
@@ -558,6 +559,7 @@ function inspectSnapshot(ax, { bundleId, clientType }) {
             }
           }
         } else if (clientType === "codex") {
+          if (role === "AXPopUpButton" && label && ax.getFrame(el)) projectPickers.add(label);
           if (isCodexComposer(role, desc, title, ph) && !result.hasComposer) {
             result.hasComposer = true;
             result.composerHint = desc || title || ph || "Composer";
@@ -627,17 +629,10 @@ function inspectSnapshot(ax, { bundleId, clientType }) {
           result.isBlankDraft = false;
           result.activeConversationTitle = matchedActiveTitle;
         } else {
-          result.isBlankDraft = blankSignals > 0;
+          result.isBlankDraft = blankSignals > 0 && result.hasComposer;
           if (result.isBlankDraft) {
-            const idx = staticTexts.findIndex((s) => /^你想让我们在|What would you like to build/i.test(s));
-            if (idx >= 0) {
-              for (const proj of result.sidebarProjects) {
-                if (staticTexts.slice(idx, idx + 4).some((s) => s.includes(proj))) {
-                  result.activeProjectName = proj;
-                  break;
-                }
-              }
-            }
+            const selectedProjects = result.sidebarProjects.filter(project => projectPickers.has(project));
+            if (selectedProjects.length === 1) result.activeProjectName = selectedProjects[0];
             result.activeConversationTitle = "";
           }
         }
@@ -724,11 +719,12 @@ function focusSessionWindow(ax, { bundleId, clientType, targetTitle, targetId, i
   }
 }
 
-function createProjectDraft(ax, { bundleId, clientType, project }) {
+function createProjectDraft(ax, { bundleId, clientType, project, cwd }) {
   if (!ax.isTrusted() || !project) return { status: "error", error: "Project and Accessibility access required." };
   const running = ax.findRunningApp(bundleId);
   if (!running) return { status: "error", error: "Open the desktop client first." };
   const app = ax.createApp(running.pid);
+  if (!app) return { status: "error", error: "Desktop accessibility handle unavailable." };
   const windows = ax.getAppWindows(app);
   try {
     ax.activateRunningApp(running, bundleId, app);
@@ -739,6 +735,17 @@ function createProjectDraft(ax, { bundleId, clientType, project }) {
     const before = snap();
     const matches = s => s.isBlankDraft && s.activeProjectName === project && s.hasComposer;
     if (matches(before)) return { status: "ok", sessionKey: clientType + ":active-draft", existingBlank: true };
+    if (clientType === "codex" && typeof cwd === "string" && cwd.startsWith("/")) {
+      const url = new URL("codex://new");
+      url.searchParams.set("path", cwd);
+      try { execFileSync("/usr/bin/open", ["-b", bundleId, url.href], { timeout: 5000 }); } catch {}
+      for (let attempt = 0; attempt < 5; attempt++) {
+        sleepSync(320);
+        if (matches(snap())) return { status: "ok", sessionKey: "codex:active-draft", project, cwd };
+      }
+      return { status: "error", error: "Codex opened the draft link, but the selected project could not be verified." };
+    }
+
     const labels = clientType === "codex"
       ? [`Start new chat in ${project}`, `在 ${project} 中开始新聊天`]
       : [`Project: ${project}`];
