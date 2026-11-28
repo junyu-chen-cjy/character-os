@@ -326,6 +326,29 @@ describe("Antigravity CLI & Unified Quota Refresh Manager", () => {
     pol = mgr.getGeminiBrowserPolicy();
     assert.equal(pol.mode, "idle");
     assert.equal(pol.shouldRefresh, false);
+    assert.equal(pol.syncMode, "auto");
+    assert.equal(pol.allowNewTab, true);
+
+    // User selects "existing-tab-only": never allows creating new Chrome tabs even when due
+    clock += 15 * 60_000;
+    mgr.setGeminiBrowserConfig({ syncMode: "existing-tab-only", intervalMinutes: null });
+    pol = mgr.getGeminiBrowserPolicy();
+    assert.equal(pol.syncMode, "existing-tab-only");
+    assert.equal(pol.allowNewTab, false);
+    assert.equal(pol.shouldRefresh, true);
+
+    // User selects 30-minute low-frequency cadence
+    mgr.setGeminiBrowserConfig({ syncMode: "auto", intervalMinutes: 30 });
+    pol = mgr.getGeminiBrowserPolicy();
+    assert.equal(pol.desiredIntervalMs, 30 * 60_000);
+    assert.equal(pol.shouldRefresh, false); // only 18m elapsed < 30m
+
+    // User pauses Gemini background sync completely
+    mgr.setGeminiBrowserConfig({ syncMode: "paused", intervalMinutes: null });
+    pol = mgr.getGeminiBrowserPolicy();
+    assert.equal(pol.syncMode, "paused");
+    assert.equal(pol.shouldRefresh, false);
+    assert.equal(pol.allowNewTab, false);
 
     mgr.stop();
   });

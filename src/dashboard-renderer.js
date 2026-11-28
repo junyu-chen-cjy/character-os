@@ -57,6 +57,7 @@ let readingGeminiQuota = false;
 const wsQuotaTitleEl = document.getElementById("wsQuotaTitle");
 const wsGeminiChatControls = document.getElementById("wsGeminiChatControls");
 const wsGeminiChatStatus = document.getElementById("wsGeminiChatStatus");
+const wsGeminiSyncMode = document.getElementById("wsGeminiSyncMode");
 const wsOpenGeminiUsage = document.getElementById("wsOpenGeminiUsage");
 const wsQuotaFallbackEl = document.getElementById("wsQuotaFallback");
 const wsRuntimeTitleEl = document.getElementById("wsRuntimeTitle");
@@ -103,6 +104,12 @@ const WS_STRINGS = {
     geminiChatUsage: "Open Gemini Usage Limits",
     geminiChatWaiting: "The Character OS Chrome extension refreshes Gemini Chat in the background.",
     geminiChatWatching: "Gemini Chat is syncing from the official Usage Limits page.",
+    geminiChatPaused: "Gemini Chat background sync is paused (click extension icon to refresh manually).",
+    geminiChatExistingOnly: "Gemini Chat only reuses an already-open Usage tab (never creates new tabs).",
+    geminiSyncAuto: "Sync: Auto (2–10m)",
+    geminiSync30m: "Sync: Low (30m)",
+    geminiSyncExistingOnly: "Sync: Reuse open tab only",
+    geminiSyncPaused: "Sync: Paused",
     quotaReadAt: "Read {time}",
     quotaPermission: "Grant Character OS access in macOS Privacy & Security → Accessibility.",
     quotaOpenGemini: "Open Gemini App in Antigravity mode first.",
@@ -215,6 +222,12 @@ const WS_STRINGS = {
     geminiChatUsage: "打开 Gemini 用量页",
     geminiChatWaiting: "Character OS Chrome 扩展在后台自动刷新 Gemini 聊天额度。",
     geminiChatWatching: "Gemini 聊天额度已从官方用量限额页同步。",
+    geminiChatPaused: "Gemini 聊天后台同步已暂停（点击扩展图标可手动刷新）。",
+    geminiChatExistingOnly: "Gemini 聊天仅复用已打开的用量标签页（不自动新建标签）。",
+    geminiSyncAuto: "同步：自动（2–10 分钟）",
+    geminiSync30m: "同步：低频（30 分钟）",
+    geminiSyncExistingOnly: "同步：仅复用已开标签页",
+    geminiSyncPaused: "同步：已暂停",
     quotaReadAt: "读取于 {time}",
     quotaPermission: "请在 macOS「隐私与安全性 → 辅助功能」中授权 Character OS。",
     quotaOpenGemini: "请先打开 Gemini App 并进入 Antigravity。",
@@ -3557,11 +3570,33 @@ function renderWorkspaceChrome(sessions) {
   if (wsGeminiChatControls) {
     const canReadGemini = workspaceCtx?.system?.platform === "darwin";
     wsGeminiChatControls.hidden = !canReadGemini;
+    const syncPol = workspaceCtx?.system?.geminiSyncPolicy || { syncMode: "auto", intervalMinutes: null };
     const browserSource = snapshot.accountQuota?.find(source => source.geminiChatQuota && source.host === "Gemini · Chrome background");
     const status = browserSource && Date.now() - browserSource.geminiChatQuota.lastSeenAt < 30 * 60000
       ? "ok" : workspaceCtx?.system?.geminiChatQuotaStatus;
-    wsGeminiChatStatus.textContent = wt(status === "permission-required" ? "quotaPermission"
-      : status === "ok" || status === "unchanged" ? "geminiChatWatching" : "geminiChatWaiting");
+    wsGeminiChatStatus.textContent = wt(
+      syncPol.syncMode === "paused" ? "geminiChatPaused"
+        : syncPol.syncMode === "existing-tab-only" ? "geminiChatExistingOnly"
+          : status === "permission-required" ? "quotaPermission"
+            : status === "ok" || status === "unchanged" ? "geminiChatWatching" : "geminiChatWaiting"
+    );
+    if (wsGeminiSyncMode) {
+      const currentKey = syncPol.syncMode === "paused" ? "paused"
+        : syncPol.syncMode === "existing-tab-only" ? "existing-tab-only"
+          : syncPol.intervalMinutes === 30 ? "auto-30" : "auto";
+      const options = [
+        ["auto", wt("geminiSyncAuto")],
+        ["auto-30", wt("geminiSync30m")],
+        ["existing-tab-only", wt("geminiSyncExistingOnly")],
+        ["paused", wt("geminiSyncPaused")],
+      ];
+      const sig = JSON.stringify(options);
+      if (wsGeminiSyncMode.dataset.sig !== sig) {
+        wsGeminiSyncMode.dataset.sig = sig;
+        wsGeminiSyncMode.replaceChildren(...options.map(([val, label]) => new Option(label, val)));
+      }
+      if (wsGeminiSyncMode.value !== currentKey) wsGeminiSyncMode.value = currentKey;
+    }
     wsOpenGeminiUsage.textContent = wt("geminiChatUsage");
   }
 
@@ -3675,6 +3710,17 @@ function renderWorkspaceChrome(sessions) {
 function initWorkspaceControls() {
   wsOpenGeminiUsage?.addEventListener("click", () => {
     void window.dashboardAPI?.workspaceAction({ type: "open-gemini-chat-usage" }).catch(() => {});
+  });
+  wsGeminiSyncMode?.addEventListener("change", () => {
+    const val = wsGeminiSyncMode.value;
+    const payload = val === "paused"
+      ? { type: "set-gemini-sync-policy", syncMode: "paused", intervalMinutes: null }
+      : val === "existing-tab-only"
+        ? { type: "set-gemini-sync-policy", syncMode: "existing-tab-only", intervalMinutes: null }
+        : val === "auto-30"
+          ? { type: "set-gemini-sync-policy", syncMode: "auto", intervalMinutes: 30 }
+          : { type: "set-gemini-sync-policy", syncMode: "auto", intervalMinutes: null };
+    void window.dashboardAPI?.workspaceAction(payload).then(() => fetchWorkspaceContext()).catch(() => {});
   });
   if (!hasWorkspaceDom()) return;
 

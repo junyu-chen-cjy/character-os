@@ -5295,6 +5295,7 @@ function buildWorkspaceContextPayload() {
       doNotDisturb: !!doNotDisturb,
       antigravityQuotaStatus: quotaRefreshManager?.getStatusSnapshot()?.antigravity?.lastStatus || "waiting",
       geminiChatQuotaStatus: quotaRefreshManager?.getStatusSnapshot()?.geminiChat?.lastStatus || "extension-managed",
+      geminiSyncPolicy: quotaRefreshManager?.getGeminiBrowserConfig?.() || { syncMode: "auto", intervalMinutes: null },
       quotaRefresh: quotaRefreshManager ? quotaRefreshManager.getStatusSnapshot() : {},
       quotaPinned: !!sessionHudPinned,
     },
@@ -5362,6 +5363,18 @@ quotaRefreshManager = createQuotaRefreshManager({
     },
   },
 });
+const { atomicWriteJson } = require("./quota-credential-store");
+const GEMINI_SYNC_CONFIG_PATH = path.join(app.getPath("userData"), "gemini-quota-sync.json");
+function loadGeminiSyncConfig() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(GEMINI_SYNC_CONFIG_PATH, "utf8"));
+    if (raw && typeof raw === "object") {
+      quotaRefreshManager.setGeminiBrowserConfig(raw);
+    }
+  } catch {}
+}
+loadGeminiSyncConfig();
+
 app.on("before-quit", () => {
   quotaRefreshManager?.stop();
 });
@@ -5379,6 +5392,14 @@ async function runWorkspaceActionFromDashboard(payload) {
   if (type === "open-gemini-chat-usage") {
     await shell.openExternal(GEMINI_CHAT_USAGE_URL);
     return { status: "ok" };
+  }
+  if (type === "set-gemini-sync-policy") {
+    const next = quotaRefreshManager.setGeminiBrowserConfig({
+      syncMode: payload.syncMode,
+      intervalMinutes: payload.intervalMinutes,
+    });
+    try { atomicWriteJson(GEMINI_SYNC_CONFIG_PATH, next); } catch {}
+    return { status: "ok", policy: next };
   }
   if (type === "open-command") {
     chatWindow.open();

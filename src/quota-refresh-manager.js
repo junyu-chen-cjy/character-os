@@ -111,6 +111,10 @@ function createQuotaRefreshManager({
   const powerListeners = [];
   const completionTimers = new Map();
   let previousSessionBadges = new Map();
+  let geminiBrowserConfig = {
+    syncMode: "auto", // "auto" | "existing-tab-only" | "paused"
+    intervalMinutes: null, // null = dynamic default (2m active / 10m idle), or explicit minutes (e.g. 15, 30, 60)
+  };
 
   // Per-source runtime state
   const entries = new Map();
@@ -446,24 +450,71 @@ function createQuotaRefreshManager({
     notify();
   }
 
-  // Lightweight policy handshake for the Gemini Chrome extension so it opens ZERO
-  // background tabs while idle (10m) and smoothly accelerates to 2m when active or near reset.
+  function setGeminiBrowserConfig(next = {}) {
+    const mode = ["auto", "existing-tab-only", "paused"].includes(next.syncMode) ? next.syncMode : geminiBrowserConfig.syncMode;
+    const rawMins = next.intervalMinutes;
+    const intervalMinutes = rawMins === null || rawMins === ""
+      ? null
+      : (Number.isFinite(Number(rawMins)) && Number(rawMins) >= 5 && Number(rawMins) <= 180
+        ? Math.round(Number(rawMins))
+        : geminiBrowserConfig.intervalMinutes);
+    geminiBrowserConfig = { syncMode: mode, intervalMinutes };
+    const entry = entries.get("geminiChat");
+    if (entry) {
+      entry.lastStatus = mode === "paused" ? "paused" : (entry.lastSuccessAt ? "ok" : "extension-managed");
+    }
+    notify();
+    return { ...geminiBrowserConfig };
+  }
+
+  function getGeminiBrowserConfig() {
+    return { ...geminiBrowserConfig };
+  }
+
+  // Lightweight policy handshake for the Gemini Chrome extension so it respects
+  // user sync preferences (auto / existing-tab-only / paused + custom cadence)
+  // and minimizes or eliminates Chrome tab churn.
   function getGeminiBrowserPolicy() {
     const current = now();
     const entry = entries.get("geminiChat");
+    const { syncMode, intervalMinutes } = geminiBrowserConfig;
+    if (syncMode === "paused") {
+      return {
+        shouldRefresh: false,
+        syncMode: "paused",
+        allowNewTab: false,
+        mode: "paused",
+        desiredIntervalMs: 0,
+        minIntervalMs: entry?.policy.minIntervalMs || 60_000,
+        nextCheckMinutes: 10,
+        lastSuccessAt: entry?.lastSuccessAt || null,
+      };
+    }
     if (!entry) {
-      return { shouldRefresh: true, mode: "idle", desiredIntervalMs: 600_000, nextCheckMinutes: 2 };
+      return {
+        shouldRefresh: true,
+        syncMode,
+        allowNewTab: syncMode !== "existing-tab-only",
+        mode: "idle",
+        desiredIntervalMs: (intervalMinutes || 10) * MINUTE,
+        nextCheckMinutes: 2,
+      };
     }
     const cadence = evaluateCadence(entry, current);
     entry.mode = cadence.mode;
+    const desiredIntervalMs = intervalMinutes
+      ? Math.max(entry.policy.minIntervalMs, intervalMinutes * MINUTE)
+      : cadence.intervalMs;
     const age = entry.lastSuccessAt > 0 ? current - entry.lastSuccessAt : Infinity;
-    const shouldRefresh = age >= Math.max(entry.policy.minIntervalMs, cadence.intervalMs);
+    const shouldRefresh = age >= Math.max(entry.policy.minIntervalMs, desiredIntervalMs);
     return {
       shouldRefresh,
+      syncMode,
+      allowNewTab: syncMode !== "existing-tab-only",
       mode: cadence.mode,
-      desiredIntervalMs: cadence.intervalMs,
+      desiredIntervalMs,
       minIntervalMs: entry.policy.minIntervalMs,
-      nextCheckMinutes: Math.max(2, Math.round(entry.policy.activeMs / MINUTE)),
+      nextCheckMinutes: Math.max(2, Math.round(Math.min(desiredIntervalMs, 10 * MINUTE) / MINUTE)),
       lastSuccessAt: entry.lastSuccessAt || null,
     };
   }
@@ -543,6 +594,8 @@ function createQuotaRefreshManager({
     handleSystemWake,
     nudgeSource,
     noteExternalObservation,
+    setGeminiBrowserConfig,
+    getGeminiBrowserConfig,
     getGeminiBrowserPolicy,
     getStatusSnapshot,
   };
