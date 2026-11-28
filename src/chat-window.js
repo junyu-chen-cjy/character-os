@@ -128,6 +128,8 @@ function createChatWindow({
   onBeforeOpen,
   getAnchorContext,
   onLayoutChanged,
+  getAutoExpandOnSend,
+  setAutoExpandOnSend,
   debugEnabled = process.env.CLAWD_CHAT_DEBUG === "1",
 }) {
   const isQuitting = typeof isAppQuitting === "function" ? isAppQuitting : () => false;
@@ -172,6 +174,14 @@ function createChatWindow({
         : EXPANDED_DEFAULT_HEIGHT,
     };
     return panelState;
+  }
+
+  function isAutoExpandEnabled() {
+    if (typeof getAutoExpandOnSend === "function") {
+      try { return getAutoExpandOnSend() !== false; } catch {}
+    }
+    loadPanelState();
+    return panelState.autoExpandOnReply !== false;
   }
 
   function savePanelState(patch = {}) {
@@ -253,7 +263,7 @@ function createChatWindow({
       revision: ++revision,
       lang: resolveLang(),
       panelMode,
-      autoExpandOnReply: panelState.autoExpandOnReply !== false,
+      autoExpandOnReply: isAutoExpandEnabled(),
       hasUnreadReply,
       sessions: history.sessions.filter(item => !historyQuery || item.title.toLowerCase().includes(historyQuery)
         || item.messages.some(message => message.text.toLowerCase().includes(historyQuery)))
@@ -501,6 +511,9 @@ function createChatWindow({
     const messages = context.filter(item => item.text).map(item => ({ role: item.role, content: item.text }));
     const request = { sessionId: session.id, controller: new AbortController(), text: "", steps: [], timer: null };
     active = request;
+    if (!regenerate && panelMode === "compact" && isAutoExpandEnabled()) {
+      setPanelMode("expanded", { focus: true });
+    }
     const timeout = AbortSignal.timeout(5 * 60 * 1000);
     const combinedSignal = AbortSignal.any([request.controller.signal, timeout]);
     const schedulePublish = () => {
@@ -514,8 +527,7 @@ function createChatWindow({
       const isFirstDelta = !request.text;
       request.text += delta;
       if (isFirstDelta && panelMode === "compact") {
-        loadPanelState();
-        if (panelState.autoExpandOnReply) {
+        if (isAutoExpandEnabled()) {
           setPanelMode("expanded", { focus: false });
         } else {
           hasUnreadReply = true;
@@ -542,8 +554,7 @@ function createChatWindow({
           if (needsConfirm && panelMode !== "expanded") {
             setPanelMode("expanded", { focus: false });
           } else if (panelMode === "compact" && request.steps.length) {
-            loadPanelState();
-            if (panelState.autoExpandOnReply) setPanelMode("expanded", { focus: false });
+            if (isAutoExpandEnabled()) setPanelMode("expanded", { focus: false });
             else hasUnreadReply = true;
           }
           publish();
@@ -639,7 +650,11 @@ function createChatWindow({
     setPanelMode(next, { focus: next !== "collapsed" });
   });
   handle("set-auto-expand", (enabled) => {
-    savePanelState({ autoExpandOnReply: Boolean(enabled) });
+    const next = Boolean(enabled);
+    savePanelState({ autoExpandOnReply: next });
+    if (typeof setAutoExpandOnSend === "function") {
+      try { setAutoExpandOnSend(next); } catch {}
+    }
   });
 
   function fromWindow(event) {
@@ -1043,8 +1058,27 @@ function createChatWindow({
     const requested = options && typeof options === "object" ? options.mode : null;
     const nextMode = ["compact", "expanded"].includes(requested)
       ? requested
-      : (panelMode === "collapsed" ? (panelState.lastOpenMode || "compact") : panelMode);
+      : (panelMode === "collapsed" ? "compact" : panelMode);
     setPanelMode(nextMode, { focus: options?.focus !== false });
+  }
+
+  // Left-clicking the pet cleanly toggles between collapsed <-> compact:
+  // - When completely collapsed, opens compact mode beside the pet.
+  // - When already visible (compact or expanded), collapses back to the pet
+  //   without discarding chat history, input draft, or in-flight tasks.
+  function toggleFromPet() {
+    const isVisible = panelMode !== "collapsed" && (!win || win.isDestroyed() || typeof win.isVisible !== "function" || win.isVisible());
+    if (isVisible) {
+      setPanelMode("collapsed", { focus: false });
+      return "collapsed";
+    }
+    open({ mode: "compact", focus: true });
+    return "compact";
+  }
+
+  function syncAutoExpand(enabled) {
+    savePanelState({ autoExpandOnReply: Boolean(enabled) });
+    publish();
   }
 
   function syncLang() {
@@ -1068,11 +1102,13 @@ function createChatWindow({
 
   return {
     open,
+    toggleFromPet,
     hide,
     setPanelMode,
     getPanelMode: () => panelMode,
     getWindow: () => win || null,
     syncAnchorPosition,
+    syncAutoExpand,
     openModelSettings,
     stop,
     syncLang,

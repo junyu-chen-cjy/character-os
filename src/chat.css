@@ -86,7 +86,7 @@ html, body {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
 }
 
 /* ── expanded middle container ── */
@@ -149,8 +149,16 @@ html, body {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   height: 50px;
+}
+
+.ctrl-sep {
+  flex: none;
+  width: 1px;
+  height: 14px;
+  margin: 0 2px;
+  background: var(--line-2);
 }
 
 .round {
@@ -170,13 +178,28 @@ html, body {
 
 .ghost {
   position: relative;
-  appearance: none; border: 0; background: transparent; color: var(--text-3);
-  width: 26px; height: 26px; border-radius: var(--r-md); display: grid; place-items: center;
+  appearance: none; border: 0; background: transparent; color: var(--text-2);
+  width: 28px; height: 28px; border-radius: var(--r-md); display: grid; place-items: center;
   cursor: pointer;
-  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease);
 }
 .ghost svg { width: 15px; height: 15px; pointer-events: none; }
 .ghost:hover, .ghost[aria-expanded="true"] { background: var(--hover); color: var(--text); }
+.panel-ctrl {
+  background: color-mix(in srgb, var(--hover) 62%, transparent);
+  box-shadow: inset 0 0 0 0.5px var(--line);
+  color: var(--text-2);
+}
+.panel-ctrl:hover {
+  background: var(--hover);
+  box-shadow: inset 0 0 0 0.5px var(--line-2);
+  color: var(--text);
+}
+.panel-ctrl.is-close:hover {
+  background: color-mix(in srgb, var(--bad) 15%, var(--hover));
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--bad) 36%, transparent);
+  color: var(--bad);
+}
 .ghost:focus-visible, .round:focus-visible, .tool:focus-visible, .link:focus-visible, .session:focus-visible { outline: none; box-shadow: var(--focus); }
 
 .expand-dot {

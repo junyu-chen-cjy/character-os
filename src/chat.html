@@ -23,14 +23,15 @@
         </button>
       </div>
       <div class="panel-head-actions">
-        <button type="button" id="more" class="ghost" aria-expanded="false" aria-controls="tools">
+        <button type="button" id="more" class="ghost" aria-expanded="false" aria-controls="tools" title="More actions" aria-label="More actions">
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5.5" cy="12" r="1.6"></circle><circle cx="12" cy="12" r="1.6"></circle><circle cx="18.5" cy="12" r="1.6"></circle></svg>
         </button>
-        <button type="button" id="btn-compact" class="ghost" aria-label="Compact mode">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path></svg>
+        <span class="ctrl-sep" aria-hidden="true"></span>
+        <button type="button" id="btn-compact" class="ghost panel-ctrl" title="Shrink to compact bar" aria-label="Shrink to compact bar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14h6v6"></path><path d="M20 10h-6V4"></path><path d="m14 10 6-6"></path><path d="m10 14-6 6"></path></svg>
         </button>
-        <button type="button" id="close-cmd" class="ghost close-cmd" aria-label="Collapse to pet">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"></path></svg>
+        <button type="button" id="close-cmd" class="ghost panel-ctrl is-close close-cmd" title="Close & collapse to pet" aria-label="Close & collapse to pet">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" aria-hidden="true"><path d="M6.5 6.5 17.5 17.5M17.5 6.5 6.5 17.5"></path></svg>
         </button>
       </div>
     </header>
@@ -136,15 +137,16 @@
         <button type="button" id="stop" class="round stop" hidden>
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"></rect></svg>
         </button>
-        <button type="submit" id="send" class="round send" disabled>
+        <button type="submit" id="send" class="round send" disabled title="Send (Enter)" aria-label="Send">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"></path><path d="m5 12 7-7 7 7"></path></svg>
         </button>
-        <button type="button" id="btn-expand" class="ghost compact-only" aria-label="Expand chat">
+        <span class="ctrl-sep compact-only" aria-hidden="true"></span>
+        <button type="button" id="btn-expand" class="ghost panel-ctrl compact-only" title="Expand chat" aria-label="Expand chat">
           <span class="expand-dot" id="expand-dot" hidden></span>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"></path><path d="M9 21H3v-6"></path><path d="m21 3-7 7"></path><path d="m3 21 7-7"></path></svg>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6"></path><path d="M10 20H4v-6"></path><path d="m20 4-6.5 6.5"></path><path d="m4 20 6.5-6.5"></path></svg>
         </button>
-        <button type="button" id="close-compact" class="ghost compact-only" aria-label="Collapse to pet">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"></path></svg>
+        <button type="button" id="close-compact" class="ghost panel-ctrl is-close compact-only" title="Close & collapse to pet" aria-label="Close & collapse to pet">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" aria-hidden="true"><path d="M6.5 6.5 17.5 17.5M17.5 6.5 6.5 17.5"></path></svg>
         </button>
       </div>
     </form>

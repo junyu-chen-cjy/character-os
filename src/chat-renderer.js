@@ -23,7 +23,8 @@ const STRINGS = {
     modelLabel: "Model",
     noHistory: "No conversations yet.",
     send: "Send",
-    stop: "Stop",
+    sendTitle: "Send message (Enter)",
+    stop: "Stop generating",
     generating: "Generating…",
     modalTitle: "Model Settings",
     baseUrl: "Base URL",
@@ -72,10 +73,10 @@ const STRINGS = {
     stepOpenBtn: "Open",
     stepToolsUnsupported: "This model does not support tool calling; switched to plain chat.",
     scrollToBottomTitle: "Scroll to bottom",
-    compactTitle: "Compact mode",
-    expandTitle: "Expand chat",
-    collapseToPetTitle: "Collapse to pet",
-    autoExpandOnReply: "Auto-expand on reply",
+    compactTitle: "Shrink to compact bar (Compact)",
+    expandTitle: "Expand chat panel (Expanded)",
+    collapseToPetTitle: "Close & collapse to pet (Collapsed)",
+    autoExpandOnReply: "Auto-expand after sending",
     snapToPetHint: "Drag to move · Double-click to snap next to pet",
   },
   zh: {
@@ -100,7 +101,8 @@ const STRINGS = {
     modelLabel: "模型",
     noHistory: "还没有对话。",
     send: "发送",
-    stop: "停止",
+    sendTitle: "发送消息 (Enter)",
+    stop: "停止生成",
     generating: "生成中…",
     modalTitle: "模型配置",
     baseUrl: "接口地址 (Base URL)",
@@ -149,10 +151,10 @@ const STRINGS = {
     stepOpenBtn: "打开",
     stepToolsUnsupported: "当前模型不支持工具调用，已降级为普通对话。",
     scrollToBottomTitle: "回到底部",
-    compactTitle: "缩小为紧凑模式",
-    expandTitle: "展开完整对话",
-    collapseToPetTitle: "收起到桌宠",
-    autoExpandOnReply: "收到回复时自动展开",
+    compactTitle: "缩小为紧凑输入条 (Compact)",
+    expandTitle: "展开完整对话 (Expanded)",
+    collapseToPetTitle: "关闭并收起到桌宠 (Collapsed)",
+    autoExpandOnReply: "发送后自动展开",
     snapToPetHint: "拖动移动位置 · 双击贴回桌宠旁",
   },
   "zh-TW": {
@@ -177,7 +179,8 @@ const STRINGS = {
     modelLabel: "模型",
     noHistory: "還沒有對話。",
     send: "傳送",
-    stop: "停止",
+    sendTitle: "傳送訊息 (Enter)",
+    stop: "停止產生",
     generating: "產生中…",
     modalTitle: "模型設定",
     baseUrl: "介面位址 (Base URL)",
@@ -226,10 +229,10 @@ const STRINGS = {
     stepOpenBtn: "開啟",
     stepToolsUnsupported: "目前模型不支援工具呼叫，已降級為一般對話。",
     scrollToBottomTitle: "捲動至底部",
-    compactTitle: "縮小為緊湊模式",
-    expandTitle: "展開完整對話",
-    collapseToPetTitle: "收起到桌寵",
-    autoExpandOnReply: "收到回覆時自動展開",
+    compactTitle: "縮小為緊湊輸入列 (Compact)",
+    expandTitle: "展開完整對話 (Expanded)",
+    collapseToPetTitle: "關閉並收起到桌寵 (Collapsed)",
+    autoExpandOnReply: "傳送後自動展開",
     snapToPetHint: "拖曳移動位置 · 雙擊貼回桌寵旁",
   },
 };
@@ -315,6 +318,7 @@ function applyLocaleChrome() {
   el("stop").setAttribute("aria-label", t("stop"));
   el("stop").title = t("stop");
   el("send").setAttribute("aria-label", t("send"));
+  el("send").title = t("sendTitle");
   el("lbl-base-url").textContent = t("baseUrl");
   el("lbl-model-id").textContent = t("modelId");
   el("lbl-api-key").textContent = t("apiKey");

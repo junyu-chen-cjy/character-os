@@ -389,6 +389,33 @@ describe("Phase A: halo proximity and macOS window lifecycle", () => {
     assert.equal(cmd.getPanelMode(), "collapsed");
     assert.equal(createdWin.isVisible(), false);
 
+    // Pet left-click toggle: collapsed -> compact, compact -> collapsed, expanded -> collapsed
+    assert.equal(cmd.toggleFromPet(), "compact");
+    assert.equal(cmd.getPanelMode(), "compact");
+    assert.equal(createdWin.isVisible(), true);
+    assert.equal(cmd.toggleFromPet(), "collapsed");
+    assert.equal(cmd.getPanelMode(), "collapsed");
+    assert.equal(createdWin.isVisible(), false);
+
+    // Re-open via pet click enters compact (NOT stuck in expanded), then expand restores remembered size
+    assert.equal(cmd.toggleFromPet(), "compact");
+    cmd.setPanelMode("expanded");
+    createdWin._bounds = { x: createdWin._bounds.x, y: createdWin._bounds.y, width: 512, height: 610 };
+    createdWin.emit("resize");
+    await new Promise((r) => setTimeout(r, 340));
+    assert.equal(cmd.toggleFromPet(), "collapsed");
+    assert.equal(cmd.getPanelMode(), "collapsed");
+    assert.equal(cmd.toggleFromPet(), "compact");
+    assert.equal(cmd.getPanelMode(), "compact");
+    cmd.setPanelMode("expanded");
+    assert.equal(boundsLog.at(-1).width, 512);
+    assert.equal(boundsLog.at(-1).height, 610);
+
+    // Shrink button returns to compact without hiding
+    cmd.setPanelMode("compact");
+    assert.equal(cmd.getPanelMode(), "compact");
+    assert.equal(createdWin.isVisible(), true);
+
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 });

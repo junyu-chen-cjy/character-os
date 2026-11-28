@@ -4737,6 +4737,10 @@ const chatWindow = require("./chat-window").createChatWindow({
   getLang: () => lang,
   isAppQuitting: () => isQuitting,
   toolsRegistry: personalAgentTools,
+  getAutoExpandOnSend: () => _settingsController.get("chatAutoExpandOnSend") !== false,
+  setAutoExpandOnSend: (enabled) => {
+    void _settingsController.applyUpdate("chatAutoExpandOnSend", Boolean(enabled));
+  },
   onBeforeOpen: () => { try { _petHalo?.notifyImmediateSuppression?.(); } catch {} },
   onLayoutChanged: () => { try { topmostRuntime?.syncImeEditingPetDodge?.(); } catch {} },
   getAnchorContext: () => {
@@ -4969,6 +4973,11 @@ const SETTINGS_MIRROR_SETTERS = {
     if (!v) {
       topmostRuntime.clearFullscreenAutoHideOverride();
       petWindowRuntime.setFullscreenAutoHidden(false);
+    }
+  },
+  chatAutoExpandOnSend: (v) => {
+    if (typeof chatWindow !== "undefined" && chatWindow?.syncAutoExpand) {
+      chatWindow.syncAutoExpand(Boolean(v));
     }
   },
   // #1275: Mac needs a restart: once delegated into the private Space, the
@@ -5721,7 +5730,7 @@ function createWindow() {
     getFocusableLocalHudSessionIds: () => getFocusableLocalHudSessionIds(),
     focusLog: (message) => focusLog(message),
     showDashboard: () => showDashboard(),
-    openChat: chatWindow.open,
+    openChat: () => chatWindow.toggleFromPet(),
     onPetHover: (hovered) => _petHalo.handleHoverSignal("pet", hovered),
     getHitWindow: () => hitWin,
     enableLegacyFocus: false,

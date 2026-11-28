@@ -165,6 +165,9 @@ core.tabs.general = { render(parent) {
   section(parent, "sidebarGeneral", [
     buildLanguageRow(),
     switchRow("openAtLogin", "rowOpenAtLogin"),
+    switchRow("chatAutoExpandOnSend", "rowChatAutoExpandOnSend", {
+      descriptionKey: "rowChatAutoExpandOnSendDesc",
+    }),
     buildThemeRow(),
   ]);
   section(parent, "sidebarNotifications", [
