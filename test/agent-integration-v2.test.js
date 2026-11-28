@@ -584,47 +584,268 @@ describe("Agent Integration v2: Platform, Adapters & Unified Registry", () => {
     assert.equal(deliverCalls.length, 0);
   });
 
-  it("allows Antigravity listModels on non-visible existing conversations and preserves submenu efforts", async () => {
-    const inspectCalls = [];
-    const platformAdapter = makeStubPlatformAdapter({
-      trusted: true,
-      installedPaths: { "/Applications/Antigravity.app": true },
-    });
-    platformAdapter.inspectModels = async (bundleId, clientType, inspectMenu, opts) => {
-      inspectCalls.push({ bundleId, clientType, inspectMenu, opts });
-      return {
+  it("keeps Antigravity listModels 100% background-only during Prepare, caches real observed models on Execute, and refuses unavailable models", async () => {
+    const fs = require("node:fs");
+    const os = require("node:os");
+    const path = require("node:path");
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "agy-model-cache-"));
+    const cachePath = path.join(tmpDir, "antigravity-model-cache.json");
+    try {
+      let inspectMenuCalls = 0;
+      const platformAdapter = makeStubPlatformAdapter({
+        trusted: true,
+        installedPaths: { "/Applications/Antigravity.app": true },
+        desktopByBundle: {
+          [ANTIGRAVITY_BUNDLE_ID]: {
+            status: "ok",
+            running: true,
+            pid: 37274,
+            isBlankDraft: false,
+            hasComposer: true,
+            activeConversationTitle: "Character-OS Connectivity Test And Model Check",
+            activeProjectName: "character-os",
+            activeSessionId: "24bb7202-05f9-413f-adb8-7c57a4d0af5a",
+            currentModel: { model: "Gemini 4 Neon", effort: "xhigh" },
+            sidebarProjects: ["character-os"],
+            sidebarSessions: [
+              { title: "Character-OS Connectivity Test And Model Check", id: "24bb7202-05f9-413f-adb8-7c57a4d0af5a", projectName: "character-os" },
+            ],
+          },
+        },
+      });
+      platformAdapter.inspectModels = async () => {
+        inspectMenuCalls += 1;
+        return { status: "ok", choices: [] };
+      };
+      platformAdapter.deliverDesktopMessage = async () => ({
         status: "ok",
-        sessionId: "24bb7202-05f9-413f-adb8-7c57a4d0af5a",
-        project: "character-os",
-        isBlankDraft: false,
-        current: { model: "Gemini 4 Neon", effort: "xhigh" },
-        choices: [
+        deliveryStatus: "delivered",
+        deliveryMode: "brief_foreground_restored",
+        foregroundSwitchCount: 1,
+        focusRestored: true,
+        verifiedInConversation: true,
+        selectedModel: { model: "Gemini 4 Neon", effort: "high" },
+        observedModels: [
           { model: "Gemini 4 Neon", effort: "", available: true, efforts: ["low", "medium", "high", "xhigh"] },
           { model: "Claude Sonnet 5.5", effort: "thinking", available: true, efforts: ["thinking"] },
+          { model: "Legacy Locked Model", effort: "", available: false, efforts: [] },
         ],
+      });
+
+      const agy = createAntigravityAdapter({
+        platformAdapter,
+        modelCachePath: cachePath,
+        readLocalConversationsFn: () => [],
+      });
+      const registry = createAgentRegistry({ platformAdapter, adapters: [agy] });
+
+      // 1. Cold Prepare: strictly background-only, NEVER calls inspectModels/activates Antigravity!
+      const cold = await agy.listModels({
+        key: "antigravity:24bb7202-05f9-413f-adb8-7c57a4d0af5a",
+        axSessionId: "24bb7202-05f9-413f-adb8-7c57a4d0af5a",
+        isCurrentVisible: true,
+        isBlankDraft: false,
+      });
+      assert.equal(cold.status, "ok");
+      assert.equal(inspectMenuCalls, 0, "Prepare MUST NOT call inspectModels or activate Antigravity");
+      assert.equal(cold.willActivateDuringPrepare, false);
+      assert.equal(cold.catalogSource, "pending-execution-verification");
+      assert.equal(cold.requiresExecutionVerification, true);
+      assert.deepEqual(cold.current, { model: "Gemini 4 Neon", effort: "xhigh" });
+
+      // 2. Prepare with explicit model while cold -> pending-execution-verification, willSwitchForeground=true
+      const prep = await registry.prepareDelegation({
+        client: "antigravity",
+        sessionKey: "antigravity:24bb7202-05f9-413f-adb8-7c57a4d0af5a",
+        model: "Gemini 4 Neon",
+        effort: "high",
+        message: "Check",
+      });
+      assert.ok(prep.confirm);
+      assert.equal(prep.confirm.modelVerification, "pending-execution-verification");
+      assert.equal(prep.confirm.willSwitchForeground, true);
+      assert.equal(inspectMenuCalls, 0);
+
+      // 3. Execute populates real-observation cache (filtering unavailable models cleanly)
+      const stages = [];
+      const delivered = await registry.delegateMessage({
+        client: "antigravity",
+        sessionKey: "antigravity:24bb7202-05f9-413f-adb8-7c57a4d0af5a",
+        selection: { model: "Gemini 4 Neon", effort: "high" },
+        message: "Check",
+        onStage: (s) => stages.push(s.stage),
+      });
+      assert.equal(delivered.status, "ok");
+      assert.equal(delivered.foregroundSwitchCount, 1);
+      assert.ok(stages.includes("locating") && stages.includes("switching_model"));
+
+      // 4. Subsequent background listModels returns real cached available & unavailable models separately
+      const warm = await agy.listModels({
+        key: "antigravity:24bb7202-05f9-413f-adb8-7c57a4d0af5a",
+        axSessionId: "24bb7202-05f9-413f-adb8-7c57a4d0af5a",
+        isCurrentVisible: true,
+        isBlankDraft: false,
+      });
+      assert.equal(inspectMenuCalls, 0);
+      assert.equal(warm.catalogSource, "cached-live-observation");
+      assert.equal(warm.models.length, 2);
+      assert.deepEqual(warm.models[0].efforts, ["low", "medium", "high", "xhigh"]);
+      assert.equal(warm.models[0].quotaGroup, "antigravity-gemini");
+      assert.equal(warm.models[1].quotaGroup, "antigravity-claude-gpt");
+      assert.equal(warm.unavailableModels.length, 1);
+      assert.equal(warm.unavailableModels[0].name, "Legacy Locked Model");
+
+      // 5. Requesting an observed unavailable model fails cleanly BEFORE confirmation!
+      const refused = await registry.prepareDelegation({
+        client: "antigravity",
+        sessionKey: "antigravity:24bb7202-05f9-413f-adb8-7c57a4d0af5a",
+        model: "Legacy Locked Model",
+        message: "Should refuse",
+      });
+      assert.equal(refused.status, "error");
+      assert.equal(refused.deliveryStatus, "model_unavailable");
+      assert.equal(refused.availableModels.length, 2);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("defers new-session draft creation until post-confirmation and serializes concurrent GUI transactions", async () => {
+    const activeDeliveries = [];
+    let maxConcurrent = 0;
+    const deliverCalls = [];
+    const platformAdapter = makeStubPlatformAdapter({
+      trusted: true,
+      installedPaths: {
+        "/Applications/ChatGPT.app": true,
+        "/Applications/Antigravity.app": true,
+      },
+      desktopByBundle: {
+        [CODEX_BUNDLE_ID]: {
+          status: "ok",
+          running: true,
+          pid: 86011,
+          isBlankDraft: false,
+          hasComposer: true,
+          sidebarProjects: ["character-os"],
+          sidebarSessions: [],
+        },
+        [ANTIGRAVITY_BUNDLE_ID]: {
+          status: "ok",
+          running: true,
+          pid: 37274,
+          isBlankDraft: false,
+          hasComposer: true,
+          sidebarProjects: ["character-os"],
+          sidebarSessions: [],
+        },
+      },
+    });
+    platformAdapter.deliverDesktopMessage = async (opts) => {
+      deliverCalls.push(opts);
+      activeDeliveries.push(opts.clientType);
+      maxConcurrent = Math.max(maxConcurrent, activeDeliveries.length);
+      await new Promise((r) => setTimeout(r, 25));
+      activeDeliveries.pop();
+      return {
+        status: "ok",
+        deliveryStatus: "delivered",
+        deliveryMode: "brief_foreground_restored",
+        foregroundSwitchCount: 1,
+        focusRestored: true,
+        verifiedInConversation: true,
       };
     };
 
-    const agy = createAntigravityAdapter({
+    const codex = createCodexAdapter({
       platformAdapter,
-      readLocalConversationsFn: () => [],
+      queryMetadataFn: async () => ({
+        status: "ok",
+        result: {
+          data: [{
+            model: "gpt-6.2-sol",
+            displayName: "GPT-6.2-Sol",
+            hidden: false,
+            supportedReasoningEfforts: [{ reasoningEffort: "low" }, { reasoningEffort: "high" }],
+          }],
+        },
+      }),
+      queryThreadsFn: async () => ({ status: "ok", threads: [] }),
+      queryProjectsFn: async () => [],
+      readLocalProjectsFn: () => [{ id: "p1", name: "character-os", cwd: "/Users/cjy/projects/character-os" }],
     });
+    const agy = createAntigravityAdapter({ platformAdapter, readLocalConversationsFn: () => [] });
+    const registry = createAgentRegistry({ platformAdapter, adapters: [codex, agy] });
 
-    const res = await agy.listModels({
-      key: "antigravity:24bb7202-05f9-413f-adb8-7c57a4d0af5a",
-      axSessionId: "24bb7202-05f9-413f-adb8-7c57a4d0af5a",
-      title: "Character-OS Connectivity Test And Model Check",
-      projectName: "character-os",
-      isCurrentVisible: false,
-      isBlankDraft: false,
+    // Prepare new Codex session & new Antigravity session — ZERO deliverDesktopMessage calls!
+    const codexPrep = await registry.prepareDelegation({
+      client: "codex",
+      project: "character-os",
+      createNewSession: true,
+      model: "gpt-6.2-sol",
+      effort: "high",
+      message: "New Codex task",
     });
+    assert.ok(codexPrep.confirm);
+    assert.equal(codexPrep.confirm.isNewSession, true);
+    assert.equal(codexPrep.confirm.willSwitchForeground, true);
+    assert.equal(codexPrep.confirm.modelVerification, "catalog-verified");
+    assert.equal(codexPrep.confirm.sessionKey, "codex:new-session:character-os");
 
-    assert.equal(res.status, "ok");
-    assert.equal(inspectCalls.length, 1);
-    assert.equal(inspectCalls[0].opts.targetId, "24bb7202-05f9-413f-adb8-7c57a4d0af5a");
-    assert.deepEqual(res.models[0].efforts, ["low", "medium", "high", "xhigh"]);
-    assert.equal(res.models[0].quotaGroup, "antigravity-gemini");
-    assert.equal(res.models[1].quotaGroup, "antigravity-claude-gpt");
+    // Unsupported Codex model is rejected BEFORE confirmation
+    const badModel = await registry.prepareDelegation({
+      client: "codex",
+      project: "character-os",
+      createNewSession: true,
+      model: "gpt-99-nonexistent",
+      message: "Should fail",
+    });
+    assert.equal(badModel.status, "error");
+    assert.equal(badModel.deliveryStatus, "model_unavailable");
+
+    const agyPrep = await registry.prepareDelegation({
+      client: "antigravity",
+      project: "character-os",
+      createNewSession: true,
+      model: "Gemini 4 Neon",
+      effort: "high",
+      message: "New Antigravity task",
+    });
+    assert.ok(agyPrep.confirm);
+    assert.equal(agyPrep.confirm.isNewSession, true);
+    assert.equal(deliverCalls.length, 0, "Prepare must NEVER activate or create drafts before Confirm");
+
+    // Dispatch both concurrently — shared GUI mutex must serialize them cleanly (maxConcurrent === 1)
+    const [r1, r2] = await Promise.all([
+      registry.delegateMessage({
+        client: "codex",
+        sessionKey: codexPrep.confirm.sessionKey,
+        project: codexPrep.confirm.project,
+        cwd: codexPrep.confirm.cwd,
+        createNewSession: true,
+        selection: { model: "gpt-6.2-sol", effort: "high" },
+        message: "New Codex task",
+      }),
+      registry.delegateMessage({
+        client: "antigravity",
+        sessionKey: agyPrep.confirm.sessionKey,
+        project: agyPrep.confirm.project,
+        cwd: agyPrep.confirm.cwd,
+        createNewSession: true,
+        selection: { model: "Gemini 4 Neon", effort: "high" },
+        message: "New Antigravity task",
+      }),
+    ]);
+
+    assert.equal(r1.status, "ok");
+    assert.equal(r1.isNewSession, true);
+    assert.equal(r1.foregroundSwitchCount, 1);
+    assert.equal(r2.status, "ok");
+    assert.equal(r2.isNewSession, true);
+    assert.equal(r2.foregroundSwitchCount, 1);
+    assert.equal(maxConcurrent, 1, "GUI transactions across clients MUST be strictly serialized");
+    assert.equal(deliverCalls[0].createNewSession, true);
+    assert.equal(deliverCalls[1].createNewSession, true);
   });
 
   it("forwards restoreApp to desktop delivery and surfaces brief_foreground_restored metadata honestly", async () => {

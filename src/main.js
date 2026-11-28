@@ -3022,6 +3022,7 @@ const codexAdapter = createCodexAdapter({
 });
 const antigravityAdapter = createAntigravityAdapter({
   platformAdapter,
+  modelCachePath: path.join(app.getPath("userData"), "chat", "antigravity-model-cache.json"),
   focusHookSessionFn: (sessionId, options) => focusDashboardSession(sessionId, options),
 });
 const { createDelegatedTasks } = require("./agent-integration/delegated-tasks");

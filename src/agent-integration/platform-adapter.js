@@ -198,6 +198,8 @@ function createPlatformAdapter({
     targetTitle,
     targetId,
     isBlankDraft,
+    createNewSession = false,
+    projectCwd = "",
     expectedProject,
     expectedSnippet,
     knownModels,
@@ -217,6 +219,8 @@ function createPlatformAdapter({
       targetTitle,
       targetId,
       isBlankDraft,
+      createNewSession,
+      projectCwd,
       expectedProject,
       expectedSnippet,
       knownModels,
@@ -225,7 +229,7 @@ function createPlatformAdapter({
       selection,
       verifyOnly,
       allowTitleMatch,
-    }, 30_000);
+    }, 34_000);
   }
 
   return {

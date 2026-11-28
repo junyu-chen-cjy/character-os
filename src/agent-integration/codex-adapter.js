@@ -546,12 +546,42 @@ function createCodexAdapter({
       }))?.current || null;
     }
 
-    return { status, current: selection || null, source: "app-server-model-list", models };
+    return {
+      status,
+      current: selection || null,
+      source: "app-server-model-list",
+      willActivateDuringPrepare: false,
+      models,
+    };
   }
 
-  async function deliverMessage({ session, message, selection, verifyOnly = false, restoreApp }) {
+  async function willRequireForeground({ session, selection, createNewSession = false, catalog = null } = {}) {
+    if (createNewSession || session?.isBlankDraft) return true;
     const hasThreadUuid = Boolean(session?.rawSessionId && CODEX_THREAD_ID_RE.test(session.rawSessionId));
     const canQueue = session?.kind === "desktop" && hasThreadUuid && (session.source?.startsWith("app-server") || session.source === "hook");
+    if (!canQueue) return true;
+    const explicit = Boolean(selection?.model || selection?.effort);
+    if (!explicit) return false;
+    try {
+      const info = await readThreadInfoFn(session.rawSessionId);
+      if (!info?.isDesktop || !info.model) return true;
+      const modelCatalog = catalog || await listModels();
+      const matched = (modelCatalog?.models || []).find(m => [m.id, m.name].some(v => comparable(v) === comparable(info.model)));
+      const savedSelection = { model: matched?.name || info.model, effort: info.effort || "" };
+      const wanted = { model: selection.model || "", effort: normalizeEffort(selection.effort) };
+      if (selection.model) {
+        const wantedChoice = (modelCatalog?.models || []).find(m => [m.id, m.name].some(v => comparable(v) === comparable(selection.model)));
+        if (wantedChoice) wanted.model = wantedChoice.name;
+      }
+      return !matchesModel(wanted, savedSelection);
+    } catch {
+      return true;
+    }
+  }
+
+  async function deliverMessage({ session, message, selection, verifyOnly = false, restoreApp, createNewSession = false, projectCwd = "", onStage }) {
+    const hasThreadUuid = !createNewSession && Boolean(session?.rawSessionId && CODEX_THREAD_ID_RE.test(session.rawSessionId));
+    const canQueue = !createNewSession && session?.kind === "desktop" && hasThreadUuid && (session.source?.startsWith("app-server") || session.source === "hook");
     const explicit = Boolean(selection?.model || selection?.effort);
     let catalogModels = [];
     let modelChoice;
@@ -561,19 +591,29 @@ function createCodexAdapter({
     if (explicit) {
       effort = normalizeEffort(selection.effort);
       if (selection.effort && !effort) return { status: "error", deliveryStatus: "model_not_verified", error: "Unsupported reasoning effort label." };
-      const catalog = await listModels(session?.rawSessionId ? session : null);
+      const catalog = await listModels(hasThreadUuid ? session : null);
       catalogModels = Array.isArray(catalog?.models) ? catalog.models : [];
       if (selection.model) {
         modelChoice = catalogModels.find(m => [m.id, m.name].some(value => comparable(value) === comparable(selection.model)));
         if (!modelChoice || (effort && !modelChoice.efforts.includes(effort))) {
-          return { status: "error", deliveryStatus: "model_not_verified", error: "The official Codex catalog did not advertise this model and effort." };
+          return {
+            status: "error",
+            deliveryStatus: "model_unavailable",
+            availableModels: catalogModels.map(m => ({ id: m.id, name: m.name, efforts: m.efforts })),
+            error: "The official Codex catalog did not advertise this model and effort.",
+          };
         }
       } else if (effort) {
         const currentModelName = catalog?.current?.model || session?.currentModel?.model || "";
         if (currentModelName) {
           modelChoice = catalogModels.find(m => [m.id, m.name].some(value => comparable(value) === comparable(currentModelName)));
           if (modelChoice && !modelChoice.efforts.includes(effort)) {
-            return { status: "error", deliveryStatus: "model_not_verified", error: `Model ${modelChoice.name} does not advertise reasoning effort "${effort}".` };
+            return {
+              status: "error",
+              deliveryStatus: "model_unavailable",
+              availableModels: catalogModels.map(m => ({ id: m.id, name: m.name, efforts: m.efforts })),
+              error: `Model ${modelChoice.name} does not advertise reasoning effort "${effort}".`,
+            };
           }
         }
       }
@@ -606,12 +646,14 @@ function createCodexAdapter({
         }
       }
       if (alreadyMatches) {
+        if (typeof onStage === "function") onStage({ stage: "locating" });
         try {
           await executeFile(findCodexBinary(), ["queue", `--thread=${session.rawSessionId}`, `--message=${message}`], { timeout: 8000 });
           return {
             status: "ok",
             deliveryStatus: "delivered",
             deliveryMode: "background",
+            foregroundSwitchCount: 0,
             transport: "codex-queue",
             ...(explicit && threadInfo?.model ? { selectedModel: { model: modelChoice?.name || threadInfo.model, effort: threadInfo.effort || effort } } : {}),
           };
@@ -623,16 +665,16 @@ function createCodexAdapter({
       }
     }
 
+    if (typeof onStage === "function") onStage({ stage: "locating" });
     let targetId;
-    let targetTitle = threadInfo?.name || threadInfo?.title || session?.desktopTitle || session?.title || "";
+    let targetTitle = createNewSession ? "" : (threadInfo?.name || threadInfo?.title || session?.desktopTitle || session?.title || "");
     let expectedSnippet = "";
-    if (!session?.isBlankDraft && hasThreadUuid && (explicit || !session?.inSidebar)) {
+    if (!createNewSession && !session?.isBlankDraft && hasThreadUuid && (explicit || !session?.inSidebar)) {
       targetId = session.rawSessionId;
       if (targetTitle) {
         const result = await queryThreadsFn({ limit: 40, searchTerm: targetTitle });
         const matches = (result?.threads || []).filter(t => t.kind === "desktop" && comparable(t.title) === comparable(targetTitle));
         if (matches.length > 1 || (matches.length === 1 && matches[0].id !== targetId)) {
-          // Disambiguate colliding titles by verifying a recent turn snippet inside the opened thread.
           try {
             const turns = await readTurnsFn(targetId, 2);
             const rawSnippet = turns?.map(t => (t.prompt || t.answer || "").replace(/\s+/g, " ").trim()).find(s => s.length >= 6) || "";
@@ -646,11 +688,14 @@ function createCodexAdapter({
       const opened = await platformAdapter.openUrl(`codex://threads/${targetId}`);
       if (opened?.status !== "ok") return { status: "error", deliveryStatus: "session_mismatch", error: "Could not open the exact Codex desktop thread." };
     }
+    if (explicit && typeof onStage === "function") onStage({ stage: "switching_model" });
 
     return platformAdapter.deliverDesktopMessage({
       bundleId: CODEX_BUNDLE_ID,
       clientType: "codex",
       expectedProject: session?.projectName,
+      projectCwd: projectCwd || session?.cwd || "",
+      createNewSession: Boolean(createNewSession),
       expectedSnippet,
       knownModels: catalogModels.map(m => m.name),
       selection: explicit ? { model: modelChoice?.name || "", effort, efforts: modelChoice?.efforts } : undefined,
@@ -658,8 +703,8 @@ function createCodexAdapter({
       allowTitleMatch: Boolean(targetId),
       verifyOnly,
       restoreApp,
-      targetTitle: session?.isBlankDraft ? "" : targetTitle,
-      isBlankDraft: Boolean(session?.isBlankDraft),
+      targetTitle: (createNewSession || session?.isBlankDraft) ? "" : targetTitle,
+      isBlankDraft: Boolean(createNewSession || session?.isBlankDraft),
       message,
     });
   }
@@ -670,6 +715,7 @@ function createCodexAdapter({
     bundleId: CODEX_BUNDLE_ID,
     searchThreads,
     listModels,
+    willRequireForeground,
     openProject,
     discover,
     launchClient,

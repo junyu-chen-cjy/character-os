@@ -65,6 +65,7 @@ function summarizeStepForUi(step) {
     tool: String(step.tool || ""),
     status: String(step.status || "running"),
   };
+  if (step.stage) out.stage = String(step.stage);
   if (step.code) out.code = String(step.code);
   if (step.error) out.error = String(step.error).slice(0, 300);
   if (step.status === "confirming" && step.confirmation) out.confirmation = step.confirmation;
@@ -94,7 +95,9 @@ function summarizeStepForUi(step) {
       out.transport = r.transport || "";
       out.deliveryMode = r.deliveryMode || "";
       out.focusRestored = Boolean(r.focusRestored);
-      out.stage = r.stage || "";
+      if (Number.isFinite(r.foregroundSwitchCount)) out.foregroundSwitchCount = r.foregroundSwitchCount;
+      if (r.selectedModel) out.selectedModel = r.selectedModel;
+      out.stage = r.stage || out.stage || "";
       out.deliveryStatus = r.deliveryStatus || r.status || "";
       out.executionStatus = r.executionStatus || "";
       out.verifiedInConversation = Boolean(r.verifiedInConversation);
@@ -102,6 +105,7 @@ function summarizeStepForUi(step) {
       out.project = r.project || "";
       out.sessionTitle = r.sessionTitle || "";
       out.isBlankDraft = Boolean(r.isBlankDraft);
+      out.isNewSession = Boolean(r.isNewSession);
       if (r.status === "ambiguous" && Array.isArray(r.candidates)) {
         out.ambiguousCount = r.candidates.length;
       }

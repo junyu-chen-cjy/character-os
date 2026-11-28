@@ -569,16 +569,30 @@ function createAgentTools({
         sessionKey: args.session_key,
         project: args.project,
         message: args.message,
+        model: args.model,
+        effort: args.effort,
+        createNewSession: Boolean(args.create_new_session),
       });
       if (prepared?.needsDisambiguation) {
         const choices = prepared.candidates.filter(c => (!args.client || c.client === args.client)
           && (!args.project || [c.project, c.cwd].some(v => v?.toLowerCase() === args.project.toLowerCase()))
           && !["running", "awaiting_approval"].includes(c.status)).map(c => ({ ...c, sessionTitle: c.title }));
-        if (choices.length) return { confirm: { action: "send_agent_message", choices, message: args.message, model: args.model || "", effort: args.effort || "" } };
+        if (choices.length) {
+          return {
+            confirm: {
+              action: "send_agent_message",
+              choices,
+              message: args.message,
+              model: args.model || "",
+              effort: args.effort || "",
+              isNewSession: Boolean(args.create_new_session),
+            },
+          };
+        }
       }
       if (prepared?.confirm) {
-        prepared.confirm.model = args.model || "";
-        prepared.confirm.effort = args.effort || "";
+        if (args.model && !prepared.confirm.model) prepared.confirm.model = args.model;
+        if (args.effort && !prepared.confirm.effort) prepared.confirm.effort = args.effort;
       }
       return prepared;
     }
@@ -605,18 +619,28 @@ function createAgentTools({
     };
   }
 
-  async function sendAgentMessage(args = {}, { signal, confirmation, originalRequest } = {}) {
+  async function sendAgentMessage(args = {}, { signal, confirmation, originalRequest, onStage } = {}) {
     if (agentRegistry && typeof agentRegistry.delegateMessage === "function") {
       if (confirmation?.action !== "send_agent_message" || !confirmation.sessionKey) {
         return { status: "error", error: "A confirmed desktop session is required." };
       }
       return agentRegistry.delegateMessage({
-        client: confirmation.client, sessionKey: confirmation.sessionKey, message: confirmation.message,
+        client: confirmation.client,
+        sessionKey: confirmation.sessionKey,
+        project: confirmation.project || "",
+        cwd: confirmation.cwd || "",
+        createNewSession: Boolean(confirmation.isNewSession),
+        message: confirmation.message,
         originalRequest,
+        onStage,
         selection: { model: confirmation.model, effort: confirmation.effort },
-        expectedTarget: { key: confirmation.sessionKey, cwd: confirmation.cwd || "",
-          projectName: confirmation.project || "", isBlankDraft: Boolean(confirmation.isBlankDraft),
-          title: confirmation.isBlankDraft ? "" : confirmation.sessionTitle },
+        expectedTarget: {
+          key: confirmation.sessionKey,
+          cwd: confirmation.cwd || "",
+          projectName: confirmation.project || "",
+          isBlankDraft: Boolean(confirmation.isBlankDraft),
+          title: confirmation.isBlankDraft ? "" : confirmation.sessionTitle,
+        },
       });
     }
     const resolved = resolveMessageTarget(args);
@@ -725,18 +749,19 @@ function createAgentTools({
     },
     send_agent_message: {
       name: "send_agent_message",
-      description: "Deliver a task prompt to a verified session (or open blank draft) in Codex Desktop or standalone Antigravity App (com.google.antigravity) after explicit user confirmation. Never launches Google Gemini App, never spawns hidden fake CLI sessions, and never bypasses Agent approval prompts.",
+      description: "Deliver a task prompt to a verified session (or create a fresh blank session via create_new_session=true + project) in Codex Desktop or standalone Antigravity App (com.google.antigravity) after explicit user confirmation. Prepare stays strictly in the background; any required draft creation, model switch, verification, and submission execute inside a single post-confirmation transaction. Never launches Google Gemini App, never spawns hidden fake CLI sessions, and never bypasses Agent approval prompts.",
       parameters: {
         type: "object",
         required: ["message"],
         properties: {
           client: { type: "string", enum: ["codex", "antigravity"], description: "Target desktop client ('codex' or 'antigravity')." },
-          session_key: { type: "string", description: "Exact sessionKey from list_agent_sessions (preferred for blank drafts like 'codex:active-draft' or UI sessions)." },
+          session_key: { type: "string", description: "Exact sessionKey from list_agent_sessions (preferred for existing sessions or an open blank draft like 'codex:active-draft')." },
           session_id: { type: "string", description: "Target live session ID from list_agent_sessions when known." },
-          project: { type: "string", description: "Target project name or directory hint to narrow down sessions." },
+          project: { type: "string", description: "Target registered project name or directory path (required with create_new_session=true, or used to narrow down sessions)." },
+          create_new_session: { type: "boolean", description: "Set true with `client` and registered `project` to create a fresh blank chat and send the task inside ONE post-confirmation transaction (NEVER call create_agent_session before confirmation)." },
           message: { type: "string", description: "Exact instruction text to send to the Agent." },
-          model: { type: "string", description: "Exact model ID or name from list_agent_models. Omit to retain the target's selection." },
-          effort: { type: "string", description: "Requested reasoning effort, e.g. high. Omit to retain current or use the selected model's client setting." },
+          model: { type: "string", description: "Exact model ID or name requested. Omit to retain the target's selection." },
+          effort: { type: "string", description: "Requested reasoning effort, e.g. low, medium, high, xhigh, thinking. Omit to retain current or use the selected model's client setting." },
         },
       },
       timeoutMs: 42_000,

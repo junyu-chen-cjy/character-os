@@ -3,7 +3,8 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { normalizeEffort } = require("./model-selection");
+const { atomicWriteJson } = require("../quota-credential-store");
+const { comparable, normalizeEffort } = require("./model-selection");
 
 const ANTIGRAVITY_CLIENT_ID = "antigravity";
 // Standalone Antigravity desktop app — NEVER Google Gemini App (com.google.GeminiMacOS).
@@ -12,6 +13,34 @@ const ANTIGRAVITY_APP_PATHS = Object.freeze([
   "/Applications/Antigravity.app",
   path.join(os.homedir(), "Applications/Antigravity.app"),
 ]);
+const MODEL_CACHE_TTL_MS = 6 * 60 * 60_000;
+
+function inferQuotaGroup(modelName) {
+  if (/^Gemini\b/i.test(modelName)) return "antigravity-gemini";
+  if (/^(Claude|GPT)\b/i.test(modelName)) return "antigravity-claude-gpt";
+  return null;
+}
+
+function normalizeObservedChoices(choices = []) {
+  const seen = new Set();
+  const out = [];
+  for (const c of choices) {
+    const name = String(c?.model || c?.name || "").trim();
+    if (!name) continue;
+    const key = comparable(name);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      id: name,
+      name,
+      available: c.available !== false,
+      ...(c.unavailableReason ? { unavailableReason: c.unavailableReason } : {}),
+      efforts: Array.isArray(c.efforts) && c.efforts.length ? c.efforts : (c.effort ? [c.effort] : []),
+      quotaGroup: inferQuotaGroup(name),
+    });
+  }
+  return out;
+}
 
 function projectNameFromPath(cwd) {
   if (typeof cwd !== "string" || !cwd.trim()) return "";
@@ -43,8 +72,33 @@ function createAntigravityAdapter({
   platformAdapter,
   readLocalConversationsFn = readAntigravityLocalConversationIds,
   focusHookSessionFn = null,
+  modelCachePath = null,
   now = Date.now,
 } = {}) {
+  let memoryModelCache = null;
+
+  function loadModelCache() {
+    if (memoryModelCache) return memoryModelCache;
+    if (!modelCachePath) return null;
+    try {
+      const raw = JSON.parse(fs.readFileSync(modelCachePath, "utf8"));
+      if (raw && Array.isArray(raw.models) && Number.isFinite(raw.observedAt)) {
+        memoryModelCache = raw;
+        return raw;
+      }
+    } catch {}
+    return null;
+  }
+
+  function saveModelCache(choices) {
+    const models = normalizeObservedChoices(choices);
+    if (!models.length) return;
+    const payload = { observedAt: now(), models };
+    memoryModelCache = payload;
+    if (modelCachePath) {
+      try { atomicWriteJson(modelCachePath, payload); } catch {}
+    }
+  }
   function resolveAppPath() {
     return platformAdapter.findInstalledAppPath(ANTIGRAVITY_APP_PATHS);
   }
@@ -271,52 +325,75 @@ function createAntigravityAdapter({
     return axRes;
   }
 
-  async function deliverMessage({ session, message, selection, restoreApp }) {
+  async function deliverMessage({ session, message, selection, restoreApp, createNewSession = false, projectCwd = "", onStage }) {
     if (selection?.effort && !normalizeEffort(selection.effort)) {
       return { status: "error", deliveryStatus: "model_not_verified", error: "Unsupported reasoning effort label." };
     }
-    return platformAdapter.deliverDesktopMessage({
+    if (typeof onStage === "function") onStage({ stage: "locating" });
+    if ((selection?.model || selection?.effort) && typeof onStage === "function") {
+      onStage({ stage: "switching_model" });
+    }
+    const outcome = await platformAdapter.deliverDesktopMessage({
       bundleId: ANTIGRAVITY_BUNDLE_ID,
       clientType: "antigravity",
-      targetId: session?.axSessionId,
-      targetTitle: session?.isBlankDraft ? "" : (session?.title || ""),
-      isBlankDraft: Boolean(session?.isBlankDraft),
+      targetId: createNewSession ? undefined : session?.axSessionId,
+      targetTitle: (createNewSession || session?.isBlankDraft) ? "" : (session?.title || ""),
+      isBlankDraft: Boolean(createNewSession || session?.isBlankDraft),
+      createNewSession: Boolean(createNewSession),
+      projectCwd,
       expectedProject: session?.projectName,
       selection,
       restoreApp,
       message,
     });
+    if (Array.isArray(outcome?.observedModels) && outcome.observedModels.length) {
+      saveModelCache(outcome.observedModels);
+    }
+    return outcome;
   }
 
   return {
     id: ANTIGRAVITY_CLIENT_ID,
     name: "Antigravity",
     bundleId: ANTIGRAVITY_BUNDLE_ID,
+    // Strictly background-only during Prepare: NEVER activates Antigravity or opens
+    // its model menu before user confirmation. Reads live currentModel via background AX
+    // and pairs it with real previously-observed available models (if cached).
     async listModels(session) {
-      const live = await platformAdapter.inspectModels?.(
-        ANTIGRAVITY_BUNDLE_ID,
-        ANTIGRAVITY_CLIENT_ID,
-        true,
-        session ? {
-          targetId: session.axSessionId || undefined,
-          targetTitle: session.isBlankDraft ? "" : (session.title || ""),
-          isBlankDraft: Boolean(session.isBlankDraft),
-          expectedProject: session.projectName || "",
-        } : {},
-      );
-      if (session && live?.status === "error") {
-        return { status: "unavailable", models: [], current: live.current || null, error: live.error || "Could not inspect Antigravity composer models." };
-      }
-      if (session && live?.current && (session.axSessionId ? live.sessionId && session.axSessionId !== live.sessionId
-        : session.isBlankDraft && (!live.isBlankDraft || (session.projectName && live.project && session.projectName !== live.project)))) {
-        return { status: "unavailable", models: [], current: null, error: "The visible session changed." };
-      }
-      return { ...live, source: "desktop-accessibility", models: (live?.choices || []).map(c => ({
-        id: c.model, name: c.model, available: c.available,
-        efforts: Array.isArray(c.efforts) && c.efforts.length ? c.efforts : (c.effort ? [c.effort] : []),
-        quotaGroup: /^Gemini\b/i.test(c.model) ? "antigravity-gemini"
-          : /^(Claude|GPT)\b/i.test(c.model) ? "antigravity-claude-gpt" : null,
-      })) };
+      const desktop = await platformAdapter.inspectDesktopApp({
+        bundleId: ANTIGRAVITY_BUNDLE_ID,
+        clientType: ANTIGRAVITY_CLIENT_ID,
+      });
+      const currentVisible = Boolean(desktop?.running && desktop.currentModel);
+      const sessionMatchesVisible = !session
+        || (session.axSessionId ? desktop?.activeSessionId === session.axSessionId
+          : (session.isBlankDraft ? Boolean(desktop?.isBlankDraft) : Boolean(session.isCurrentVisible)));
+      const current = (currentVisible && sessionMatchesVisible) ? desktop.currentModel : null;
+
+      const cache = loadModelCache();
+      const cacheFresh = Boolean(cache && (now() - cache.observedAt) < MODEL_CACHE_TTL_MS);
+      const cachedAll = Array.isArray(cache?.models) ? cache.models : [];
+      const availableModels = cachedAll.filter(m => m && m.available !== false);
+      const unavailableModels = cachedAll.filter(m => m && m.available === false);
+
+      return {
+        status: desktop?.running ? "ok" : "unavailable",
+        current,
+        currentSource: current ? "live-background-ax" : null,
+        source: "desktop-accessibility-background",
+        catalogSource: cache ? "cached-live-observation" : "pending-execution-verification",
+        catalogObservedAt: cache?.observedAt ? new Date(cache.observedAt).toISOString() : null,
+        requiresExecutionVerification: !cacheFresh || availableModels.length === 0,
+        willActivateDuringPrepare: false,
+        models: availableModels,
+        ...(unavailableModels.length ? { unavailableModels } : {}),
+        note: availableModels.length
+          ? "Background-only check (Antigravity was not activated). Cached models come from prior real menu observations and will be re-verified live during Execute after confirmation."
+          : "Background-only check (Antigravity was not activated). Live model menu will be verified and switched in a single foreground transaction after user confirmation.",
+      };
+    },
+    willRequireForeground() {
+      return true;
     },
     discover,
     launchClient,

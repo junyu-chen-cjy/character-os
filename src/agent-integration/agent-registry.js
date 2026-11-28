@@ -1,6 +1,17 @@
 "use strict";
 
+const { comparable, normalizeEffort } = require("./model-selection");
+
 const DEFAULT_CACHE_TTL_MS = 4_000;
+
+function createSerialQueue() {
+  let tail = Promise.resolve();
+  return function enqueue(fn) {
+    const run = tail.then(fn, fn);
+    tail = run.then(() => {}, () => {});
+    return run;
+  };
+}
 
 function normalizeClientId(raw) {
   const s = String(raw || "").trim().toLowerCase();
@@ -40,10 +51,16 @@ function createAgentRegistry({
   };
   let inFlightRefresh = null;
 
-  // Delegation lifecycle tracker:
-  //   located -> confirmed -> delivered -> started -> awaiting_approval -> completed | failed
+  // Delegation lifecycle tracker (10 distinct stages):
+  //   preparing -> confirming -> locating -> switching_model -> delivered | unconfirmed -> started -> awaiting_approval -> completed | failed
   const delegations = new Map();
-  let delivering = false;
+  const clientQueues = new Map();
+  const enqueueGuiTransaction = createSerialQueue();
+
+  function enqueueClient(clientId, fn) {
+    if (!clientQueues.has(clientId)) clientQueues.set(clientId, createSerialQueue());
+    return clientQueues.get(clientId)(fn);
+  }
 
   function observeDelegation(sessionKey, liveSession) {
     if (taskStore) {
@@ -249,7 +266,22 @@ function createAgentRegistry({
     return adapter.focusSession(session);
   }
 
-  function resolveSessionTarget(snap, { client, sessionId, sessionKey, project, message }) {
+  function resolveRegisteredProject(snap, clientInfo, projectInput) {
+    const needle = typeof projectInput === "string" ? projectInput.trim().toLowerCase() : "";
+    const registered = (snap.projects || []).filter(p => Array.isArray(p.clients) && p.clients.includes(clientInfo.id));
+    const clientOwned = Array.isArray(clientInfo.projects) ? clientInfo.projects : [];
+    const pool = registered.length ? registered : clientOwned.map(p => ({ name: p.name, cwd: p.cwd || "", clients: [clientInfo.id] }));
+    if (!needle) return { matches: pool, pool };
+    const exact = pool.filter(p =>
+      (p.name && p.name.toLowerCase() === needle)
+      || (p.cwd && p.cwd.toLowerCase() === needle)
+    );
+    if (exact.length) return { matches: exact, pool };
+    const fuzzy = pool.filter(p => `${p.name || ""} ${p.cwd || ""}`.toLowerCase().includes(needle));
+    return { matches: fuzzy, pool };
+  }
+
+  function resolveSessionTarget(snap, { client, sessionId, sessionKey, project, message, createNewSession = false }) {
     const cleanMsg = typeof message === "string" ? message : "";
     if (!cleanMsg.trim()) return { error: "Message content cannot be empty." };
     if (cleanMsg.length > 8000) return { error: "Message exceeds the 8,000 character safety limit." };
@@ -258,6 +290,75 @@ function createAgentRegistry({
     const projectNeedle = typeof project === "string" ? project.trim().toLowerCase() : "";
 
     if (client && client !== clientId) return { error: "Unknown desktop client." };
+
+    // 0. Deferred new blank session in a registered project (100% background during Prepare;
+    //    actual draft creation + model switch + send execute in ONE transaction after confirmation).
+    const isSyntheticKey = Boolean(typeof sessionKey === "string" && /^[^:]+:new-session:/.test(sessionKey));
+    const wantNewSession = Boolean(createNewSession || isSyntheticKey);
+    if (wantNewSession) {
+      const effectiveClientId = clientId || normalizeClientId((sessionKey || "").split(":")[0]);
+      if (!effectiveClientId) return { error: "Specify client ('codex' or 'antigravity') when creating a new session." };
+      const clientInfo = snap.clients.find((c) => c.id === effectiveClientId);
+      if (!clientInfo?.installed) return { error: `${effectiveClientId} desktop app is not installed on this machine.` };
+      if (!clientInfo.running) return { error: `${clientInfo.name} desktop app is currently offline. Please launch it before sending a task.` };
+      const projectHint = (typeof project === "string" && project.trim())
+        || (isSyntheticKey ? sessionKey.slice(`${effectiveClientId}:new-session:`.length) : "");
+      if (!projectHint) {
+        return {
+          error: `Specify a registered ${clientInfo.name} project when creating a new session.`,
+        };
+      }
+      const { matches, pool } = resolveRegisteredProject(snap, clientInfo, projectHint);
+      if (matches.length === 0) {
+        return {
+          error: `Project "${projectHint}" is not registered in ${clientInfo.name}. Open it in ${clientInfo.name} first or choose a registered project (${pool.map(p => p.name).filter(Boolean).join(", ") || "none"}).`,
+        };
+      }
+      if (matches.length > 1) {
+        return {
+          needsDisambiguation: true,
+          status: "ambiguous",
+          reason: `Multiple ${clientInfo.name} projects matched "${projectHint}". Choose the exact project:`,
+          candidates: matches.slice(0, 8).map((p) => ({
+            sessionKey: `${effectiveClientId}:new-session:${p.name}`,
+            sessionId: null,
+            client: effectiveClientId,
+            title: `(New chat in ${p.name})`,
+            isBlankDraft: true,
+            isNewSession: true,
+            isCurrentVisible: false,
+            project: p.name,
+            cwd: p.cwd || "",
+            status: "new_session",
+          })),
+        };
+      }
+      const proj = matches[0];
+      return {
+        client: clientInfo,
+        createNewSession: true,
+        session: {
+          key: `${effectiveClientId}:new-session:${proj.name}`,
+          sessionId: null,
+          rawSessionId: null,
+          clientId: effectiveClientId,
+          clientName: clientInfo.name,
+          agentId: effectiveClientId === "codex" ? "codex" : "antigravity-cli",
+          kind: "desktop",
+          isBlankDraft: true,
+          isNewSession: true,
+          isCurrentVisible: false,
+          title: "",
+          cwd: proj.cwd || "",
+          projectName: proj.name,
+          status: "new_session",
+          canDelegate: true,
+          source: "new-session",
+        },
+        message: cleanMsg,
+      };
+    }
+
     // 1. Exact session key or sessionId match
     if (sessionKey || sessionId) {
       const exact = snap.sessions.find((s) =>
@@ -380,13 +481,120 @@ function createAgentRegistry({
     if (resolved.error) return { status: "error", error: resolved.error };
     if (resolved.needsDisambiguation) return resolved;
 
+    const cleanModel = typeof args.model === "string" ? args.model.trim().slice(0, 120) : "";
+    const cleanEffort = typeof args.effort === "string" ? args.effort.trim().slice(0, 120) : "";
+    const explicitModel = Boolean(cleanModel || cleanEffort);
+    const selection = explicitModel ? { model: cleanModel, effort: cleanEffort } : null;
+    const adapter = adapterMap.get(resolved.client.id);
+
+    let modelVerification = explicitModel ? "pending-execution-verification" : "keep-current";
+    let catalog = null;
+    if (explicitModel) {
+      const normEffort = normalizeEffort(cleanEffort);
+      if (cleanEffort && !normEffort) {
+        return {
+          status: "error",
+          deliveryStatus: "model_not_verified",
+          error: `Unsupported reasoning effort "${cleanEffort}".`,
+        };
+      }
+      if (adapter && typeof adapter.listModels === "function") {
+        try {
+          catalog = await adapter.listModels(resolved.createNewSession ? null : resolved.session);
+        } catch {
+          catalog = null;
+        }
+        if (resolved.client.id === "codex" && catalog?.status === "ok" && Array.isArray(catalog.models)) {
+          const available = catalog.models.filter(m => m && m.available !== false);
+          if (cleanModel) {
+            const matched = available.find(m => [m.id, m.name].some(v => comparable(v) === comparable(cleanModel)));
+            if (!matched) {
+              return {
+                status: "error",
+                deliveryStatus: "model_unavailable",
+                availableModels: available.map(m => ({ id: m.id, name: m.name, efforts: m.efforts })),
+                error: `Codex does not currently advertise model "${cleanModel}".`,
+              };
+            }
+            if (normEffort && Array.isArray(matched.efforts) && matched.efforts.length && !matched.efforts.includes(normEffort)) {
+              return {
+                status: "error",
+                deliveryStatus: "model_unavailable",
+                availableModels: available.map(m => ({ id: m.id, name: m.name, efforts: m.efforts })),
+                error: `Codex model "${matched.name}" does not support reasoning effort "${normEffort}".`,
+              };
+            }
+            modelVerification = "catalog-verified";
+          } else if (normEffort) {
+            const curName = catalog.current?.model || resolved.session.currentModel?.model || "";
+            const matched = curName ? available.find(m => [m.id, m.name].some(v => comparable(v) === comparable(curName))) : null;
+            if (matched && Array.isArray(matched.efforts) && matched.efforts.length && !matched.efforts.includes(normEffort)) {
+              return {
+                status: "error",
+                deliveryStatus: "model_unavailable",
+                availableModels: available.map(m => ({ id: m.id, name: m.name, efforts: m.efforts })),
+                error: `Codex model "${matched.name}" does not support reasoning effort "${normEffort}".`,
+              };
+            }
+            modelVerification = "catalog-verified";
+          }
+        } else if (resolved.client.id === "antigravity" && catalog) {
+          const unavailable = Array.isArray(catalog.unavailableModels) ? catalog.unavailableModels : [];
+          const available = Array.isArray(catalog.models) ? catalog.models : [];
+          if (cleanModel) {
+            const hitUnavailable = unavailable.find(m => comparable(m.name || m.id) === comparable(cleanModel));
+            if (hitUnavailable) {
+              return {
+                status: "error",
+                deliveryStatus: "model_unavailable",
+                availableModels: available,
+                unavailableModels: unavailable,
+                error: `Antigravity model "${hitUnavailable.name || cleanModel}" is currently marked unavailable/disabled.`,
+              };
+            }
+            const hitAvailable = available.find(m => comparable(m.name || m.id) === comparable(cleanModel));
+            if (hitAvailable) {
+              if (normEffort && Array.isArray(hitAvailable.efforts) && hitAvailable.efforts.length && !hitAvailable.efforts.includes(normEffort)) {
+                return {
+                  status: "error",
+                  deliveryStatus: "model_unavailable",
+                  availableModels: available,
+                  error: `Antigravity model "${hitAvailable.name}" was not observed to support reasoning effort "${normEffort}".`,
+                };
+              }
+              modelVerification = "cached-verified";
+            } else {
+              modelVerification = "pending-execution-verification";
+            }
+          } else {
+            modelVerification = "pending-execution-verification";
+          }
+        }
+      }
+    }
+
+    let willSwitchForeground = true;
+    if (adapter && typeof adapter.willRequireForeground === "function") {
+      try {
+        willSwitchForeground = Boolean(await adapter.willRequireForeground({
+          session: resolved.session,
+          selection,
+          createNewSession: Boolean(resolved.createNewSession),
+          catalog,
+        }));
+      } catch {
+        willSwitchForeground = true;
+      }
+    }
+
     const option = session => ({
       client: session.clientId,
       clientLabel: session.clientName,
       sessionKey: session.key,
       sessionId: session.sessionId,
       sessionTitle: session.isBlankDraft ? "" : session.title,
-      isBlankDraft: session.isBlankDraft,
+      isBlankDraft: Boolean(session.isBlankDraft),
+      isNewSession: Boolean(session.isNewSession),
       project: session.projectName || "",
       cwd: session.cwd || "",
       currentModel: session.currentModel || null,
@@ -400,27 +608,53 @@ function createAgentRegistry({
       ...target,
       action: "send_agent_message",
       bundleId: resolved.client.bundleId,
+      model: cleanModel,
+      effort: cleanEffort,
+      modelVerification,
+      willSwitchForeground,
       choices,
       message: resolved.message,
-      deliveryMethod: platformAdapter?.isMac ? "macOS Accessibility (verified desktop session)" : "unsupported",
+      deliveryMethod: !platformAdapter?.isMac
+        ? "unsupported"
+        : willSwitchForeground
+          ? "Single foreground transaction with auto-restore"
+          : "Codex background queue (no foreground switch)",
     } };
   }
 
   async function delegateMessage(args = {}) {
+    const isNewSessionHint = Boolean(args.createNewSession || (typeof args.sessionKey === "string" && /^[^:]+:new-session:/.test(args.sessionKey)));
     const snap = await refresh({ force: true });
-    const resolved = resolveSessionTarget(snap, args);
+    const resolved = resolveSessionTarget(snap, { ...args, createNewSession: isNewSessionHint });
     if (resolved.error) return { status: "error", stage: "failed", error: resolved.error };
     if (resolved.needsDisambiguation) return resolved;
 
-    if (args.expectedTarget && ["key", "cwd", "projectName", "isBlankDraft", "title"].some(k => resolved.session[k] !== args.expectedTarget[k])) {
-      return { status: "error", error: "Session or project changed since confirmation." };
+    if (args.expectedTarget) {
+      const targetChecks = resolved.createNewSession
+        ? ["key", "projectName"]
+        : ["key", "cwd", "projectName", "isBlankDraft", "title"];
+      if (targetChecks.some(k => resolved.session[k] !== args.expectedTarget[k])) {
+        return { status: "error", stage: "failed", error: "Session or project changed since confirmation." };
+      }
     }
     if (!resolved.session.canDelegate || resolved.session.kind !== "desktop"
-        || ["running", "awaiting_approval"].includes(resolved.session.status) || delivering) {
-      return { status: "error", error: "Target unavailable or another delivery is in progress." };
+        || ["running", "awaiting_approval"].includes(resolved.session.status)) {
+      return { status: "error", stage: "failed", error: "Target is busy or unavailable for desktop delivery." };
     }
+
+    const adapter = adapterMap.get(resolved.client.id);
+    if (!adapter) return { status: "error", stage: "failed", error: `No adapter registered for ${resolved.client.id}` };
+
+    const needsForeground = typeof adapter.willRequireForeground === "function"
+      ? Boolean(await adapter.willRequireForeground({
+        session: resolved.session,
+        selection: args.selection,
+        createNewSession: Boolean(resolved.createNewSession),
+      }))
+      : true;
+
     const ax = platformAdapter ? platformAdapter.getAccessibilityStatus() : { trusted: false };
-    if (!ax.trusted) {
+    if (needsForeground && !ax.trusted) {
       return {
         status: "error",
         stage: "failed",
@@ -431,116 +665,147 @@ function createAgentRegistry({
       };
     }
 
-    const adapter = adapterMap.get(resolved.client.id);
-    if (!adapter) return { status: "error", stage: "failed", error: `No adapter registered for ${resolved.client.id}` };
+    return enqueueClient(resolved.client.id, async () => {
+      const executeTransaction = async () => {
+        const ts = now();
+        let task;
+        let outcome;
+        const restoreApp = args.restoreApp || (typeof getRestoreApp === "function" ? getRestoreApp() : null);
 
-    delegations.set(resolved.session.key, {
-      stage: "confirmed",
-      locatedAt: now(),
-      deliveredAt: 0,
-      startedAt: 0,
-      completedAt: 0,
-      verifiedInConversation: false,
-      messagePreview: resolved.message.slice(0, 120),
-      error: "",
-    });
+        const reportStage = (info) => {
+          const nextStage = typeof info === "string" ? info : info?.stage;
+          if (!nextStage) return;
+          const prev = delegations.get(resolved.session.key);
+          if (prev) prev.stage = nextStage;
+          if (task) {
+            try { taskStore.update(task.taskId, { stage: nextStage }); } catch {}
+          }
+          if (typeof args.onStage === "function") {
+            try { args.onStage({ stage: nextStage, ...(typeof info === "object" ? info : {}) }); } catch {}
+          }
+        };
 
-    const ts = now();
-    let task;
-    let outcome;
-    delivering = true;
-    const restoreApp = args.restoreApp || (typeof getRestoreApp === "function" ? getRestoreApp() : null);
-    try {
-      task = taskStore?.begin(resolved.session, resolved.message, args.originalRequest || resolved.message,
-        snap.sessions.filter(s => s.clientId === resolved.client.id).map(s => s.rawSessionId).filter(Boolean));
-      outcome = await adapter.deliverMessage({
-        session: resolved.session,
-        message: resolved.message,
-        selection: args.selection,
-        restoreApp,
-      });
-    } catch (err) {
-      outcome = { status: "error", error: task ? "Delivery unconfirmed. Inspect the client before retrying." : err.message };
-    } finally {
-      delivering = false;
-    }
-    let deliveryUncertain = false;
-    if (task) {
-      const uncertain = ["submit_not_verified", "queue_unconfirmed", "timeout"].includes(outcome?.deliveryStatus) || !outcome?.deliveryStatus;
-      deliveryUncertain = uncertain;
-      const stage = outcome?.deliveryStatus === "delivered" ? "delivered" : uncertain ? "unconfirmed" : "failed";
-      taskStore.update(task.taskId, { stage, error: outcome?.error || "" });
-      onDispatch();
-    }
-    if (outcome && outcome.status === "ok" && outcome.deliveryStatus === "delivered") {
-      const deliveryMode = outcome.deliveryMode || (outcome.transport === "codex-queue" ? "background" : "foreground");
-      delegations.set(resolved.session.key, {
-        stage: "delivered",
-        clientId: resolved.client.id,
-        project: resolved.session.projectName,
-        previousKeys: snap.sessions.map(s => s.key),
-        wasBlankDraft: Boolean(resolved.session.isBlankDraft),
-        deliveredAt: ts,
-        startedAt: 0,
-        completedAt: 0,
-        deliveryMode,
-        verifiedInConversation: Boolean(outcome.verifiedInConversation),
-        messagePreview: resolved.message.slice(0, 120),
-        error: "",
-      });
-      return {
-        status: "ok",
-        stage: "delivered",
-        deliveryStatus: "delivered",
-        deliveryMode,
-        executionStatus: "pending_observation",
-        taskId: task?.taskId,
-        transport: outcome.transport || "desktop",
-        focusRestored: Boolean(outcome.focusRestored),
-        ...(outcome.focusRestoreReason ? { focusRestoreReason: outcome.focusRestoreReason } : {}),
-        ...(outcome.restoredAppBundleId ? { restoredAppBundleId: outcome.restoredAppBundleId } : {}),
-        ...(Number.isFinite(outcome.foregroundDurationMs) ? { foregroundDurationMs: outcome.foregroundDurationMs } : {}),
-        ...(outcome.selectedModel ? { selectedModel: outcome.selectedModel } : {}),
-        ...(outcome.previousSelection ? { previousSelection: outcome.previousSelection } : {}),
-        verifiedInConversation: Boolean(outcome.verifiedInConversation),
-        composerCleared: Boolean(outcome.composerCleared),
-        deliveredAt: new Date(ts).toISOString(),
-        client: resolved.client.id,
-        clientLabel: resolved.client.name,
-        sessionKey: resolved.session.key,
-        sessionId: resolved.session.sessionId,
-        sessionTitle: resolved.session.isBlankDraft ? "(Current blank chat)" : resolved.session.title,
-        isBlankDraft: resolved.session.isBlankDraft,
-        project: resolved.session.projectName || "",
-        note: outcome.transport === "codex-queue"
-          ? "Codex acknowledged queueing the prompt in the background for the exact thread. Check the task record for execution evidence."
-          : deliveryMode === "brief_foreground_restored"
-            ? "Prompt observed in the desktop conversation after a brief foreground switch, and your previous app focus was restored. Check the task record for execution evidence."
-            : "Prompt observed in the desktop conversation. Check the task record for execution evidence.",
+        delegations.set(resolved.session.key, {
+          stage: "locating",
+          locatedAt: ts,
+          deliveredAt: 0,
+          startedAt: 0,
+          completedAt: 0,
+          verifiedInConversation: false,
+          messagePreview: resolved.message.slice(0, 120),
+          error: "",
+        });
+
+        try {
+          task = taskStore?.begin(resolved.session, resolved.message, args.originalRequest || resolved.message,
+            snap.sessions.filter(s => s.clientId === resolved.client.id).map(s => s.rawSessionId).filter(Boolean));
+          outcome = await adapter.deliverMessage({
+            session: resolved.session,
+            message: resolved.message,
+            selection: args.selection,
+            restoreApp,
+            createNewSession: Boolean(resolved.createNewSession),
+            projectCwd: args.cwd || resolved.session.cwd || "",
+            onStage: reportStage,
+          });
+        } catch (err) {
+          outcome = { status: "error", error: task ? "Delivery unconfirmed. Inspect the client before retrying." : err.message };
+        }
+
+        let deliveryUncertain = false;
+        if (task) {
+          const uncertain = ["submit_not_verified", "queue_unconfirmed", "timeout"].includes(outcome?.deliveryStatus) || !outcome?.deliveryStatus;
+          deliveryUncertain = uncertain;
+          const stage = outcome?.deliveryStatus === "delivered" ? "delivered" : uncertain ? "unconfirmed" : "failed";
+          taskStore.update(task.taskId, { stage, error: outcome?.error || "" });
+          onDispatch();
+        }
+        if (outcome && outcome.status === "ok" && outcome.deliveryStatus === "delivered") {
+          const deliveryMode = outcome.deliveryMode || (outcome.transport === "codex-queue" ? "background" : "foreground");
+          const foregroundSwitchCount = Number.isFinite(outcome.foregroundSwitchCount)
+            ? outcome.foregroundSwitchCount
+            : (deliveryMode === "background" ? 0 : 1);
+          delegations.set(resolved.session.key, {
+            stage: "delivered",
+            clientId: resolved.client.id,
+            project: resolved.session.projectName,
+            previousKeys: snap.sessions.map(s => s.key),
+            wasBlankDraft: Boolean(resolved.session.isBlankDraft || resolved.createNewSession),
+            deliveredAt: ts,
+            startedAt: 0,
+            completedAt: 0,
+            deliveryMode,
+            foregroundSwitchCount,
+            verifiedInConversation: Boolean(outcome.verifiedInConversation),
+            messagePreview: resolved.message.slice(0, 120),
+            error: "",
+          });
+          return {
+            status: "ok",
+            stage: "delivered",
+            deliveryStatus: "delivered",
+            deliveryMode,
+            foregroundSwitchCount,
+            executionStatus: "pending_observation",
+            taskId: task?.taskId,
+            transport: outcome.transport || "desktop",
+            focusRestored: Boolean(outcome.focusRestored),
+            ...(outcome.focusRestoreReason ? { focusRestoreReason: outcome.focusRestoreReason } : {}),
+            ...(outcome.restoredAppBundleId ? { restoredAppBundleId: outcome.restoredAppBundleId } : {}),
+            ...(Number.isFinite(outcome.foregroundDurationMs) ? { foregroundDurationMs: outcome.foregroundDurationMs } : {}),
+            ...(outcome.selectedModel ? { selectedModel: outcome.selectedModel } : {}),
+            ...(outcome.previousSelection ? { previousSelection: outcome.previousSelection } : {}),
+            verifiedInConversation: Boolean(outcome.verifiedInConversation),
+            composerCleared: Boolean(outcome.composerCleared),
+            deliveredAt: new Date(ts).toISOString(),
+            client: resolved.client.id,
+            clientLabel: resolved.client.name,
+            sessionKey: resolved.session.key,
+            sessionId: resolved.session.sessionId,
+            sessionTitle: resolved.createNewSession
+              ? `(New chat in ${resolved.session.projectName})`
+              : resolved.session.isBlankDraft ? "(Current blank chat)" : resolved.session.title,
+            isBlankDraft: Boolean(resolved.session.isBlankDraft),
+            isNewSession: Boolean(resolved.createNewSession),
+            project: resolved.session.projectName || "",
+            note: outcome.transport === "codex-queue"
+              ? "Codex acknowledged queueing the prompt in the background for the exact thread (0 foreground switches). Check the task record for execution evidence."
+              : deliveryMode === "brief_foreground_restored"
+                ? `Prompt observed in the desktop conversation after ${foregroundSwitchCount} brief foreground switch, and your previous app focus was restored. Check the task record for execution evidence.`
+                : "Prompt observed in the desktop conversation. Check the task record for execution evidence.",
+          };
+        }
+
+        const finalStage = deliveryUncertain ? "unconfirmed" : "failed";
+        delegations.set(resolved.session.key, {
+          stage: finalStage,
+          deliveredAt: 0,
+          startedAt: 0,
+          completedAt: 0,
+          verifiedInConversation: false,
+          messagePreview: resolved.message.slice(0, 120),
+          error: outcome?.error || outcome?.deliveryStatus || "Delivery failed",
+        });
+
+        return {
+          status: "error",
+          stage: finalStage,
+          taskId: task?.taskId,
+          deliveryStatus: outcome?.deliveryStatus || "failed",
+          executionStatus: deliveryUncertain ? "pending_observation" : "not_started",
+          ...(Number.isFinite(outcome?.foregroundSwitchCount) ? { foregroundSwitchCount: outcome.foregroundSwitchCount } : {}),
+          ...(outcome?.focusRestored !== undefined ? { focusRestored: Boolean(outcome.focusRestored) } : {}),
+          ...(Array.isArray(outcome?.availableModels) ? { availableModels: outcome.availableModels } : {}),
+          ...(Array.isArray(outcome?.unavailableModels) ? { unavailableModels: outcome.unavailableModels } : {}),
+          client: resolved.client.id,
+          clientLabel: resolved.client.name,
+          sessionKey: resolved.session.key,
+          error: outcome?.error || "Failed to deliver message to desktop session.",
+        };
       };
-    }
 
-    delegations.set(resolved.session.key, {
-      stage: "failed",
-      deliveredAt: 0,
-      startedAt: 0,
-      completedAt: 0,
-      verifiedInConversation: false,
-      messagePreview: resolved.message.slice(0, 120),
-      error: outcome?.error || outcome?.deliveryStatus || "Delivery failed",
+      return needsForeground ? enqueueGuiTransaction(executeTransaction) : executeTransaction();
     });
-
-    return {
-      status: "error",
-      stage: deliveryUncertain ? "unconfirmed" : "failed",
-      taskId: task?.taskId,
-      deliveryStatus: outcome?.deliveryStatus || "failed",
-      executionStatus: deliveryUncertain ? "pending_observation" : "not_started",
-      client: resolved.client.id,
-      clientLabel: resolved.client.name,
-      sessionKey: resolved.session.key,
-      error: outcome?.error || "Failed to deliver message to desktop session.",
-    };
   }
 
   return {

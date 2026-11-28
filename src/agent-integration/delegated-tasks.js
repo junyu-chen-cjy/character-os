@@ -8,6 +8,7 @@ const { readAntigravityTurns } = require("./antigravity-turns");
 const { CODEX_THREAD_ID_RE: uuid } = require("../codex-thread-id");
 
 const terminal = new Set(["completed", "failed", "interrupted", "reply_observed"]);
+const inFlightStages = new Set(["dispatching", "locating", "switching_model"]);
 const readers = { codex: readCodexTurns, antigravity: readAntigravityTurns };
 function createDelegatedTasks({ file, now = Date.now, readTurns = readers } = {}) {
   let tasks;
@@ -38,11 +39,14 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers } = {}
   }
   function begin(session, prompt, request, knownIds) {
     const rows = load();
-    if (rows.some(t => t.sessionKey === session.key && !terminal.has(t.stage))) {
+    const taskSessionKey = session.isNewSession
+      ? `${session.key}:${randomUUID().slice(0, 8)}`
+      : session.key;
+    if (!session.isNewSession && rows.some(t => t.sessionKey === taskSessionKey && !terminal.has(t.stage))) {
       throw new Error("This session already has an unresolved delegation. Check its result before sending again.");
     }
     const t = {
-      taskId: randomUUID(), client: session.clientId, sessionKey: session.key,
+      taskId: randomUUID(), client: session.clientId, sessionKey: taskSessionKey,
       sessionId: session.rawSessionId || null, title: session.title, project: session.projectName,
       cwd: session.cwd, request, prompt, sentAt: now(), stage: "dispatching",
       priorIds: session.rawSessionId ? [] : knownIds, turnId: null, result: "", error: "",
@@ -91,7 +95,7 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers } = {}
   function refresh(sessions, recent = []) {
     if (refreshing) return refreshing;
     refreshing = (async () => {
-      for (const t of load().filter(t => (t.stage !== "dispatching" || now() - t.sentAt > 30_000) && !terminal.has(t.stage))) {
+      for (const t of load().filter(t => (!inFlightStages.has(t.stage) || now() - t.sentAt > 35_000) && !terminal.has(t.stage))) {
         await reconcileOne(t, sessions, recent);
       }
     })().finally(() => { refreshing = null; });

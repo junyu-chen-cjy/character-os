@@ -78,7 +78,7 @@ function createOrchestratorTools({ registry, platform, adapters, taskStore, refr
           "confirmed_send", "scoped_turn_history", ...(c.id === "codex" ? ["open_local_folder", "queue_by_thread_uuid"] : [])] : [],
         cancellation: c.id === "codex" && hasSharedCodexDaemon() ? "confirmed, exact turn on shared daemon" : "Use the client's native Stop control",
       })) })),
-    tool("list_agent_models", "Read real model choices and supported efforts for Codex or standalone Antigravity, optionally scoped to an exact session_key (automatically inspects existing or blank Antigravity conversations without requiring manual focus first).",
+    tool("list_agent_models", "Background-only model inspection (NEVER activates Antigravity during Prepare). For Codex, returns official app-server model/list and thread selection. For Antigravity, reads live current model via background AX plus any previously observed available/unavailable models (setting requiresExecutionVerification=true when live menu verification will happen post-confirmation).",
       { client, session_key: string }, ["client"], async a => {
         if (!Object.hasOwn(adapters, a.client) || !adapters[a.client].listModels) return failure("Unknown client or no model discovery support.");
         const session = a.session_key ? await sessionFor(a.session_key) : null;
@@ -99,7 +99,7 @@ function createOrchestratorTools({ registry, platform, adapters, taskStore, refr
       }, async a => ({ confirm: { action: "create_project", cwd: newPath(a.name) } })),
     tool("open_project", "Open an existing project. Codex accepts a local folder. Antigravity opens a draft in a registered project.",
       { client, path: string }, ["client","path"], a => openOrDraft(a, false)),
-    tool("create_agent_session", "Open and verify an empty desktop draft in an already registered project. ID appears after first message.",
+    tool("create_agent_session", "Open an empty desktop draft in an already registered project ONLY when the user explicitly asks to open a blank chat without sending a task. To delegate a task to a new chat, call send_agent_message with create_new_session=true and project instead so Prepare stays in the background.",
       { client, path: string }, ["client","path"], a => openOrDraft(a, true)),
     tool("search_agent_sessions", "Search recent client sessions by title, ID, project and time; an explicit Codex title or absolute project path also searches official thread history.",
       { client, query: string, path: string, since: { type: "string", description: "ISO date/time" } }, [], async a => {

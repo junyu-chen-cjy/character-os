@@ -48,13 +48,25 @@ const STRINGS = {
     stepReadingQuota: "Checking AI quotas…",
     stepReadQuota: "Checked AI quotas",
     stepSendingAgent: "Sending task to Agent…",
+    stepPreparing: "Preparing delegation in background…",
+    stepLocating: "Locating target session…",
+    stepSwitchingModel: "Switching client model & effort…",
     stepConfirmTitle: "Confirm Agent delegation",
     stepConfirmSend: "Send",
     confirmCreate: "Create folder", shareExcerpt: "Share this excerpt with the configured model", chooseTarget: "Choose project and conversation",
     stepTaskSent: "Submitted (awaiting Agent start)",
-    stepTaskQueued: "Codex queued the task",
+    stepTaskQueued: "Codex queued in background (0 switches)",
+    stepUnconfirmed: "Submission unconfirmed (inspect client before retrying)",
+    stepRunning: "Agent running…",
+    stepAwaitingApproval: "Awaiting native Agent approval",
+    stepCompleted: "Completed",
     currentTargetModel: "Current client model", targetEffort: "Client effort",
     stepBlankDraftLabel: "Current blank chat",
+    stepNewSessionLabel: "New blank chat (created in {project} after confirm)",
+    badgeBackgroundDelivery: "Background delivery · no foreground switch",
+    badgeBriefForeground: "1x brief client switch after confirm · auto-restores",
+    badgeModelPendingVerify: "Model verified on live menu during execute",
+    badgeModelVerified: "Model verified",
     stepCancelled: "Cancelled",
     stepFailed: "Failed",
     stepOpenBtn: "Open",
@@ -113,13 +125,25 @@ const STRINGS = {
     stepReadingQuota: "正在读取服务额度…",
     stepReadQuota: "已读取服务额度",
     stepSendingAgent: "正在向 Agent 发送任务…",
+    stepPreparing: "正在后台准备委托信息…",
+    stepLocating: "正在定位目标会话…",
+    stepSwitchingModel: "正在切换客户端模型与档位…",
     stepConfirmTitle: "等待确认 · 发送任务",
     stepConfirmSend: "确认发送",
     confirmCreate: "创建文件夹", shareExcerpt: "向当前模型提供以下摘录", chooseTarget: "选择项目和会话",
     stepTaskSent: "已提交任务（等待 Agent 开始执行）",
-    stepTaskQueued: "Codex 已将任务加入队列",
+    stepTaskQueued: "Codex 已后台入队（不切前台）",
+    stepUnconfirmed: "提交状态未确认（请先检查客户端，勿自动重试）",
+    stepRunning: "Agent 执行中…",
+    stepAwaitingApproval: "等待客户端原生审批",
+    stepCompleted: "已完成",
     currentTargetModel: "保留客户端当前模型", targetEffort: "客户端推理档位",
     stepBlankDraftLabel: "当前空白对话",
+    stepNewSessionLabel: "新建空白对话（确认后在 {project} 自动创建）",
+    badgeBackgroundDelivery: "后台直接投递 · 不切前台",
+    badgeBriefForeground: "确认后短暂切换 1 次客户端并自动切回",
+    badgeModelPendingVerify: "模型将在执行时按实时菜单核验",
+    badgeModelVerified: "模型已核验",
     stepCancelled: "已取消",
     stepFailed: "执行失败",
     stepOpenBtn: "打开",
@@ -178,13 +202,25 @@ const STRINGS = {
     stepReadingQuota: "正在讀取服務額度…",
     stepReadQuota: "已讀取服務額度",
     stepSendingAgent: "正在向 Agent 傳送任務…",
+    stepPreparing: "正在背景準備委託資訊…",
+    stepLocating: "正在定位目標工作階段…",
+    stepSwitchingModel: "正在切換用戶端模型與等級…",
     stepConfirmTitle: "等待確認 · 傳送任務",
     stepConfirmSend: "確認傳送",
     confirmCreate: "建立資料夾", shareExcerpt: "向目前模型提供以下摘錄", chooseTarget: "選擇專案及對話",
     stepTaskSent: "已提交任務（等待 Agent 開始執行）",
-    stepTaskQueued: "Codex 已將任務加入佇列",
+    stepTaskQueued: "Codex 已背景加入佇列（不切前景）",
+    stepUnconfirmed: "提交狀態未確認（請先檢查用戶端，勿自動重試）",
+    stepRunning: "Agent 執行中…",
+    stepAwaitingApproval: "等待用戶端原生核准",
+    stepCompleted: "已完成",
     currentTargetModel: "保留用戶端目前模型", targetEffort: "用戶端推理等級",
     stepBlankDraftLabel: "目前空白對話",
+    stepNewSessionLabel: "新建空白對話（確認後在 {project} 自動建立）",
+    badgeBackgroundDelivery: "背景直接投遞 · 不切前景",
+    badgeBriefForeground: "確認後短暫切換 1 次用戶端並自動切回",
+    badgeModelPendingVerify: "模型將在執行時依即時選單核驗",
+    badgeModelVerified: "模型已核驗",
     stepCancelled: "已取消",
     stepFailed: "執行失敗",
     stepOpenBtn: "開啟",
@@ -455,7 +491,16 @@ function stepHeadline(step) {
     return step.status === "running" ? t("stepReadingQuota") : t("stepReadQuota");
   }
   if (step.tool === "send_agent_message") {
-    if (step.status === "running") return t("stepSendingAgent");
+    if (step.status === "running") {
+      if (step.stage === "preparing") return t("stepPreparing");
+      if (step.stage === "locating") return t("stepLocating");
+      if (step.stage === "switching_model") return t("stepSwitchingModel");
+      return t("stepSendingAgent");
+    }
+    if (step.stage === "unconfirmed") return t("stepUnconfirmed");
+    if (step.stage === "started") return t("stepRunning");
+    if (step.stage === "awaiting_approval") return t("stepAwaitingApproval");
+    if (step.stage === "completed") return t("stepCompleted");
     if (step.transport === "codex-queue") return t("stepTaskQueued");
     if (step.deliveryStatus === "delivered" || step.deliveryStatus === "sent") return t("stepTaskSent");
     if (step.ambiguousCount) return t("stepFoundSessions").replace("{n}", String(step.ambiguousCount));
@@ -532,14 +577,36 @@ function renderStepsBlock(steps) {
       const c = step.confirmation;
       const meta = document.createElement("div");
       meta.className = "confirm-meta";
-      const sessionLabel = c.isBlankDraft ? t("stepBlankDraftLabel") : c.sessionTitle;
+      const sessionLabel = c.isNewSession
+        ? t("stepNewSessionLabel").replace("{project}", c.project || c.cwd || "")
+        : c.isBlankDraft ? t("stepBlankDraftLabel") : c.sessionTitle;
       meta.textContent = [c.clientLabel || c.client, c.cwd || c.project, sessionLabel].filter(Boolean).join(" · ");
+      if (c.action === "send_agent_message") {
+        const badges = document.createElement("div");
+        badges.className = "confirm-badges";
+        if (typeof c.willSwitchForeground === "boolean") {
+          const fgBadge = document.createElement("span");
+          fgBadge.className = `confirm-badge ${c.willSwitchForeground ? "is-fg" : "is-bg"}`;
+          fgBadge.textContent = t(c.willSwitchForeground ? "badgeBriefForeground" : "badgeBackgroundDelivery");
+          badges.append(fgBadge);
+        }
+        if (c.model || c.effort) {
+          const mvBadge = document.createElement("span");
+          mvBadge.className = "confirm-badge";
+          mvBadge.textContent = t(c.modelVerification === "pending-execution-verification" ? "badgeModelPendingVerify" : "badgeModelVerified");
+          badges.append(mvBadge);
+        }
+        if (badges.childElementCount) meta.append(badges);
+      }
       const selector = document.createElement("select");
       if (c.choices?.length) {
         selector.setAttribute("aria-label", t("chooseTarget"));
         selector.add(new Option(t("chooseTarget"), ""));
         for (const item of c.choices) {
-          selector.add(new Option([item.client, item.cwd || item.project, item.sessionTitle || t("stepBlankDraftLabel"), item.sessionKey].filter(Boolean).join(" · "), item.sessionKey));
+          const itemLabel = item.isNewSession
+            ? t("stepNewSessionLabel").replace("{project}", item.project || item.cwd || "")
+            : (item.sessionTitle || t("stepBlankDraftLabel"));
+          selector.add(new Option([item.client, item.cwd || item.project, itemLabel, item.sessionKey].filter(Boolean).join(" · "), item.sessionKey));
         }
         selector.value = c.sessionKey || "";
         meta.append(selector);

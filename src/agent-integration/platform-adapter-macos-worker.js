@@ -712,21 +712,36 @@ function inspectModelOptions(ax, root, wanted, app, { inspectSubmenus = false } 
   let modelRow;
   let modelLabelText = "";
   let ambiguousModel = false;
+  let matchedUnavailable = null;
   const choiceRows = [];
+  const UNAVAILABLE_HINT_RE = /\b(?:unavailable|not available|disabled|quota exceeded|limit reached|out of quota|upgrade to use)\b|不可用|暂不可用|已禁用|额度不足|配额已满/i;
   ax.walkTree(menu.el, el => {
     const role = ax.getText(el, "AXRole");
     if (!["AXMenuItem", "AXRadioButton", "AXOption", "AXMenuItemRadio"].includes(role)) return null;
     const rawLabel = nativeLabel(ax, el);
+    const helpText = normalizeLabel(ax.getText(el, "AXHelp") || ax.getText(el, "AXRoleDescription") || "");
     const label = cleanModelPickerLabel(rawLabel);
     if (!label || /^(?:View Usage|查看用量|用量)$/i.test(label) || normalizeEffort(label)) return null;
     const candidate = splitModelLabel(label);
-    const available = ax.getBool(el, "AXEnabled") !== false;
-    const entry = { ...candidate, available, efforts: candidate.effort ? [candidate.effort] : [] };
+    const axEnabled = ax.getBool(el, "AXEnabled") !== false && ax.getBool(el, "AXDisabled") !== true;
+    const unavailableMatch = UNAVAILABLE_HINT_RE.exec(`${rawLabel} ${helpText}`);
+    const available = Boolean(axEnabled && !unavailableMatch);
+    const unavailableReason = !axEnabled ? "disabled_in_client" : (unavailableMatch ? unavailableMatch[0] : "");
+    const entry = {
+      ...candidate,
+      available,
+      ...(unavailableReason ? { unavailableReason } : {}),
+      efforts: candidate.effort ? [candidate.effort] : [],
+    };
     choices.push(entry);
     if (!wanted && inspectSubmenus && available && !candidate.effort) {
       choiceRows.push({ entry, rawLabel, frame: ax.getFrame(el) });
     }
-    if (wanted && available && comparable(wanted.model || current.model) === comparable(candidate.model)) {
+    if (wanted && comparable(wanted.model || current.model) === comparable(candidate.model)) {
+      if (!available) {
+        matchedUnavailable = entry;
+        return null;
+      }
       if (modelRow) {
         ambiguousModel = true;
         return true;
@@ -787,6 +802,17 @@ function inspectModelOptions(ax, root, wanted, app, { inspectSubmenus = false } 
     const closed = ax.performAction(expanded.el, ax.cfStr("AXCancel")) === 0;
     ax.release(expanded.el);
     if (!closed && app && ax.isAppFrontmost(app)) ax.sendKey(KEYCODE_ESCAPE);
+  }
+  if (wanted && (matchedUnavailable || !modelRow)) {
+    return {
+      status: "error",
+      unavailable: true,
+      current,
+      choices,
+      error: matchedUnavailable
+        ? `Model "${matchedUnavailable.model}" is currently unavailable or disabled in the client menu.`
+        : `Requested model "${wanted.model || current.model}" was not found among available models in the client menu.`,
+    };
   }
   return wanted ? { status: "error", current, choices, error: "The exact model and effort could not be selected and verified." }
     : { status: "ok", current, choices };
@@ -1156,12 +1182,71 @@ function composerText(ax, composer) {
   return text;
 }
 
+function ensureBlankDraftInForeground(ax, { bundleId, clientType, project, cwd, winEl, app, knownModels }) {
+  const snapOpts = { bundleId, clientType, knownModels };
+  const snap = () => inspectSnapshot(ax, snapOpts);
+  const before = snap();
+  const matches = s => s.isBlankDraft && (!project || s.activeProjectName === project) && s.hasComposer;
+  if (matches(before)) return { status: "ok", snap: before, existingBlank: true };
+
+  if (clientType === "codex" && typeof cwd === "string" && cwd.startsWith("/")) {
+    const url = new URL("codex://new");
+    url.searchParams.set("path", cwd);
+    try { execFileSync("/usr/bin/open", ["-b", bundleId, url.href], { timeout: 5000 }); } catch {}
+    for (let attempt = 0; attempt < 10 && !isCancelled(); attempt++) {
+      sleepSync(200);
+      const next = snap();
+      if (matches(next)) return { status: "ok", snap: next };
+    }
+    return { status: "error", deliveryStatus: "session_not_found", error: `Codex opened the draft link for "${project}", but the selected project could not be verified.` };
+  }
+
+  const labels = clientType === "codex"
+    ? [`Start new chat in ${project}`, `在 ${project} 中开始新聊天`]
+    : [`Project: ${project}`];
+  const links = before.projectLinks?.filter(p => p.name === project) || [];
+  if (links.length > 1) return { status: "error", deliveryStatus: "session_mismatch", error: "Multiple registered projects have this name." };
+  const button = findButtonByTitle(ax, winEl, (label, el) => {
+    if (links.length) {
+      const route = desktopRoute(ax, el);
+      return label === "New Conversation in Project" && route.blank && route.projectId === links[0].id;
+    }
+    return labels.includes(label);
+  });
+  if (!button) return { status: "error", deliveryStatus: "session_not_found", error: `Project "${project}" was not found in the ${clientType} sidebar.` };
+  try {
+    const code = ax.performAction(button, ax.cfStr("AXPress"));
+    if (code !== 0) return { status: "error", deliveryStatus: "session_not_found", error: `Client rejected the project control (AX ${code}).` };
+  } finally { ax.release(button); }
+
+  sleepSync(300);
+  let selected = snap();
+  for (let attempt = 0; !matches(selected) && attempt < 5 && !isCancelled(); attempt++) {
+    sleepSync(220);
+    selected = snap();
+  }
+  if (!matches(selected) && clientType === "antigravity" && selected.activeProjectName === project && ax.isAppFrontmost(app)) {
+    ax.sendKey(45, K_CG_EVENT_FLAG_MASK_COMMAND); // Cmd+N: official macOS New Conversation shortcut
+    for (let attempt = 0; attempt < 5 && !isCancelled(); attempt++) {
+      sleepSync(220);
+      selected = snap();
+      if (matches(selected)) break;
+    }
+  }
+  if (!matches(selected)) {
+    return { status: "error", deliveryStatus: "session_verification_failed", error: `Could not verify a new blank conversation in project "${project}".` };
+  }
+  return { status: "ok", snap: selected };
+}
+
 function deliverMessage(ax, {
   bundleId,
   clientType,
   targetTitle,
   targetId,
   isBlankDraft,
+  createNewSession = false,
+  projectCwd = "",
   expectedProject,
   expectedSnippet,
   knownModels,
@@ -1231,7 +1316,7 @@ function deliverMessage(ax, {
     ax.setAttr(primary.el, ax.cfStr("AXMain"), ax.cfTrue);
     sleepSync(90);
 
-    // 1. Verify or switch to the requested conversation before touching the composer.
+    // 1. Verify, create, or switch to the requested conversation in this single foreground transaction.
     const snapOpts = { bundleId, clientType, knownModels };
     let currentSnap = inspectSnapshot(ax, snapOpts);
     const wantTitle = normalizeLabel(targetTitle || "");
@@ -1243,20 +1328,37 @@ function deliverMessage(ax, {
       return Boolean(cur && cur === target);
     };
 
-    if (clientType === "codex" && targetId && !isBlankDraft) {
+    if (createNewSession) {
+      const created = ensureBlankDraftInForeground(ax, {
+        bundleId,
+        clientType,
+        project: expectedProject,
+        cwd: projectCwd,
+        winEl: primary.el,
+        app: axApp,
+        knownModels,
+      });
+      if (created.status !== "ok") {
+        for (const w of wins) ax.release(w.el);
+        outcome = created;
+        return outcome;
+      }
+      currentSnap = created.snap;
+    } else if (clientType === "codex" && targetId && !isBlankDraft) {
       for (let attempt = 0; !activeMatchesTitle(currentSnap) && attempt < 12 && !isCancelled(); attempt++) {
         sleepSync(220);
         currentSnap = inspectSnapshot(ax, snapOpts);
       }
     }
-    if (isBlankDraft) {
+    if (isBlankDraft || createNewSession) {
       if (!currentSnap.isBlankDraft || (expectedProject && currentSnap.activeProjectName !== expectedProject)) {
         for (const w of wins) ax.release(w.el);
-        return {
+        outcome = {
           status: "error",
           deliveryStatus: "session_mismatch",
           error: "The target client is no longer on the blank draft conversation. Aborted to avoid sending to the wrong chat.",
         };
+        return outcome;
       }
     } else if (wantTitle && !activeMatchesTitle(currentSnap)) {
       const targetComp = comparable(wantTitle);
@@ -1316,12 +1418,29 @@ function deliverMessage(ax, {
       return { status: "error", deliveryStatus: "session_mismatch", error: "The desktop target is busy or ambiguous." };
     }
 
+    let observedModels = null;
     if (selection?.model || selection?.effort) {
       const actual = selected.currentModel;
       if (!matchesModel(selection, actual)) {
+        let switchRes = null;
         if (clientType === "codex") switchCodexModel(ax, axApp, primary.el, selection, actual, knownModels);
         else if (ax.isAppFrontmost(axApp)) {
-          inspectModelOptions(ax, primary.el, selection, axApp);
+          switchRes = inspectModelOptions(ax, primary.el, selection, axApp);
+          if (Array.isArray(switchRes?.choices) && switchRes.choices.length) {
+            observedModels = switchRes.choices;
+          }
+          if (switchRes?.unavailable) {
+            for (const w of wins) ax.release(w.el);
+            outcome = {
+              status: "error",
+              deliveryStatus: "model_unavailable",
+              previousSelection: actual,
+              observedModels,
+              availableModels: (observedModels || []).filter(c => c.available !== false).map(c => c.model),
+              error: switchRes.error,
+            };
+            return outcome;
+          }
         }
         let confirmed;
         for (let attempt = 0; attempt < 5 && !isCancelled(); attempt++) {
@@ -1331,9 +1450,15 @@ function deliverMessage(ax, {
         }
         if (!confirmed || !sameTarget(confirmed) || !matchesModel(selection, confirmed.currentModel)) {
           for (const w of wins) ax.release(w.el);
-          return { status: "error", deliveryStatus: "model_not_verified",
-            previousSelection: actual, selectedModel: confirmed?.currentModel || null,
-            error: "The client did not verify the requested model and effort in the target conversation." };
+          outcome = {
+            status: "error",
+            deliveryStatus: "model_not_verified",
+            previousSelection: actual,
+            selectedModel: confirmed?.currentModel || null,
+            ...(observedModels ? { observedModels } : {}),
+            error: "The client did not verify the requested model and effort in the target conversation.",
+          };
+          return outcome;
         }
       }
     }
@@ -1478,6 +1603,7 @@ function deliverMessage(ax, {
         activeTitle: wantTitle || currentSnap.activeConversationTitle || "",
         previousSelection: selected.currentModel || null,
         selectedModel: ready.currentModel || null,
+        ...(observedModels ? { observedModels } : {}),
       };
       return outcome;
     } finally {
@@ -1494,16 +1620,19 @@ function deliverMessage(ax, {
       restoreOutcome = ax.restoreFrontmostApp(restoreTarget, running.pid);
     }
     ax.release(axApp);
-    if (outcome && outcome.status === "ok") {
+    if (outcome && typeof outcome === "object") {
+      outcome.foregroundSwitchCount = activatedByUs ? 1 : 0;
       outcome.foregroundDurationMs = foregroundDurationMs;
       outcome.focusRestored = Boolean(restoreOutcome?.restored);
       outcome.focusRestoreReason = restoreOutcome?.reason || "";
       outcome.restoredAppBundleId = restoreOutcome?.bundleId || "";
-      outcome.deliveryMode = !activatedByUs
-        ? "foreground"
-        : restoreOutcome?.restored
-          ? "brief_foreground_restored"
-          : "foreground";
+      if (outcome.status === "ok") {
+        outcome.deliveryMode = !activatedByUs
+          ? "foreground"
+          : restoreOutcome?.restored
+            ? "brief_foreground_restored"
+            : "foreground";
+      }
     }
   }
 }
