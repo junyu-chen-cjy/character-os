@@ -220,3 +220,20 @@ describe("Phase B1: chat-provider tool_calls streaming & Agent Core loop", () =>
   });
 
 });
+
+it("passes the selected profile's optional reasoning effort to the model request", async () => {
+  let payload;
+  await runAgentTurn({
+    endpoint: "http://127.0.0.1/v1/chat/completions",
+    model: "local-model",
+    reasoningEffort: "medium",
+    apiKey: "",
+    messages: [{ role: "user", content: "test" }],
+    streamReplyFn: async request => {
+      payload = request;
+      return { toolCalls: [] };
+    },
+  });
+  assert.equal(payload.model, "local-model");
+  assert.equal(payload.reasoningEffort, "medium");
+});

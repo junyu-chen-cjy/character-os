@@ -1047,15 +1047,16 @@ function deliverMessage(ax, { bundleId, clientType, targetTitle, targetId, isBla
 function discoverModelOptions(ax, input) {
   const snap = inspectSnapshot(ax, input);
   if (!snap.running || !snap.trusted || !snap.currentModel) return { status: "unavailable", current: null, choices: [] };
+  const identity = { sessionId: snap.activeSessionId || null, project: snap.activeProjectName || "", isBlankDraft: snap.isBlankDraft };
   if (!input.inspectMenu || snap.isGenerating || !snap.isActive) {
-    return { status: "ok", current: snap.currentModel, choices: [], evidence: "current-composer" };
+    return { status: "ok", current: snap.currentModel, choices: [], ...identity, evidence: "current-composer" };
   }
   const app = ax.createApp(snap.pid);
   const windows = ax.getAppWindows(app);
   try {
     const win = windows.find(w => w.subrole === "AXStandardWindow") || windows[0];
-    if (!win || !ax.isAppFrontmost(app)) return { status: "ok", current: snap.currentModel, choices: [] };
-    return inspectModelOptions(ax, win.el);
+    if (!win || !ax.isAppFrontmost(app)) return { status: "ok", current: snap.currentModel, choices: [], ...identity };
+    return { ...inspectModelOptions(ax, win.el), ...identity };
   } finally {
     for (const w of windows) ax.release(w.el);
     ax.release(app);

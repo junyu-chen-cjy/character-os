@@ -379,22 +379,30 @@ function createAgentRegistry({
     if (resolved.error) return { status: "error", error: resolved.error };
     if (resolved.needsDisambiguation) return resolved;
 
-    return {
-      confirm: {
-        action: "send_agent_message",
-        client: resolved.client.id,
-        clientLabel: resolved.client.name,
-        bundleId: resolved.client.bundleId,
-        sessionKey: resolved.session.key,
-        sessionId: resolved.session.sessionId,
-        sessionTitle: resolved.session.isBlankDraft ? "" : resolved.session.title,
-        isBlankDraft: resolved.session.isBlankDraft,
-        project: resolved.session.projectName || "",
-        cwd: resolved.session.cwd || "",
-        message: resolved.message,
-        deliveryMethod: platformAdapter?.isMac ? "macOS Accessibility (verified desktop session)" : "unsupported",
-      },
-    };
+    const option = session => ({
+      client: session.clientId,
+      clientLabel: session.clientName,
+      sessionKey: session.key,
+      sessionId: session.sessionId,
+      sessionTitle: session.isBlankDraft ? "" : session.title,
+      isBlankDraft: session.isBlankDraft,
+      project: session.projectName || "",
+      cwd: session.cwd || "",
+      currentModel: session.currentModel || null,
+    });
+    const target = option(resolved.session);
+    const choices = [target, ...snap.sessions.filter(session => session.key !== target.sessionKey
+      && session.kind === "desktop" && session.canDelegate
+      && !["running", "awaiting_approval"].includes(session.status)
+      && snap.clients.some(client => client.id === session.clientId && client.running)).slice(0, 11).map(option)];
+    return { confirm: {
+      ...target,
+      action: "send_agent_message",
+      bundleId: resolved.client.bundleId,
+      choices,
+      message: resolved.message,
+      deliveryMethod: platformAdapter?.isMac ? "macOS Accessibility (verified desktop session)" : "unsupported",
+    } };
   }
 
   async function delegateMessage(args = {}) {

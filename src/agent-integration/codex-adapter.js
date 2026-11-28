@@ -8,7 +8,7 @@ const { findCodexBinary } = require("../codex-app-server-quota");
 
 const { promisify } = require("node:util");
 const { CODEX_THREAD_ID_RE } = require("../codex-thread-id");
-const { comparable } = require("./model-selection");
+const { comparable, matchesModel } = require("./model-selection");
 const { isCodexDesktopOriginator } = require("../../hooks/codex-originator");
 const execFileAsync = promisify(execFile);
 
@@ -162,6 +162,7 @@ async function queryCodexAppServerThreads({ limit = 20, searchTerm, cwd, ...opti
         ? "desktop"
         : "cli",
       model: typeof t.model === "string" ? t.model : "",
+      effort: typeof t.reasoningEffort === "string" ? t.reasoningEffort : "",
       updatedAt: Number(t.updatedAt) > 0 ? (Number(t.updatedAt) < 1e12 ? Number(t.updatedAt) * 1000 : Number(t.updatedAt)) : 0,
       loadedStatus: t.status?.type || "notLoaded",
     }));
@@ -170,6 +171,14 @@ async function queryCodexAppServerThreads({ limit = 20, searchTerm, cwd, ...opti
 
 // Project only text messages from the requested page. Tool calls, command output,
 // reasoning, attachments and other threads never leave this adapter.
+async function readCodexSessionModel(threadId) {
+  if (!CODEX_THREAD_ID_RE.test(threadId)) return null;
+  const { result } = await queryCodexMetadata("thread/read", { threadId, includeTurns: false });
+  const thread = result?.thread;
+  if (thread?.id !== threadId || !isCodexDesktopOriginator(thread.originator) || !thread.model) return null;
+  return { model: thread.model, effort: thread.reasoningEffort || "", source: "app-server-thread-read" };
+}
+
 async function readCodexTurns(threadId, limit = 3) {
   if (!CODEX_THREAD_ID_RE.test(threadId)) throw new Error("Invalid Codex thread ID.");
   const reply = await queryCodexMetadata("thread/turns/list", {
@@ -368,6 +377,7 @@ function createCodexAdapter({
         isCurrentVisible: isVisible,
         inSidebar,
         title: hook?.displayTitle || thread.title || thread.projectName || thread.id,
+        currentModel: thread.model ? { model: thread.model, effort: thread.effort } : null,
         cwd: hook?.cwd || thread.cwd,
         projectName: projectNameFromPath(hook?.cwd || thread.cwd) || thread.projectName,
         status,
@@ -492,10 +502,12 @@ function createCodexAdapter({
       evidence: registered ? "registered-project-and-open-request" : "desktop-open-requested" };
   }
 
-  async function listModels() {
+  async function listModels(session) {
     const { status, result } = await queryCodexMetadata("model/list", { limit: 100, includeHidden: false });
-    const visible = await platformAdapter.inspectModels?.(CODEX_BUNDLE_ID, "codex");
-    return { status, current: visible?.current || null, source: "app-server-model-list",
+    const selection = session?.rawSessionId ? await readCodexSessionModel(session.rawSessionId)
+      : (await platformAdapter.inspectModels?.(CODEX_BUNDLE_ID, "codex"))?.current;
+
+    return { status, current: selection || null, source: "app-server-model-list",
       models: (result?.data || []).filter(m => !m.hidden).map(m => ({
         id: m.model, name: m.displayName, available: true, isDefault: m.isDefault,
         defaultEffort: m.defaultReasoningEffort,
@@ -504,19 +516,23 @@ function createCodexAdapter({
   }
 
   async function deliverMessage({ session, message, selection }) {
+    const canQueue = session?.kind === "desktop" && session.source?.startsWith("app-server") && CODEX_THREAD_ID_RE.test(session.rawSessionId);
+    let modelChoice;
     if (selection?.model) {
       const { models } = await listModels();
-      const exact = models.find(m => [m.id, m.name].some(value => comparable(value) === comparable(selection.model)));
-      if (!exact || (selection.effort && !exact.efforts.includes(selection.effort))) {
+      modelChoice = models.find(m => [m.id, m.name].some(value => comparable(value) === comparable(selection.model)));
+      if (!modelChoice || (selection.effort && !modelChoice.efforts.includes(selection.effort))) {
         return { status: "error", deliveryStatus: "model_not_verified", error: "The official Codex catalog did not advertise this model and effort." };
       }
-      selection = { ...selection, model: exact.name };
     }
-    if ((selection?.model || selection?.effort) && !session.isBlankDraft) {
-      return { status: "error", deliveryStatus: "model_not_verified",
-        error: "Exact Codex queue delivery has no model override. Select the model in Codex and send from its composer." };
-    }
-    if (session?.kind === "desktop" && session.source?.startsWith("app-server") && CODEX_THREAD_ID_RE.test(session.rawSessionId)) {
+    if (canQueue) {
+      if (selection?.model || selection?.effort) {
+        const requested = { ...selection, model: modelChoice?.id || "" };
+        if (!matchesModel(requested, await readCodexSessionModel(session.rawSessionId))) {
+          return { status: "error", deliveryStatus: "model_not_verified",
+            error: "Codex's saved thread model or effort differs. The queue cannot change it. Select the desired configuration in Codex first." };
+        }
+      }
       try {
         await executeFile(findCodexBinary(), ["queue", `--thread=${session.rawSessionId}`, `--message=${message}`], { timeout: 8000 });
         return { status: "ok", deliveryStatus: "delivered", transport: "codex-queue" };
@@ -528,7 +544,7 @@ function createCodexAdapter({
       bundleId: CODEX_BUNDLE_ID,
       clientType: "codex",
       expectedProject: session?.projectName,
-      selection,
+      selection: modelChoice ? { ...selection, model: modelChoice.name } : selection,
       targetTitle: session?.isBlankDraft ? "" : (session?.title || ""),
       isBlankDraft: Boolean(session?.isBlankDraft),
       message,

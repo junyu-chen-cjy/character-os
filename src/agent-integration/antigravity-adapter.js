@@ -89,6 +89,7 @@ function createAntigravityAdapter({
         kind: "desktop",
         isBlankDraft: true,
         isCurrentVisible: true,
+        currentModel: desktop.currentModel || null,
         title: "",
         cwd: "",
         projectName: desktop.activeProjectName || "",
@@ -147,6 +148,7 @@ function createAntigravityAdapter({
         kind: "desktop",
         isBlankDraft: false,
         isCurrentVisible: conv.isCurrentVisible,
+        currentModel: conv.isCurrentVisible ? desktop.currentModel || null : null,
         inSidebar: true,
         axSessionId: conv.id || null,
         title: conv.title,
@@ -285,8 +287,14 @@ function createAntigravityAdapter({
     id: ANTIGRAVITY_CLIENT_ID,
     name: "Antigravity",
     bundleId: ANTIGRAVITY_BUNDLE_ID,
-    async listModels() {
+    async listModels(session) {
+      if (session && !session.isCurrentVisible) return { status: "unavailable", models: [], current: null,
+        error: "Focus the exact Antigravity conversation before inspecting its composer." };
       const live = await platformAdapter.inspectModels?.(ANTIGRAVITY_BUNDLE_ID, ANTIGRAVITY_CLIENT_ID, true);
+      if (session && live?.current && (session.axSessionId ? session.axSessionId !== live.sessionId
+        : !session.isBlankDraft || !live.isBlankDraft || session.projectName !== live.project)) {
+        return { status: "unavailable", models: [], current: null, error: "The visible session changed." };
+      }
       return { ...live, source: "desktop-accessibility", models: (live?.choices || []).map(c => ({
         id: c.model, name: c.model, available: c.available, efforts: c.effort ? [c.effort] : [],
         quotaGroup: /^Gemini\b/i.test(c.model) ? "antigravity-gemini"

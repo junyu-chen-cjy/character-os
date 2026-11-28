@@ -483,6 +483,7 @@ function renderStepsBlock(steps) {
         for (const item of c.choices) {
           selector.add(new Option([item.client, item.cwd || item.project, item.sessionTitle || t("stepBlankDraftLabel"), item.sessionKey].filter(Boolean).join(" · "), item.sessionKey));
         }
+        selector.value = c.sessionKey || "";
         meta.append(selector);
       }
       const editable = c.action === "send_agent_message";
@@ -523,7 +524,12 @@ function renderStepsBlock(steps) {
       okBtn.type = "button";
       okBtn.className = "ui-btn primary";
       okBtn.textContent = t(editable ? "stepConfirmSend" : c.action === "create_project" ? "confirmCreate" : c.action === "interrupt" ? "stop" : "shareExcerpt");
-      const validate = () => { okBtn.disabled = (editable && !preview.value.trim()) || (c.choices?.length && !selector.value); };
+      const validate = () => {
+        okBtn.disabled = (editable && !preview.value.trim()) || Boolean(c.choices?.length && !selector.value);
+        const target = c.choices?.find(item => item.sessionKey === selector.value) || c;
+        model.placeholder = target.currentModel?.model || t("currentTargetModel");
+        effort.placeholder = target.currentModel?.effort || t("targetEffort");
+      };
       selector.addEventListener("change", validate);
       preview.addEventListener("input", validate);
       validate();
