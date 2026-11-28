@@ -20,6 +20,7 @@ const NSWindowCollectionBehaviorAuxiliary = 1 << 17;
 const NSWindowCollectionBehaviorCanJoinAllApplications = 1 << 18;
 const NSWindowAnimationBehaviorNone = 2;
 const NSNormalWindowLevel = 0;
+const NSFloatingWindowLevel = 3;
 const CGAssistiveTechHighWindowLevel = 1500;
 const CGSSpaceTypeFullscreen = 4;
 
@@ -629,10 +630,55 @@ function summonMacWindowToActiveSpace(win, {
   }
 }
 
+// Configures the pet's Companion Chat Panel on macOS:
+// - Cross-Space visible across ordinary & fullscreen Spaces (`CanJoinAllSpaces | FullScreenAuxiliary`)
+// - Floats calmly at `NSFloatingWindowLevel` (above normal apps, BELOW OS Chinese IME
+//   candidate windows and BELOW the pet's SkyLight private space — never occludes IME!)
+// - Never hides on app deactivate (`hidesOnDeactivate = false`, `canHide = false`)
+// - Never delegates into the SkyLight private space so native keyboard focus and IME work cleanly.
+function applyCompanionPanelBehavior(browserWindow) {
+  if (!isMac || !browserWindow || (typeof browserWindow.isDestroyed === "function" && browserWindow.isDestroyed())) {
+    return false;
+  }
+  try {
+    if (typeof browserWindow.getNativeWindowHandle !== "function") return false;
+    const { msgPtr, msgULong, msgVoidULong, msgVoidLong, msgVoidBool } = initObjc();
+    const nsView = nativeHandleToPointer(browserWindow.getNativeWindowHandle());
+    if (!nsView) return false;
+    const nsWindow = msgPtr(nsView, selWindow);
+    if (!nsWindow) return false;
+
+    const current = Number(msgULong(nsWindow, selCollectionBehavior)) || 0;
+    const clearMask =
+      NSWindowCollectionBehaviorMoveToActiveSpace |
+      NSWindowCollectionBehaviorFullScreenPrimary |
+      NSWindowCollectionBehaviorFullScreenNone |
+      NSWindowCollectionBehaviorFullScreenAllowsTiling;
+    const setMask =
+      NSWindowCollectionBehaviorCanJoinAllSpaces |
+      NSWindowCollectionBehaviorFullScreenAuxiliary |
+      NSWindowCollectionBehaviorIgnoresCycle |
+      NSWindowCollectionBehaviorFullScreenDisallowsTiling;
+    const next = (current & ~clearMask) | setMask;
+    if (next !== current) {
+      msgVoidULong(nsWindow, selSetCollectionBehavior, next);
+    }
+    msgVoidBool(nsWindow, selSetCanHide, false);
+    msgVoidBool(nsWindow, selSetHidesOnDeactivate, false);
+    msgVoidBool(nsWindow, selSetIgnoresMouseEvents, false);
+    msgVoidLong(nsWindow, selSetAnimationBehavior, NSWindowAnimationBehaviorNone);
+    msgVoidLong(nsWindow, selSetLevel, NSFloatingWindowLevel);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 module.exports = {
   applyStationaryCollectionBehavior,
   deDelegateWindowFromStationarySpace,
   applyActiveSpaceWindowBehavior,
+  applyCompanionPanelBehavior,
   ensureNormalMacWindowLevel,
   getNativeWindowLevel,
   isNativeKeyWindow,

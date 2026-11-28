@@ -11,116 +11,143 @@
   <script src="./chat-renderer.js" defer></script>
 </head>
 <body>
-  <div class="cmd" id="cmd" data-view="chat">
+  <div class="cmd" id="cmd" data-view="chat" data-panel-mode="compact">
+    <header class="panel-head" id="panel-head">
+      <div class="panel-head-left">
+        <span class="head-grip" id="head-grip" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.2"></circle><circle cx="14.4" cy="10.2" r="2.1" fill="currentColor" stroke="none"></circle></svg>
+        </span>
+        <span class="panel-title" id="panel-title">Command</span>
+        <button type="button" id="model-picker-button" class="model-chip" aria-expanded="false" aria-controls="model-picker">
+          <span id="model-label">Model</span><span aria-hidden="true">⌄</span>
+        </button>
+      </div>
+      <div class="panel-head-actions">
+        <button type="button" id="more" class="ghost" aria-expanded="false" aria-controls="tools">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5.5" cy="12" r="1.6"></circle><circle cx="12" cy="12" r="1.6"></circle><circle cx="18.5" cy="12" r="1.6"></circle></svg>
+        </button>
+        <button type="button" id="btn-compact" class="ghost" aria-label="Compact mode">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path></svg>
+        </button>
+        <button type="button" id="close-cmd" class="ghost close-cmd" aria-label="Collapse to pet">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"></path></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="panel-main" id="panel-main">
+      <nav id="model-picker" class="model-picker" hidden aria-label="Chat models">
+        <div id="model-options"></div>
+        <div class="model-picker-actions">
+          <button type="button" id="add-model" class="ui-btn quiet">Add model</button>
+          <button type="button" id="model-settings" class="ui-btn quiet">Manage models</button>
+        </div>
+      </nav>
+
+      <div id="tools" class="tools" hidden>
+        <button type="button" id="new-chat" class="tool"><span id="new-chat-label">New</span><kbd class="ui-kbd">⌘N</kbd></button>
+        <button type="button" id="toggle-history" class="tool"><span id="history-label">History</span></button>
+        <label class="tool tool-check" id="auto-expand-row">
+          <input type="checkbox" id="auto-expand-toggle" checked>
+          <span id="auto-expand-label">Auto-expand on reply</span>
+        </label>
+      </div>
+
+      <div id="setup" class="setup" hidden>
+        <span id="setup-message"></span>
+        <button type="button" id="configure" class="link"></button>
+      </div>
+
+      <div class="body-wrap" id="body-wrap">
+        <div class="body" id="viewport">
+          <div class="transcript" id="transcript" aria-label="Messages"></div>
+          <p class="error" id="chat-error" role="alert" hidden></p>
+        </div>
+        <button type="button" id="scroll-bottom" class="scroll-bottom" hidden aria-label="Scroll to bottom">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"></path><path d="m19 12-7 7-7-7"></path></svg>
+        </button>
+      </div>
+
+      <nav id="history" class="history" hidden aria-label="History">
+        <div class="section-label" id="drawer-title">Recent</div>
+        <input type="search" id="history-search" class="compact-input" maxlength="120" aria-label="Search chats">
+        <p class="error" id="history-error" role="alert" hidden></p>
+        <div id="sessions" class="sessions"></div>
+      </nav>
+
+      <form id="model-form" class="sheet" hidden>
+        <h1 id="model-settings-heading" class="section-label">Character OS chat models</h1>
+        <div class="model-profile-actions">
+          <select id="edit-profile" class="compact-input" aria-label="Model profile"></select>
+          <button type="button" id="new-profile" class="ui-btn quiet">Add model</button>
+          <button type="button" id="make-default-profile" class="ui-btn quiet">Set default</button>
+          <button type="button" id="remove-profile" class="ui-btn quiet">Delete</button>
+          <button type="button" id="confirm-remove-profile" class="ui-btn quiet" hidden>Confirm deletion</button>
+        </div>
+        <label><span id="lbl-profile-name">Name</span>
+          <input id="profile-name" maxlength="100" autocomplete="off">
+        </label>
+        <label><span id="lbl-base-url">Base URL</span>
+          <input id="base-url" type="url" placeholder="https://api.openai.com/v1" maxlength="2048" required spellcheck="false" autocomplete="off">
+        </label>
+        <label><span id="lbl-model-id">Model ID</span>
+          <input id="model-id" placeholder="gpt-4.1-mini" maxlength="512" required spellcheck="false" autocomplete="off">
+        </label>
+        <div class="model-profile-actions">
+          <button type="button" id="test-connection" class="ui-btn quiet">Test connection</button>
+          <button type="button" id="discover-models" class="ui-btn quiet">Fetch model list</button>
+          <select id="remote-models" class="compact-input" hidden aria-label="Available models"></select>
+        </div>
+        <label><span id="lbl-reasoning-effort">Reasoning effort (compatible endpoints)</span>
+          <select id="reasoning-effort" class="compact-input">
+            <option value="">Provider default</option>
+            <option value="none">None</option><option value="minimal">Minimal</option><option value="low">Low</option>
+            <option value="medium">Medium</option><option value="high">High</option><option value="xhigh">Extra High</option>
+            <option value="max">Max</option><option value="ultra">Ultra</option>
+          </select>
+        </label>
+        <label><span id="lbl-api-key">API Key</span>
+          <input id="api-key" type="password" maxlength="4096" autocomplete="off" spellcheck="false">
+        </label>
+        <p class="hint" id="key-hint"></p>
+        <label class="check" id="clear-key-row" hidden>
+          <input id="clear-key" type="checkbox">
+          <span id="lbl-clear-key">Remove saved key</span>
+        </label>
+        <label><span id="lbl-system-prompt">System Prompt</span>
+          <textarea id="system-prompt" rows="3" maxlength="16000"></textarea>
+        </label>
+        <p class="hint" id="settings-status" role="status" hidden></p>
+        <p class="error" id="settings-error" role="alert" hidden></p>
+        <footer class="sheet-actions">
+          <button type="button" id="cancel-settings" class="ui-btn quiet">Cancel</button>
+          <button type="submit" id="save-model" class="ui-btn primary">Save</button>
+        </footer>
+      </form>
+    </div>
+
     <form id="composer" class="bar">
-      <span class="mark" aria-hidden="true">
+      <span class="mark" id="composer-grip" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.2"></circle><circle cx="14.4" cy="10.2" r="2.1" fill="currentColor" stroke="none"></circle></svg>
       </span>
       <textarea id="message" rows="1" maxlength="32000" spellcheck="false"></textarea>
       <span id="chat-status" class="sr" role="status"></span>
       <div class="trail">
-        <button type="button" id="model-picker-button" class="model-chip" aria-expanded="false" aria-controls="model-picker">
-          <span id="model-label">Model</span><span aria-hidden="true">⌄</span>
-        </button>
         <button type="button" id="stop" class="round stop" hidden>
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"></rect></svg>
         </button>
         <button type="submit" id="send" class="round send" disabled>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"></path><path d="m5 12 7-7 7 7"></path></svg>
         </button>
-        <button type="button" id="more" class="ghost" aria-expanded="false" aria-controls="tools">
-          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5.5" cy="12" r="1.6"></circle><circle cx="12" cy="12" r="1.6"></circle><circle cx="18.5" cy="12" r="1.6"></circle></svg>
+        <button type="button" id="btn-expand" class="ghost compact-only" aria-label="Expand chat">
+          <span class="expand-dot" id="expand-dot" hidden></span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"></path><path d="M9 21H3v-6"></path><path d="m21 3-7 7"></path><path d="m3 21 7-7"></path></svg>
         </button>
-        <button type="button" id="close-cmd" class="ghost close-cmd" aria-label="Close">
+        <button type="button" id="close-compact" class="ghost compact-only" aria-label="Collapse to pet">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"></path></svg>
         </button>
       </div>
     </form>
-
-    <nav id="model-picker" class="model-picker" hidden aria-label="Chat models">
-      <div id="model-options"></div>
-      <div class="model-picker-actions">
-        <button type="button" id="add-model" class="ui-btn quiet">Add model</button>
-        <button type="button" id="model-settings" class="ui-btn quiet">Manage models</button>
-      </div>
-    </nav>
-
-    <div id="setup" class="setup" hidden>
-      <span id="setup-message"></span>
-      <button type="button" id="configure" class="link"></button>
-    </div>
-
-    <div class="body-wrap" id="body-wrap">
-      <div class="body" id="viewport">
-        <div class="transcript" id="transcript" aria-label="Messages"></div>
-        <p class="error" id="chat-error" role="alert" hidden></p>
-      </div>
-      <button type="button" id="scroll-bottom" class="scroll-bottom" hidden aria-label="Scroll to bottom">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"></path><path d="m19 12-7 7-7-7"></path></svg>
-      </button>
-    </div>
-
-    <nav id="history" class="history" hidden aria-label="History">
-      <div class="section-label" id="drawer-title">Recent</div>
-      <input type="search" id="history-search" class="compact-input" maxlength="120" aria-label="Search chats">
-      <p class="error" id="history-error" role="alert" hidden></p>
-      <div id="sessions" class="sessions"></div>
-    </nav>
-
-    <form id="model-form" class="sheet" hidden>
-      <h1 id="model-settings-heading" class="section-label">Character OS chat models</h1>
-      <div class="model-profile-actions">
-        <select id="edit-profile" class="compact-input" aria-label="Model profile"></select>
-        <button type="button" id="new-profile" class="ui-btn quiet">Add model</button>
-        <button type="button" id="make-default-profile" class="ui-btn quiet">Set default</button>
-        <button type="button" id="remove-profile" class="ui-btn quiet">Delete</button>
-        <button type="button" id="confirm-remove-profile" class="ui-btn quiet" hidden>Confirm deletion</button>
-      </div>
-      <label><span id="lbl-profile-name">Name</span>
-        <input id="profile-name" maxlength="100" autocomplete="off">
-      </label>
-      <label><span id="lbl-base-url">Base URL</span>
-        <input id="base-url" type="url" placeholder="https://api.openai.com/v1" maxlength="2048" required spellcheck="false" autocomplete="off">
-      </label>
-      <label><span id="lbl-model-id">Model ID</span>
-        <input id="model-id" placeholder="gpt-4.1-mini" maxlength="512" required spellcheck="false" autocomplete="off">
-      </label>
-      <div class="model-profile-actions">
-        <button type="button" id="test-connection" class="ui-btn quiet">Test connection</button>
-        <button type="button" id="discover-models" class="ui-btn quiet">Fetch model list</button>
-        <select id="remote-models" class="compact-input" hidden aria-label="Available models"></select>
-      </div>
-      <label><span id="lbl-reasoning-effort">Reasoning effort (compatible endpoints)</span>
-        <select id="reasoning-effort" class="compact-input">
-          <option value="">Provider default</option>
-          <option value="none">None</option><option value="minimal">Minimal</option><option value="low">Low</option>
-          <option value="medium">Medium</option><option value="high">High</option><option value="xhigh">Extra High</option>
-          <option value="max">Max</option><option value="ultra">Ultra</option>
-        </select>
-      </label>
-      <label><span id="lbl-api-key">API Key</span>
-        <input id="api-key" type="password" maxlength="4096" autocomplete="off" spellcheck="false">
-      </label>
-      <p class="hint" id="key-hint"></p>
-      <label class="check" id="clear-key-row" hidden>
-        <input id="clear-key" type="checkbox">
-        <span id="lbl-clear-key">Remove saved key</span>
-      </label>
-      <label><span id="lbl-system-prompt">System Prompt</span>
-        <textarea id="system-prompt" rows="3" maxlength="16000"></textarea>
-      </label>
-      <p class="hint" id="settings-status" role="status" hidden></p>
-      <p class="error" id="settings-error" role="alert" hidden></p>
-      <footer class="sheet-actions">
-        <button type="button" id="cancel-settings" class="ui-btn quiet">Cancel</button>
-        <button type="submit" id="save-model" class="ui-btn primary">Save</button>
-      </footer>
-    </form>
-
-    <div id="tools" class="tools" hidden>
-      <button type="button" id="new-chat" class="tool"><span id="new-chat-label">New</span><kbd class="ui-kbd">⌘N</kbd></button>
-      <button type="button" id="toggle-history" class="tool"><span id="history-label">History</span></button>
-    </div>
   </div>
 </body>
 </html>

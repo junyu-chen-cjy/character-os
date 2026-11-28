@@ -11,12 +11,6 @@ const {
 } = require("./text-scale");
 const { createDashboardHost } = require("./dashboard-host");
 const { createDashboardQuickMode } = require("./dashboard-quick-mode");
-const {
-  applyActiveSpaceWindowBehavior,
-  isActiveMacSpaceFullscreen,
-  isMacAppActive,
-  summonMacWindowToActiveSpace,
-} = require("./mac-window");
 
 const DEFAULT_WIDTH = 480;
 const DEFAULT_HEIGHT = 600;
@@ -104,24 +98,9 @@ module.exports = function initDashboard(ctx) {
   let programmaticBoundsMutationDepth = 0;
   let pendingUserBounds = null;
   let pendingUserBoundsRevision = 0;
-  let summonedInFullscreenSpace = false;
-  let isSummoningWindow = false;
-  let fullscreenBlurTimer = null;
-  const isFullscreenSpaceFn = typeof ctx.isActiveMacSpaceFullscreen === "function"
-    ? ctx.isActiveMacSpaceFullscreen
-    : isActiveMacSpaceFullscreen;
-  const isAppActiveFn = typeof ctx.isMacAppActive === "function"
-    ? ctx.isMacAppActive
-    : isMacAppActive;
   const appRef = ctx.app || electron.app || null;
   const scheduleLater = typeof ctx.setTimeout === "function" ? ctx.setTimeout : setTimeout;
   const clearScheduled = typeof ctx.clearTimeout === "function" ? ctx.clearTimeout : clearTimeout;
-
-  function clearFullscreenBlurTimer() {
-    if (!fullscreenBlurTimer) return;
-    clearScheduled(fullscreenBlurTimer);
-    fullscreenBlurTimer = null;
-  }
 
   function scheduleTimer(callback, delayMs) {
     const timer = scheduleLater(callback, delayMs);
@@ -478,7 +457,6 @@ module.exports = function initDashboard(ctx) {
       resizable: true,
       minimizable: true,
       maximizable: true,
-      ...(platform === "darwin" ? { fullscreenable: false } : {}),
       skipTaskbar: false,
       alwaysOnTop: false,
       // macOS: the pet app mostly lives in the background, so the first click
@@ -501,7 +479,6 @@ module.exports = function initDashboard(ctx) {
       windowOptions: opts,
     });
     dashboardWindow = dashboardHost.window;
-    if (platform === "darwin") applyActiveSpaceWindowBehavior(dashboardWindow);
     // BrowserWindow's constructor can quantize framed window geometry at
     // fractional Windows DPI. Re-apply the requested outer bounds before
     // listeners are attached, and treat the post-correction rectangle as the
@@ -567,10 +544,6 @@ module.exports = function initDashboard(ctx) {
     let focusingOwnedPage = false;
     dashboardWindow.on("focus", () => {
       if (dashboardWindow !== createdWindow) return;
-      clearFullscreenBlurTimer();
-      if (platform === "darwin" && isFullscreenSpaceFn()) {
-        summonedInFullscreenSpace = true;
-      }
       if (focusingOwnedPage) return;
       quickMode.handleNormalHostFocus();
       if (!shouldGivePageKeyboard()) return;
@@ -580,29 +553,11 @@ module.exports = function initDashboard(ctx) {
       focusingOwnedPage = true;
       try { focusOwnedWebContents(); } finally { focusingOwnedPage = false; }
     });
-    // An in-place round lives on this window, so its blur ends the round.
-    // Inside a native macOS Fullscreen Space, FullScreenAuxiliary windows cannot
-    // natively drop behind the FullScreenPrimary window even at NSNormalWindowLevel;
-    // when focus actually leaves Character OS to another app in a fullscreen Space,
-    // hide Workspace cleanly (preserving full state) so it never blocks the user.
-    // On ordinary Desktop Spaces, do nothing so macOS layers Workspace behind normally.
+    // Ordinary macOS application window: losing focus simply yields to the
+    // newly active app naturally without auto-hiding.
     dashboardWindow.on("blur", () => {
       if (dashboardWindow !== createdWindow) return;
       quickMode.handleNormalHostBlur();
-      if (platform !== "darwin" || isSummoningWindow || isAppQuitting() || quickMode.isShown()) return;
-      clearFullscreenBlurTimer();
-      fullscreenBlurTimer = scheduleTimer(() => {
-        fullscreenBlurTimer = null;
-        if (dashboardWindow !== createdWindow || createdWindow.isDestroyed()) return;
-        if (isSummoningWindow || isAppQuitting() || quickMode.isShown()) return;
-        if (typeof createdWindow.isVisible === "function" && !createdWindow.isVisible()) return;
-        if (typeof createdWindow.isFocused === "function" && createdWindow.isFocused()) return;
-        const inFullscreen = summonedInFullscreenSpace || isFullscreenSpaceFn();
-        if (!inFullscreen) return;
-        if (isAppActiveFn()) return;
-        summonedInFullscreenSpace = false;
-        if (typeof createdWindow.hide === "function") createdWindow.hide();
-      }, 60);
     });
     // On macOS, minimizing to the Dock creates a lingering thumbnail tile on
     // the right side of the Dock; hide the window instead and restore cleanly
@@ -644,26 +599,10 @@ module.exports = function initDashboard(ctx) {
       if (!dashboardWindow || dashboardWindow.isDestroyed()) return;
       if (!autoShow) return;
       applySettingsPlacement(options);
-      if (platform === "darwin") {
-        isSummoningWindow = true;
-        clearFullscreenBlurTimer();
-        try {
-          runProgrammaticBoundsMutation(() => {
-            const res = summonMacWindowToActiveSpace(dashboardWindow, {
-              getActiveWorkArea: options.source === "settings" ? null : ctx.getActiveWorkArea,
-              skipHideDetach: true,
-              app: appRef,
-              isFullscreenSpaceFn,
-            });
-            summonedInFullscreenSpace = Boolean(res?.inFullscreenSpace || isFullscreenSpaceFn());
-            rebaseProgrammaticBounds(dashboardWindow);
-          });
-        } finally {
-          isSummoningWindow = false;
-        }
-      } else {
-        dashboardWindow.show();
+      if (platform === "darwin" && appRef && typeof appRef.focus === "function") {
+        try { appRef.focus({ steal: true }); } catch {}
       }
+      dashboardWindow.show();
       scheduleSettingsPlacementSync(options);
       focusPage();
     });
@@ -692,8 +631,6 @@ module.exports = function initDashboard(ctx) {
     });
     dashboardWindow.on("closed", () => {
       clearSaveBoundsTimer();
-      clearFullscreenBlurTimer();
-      summonedInFullscreenSpace = false;
       if (moveTextScaleTimer) {
         clearScheduled(moveTextScaleTimer);
         moveTextScaleTimer = null;
@@ -795,25 +732,10 @@ module.exports = function initDashboard(ctx) {
         persistWindowBoundsNow(dashboardWindow);
       }
       applySettingsPlacement(options);
-      if (platform === "darwin") {
-        isSummoningWindow = true;
-        clearFullscreenBlurTimer();
-        try {
-          runProgrammaticBoundsMutation(() => {
-            const res = summonMacWindowToActiveSpace(dashboardWindow, {
-              getActiveWorkArea: options.source === "settings" ? null : ctx.getActiveWorkArea,
-              app: appRef,
-              isFullscreenSpaceFn,
-            });
-            summonedInFullscreenSpace = Boolean(res?.inFullscreenSpace || isFullscreenSpaceFn());
-            rebaseProgrammaticBounds(dashboardWindow);
-          });
-        } finally {
-          isSummoningWindow = false;
-        }
-      } else {
-        dashboardWindow.show();
+      if (platform === "darwin" && appRef && typeof appRef.focus === "function") {
+        try { appRef.focus({ steal: true }); } catch {}
       }
+      dashboardWindow.show();
       scheduleSettingsPlacementSync(options);
       if (typeof dashboardWindow.moveTop === "function") dashboardWindow.moveTop();
       focusPage();

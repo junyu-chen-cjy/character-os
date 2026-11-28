@@ -60,6 +60,11 @@ const STRINGS = {
     stepOpenBtn: "Open",
     stepToolsUnsupported: "This model does not support tool calling; switched to plain chat.",
     scrollToBottomTitle: "Scroll to bottom",
+    compactTitle: "Compact mode",
+    expandTitle: "Expand chat",
+    collapseToPetTitle: "Collapse to pet",
+    autoExpandOnReply: "Auto-expand on reply",
+    snapToPetHint: "Drag to move · Double-click to snap next to pet",
   },
   zh: {
     chatModelsHeading: "Character OS 聊天模型", manageModels: "管理模型", addModel: "添加模型", setDefaultModel: "设为默认", defaultModel: "默认", testConnection: "测试连接", testConnected: "已收到 {model} 的测试响应", noModels: "还没有模型配置",
@@ -120,6 +125,11 @@ const STRINGS = {
     stepOpenBtn: "打开",
     stepToolsUnsupported: "当前模型不支持工具调用，已降级为普通对话。",
     scrollToBottomTitle: "回到底部",
+    compactTitle: "缩小为紧凑模式",
+    expandTitle: "展开完整对话",
+    collapseToPetTitle: "收起到桌宠",
+    autoExpandOnReply: "收到回复时自动展开",
+    snapToPetHint: "拖动移动位置 · 双击贴回桌宠旁",
   },
   "zh-TW": {
     chatModelsHeading: "Character OS 聊天模型", manageModels: "管理模型", addModel: "新增模型", setDefaultModel: "設為預設", defaultModel: "預設", testConnection: "測試連線", testConnected: "已收到 {model} 的測試回應", noModels: "尚未設定模型",
@@ -180,6 +190,11 @@ const STRINGS = {
     stepOpenBtn: "開啟",
     stepToolsUnsupported: "目前模型不支援工具呼叫，已降級為一般對話。",
     scrollToBottomTitle: "捲動至底部",
+    compactTitle: "縮小為緊湊模式",
+    expandTitle: "展開完整對話",
+    collapseToPetTitle: "收起到桌寵",
+    autoExpandOnReply: "收到回覆時自動展開",
+    snapToPetHint: "拖曳移動位置 · 雙擊貼回桌寵旁",
   },
 };
 
@@ -228,9 +243,32 @@ function applyLocaleChrome() {
   moreBtn.setAttribute("aria-label", t("moreTitle"));
   const closeBtn = el("close-cmd");
   if (closeBtn) {
-    closeBtn.title = t("closeTitle");
-    closeBtn.setAttribute("aria-label", t("closeTitle"));
+    closeBtn.title = t("collapseToPetTitle");
+    closeBtn.setAttribute("aria-label", t("collapseToPetTitle"));
   }
+  const closeCompact = el("close-compact");
+  if (closeCompact) {
+    closeCompact.title = t("collapseToPetTitle");
+    closeCompact.setAttribute("aria-label", t("collapseToPetTitle"));
+  }
+  const compactBtn = el("btn-compact");
+  if (compactBtn) {
+    compactBtn.title = t("compactTitle");
+    compactBtn.setAttribute("aria-label", t("compactTitle"));
+  }
+  const expandBtn = el("btn-expand");
+  if (expandBtn) {
+    expandBtn.title = t("expandTitle");
+    expandBtn.setAttribute("aria-label", t("expandTitle"));
+  }
+  const panelTitle = el("panel-title");
+  if (panelTitle) panelTitle.textContent = t("title");
+  const autoExpandLabel = el("auto-expand-label");
+  if (autoExpandLabel) autoExpandLabel.textContent = t("autoExpandOnReply");
+  const grip = el("composer-grip");
+  if (grip) grip.title = t("snapToPetHint");
+  const head = el("panel-head");
+  if (head) head.title = t("snapToPetHint");
   el("new-chat-label").textContent = t("newChat");
   el("history-label").textContent = t("historyLabel");
   el("drawer-title").textContent = t("recentThreads");
@@ -321,15 +359,19 @@ function syncTextareaHeight() {
   messageInput.style.height = `${Math.min(168, Math.max(24, messageInput.scrollHeight))}px`;
 }
 
-// The window is exactly as tall as what is on screen; the main process clamps it.
+// In compact mode, keep the window height tightly matched to the single-row composer;
+// in expanded mode, the user owns window sizing natively via OS resize handles.
 function reportHeight() {
+  if (state?.panelMode === "expanded") {
+    if (autoFollow) scheduleScrollToBottom();
+    else updateScrollBottomButton();
+    return;
+  }
   const height = Math.ceil(cmd.getBoundingClientRect().height);
   if (height > 40 && height !== lastReportedHeight && typeof window.chat.resize === "function") {
     lastReportedHeight = height;
     window.chat.resize(height);
   }
-  if (autoFollow) scheduleScrollToBottom();
-  else updateScrollBottomButton();
 }
 new ResizeObserver(reportHeight).observe(cmd);
 new ResizeObserver(() => {
@@ -781,6 +823,21 @@ function render(next) {
 
   const configured = Boolean(state.model.baseUrl && state.model.model);
   el("setup").hidden = configured;
+  const mode = state.panelMode === "expanded" ? "expanded" : "compact";
+  if (cmd.dataset.panelMode !== mode) {
+    cmd.dataset.panelMode = mode;
+    lastReportedHeight = 0;
+    if (mode === "compact") {
+      modelPickerOpen = false;
+      toolsOpen = false;
+      if (view !== "chat") setView("chat");
+      requestAnimationFrame(reportHeight);
+    }
+  }
+  const autoExpandToggle = el("auto-expand-toggle");
+  if (autoExpandToggle) autoExpandToggle.checked = state.autoExpandOnReply !== false;
+  const expandDot = el("expand-dot");
+  if (expandDot) expandDot.hidden = !(state.hasUnreadReply || state.generating);
   renderModelPicker();
   showError(el("chat-error"), state.notice);
   updateComposer();
@@ -892,7 +949,30 @@ moreBtn.addEventListener("click", () => {
   setToolsOpen(!toolsOpen);
 });
 el("close-cmd")?.addEventListener("click", () => {
-  if (typeof window.chat.dismiss === "function") window.chat.dismiss();
+  if (typeof window.chat.setPanelMode === "function") void action(() => window.chat.setPanelMode("collapsed"));
+  else if (typeof window.chat.dismiss === "function") window.chat.dismiss();
+});
+el("close-compact")?.addEventListener("click", () => {
+  if (typeof window.chat.setPanelMode === "function") void action(() => window.chat.setPanelMode("collapsed"));
+  else if (typeof window.chat.dismiss === "function") window.chat.dismiss();
+});
+el("btn-compact")?.addEventListener("click", () => {
+  if (typeof window.chat.setPanelMode === "function") {
+    void action(() => window.chat.setPanelMode("compact")).then(() => messageInput.focus({ preventScroll: true }));
+  }
+});
+el("btn-expand")?.addEventListener("click", () => {
+  if (typeof window.chat.setPanelMode === "function") {
+    void action(() => window.chat.setPanelMode("expanded")).then(() => {
+      messageInput.focus({ preventScroll: true });
+      scheduleScrollToBottom({ force: true });
+    });
+  }
+});
+el("auto-expand-toggle")?.addEventListener("change", (event) => {
+  if (typeof window.chat.setAutoExpand === "function") {
+    void action(() => window.chat.setAutoExpand(Boolean(event.target.checked)));
+  }
 });
 toggleHistoryBtn.addEventListener("click", () => {
   setToolsOpen(false);
@@ -976,33 +1056,40 @@ function focusComposerSafely() {
   }
 }
 
-// Manual pointer dragging for the left .mark grip icon (replaces -webkit-app-region: drag
-// completely so Chromium never creates a macOS draggable-region hit-test overlay).
-const dragMark = cmd.querySelector(".mark");
-if (dragMark) {
+// Manual pointer dragging for .mark (compact grip) and #panel-head (expanded header),
+// completely replacing -webkit-app-region: drag so macOS WindowServer hit-testing never breaks.
+function attachPointerDrag(handleEl, { ignoreInteractive = false } = {}) {
+  if (!handleEl) return;
   let dragging = false;
-  dragMark.addEventListener("pointerdown", (event) => {
+  handleEl.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
+    if (ignoreInteractive && event.target instanceof Element && event.target.closest("button, input, select, a, label")) return;
     dragging = true;
-    dragMark.classList.add("is-dragging");
-    try { dragMark.setPointerCapture(event.pointerId); } catch {}
+    handleEl.classList.add("is-dragging");
+    try { handleEl.setPointerCapture(event.pointerId); } catch {}
     if (typeof window.chat.dragStart === "function") window.chat.dragStart();
   });
-  dragMark.addEventListener("pointermove", () => {
+  handleEl.addEventListener("pointermove", () => {
     if (!dragging) return;
     if (typeof window.chat.dragMove === "function") window.chat.dragMove();
   });
   const stopDrag = (event) => {
     if (!dragging) return;
     dragging = false;
-    dragMark.classList.remove("is-dragging");
-    try { dragMark.releasePointerCapture(event.pointerId); } catch {}
+    handleEl.classList.remove("is-dragging");
+    try { handleEl.releasePointerCapture(event.pointerId); } catch {}
     if (typeof window.chat.dragEnd === "function") window.chat.dragEnd();
     focusComposerSafely();
   };
-  dragMark.addEventListener("pointerup", stopDrag);
-  dragMark.addEventListener("pointercancel", stopDrag);
+  handleEl.addEventListener("pointerup", stopDrag);
+  handleEl.addEventListener("pointercancel", stopDrag);
+  handleEl.addEventListener("dblclick", (event) => {
+    if (ignoreInteractive && event.target instanceof Element && event.target.closest("button, input, select, a, label")) return;
+    if (typeof window.chat.snapToPet === "function") window.chat.snapToPet();
+  });
 }
+attachPointerDrag(el("composer-grip"));
+attachPointerDrag(el("panel-head"), { ignoreInteractive: true });
 
 // Keep clicks on the composer bar reliably focused on #message and dismiss
 // transient popovers (#model-picker / #tools) when clicking outside them.
@@ -1040,9 +1127,15 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !event.isComposing && !imeComposing) {
     event.preventDefault();
     if (view !== "chat") closeSubview();
-    else if (modelPickerOpen) { setModelPickerOpen(false); el("model-picker-button").focus(); }
-    else if (toolsOpen) { setToolsOpen(false); messageInput.focus(); }
-    else if (typeof window.chat.dismiss === "function") window.chat.dismiss();
+    else if (modelPickerOpen) { setModelPickerOpen(false); messageInput.focus({ preventScroll: true }); }
+    else if (toolsOpen) { setToolsOpen(false); messageInput.focus({ preventScroll: true }); }
+    else if (state?.panelMode === "expanded" && typeof window.chat.setPanelMode === "function") {
+      void action(() => window.chat.setPanelMode("compact")).then(() => messageInput.focus({ preventScroll: true }));
+    } else if (typeof window.chat.setPanelMode === "function") {
+      void action(() => window.chat.setPanelMode("collapsed"));
+    } else if (typeof window.chat.dismiss === "function") {
+      window.chat.dismiss();
+    }
   } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "n" && view !== "model") {
     event.preventDefault();
     newConversation();
@@ -1118,12 +1211,8 @@ transcript.addEventListener("click", event => {
   void window.chat.openLink(link.href);
 });
 
-// The main process hides the launcher when focus leaves it without stopping
-// any in-flight request or discarding history.
-window.addEventListener("blur", () => {
-  if (typeof window.chat.blurred === "function") window.chat.blurred();
-});
-
+// Companion panel stays visible when focus moves to another app; only return
+// input focus when the user focuses this panel again.
 window.addEventListener("focus", () => {
   focusComposerSafely();
 });

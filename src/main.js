@@ -952,13 +952,6 @@ const settingsWindowRuntime = createSettingsWindowRuntime({
   discordDefaultAppIdPresent: !!discordPresenceSettings.DEFAULT_CLAWD_DISCORD_APP_ID,
   isAppQuitting: () => isQuitting,
   hideOnClose: isMac,
-  getActiveWorkArea: () => {
-    try {
-      const pt = screen.getCursorScreenPoint();
-      return screen.getDisplayNearestPoint(pt)?.workArea || null;
-    } catch { return null; }
-  },
-  onBeforeShow: () => { if (typeof chatWindow !== "undefined" && chatWindow) chatWindow.hide(); },
   getPetWindowBounds: () => getPetWindowBounds(),
   getNearestWorkArea: (cx, cy) => getNearestWorkArea(cx, cy),
   getTextScale: (bounds) => effectiveTextScaleForKey(
@@ -2107,6 +2100,7 @@ const topmostRuntime = createTopmostRuntime({
       : pendingPermissions.map((entry) => entry && entry.bubble).filter(Boolean)
   ),
   getSessionHudWindow: () => getSessionHudWindow(),
+  getCompanionChatWindow: () => (typeof chatWindow !== "undefined" && chatWindow?.getWindow ? chatWindow.getWindow() : null),
   getContextMenuOwner: () => contextMenuOwner,
   getNearestWorkArea,
   getPetWindowBounds,
@@ -2977,13 +2971,6 @@ const _dashboard = require("./dashboard")({
   focusSession: (sessionId, options) => focusDashboardSession(sessionId, options),
   isAppQuitting: () => isQuitting,
   hideOnClose: isMac,
-  getActiveWorkArea: () => {
-    try {
-      const pt = screen.getCursorScreenPoint();
-      return screen.getDisplayNearestPoint(pt)?.workArea || null;
-    } catch { return null; }
-  },
-  onBeforeShow: () => { if (typeof chatWindow !== "undefined" && chatWindow) chatWindow.hide(); },
   onQuotaSurfaceShown: (reason) => quotaRefreshManager?.onUserInspect(reason),
   getPetWindowBounds,
   getNearestWorkArea,
@@ -3076,7 +3063,12 @@ const _petHalo = initPetHalo({
   reapplyMacVisibility,
   onReservedOffsetChange: () => repositionFloatingBubbles(),
 });
-repositionSessionHud = _petHalo.repositionSessionHud;
+repositionSessionHud = () => {
+  _petHalo.repositionSessionHud();
+  if (typeof chatWindow !== "undefined" && chatWindow && typeof chatWindow.syncAnchorPosition === "function") {
+    chatWindow.syncAnchorPosition();
+  }
+};
 syncSessionHudVisibility = _petHalo.syncSessionHud;
 broadcastSessionHudSnapshot = _petHalo.broadcastSessionSnapshot;
 sendSessionHudI18n = _petHalo.sendI18n;
@@ -4745,6 +4737,30 @@ const chatWindow = require("./chat-window").createChatWindow({
   isAppQuitting: () => isQuitting,
   toolsRegistry: personalAgentTools,
   onBeforeOpen: () => { try { _petHalo?.notifyImmediateSuppression?.(); } catch {} },
+  onLayoutChanged: () => { try { topmostRuntime?.syncImeEditingPetDodge?.(); } catch {} },
+  getAnchorContext: () => {
+    try {
+      const petBounds = getPetWindowBounds();
+      const spriteRect = petBounds ? getHitRectScreen(petBounds) : null;
+      const hitBounds = hitWin && !hitWin.isDestroyed() && typeof hitWin.getBounds === "function" ? hitWin.getBounds() : null;
+      let petHitRect = spriteRect || petBounds;
+      if (petHitRect && hitBounds) {
+        const left = Math.min(Number.isFinite(petHitRect.left) ? petHitRect.left : petHitRect.x, hitBounds.x);
+        const top = Math.min(Number.isFinite(petHitRect.top) ? petHitRect.top : petHitRect.y, hitBounds.y);
+        const right = Math.max(Number.isFinite(petHitRect.right) ? petHitRect.right : petHitRect.x + petHitRect.width, hitBounds.x + hitBounds.width);
+        const bottom = Math.max(Number.isFinite(petHitRect.bottom) ? petHitRect.bottom : petHitRect.y + petHitRect.height, hitBounds.y + hitBounds.height);
+        petHitRect = { left, top, right, bottom };
+      }
+      const cx = petBounds ? petBounds.x + petBounds.width / 2 : 0;
+      const cy = petBounds ? petBounds.y + petBounds.height / 2 : 0;
+      const workArea = getNearestWorkArea(cx, cy);
+      const haloWin = _petHalo?.getWindow?.();
+      const haloBounds = haloWin && !haloWin.isDestroyed() && haloWin.isVisible() ? haloWin.getBounds() : null;
+      return { petHitRect, workArea, haloBounds };
+    } catch {
+      return null;
+    }
+  },
 });
 app.on("before-quit", chatWindow.stop);
 

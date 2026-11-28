@@ -78,6 +78,7 @@ function createTopmostRuntime(options = {}) {
   ));
   const getUpdateBubbleWindow = options.getUpdateBubbleWindow || (() => null);
   const getSessionHudWindow = options.getSessionHudWindow || (() => null);
+  const getCompanionChatWindow = options.getCompanionChatWindow || (() => null);
   const getContextMenuOwner = options.getContextMenuOwner || (() => null);
   const getNearestWorkArea = options.getNearestWorkArea || (() => null);
   const getPetWindowBounds = options.getPetWindowBounds || (() => null);
@@ -366,7 +367,36 @@ function createTopmostRuntime(options = {}) {
   // treatment as the pet, so they coexist in one level band and are unaffected.
   function petOverlapsTextInputBubble() {
     let petRect = null;
+    let hitRect = null;
     let petRectComputed = false;
+    const ensurePetRects = () => {
+      if (petRectComputed) return;
+      const petBounds = getPetWindowBounds();
+      try { petRect = getHitRectScreen(petBounds); } catch { petRect = null; }
+      if (!petRect) petRect = petBounds;
+      const hitWin = getHitWin();
+      if (isLiveWindow(hitWin) && typeof hitWin.getBounds === "function") {
+        try { hitRect = hitWin.getBounds(); } catch { hitRect = null; }
+      }
+      petRectComputed = true;
+    };
+    const overlapsPet = (targetRect) => {
+      if (!targetRect) return false;
+      ensurePetRects();
+      return rectsIntersect(petRect, targetRect) || (hitRect ? rectsIntersect(hitRect, targetRect) : false);
+    };
+
+    const chatWin = getCompanionChatWindow();
+    if (
+      isLiveWindow(chatWin)
+      && (typeof chatWin.isVisible !== "function" || chatWin.isVisible())
+      && typeof chatWin.getBounds === "function"
+    ) {
+      let chatRect = null;
+      try { chatRect = chatWin.getBounds(); } catch { chatRect = null; }
+      if (overlapsPet(chatRect)) return true;
+    }
+
     for (const perm of getPendingPermissions() || []) {
       const bubble = perm && perm.bubble;
       if (
@@ -375,15 +405,9 @@ function createTopmostRuntime(options = {}) {
         || (typeof bubble.isVisible === "function" && !bubble.isVisible())
       ) continue;
       if (typeof bubble.getBounds !== "function") continue;
-      if (!petRectComputed) {
-        const petBounds = getPetWindowBounds();
-        try { petRect = getHitRectScreen(petBounds); } catch { petRect = null; }
-        if (!petRect) petRect = petBounds;
-        petRectComputed = true;
-      }
       let bubbleRect = null;
       try { bubbleRect = bubble.getBounds(); } catch { bubbleRect = null; }
-      if (rectsIntersect(petRect, bubbleRect)) return true;
+      if (overlapsPet(bubbleRect)) return true;
     }
     return false;
   }

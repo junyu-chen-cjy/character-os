@@ -11,6 +11,7 @@ const { buildUnifiedQuotaRows } = require("../src/quota-view-model");
 const { computeHaloBounds } = require("../src/pet-halo").__test;
 const createSettingsWindowRuntime = require("../src/settings-window");
 const { createChatWindow } = require("../src/chat-window");
+const { computeCompanionBounds, rectsOverlap } = require("../src/chat-anchor");
 
 describe("Phase A: unified 5-row quota view model", () => {
   it("returns all 5 services in canonical order, preserves disabled 5h (not 0%), and marks ChatGPT unknown", () => {
@@ -209,14 +210,14 @@ describe("Phase A: halo proximity and macOS window lifecycle", () => {
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 
-  it("hides Settings on blur ONLY in fullscreen Spaces when app loses focus, and keeps it open on ordinary Desktop Spaces", async () => {
-    let inFullscreen = false;
-    let appActive = false;
+  it("keeps Settings as an ordinary macOS window that stays open on blur and supports close-to-hide without quitting", async () => {
     let hiddenCount = 0;
     let createdWin = null;
+    let alwaysOnTopCalls = [];
     class FakeWindow extends EventEmitter {
-      constructor() {
+      constructor(opts) {
         super();
+        this.opts = opts;
         createdWin = this;
         this._visible = false;
         this._focused = false;
@@ -233,6 +234,7 @@ describe("Phase A: halo proximity and macOS window lifecycle", () => {
       focus() { this._focused = true; }
       moveTop() {}
       setTitle() {}
+      setAlwaysOnTop(v) { alwaysOnTopCalls.push(v); }
       setMenuBarVisibility() {}
       loadFile() { return Promise.resolve(); }
       getBounds() { return { x: 100, y: 100, width: 800, height: 660 }; }
@@ -246,118 +248,67 @@ describe("Phase A: halo proximity and macOS window lifecycle", () => {
       isMac: true,
       isWin: false,
       isAppQuitting: () => false,
-      isActiveMacSpaceFullscreen: () => inFullscreen,
-      isMacAppActive: () => appActive,
+      hideOnClose: true,
     });
 
-    // 1. Ordinary desktop Space: clicking another app must NOT hide Settings (it drops behind naturally).
     rt.open();
     createdWin.emit("ready-to-show");
+    assert.equal(createdWin.opts.alwaysOnTop, false);
+    assert.equal(alwaysOnTopCalls.length, 0, "macOS Settings must never temporarily force alwaysOnTop");
     createdWin._focused = false;
-    appActive = false;
     createdWin.emit("blur");
     await new Promise((r) => setTimeout(r, 90));
-    assert.equal(hiddenCount, 0);
+    assert.equal(hiddenCount, 0, "ordinary macOS Settings window must drop behind on blur, never auto-hide");
     assert.equal(createdWin.isVisible(), true);
-
-    // 2. Fullscreen Space while focus stays inside Character OS: must NOT hide.
-    inFullscreen = true;
-    appActive = true;
-    rt.open();
-    createdWin._focused = false;
-    createdWin.emit("blur");
-    await new Promise((r) => setTimeout(r, 90));
-    assert.equal(hiddenCount, 1); // 1 from summon detach before reshow, NOT from blur!
-    assert.equal(createdWin.isVisible(), true);
-
-    // 3. Fullscreen Space when clicking another app (appActive=false): MUST hide to avoid covering fullscreen app.
-    appActive = false;
-    createdWin._focused = false;
-    createdWin.emit("blur");
-    await new Promise((r) => setTimeout(r, 90));
-    assert.equal(hiddenCount, 2);
-    assert.equal(createdWin.isVisible(), false);
   });
 
-  it("activates app, restores mouse input, and focuses webContents on repeated Command opens", () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "char-cmd-focus-"));
-    let createdWin = null;
-    let appFocusCalls = 0;
-    let wcFocusCalls = 0;
-    let ignoreMouseCalls = [];
-    let focusableCalls = [];
-    class FakeWin extends EventEmitter {
-      constructor() {
-        super();
-        createdWin = this;
-        this._visible = false;
-        this._focused = false;
-        this.webContents = new EventEmitter();
-        this.webContents.send = () => {};
-        this.webContents.focus = () => { wcFocusCalls += 1; };
-        this.webContents.isDestroyed = () => false;
-        this.webContents.setWindowOpenHandler = () => {};
-        this.webContents.isLoading = () => false;
-      }
-      isDestroyed() { return false; }
-      isVisible() { return this._visible; }
-      isFocused() { return this._focused; }
-      isMinimized() { return false; }
-      setIgnoreMouseEvents(v) { ignoreMouseCalls.push(v); }
-      setFocusable(v) { focusableCalls.push(v); }
-      show() { this._visible = true; }
-      hide() { this._visible = false; this._focused = false; this.emit("blur"); }
-      focus() { this._focused = true; }
-      setTitle() {}
-      setAlwaysOnTop() {}
-      getSize() { return [520, 60]; }
-      setPosition() {}
-      getContentSize() { return [520, 60]; }
-      setContentSize() {}
-      loadFile() { return Promise.resolve(); }
-    }
-    const cmd = createChatWindow({
-      app: { getPath: () => tmp, focus: () => { appFocusCalls += 1; } },
-      BrowserWindow: FakeWin,
-      ipcMain: { handle: () => {}, on: () => {} },
-      nativeTheme: { shouldUseDarkColors: true },
-      safeStorage: { isEncryptionAvailable: () => false },
-      shell: { openExternal: () => Promise.resolve() },
-      getLang: () => "zh",
-      isAppQuitting: () => false,
+  it("anchors Companion Chat Panel beside pet without overlapping pet hitbox or halo on both screen sides", () => {
+    const workArea = { x: 0, y: 25, width: 1440, height: 875 };
+
+    // Pet on right side -> expands to LEFT of pet, zero overlap with pet or halo
+    const rightPet = { left: 1260, top: 680, right: 1400, bottom: 840 };
+    const haloBelow = { x: 1120, y: 842, width: 304, height: 150 };
+    const leftPanel = computeCompanionBounds({
+      petHitRect: rightPet,
+      workArea,
+      haloBounds: haloBelow,
+      panelWidth: 440,
+      panelHeight: 520,
     });
+    assert.equal(leftPanel.side, "left");
+    assert.equal(rectsOverlap(leftPanel, { x: 1260, y: 680, width: 140, height: 160 }), false);
+    assert.ok(leftPanel.x + leftPanel.width <= rightPet.left);
 
-    cmd.open();
-    createdWin.emit("ready-to-show");
-    assert.ok(appFocusCalls >= 1);
-    assert.ok(wcFocusCalls >= 1);
-    assert.equal(createdWin.isVisible(), true);
-
-    // Repeated open across Space (triggers internal hide->show) must NOT blur-hide itself
-    cmd.open();
-    assert.equal(createdWin.isVisible(), true);
-    assert.equal(ignoreMouseCalls.every((v) => v === false), true);
-    assert.equal(focusableCalls.every((v) => v === true), true);
-
-    fs.rmSync(tmp, { recursive: true, force: true });
+    // Pet on left side -> expands to RIGHT of pet, zero overlap
+    const leftPet = { left: 20, top: 680, right: 160, bottom: 840 };
+    const rightPanel = computeCompanionBounds({
+      petHitRect: leftPet,
+      workArea,
+      panelWidth: 368,
+      panelHeight: 54,
+    });
+    assert.equal(rightPanel.side, "right");
+    assert.ok(rightPanel.x >= leftPet.right);
+    assert.equal(rectsOverlap(rightPanel, { x: 20, y: 680, width: 140, height: 160 }), false);
   });
 
-  it("keeps Command open on macOS blur during in-app <select>/IME popups, hides when another app activates, and pins top-left on resize", async () => {
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "char-cmd-mouse-"));
+  it("manages 3-state Companion Chat Panel (collapsed/compact/expanded), stays visible on blur, and follows pet moves", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "char-companion-"));
     let createdWin = null;
-    let appActive = true;
-    let forceKeyCalls = 0;
+    const handlers = new Map();
     const listeners = new Map();
-    const boundsLog = [];
+    let petHitRect = { left: 1200, top: 650, right: 1340, bottom: 810 };
     const posLog = [];
-    let cursor = { x: 200, y: 120 };
+    const boundsLog = [];
+    let resizableLog = [];
     class FakeWin extends EventEmitter {
-      constructor() {
+      constructor(opts) {
         super();
+        this.opts = opts;
         createdWin = this;
         this._visible = false;
         this._focused = false;
-        this._bounds = { x: 160, y: 100, width: 520, height: 60 };
+        this._bounds = { x: opts.x || 0, y: opts.y || 0, width: opts.width || 368, height: opts.height || 50 };
         this.webContents = new EventEmitter();
         this.webContents.send = () => {};
         this.webContents.focus = () => {};
@@ -365,33 +316,35 @@ describe("Phase A: halo proximity and macOS window lifecycle", () => {
         this.webContents.setWindowOpenHandler = () => {};
         this.webContents.isLoading = () => false;
       }
-      static getFocusedWindow() { return null; }
       isDestroyed() { return false; }
       isVisible() { return this._visible; }
       isFocused() { return this._focused; }
       isMinimized() { return false; }
       setIgnoreMouseEvents() {}
       setFocusable() {}
+      setResizable(v) { resizableLog.push(v); }
+      setMinimumSize() {}
+      setMaximumSize() {}
+      setBackgroundColor() {}
+      setVisibleOnAllWorkspaces() {}
       show() { this._visible = true; this._focused = true; }
+      showInactive() { this._visible = true; }
       hide() { this._visible = false; this._focused = false; }
       focus() { this._focused = true; }
       setTitle() {}
       setAlwaysOnTop() {}
-      getSize() { return [this._bounds.width, this._bounds.height]; }
       getPosition() { return [this._bounds.x, this._bounds.y]; }
       setPosition(x, y) { this._bounds.x = x; this._bounds.y = y; posLog.push([x, y]); }
       getBounds() { return { ...this._bounds }; }
       setBounds(b) { this._bounds = { ...b }; boundsLog.push({ ...b }); }
-      getContentSize() { return [this._bounds.width, this._bounds.height]; }
-      setContentSize(w, h) { this._bounds.width = w; this._bounds.height = h; }
       loadFile() { return Promise.resolve(); }
     }
     const cmd = createChatWindow({
       app: { getPath: () => tmp, focus: () => {} },
       BrowserWindow: FakeWin,
-      ipcMain: { handle: () => {}, on: (c, fn) => listeners.set(c, fn) },
+      ipcMain: { handle: (c, fn) => handlers.set(c, fn), on: (c, fn) => listeners.set(c, fn) },
       screen: {
-        getCursorScreenPoint: () => ({ ...cursor }),
+        getCursorScreenPoint: () => ({ x: 900, y: 700 }),
         getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 25, width: 1440, height: 875 } }),
       },
       nativeTheme: { shouldUseDarkColors: true },
@@ -399,47 +352,41 @@ describe("Phase A: halo proximity and macOS window lifecycle", () => {
       shell: { openExternal: () => Promise.resolve() },
       getLang: () => "zh",
       isAppQuitting: () => false,
-      isMacAppActiveFn: () => appActive,
-      isNativeKeyWindowFn: () => true,
-      forceActivateMacKeyWindowFn: () => { forceKeyCalls += 1; return { isKeyWindow: true }; },
+      getAnchorContext: () => ({ petHitRect, workArea: { x: 0, y: 25, width: 1440, height: 875 }, haloBounds: null }),
     });
 
+    assert.equal(cmd.getPanelMode(), "collapsed");
     cmd.open();
+    assert.equal(cmd.getPanelMode(), "compact");
+    assert.equal(createdWin.opts.transparent, false, "Companion panel must be opaque solid Graphite (no alpha hit-test bugs)");
+    assert.equal(createdWin.opts.vibrancy, undefined);
     createdWin.emit("ready-to-show");
-    assert.ok(forceKeyCalls >= 1);
+    assert.equal(createdWin.isVisible(), true);
 
-    // Dynamic resize must pin top-left (x, y) via setBounds on macOS
-    const beforeBounds = createdWin.getBounds();
-    listeners.get("chat:resize")({ sender: createdWin.webContents }, 260);
-    if (process.platform === "darwin") {
-      assert.equal(boundsLog.length, 1);
-      assert.equal(boundsLog[0].x, beforeBounds.x);
-      assert.equal(boundsLog[0].y, beforeBounds.y);
-      assert.equal(boundsLog[0].height, 260);
-    }
-
-    // Manual pointer drag via IPC moves window smoothly without -webkit-app-region
-    cursor = { x: beforeBounds.x + 20, y: beforeBounds.y + 20 };
-    listeners.get("chat:drag-start")({ sender: createdWin.webContents });
-    cursor = { x: beforeBounds.x + 70, y: beforeBounds.y + 50 };
-    listeners.get("chat:drag-move")({ sender: createdWin.webContents });
-    listeners.get("chat:drag-end")({ sender: createdWin.webContents });
-    assert.deepEqual(posLog.at(-1), [beforeBounds.x + 50, beforeBounds.y + 30]);
-
-    // Wait past open grace window (340ms) and simulate native <select> / IME blur while app stays active
-    await new Promise((r) => setTimeout(r, 380));
+    // Losing focus to another app MUST keep the companion panel visible!
     createdWin._focused = false;
-    appActive = true;
     createdWin.emit("blur");
-    await new Promise((r) => setTimeout(r, 140));
-    if (process.platform === "darwin") {
-      assert.equal(createdWin.isVisible(), true, "must stay visible while in-app <select>/IME popup holds macOS focus");
-    }
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(createdWin.isVisible(), true);
+    assert.equal(cmd.getPanelMode(), "compact");
 
-    // When another macOS app activates (appActive = false), blur MUST hide Command cleanly
-    appActive = false;
-    createdWin.emit("blur");
-    await new Promise((r) => setTimeout(r, 140));
+    // Expand to full chat mode -> resizable becomes true, size expands cleanly
+    cmd.setPanelMode("expanded");
+    assert.equal(cmd.getPanelMode(), "expanded");
+    assert.equal(resizableLog.at(-1), true);
+    assert.ok(boundsLog.at(-1).height >= 320);
+
+    // Moving pet drags companion panel along without overlapping pet
+    const beforeX = createdWin.getBounds().x;
+    petHitRect = { left: 900, top: 550, right: 1040, bottom: 710 };
+    cmd.syncAnchorPosition();
+    assert.ok(posLog.length >= 1);
+    assert.notEqual(createdWin.getBounds().x, beforeX);
+    assert.equal(rectsOverlap(createdWin.getBounds(), { x: 900, y: 550, width: 140, height: 160 }), false);
+
+    // Collapse back to pet cleanly
+    cmd.setPanelMode("collapsed");
+    assert.equal(cmd.getPanelMode(), "collapsed");
     assert.equal(createdWin.isVisible(), false);
 
     fs.rmSync(tmp, { recursive: true, force: true });

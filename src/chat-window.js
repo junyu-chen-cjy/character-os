@@ -10,17 +10,35 @@ const { ChatError, parseEndpoint, streamReply } = require("./chat-provider");
 const { DEFAULT_PROFILE, loadProfiles, publicProfile, validateModelProfile, discoverCompatibleModels, testCompatibleConnection } = require("./chat-model-profiles");
 const { runAgentTurn } = require("./personal-agent-core");
 const {
-  applyActiveSpaceWindowBehavior,
+  applyCompanionPanelBehavior,
   getFrontmostMacApp,
-  isMacAppActive,
-  isNativeKeyWindow,
-  forceActivateMacKeyWindow,
   getMacWindowInteractionState,
 } = require("./mac-window");
+const {
+  COMPACT_WIDTH,
+  COMPACT_MIN_HEIGHT,
+  COMPACT_MAX_HEIGHT,
+  EXPANDED_DEFAULT_WIDTH,
+  EXPANDED_DEFAULT_HEIGHT,
+  EXPANDED_MIN_WIDTH,
+  EXPANDED_MIN_HEIGHT,
+  EXPANDED_MAX_WIDTH,
+  EXPANDED_MAX_HEIGHT,
+  toRect,
+  computeCompanionBounds,
+} = require("./chat-anchor");
 
 const PAGE = path.join(__dirname, "chat.html");
 const PAGE_URL = pathToFileURL(PAGE).href;
 const SETTINGS_DEFAULT = { version: 2, selectedId: null, profiles: [] };
+const PANEL_STATE_DEFAULT = {
+  lastOpenMode: "compact",
+  autoExpandOnReply: true,
+  expandedWidth: EXPANDED_DEFAULT_WIDTH,
+  expandedHeight: EXPANDED_DEFAULT_HEIGHT,
+};
+const LIGHT_BG = "#fafaf8";
+const DARK_BG = "#1b1c20";
 const markdown = new MarkdownIt({ html: false, linkify: true }).disable("image");
 
 function readJson(file, fallback) {
@@ -32,9 +50,13 @@ function readJson(file, fallback) {
   }
 }
 
-const CMD_WIDTH = 520;
-const CMD_MIN_HEIGHT = 60;
-const CMD_MAX_HEIGHT = 640;
+function readJsonSafe(file, fallback) {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return fallback;
+  }
+}
 
 function summarizeStepForUi(step) {
   if (!step || typeof step !== "object") return null;
@@ -100,9 +122,8 @@ function createChatWindow({
   isAppQuitting,
   toolsRegistry,
   onBeforeOpen,
-  isMacAppActiveFn = isMacAppActive,
-  isNativeKeyWindowFn = isNativeKeyWindow,
-  forceActivateMacKeyWindowFn = forceActivateMacKeyWindow,
+  getAnchorContext,
+  onLayoutChanged,
   debugEnabled = process.env.CLAWD_CHAT_DEBUG === "1",
 }) {
   const isQuitting = typeof isAppQuitting === "function" ? isAppQuitting : () => false;
@@ -116,9 +137,45 @@ function createChatWindow({
   let notice = "";
   let revision = 0;
   let modelSettingsRequested = false;
+  let panelMode = "collapsed"; // "collapsed" | "compact" | "expanded"
+  let hasUnreadReply = false;
+  let panelStateLoaded = false;
+  let panelState = { ...PANEL_STATE_DEFAULT };
+  let compactHeight = COMPACT_MIN_HEIGHT;
+  let customOffset = null;
+  let programmaticResizeDepth = 0;
+  let saveSizeTimer = null;
   const rendered = new WeakMap();
   const isCaseInsensitiveFs = process.platform === "darwin" || process.platform === "win32";
   const PAGE_URL_LOWER = PAGE_URL.toLowerCase();
+
+  function getChatBackgroundColor() {
+    return nativeTheme?.shouldUseDarkColors ? DARK_BG : LIGHT_BG;
+  }
+
+  function loadPanelState() {
+    if (panelStateLoaded) return panelState;
+    panelStateLoaded = true;
+    const raw = readJsonSafe(dataPath("panel-state.json"), PANEL_STATE_DEFAULT);
+    panelState = {
+      lastOpenMode: raw?.lastOpenMode === "expanded" ? "expanded" : "compact",
+      autoExpandOnReply: raw?.autoExpandOnReply !== false,
+      expandedWidth: Number.isFinite(raw?.expandedWidth)
+        ? Math.round(Math.min(EXPANDED_MAX_WIDTH, Math.max(EXPANDED_MIN_WIDTH, raw.expandedWidth)))
+        : EXPANDED_DEFAULT_WIDTH,
+      expandedHeight: Number.isFinite(raw?.expandedHeight)
+        ? Math.round(Math.min(EXPANDED_MAX_HEIGHT, Math.max(EXPANDED_MIN_HEIGHT, raw.expandedHeight)))
+        : EXPANDED_DEFAULT_HEIGHT,
+    };
+    return panelState;
+  }
+
+  function savePanelState(patch = {}) {
+    loadPanelState();
+    panelState = { ...panelState, ...patch };
+    try { atomicWriteJson(dataPath("panel-state.json"), panelState); } catch {}
+    return panelState;
+  }
 
   function resolveLang() {
     try {
@@ -187,9 +244,13 @@ function createChatWindow({
         ...(Array.isArray(active.steps) && active.steps.length ? { steps: active.steps } : {}),
       });
     }
+    loadPanelState();
     return {
       revision: ++revision,
       lang: resolveLang(),
+      panelMode,
+      autoExpandOnReply: panelState.autoExpandOnReply !== false,
+      hasUnreadReply,
       sessions: history.sessions.filter(item => !historyQuery || item.title.toLowerCase().includes(historyQuery)
         || item.messages.some(message => message.text.toLowerCase().includes(historyQuery)))
         .map(({ id, title, updatedAt }) => ({ id, title, updatedAt })),
@@ -446,7 +507,16 @@ function createChatWindow({
     };
     const onDelta = (delta) => {
       if (active !== request) return;
+      const isFirstDelta = !request.text;
       request.text += delta;
+      if (isFirstDelta && panelMode === "compact") {
+        loadPanelState();
+        if (panelState.autoExpandOnReply) {
+          setPanelMode("expanded", { focus: false });
+        } else {
+          hasUnreadReply = true;
+        }
+      }
       schedulePublish();
     };
 
@@ -464,6 +534,14 @@ function createChatWindow({
         onStep(nextSteps) {
           if (active !== request) return;
           request.steps = nextSteps.map(summarizeStepForUi).filter(Boolean);
+          const needsConfirm = request.steps.some(s => s && s.status === "confirming");
+          if (needsConfirm && panelMode !== "expanded") {
+            setPanelMode("expanded", { focus: false });
+          } else if (panelMode === "compact" && request.steps.length) {
+            loadPanelState();
+            if (panelState.autoExpandOnReply) setPanelMode("expanded", { focus: false });
+            else hasUnreadReply = true;
+          }
           publish();
         },
         requestConfirmation(stepId, _confirm, sig) {
@@ -552,28 +630,20 @@ function createChatWindow({
   handle("open-link", openLink);
   handle("confirm-tool", confirmTool);
   handle("open-file", openFileFromUi);
+  handle("set-panel-mode", (mode) => {
+    const next = ["collapsed", "compact", "expanded"].includes(mode) ? mode : "compact";
+    setPanelMode(next, { focus: next !== "collapsed" });
+  });
+  handle("set-auto-expand", (enabled) => {
+    savePanelState({ autoExpandOnReply: Boolean(enabled) });
+  });
 
   function fromWindow(event) {
     return Boolean(win && !win.isDestroyed() && event.sender === win.webContents);
   }
 
-  // Place the box like a launcher: horizontally centred, in the upper third of
-  // the display the pointer is on.
-  function placeNearTop() {
-    if (!win || win.isDestroyed() || !screen || typeof screen.getCursorScreenPoint !== "function") return;
-    try {
-      const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-      const area = display.workArea;
-      const [, height] = win.getSize();
-      win.setPosition(
-        Math.round(area.x + (area.width - CMD_WIDTH) / 2),
-        Math.round(area.y + Math.min(area.height * 0.2, Math.max(40, area.height - height - 40))),
-      );
-    } catch {}
-  }
-
-  let pendingContentHeight = 0;
   let dragAnchor = null;
+  let lastExternalFrontApp = null;
 
   function chatDebug(eventName, detail = {}) {
     if (!debugEnabled) return;
@@ -581,36 +651,114 @@ function createChatWindow({
       const native = process.platform === "darwin" && win && !win.isDestroyed()
         ? getMacWindowInteractionState(win)
         : null;
-      console.info(`[chat-debug] ${eventName}`, JSON.stringify({ ...detail, native }));
+      console.info(`[chat-debug] ${eventName}`, JSON.stringify({ panelMode, ...detail, native }));
     } catch {}
   }
 
-  function applyContentHeight(targetWin, height) {
-    if (!targetWin || targetWin.isDestroyed() || !Number.isFinite(height)) return;
-    const next = Math.round(Math.min(CMD_MAX_HEIGHT, Math.max(CMD_MIN_HEIGHT, height)));
-    pendingContentHeight = next;
-    if (typeof targetWin.isVisible === "function" && !targetWin.isVisible()) return;
-    const [width, current] = targetWin.getContentSize();
-    if (width === CMD_WIDTH && current === next) return;
-    // Pin top-left origin atomically via setBounds on macOS so frameless vibrancy
-    // windows never shift vertically or leave NSVisualEffectView / Chromium hit-test
-    // tracking bounds desynced after height changes.
-    if (process.platform === "darwin" && typeof targetWin.getBounds === "function" && typeof targetWin.setBounds === "function") {
-      try {
-        const bounds = targetWin.getBounds();
-        targetWin.setBounds({ x: bounds.x, y: bounds.y, width: CMD_WIDTH, height: next }, false);
-      } catch {
-        targetWin.setContentSize(CMD_WIDTH, next);
+  function captureExternalFrontApp() {
+    if (process.platform !== "darwin") return;
+    try {
+      const front = getFrontmostMacApp();
+      if (front && front.pid && front.pid !== process.pid) {
+        lastExternalFrontApp = { pid: front.pid, bundleId: front.bundleId || "", capturedAt: Date.now() };
       }
-    } else {
-      targetWin.setContentSize(CMD_WIDTH, next);
-    }
-    if (typeof targetWin.setIgnoreMouseEvents === "function") targetWin.setIgnoreMouseEvents(false);
-    chatDebug("resize", { height: next });
+    } catch {}
   }
 
-  function resizeTo(height) {
-    applyContentHeight(win, height);
+  function getLastExternalFrontApp() {
+    if (!lastExternalFrontApp || !lastExternalFrontApp.pid) return null;
+    return { pid: lastExternalFrontApp.pid, bundleId: lastExternalFrontApp.bundleId };
+  }
+
+  function resolveAnchorInputs() {
+    let petHitRect = null;
+    let workArea = null;
+    let haloBounds = null;
+    if (typeof getAnchorContext === "function") {
+      try {
+        const ctx = getAnchorContext();
+        if (ctx) {
+          petHitRect = ctx.petHitRect || null;
+          workArea = ctx.workArea || null;
+          haloBounds = ctx.haloBounds || null;
+        }
+      } catch {}
+    }
+    if (!workArea && screen && typeof screen.getCursorScreenPoint === "function") {
+      try {
+        const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+        workArea = display?.workArea || null;
+      } catch {}
+    }
+    return { petHitRect, workArea, haloBounds };
+  }
+
+  function targetSizeForMode(mode) {
+    loadPanelState();
+    if (mode === "expanded") {
+      return {
+        width: panelState.expandedWidth,
+        height: panelState.expandedHeight,
+      };
+    }
+    return {
+      width: COMPACT_WIDTH,
+      height: Math.round(Math.min(COMPACT_MAX_HEIGHT, Math.max(COMPACT_MIN_HEIGHT, compactHeight))),
+    };
+  }
+
+  function runProgrammaticResize(fn) {
+    programmaticResizeDepth += 1;
+    try { fn(); } finally { programmaticResizeDepth -= 1; }
+  }
+
+  function applyAnchorBounds(targetWin, mode = panelMode) {
+    if (!targetWin || targetWin.isDestroyed()) return null;
+    const { width, height } = targetSizeForMode(mode);
+    const { petHitRect, workArea, haloBounds } = resolveAnchorInputs();
+    const bounds = computeCompanionBounds({
+      petHitRect,
+      workArea,
+      haloBounds,
+      panelWidth: width,
+      panelHeight: height,
+      customOffset,
+    });
+    runProgrammaticResize(() => {
+      const wantResizable = mode === "expanded";
+      if (typeof targetWin.setResizable === "function" && (typeof targetWin.isResizable !== "function" || targetWin.isResizable() !== wantResizable)) {
+        targetWin.setResizable(wantResizable);
+      }
+      if (wantResizable) {
+        if (typeof targetWin.setMinimumSize === "function") targetWin.setMinimumSize(EXPANDED_MIN_WIDTH, EXPANDED_MIN_HEIGHT);
+        if (typeof targetWin.setMaximumSize === "function") targetWin.setMaximumSize(EXPANDED_MAX_WIDTH, EXPANDED_MAX_HEIGHT);
+      } else {
+        if (typeof targetWin.setMinimumSize === "function") targetWin.setMinimumSize(COMPACT_WIDTH, COMPACT_MIN_HEIGHT);
+        if (typeof targetWin.setMaximumSize === "function") targetWin.setMaximumSize(COMPACT_WIDTH, COMPACT_MAX_HEIGHT);
+      }
+      if (typeof targetWin.setBounds === "function") {
+        targetWin.setBounds({ x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }, false);
+      } else if (typeof targetWin.setPosition === "function" && typeof targetWin.setSize === "function") {
+        targetWin.setSize(bounds.width, bounds.height);
+        targetWin.setPosition(bounds.x, bounds.y);
+      }
+      if (typeof targetWin.setIgnoreMouseEvents === "function") targetWin.setIgnoreMouseEvents(false);
+    });
+    chatDebug("anchor-bounds", bounds);
+    if (typeof onLayoutChanged === "function") {
+      try { onLayoutChanged(); } catch {}
+    }
+    return bounds;
+  }
+
+  function resizeCompactTo(height) {
+    if (!Number.isFinite(height)) return;
+    const next = Math.round(Math.min(COMPACT_MAX_HEIGHT, Math.max(COMPACT_MIN_HEIGHT, height)));
+    if (next === compactHeight) return;
+    compactHeight = next;
+    if (panelMode === "compact" && win && !win.isDestroyed() && (typeof win.isVisible !== "function" || win.isVisible())) {
+      applyAnchorBounds(win, "compact");
+    }
   }
 
   function beginDrag() {
@@ -629,195 +777,141 @@ function createChatWindow({
     if (!dragAnchor || !win || win.isDestroyed() || !screen || typeof screen.getCursorScreenPoint !== "function") return;
     try {
       const cursor = screen.getCursorScreenPoint();
-      win.setPosition(Math.round(cursor.x - dragAnchor.dx), Math.round(cursor.y - dragAnchor.dy), false);
+      const nextX = Math.round(cursor.x - dragAnchor.dx);
+      const nextY = Math.round(cursor.y - dragAnchor.dy);
+      win.setPosition(nextX, nextY, false);
+      const { petHitRect } = resolveAnchorInputs();
+      const pet = toRect(petHitRect);
+      if (pet) {
+        customOffset = { dx: nextX - pet.x, dy: nextY - pet.y };
+      }
     } catch {}
   }
 
   function endDrag() {
     if (!dragAnchor) return;
     dragAnchor = null;
-    chatDebug("drag-end");
+    chatDebug("drag-end", { customOffset });
+    if (typeof onLayoutChanged === "function") {
+      try { onLayoutChanged(); } catch {}
+    }
   }
 
-  let blurHideTimer = null;
-  let isOpening = false;
-  let openedAt = 0;
-  let lastExternalFrontApp = null;
-
-  function captureExternalFrontApp() {
-    if (process.platform !== "darwin") return;
-    try {
-      const front = getFrontmostMacApp();
-      if (front && front.pid && front.pid !== process.pid) {
-        lastExternalFrontApp = { pid: front.pid, bundleId: front.bundleId || "", capturedAt: Date.now() };
-      }
-    } catch {}
+  function snapToPet() {
+    customOffset = null;
+    if (win && !win.isDestroyed() && panelMode !== "collapsed") {
+      applyAnchorBounds(win, panelMode);
+    }
   }
 
-  function getLastExternalFrontApp() {
-    if (!lastExternalFrontApp || !lastExternalFrontApp.pid) return null;
-    return { pid: lastExternalFrontApp.pid, bundleId: lastExternalFrontApp.bundleId };
+  function syncAnchorPosition() {
+    if (!win || win.isDestroyed() || panelMode === "collapsed") return;
+    if (dragAnchor) return;
+    if (typeof win.isVisible === "function" && !win.isVisible()) return;
+    const { width, height } = win.getBounds ? win.getBounds() : targetSizeForMode(panelMode);
+    const { petHitRect, workArea, haloBounds } = resolveAnchorInputs();
+    const bounds = computeCompanionBounds({
+      petHitRect,
+      workArea,
+      haloBounds,
+      panelWidth: width,
+      panelHeight: height,
+      customOffset,
+    });
+    if (typeof win.setPosition === "function") {
+      win.setPosition(bounds.x, bounds.y, false);
+    }
   }
 
-  function clearBlurHideTimer() {
-    if (!blurHideTimer) return;
-    clearTimeout(blurHideTimer);
-    blurHideTimer = null;
+  function applyCrossSpaceBehavior(targetWin) {
+    if (!targetWin || targetWin.isDestroyed() || process.platform !== "darwin") return;
+    const applied = applyCompanionPanelBehavior(targetWin);
+    if (!applied && typeof targetWin.setVisibleOnAllWorkspaces === "function") {
+      try {
+        targetWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+      } catch {}
+    }
+    if (typeof targetWin.setAlwaysOnTop === "function") {
+      targetWin.setAlwaysOnTop(true, "floating");
+    }
   }
 
-  function focusChatInput(targetWin, reason = "open") {
+  function focusPanelOnce(targetWin) {
     if (!targetWin || targetWin.isDestroyed()) return;
     if (typeof targetWin.isVisible === "function" && !targetWin.isVisible()) return;
     try {
       if (typeof targetWin.setIgnoreMouseEvents === "function") targetWin.setIgnoreMouseEvents(false);
       if (typeof targetWin.setFocusable === "function") targetWin.setFocusable(true);
-      if (process.platform === "darwin" && app && typeof app.focus === "function") {
-        app.focus({ steal: true });
-      }
       if (typeof targetWin.focus === "function") targetWin.focus();
-      if (process.platform === "darwin" && typeof forceActivateMacKeyWindowFn === "function") {
-        forceActivateMacKeyWindowFn(targetWin);
-      }
       if (targetWin.webContents && !targetWin.webContents.isDestroyed()) {
         if (typeof targetWin.webContents.focus === "function") targetWin.webContents.focus();
-        if (typeof targetWin.webContents.send === "function") {
-          targetWin.webContents.send("chat:focus-input");
-        }
+        if (typeof targetWin.webContents.send === "function") targetWin.webContents.send("chat:focus-input");
       }
-      chatDebug("focus-input", { reason });
+      chatDebug("focus-once");
     } catch {}
-  }
-
-  function scheduleBlurHide(targetWin, source = "window-blur") {
-    if (!targetWin || targetWin.isDestroyed() || win !== targetWin) return;
-    if (isOpening || Date.now() - openedAt <= 340) return;
-    clearBlurHideTimer();
-    // Wait briefly so macOS Space transitions, IME candidate windows, or native
-    // <select> NSMenu popups inside Command never spuriously dismiss the launcher.
-    blurHideTimer = setTimeout(() => {
-      blurHideTimer = null;
-      if (!targetWin || targetWin.isDestroyed() || win !== targetWin) return;
-      if (isOpening || Date.now() - openedAt <= 340) return;
-      if (typeof targetWin.isFocused === "function" && targetWin.isFocused()) return;
-      if (process.platform === "darwin") {
-        const focusedOtherWin = typeof BrowserWindow?.getFocusedWindow === "function"
-          ? BrowserWindow.getFocusedWindow()
-          : null;
-        // Native <select> popups and IME windows keep Character OS as the active
-        // macOS app without focusing a different BrowserWindow. Keep Command open!
-        const appStillActive = typeof isMacAppActiveFn === "function" ? Boolean(isMacAppActiveFn()) : false;
-        if (appStillActive && (!focusedOtherWin || focusedOtherWin === targetWin)) {
-          chatDebug("blur-kept-open", { source, reason: "same-app-popup-or-ime" });
-          return;
-        }
-      }
-      chatDebug("blur-hide", { source });
-      hide();
-    }, 90);
-    if (typeof blurHideTimer.unref === "function") blurHideTimer.unref();
   }
 
   function hide() {
-    clearBlurHideTimer();
-    endDrag();
-    if (!win || win.isDestroyed()) return;
-    if (typeof win.isVisible === "function" && !win.isVisible()) return;
-    try {
-      if (process.platform === "darwin" && typeof win.setAlwaysOnTop === "function") {
-        win.setAlwaysOnTop(false);
-      }
-      win.hide();
-      chatDebug("hide");
-    } catch {}
+    setPanelMode("collapsed", { focus: false });
   }
 
   if (ipcMain && typeof ipcMain.on === "function") {
-    ipcMain.on("chat:resize", (event, height) => { if (fromWindow(event)) resizeTo(Number(height)); });
+    ipcMain.on("chat:resize", (event, height) => { if (fromWindow(event)) resizeCompactTo(Number(height)); });
     ipcMain.on("chat:drag-start", (event) => { if (fromWindow(event)) beginDrag(); });
     ipcMain.on("chat:drag-move", (event) => { if (fromWindow(event)) stepDrag(); });
     ipcMain.on("chat:drag-end", (event) => { if (fromWindow(event)) endDrag(); });
+    ipcMain.on("chat:snap-to-pet", (event) => { if (fromWindow(event)) snapToPet(); });
     ipcMain.on("chat:dismiss", (event) => { if (fromWindow(event)) hide(); });
-    ipcMain.on("chat:blurred", (event) => {
-      // Rely on native window blur with focus/app-active verification instead of
-      // hiding immediately on renderer blur (which races with IME / <select>).
-      if (fromWindow(event) && win) scheduleBlurHide(win, "renderer-blur");
-    });
     ipcMain.on("chat:debug-log", (event, payload) => {
       if (fromWindow(event)) chatDebug("renderer", payload && typeof payload === "object" ? payload : { payload });
     });
   }
 
-  function open() {
-    captureExternalFrontApp();
-    if (typeof onBeforeOpen === "function") {
-      try { onBeforeOpen(); } catch {}
+  function syncThemeBackground() {
+    if (win && !win.isDestroyed() && typeof win.setBackgroundColor === "function") {
+      try { win.setBackgroundColor(getChatBackgroundColor()); } catch {}
     }
-    openedAt = Date.now();
-    clearBlurHideTimer();
-    endDrag();
-    if (win && !win.isDestroyed()) {
-      isOpening = true;
-      try {
-        // Detach from any previous Space before showing so macOS opens the
-        // launcher cleanly in the active Space (ordinary or fullscreen) without
-        // using CanJoinAllSpaces (which causes flashing during 4-finger Space swipes).
-        if (process.platform === "darwin") {
-          if (typeof win.isVisible === "function" && win.isVisible() && typeof win.hide === "function") {
-            win.hide();
-          }
-          applyActiveSpaceWindowBehavior(win);
-        }
-        if (pendingContentHeight >= CMD_MIN_HEIGHT) {
-          const [width, current] = win.getContentSize();
-          if (width !== CMD_WIDTH || current !== pendingContentHeight) {
-            win.setContentSize(CMD_WIDTH, pendingContentHeight);
-          }
-        }
-        placeNearTop();
-        if (typeof win.setTitle === "function") win.setTitle(resolveWindowTitle());
-        if (typeof win.setIgnoreMouseEvents === "function") win.setIgnoreMouseEvents(false);
-        if (typeof win.setFocusable === "function") win.setFocusable(true);
-        if (typeof win.setAlwaysOnTop === "function") win.setAlwaysOnTop(true, "floating");
-        if (typeof win.isMinimized === "function" && win.isMinimized()) win.restore();
-        if (process.platform === "darwin" && app && typeof app.focus === "function") {
-          try { app.focus({ steal: true }); } catch {}
-        }
-        if (typeof win.show === "function") win.show();
-        focusChatInput(win, "reopen");
-      } finally {
-        isOpening = false;
-      }
-      // Post-order verification: confirm native macOS Key Window + webContents focus
-      // after WindowServer settles the window in the active Space.
-      const targetWin = win;
-      const refocusTimer = setTimeout(() => {
-        if (win === targetWin && !targetWin.isDestroyed() && (typeof targetWin.isVisible !== "function" || targetWin.isVisible())) {
-          const needsNativeKey = process.platform === "darwin" && typeof isNativeKeyWindowFn === "function" && !isNativeKeyWindowFn(targetWin);
-          if (needsNativeKey || (typeof targetWin.isFocused === "function" && !targetWin.isFocused())) {
-            focusChatInput(targetWin, "reopen-settle-recover");
-          } else {
-            focusChatInput(targetWin, "reopen-settle");
-          }
-        }
-      }, 55);
-      if (typeof refocusTimer.unref === "function") refocusTimer.unref();
-      return;
-    }
+  }
+  if (nativeTheme && typeof nativeTheme.on === "function") {
+    nativeTheme.on("updated", syncThemeBackground);
+  }
+
+  function ensureWindow(initialMode, { focus = true } = {}) {
+    if (win && !win.isDestroyed()) return win;
+    const { width, height } = targetSizeForMode(initialMode);
+    const { petHitRect, workArea, haloBounds } = resolveAnchorInputs();
+    const initialBounds = computeCompanionBounds({
+      petHitRect,
+      workArea,
+      haloBounds,
+      panelWidth: width,
+      panelHeight: height,
+      customOffset,
+    });
     const window = new BrowserWindow({
       title: resolveWindowTitle(),
-      width: CMD_WIDTH, height: CMD_MIN_HEIGHT, useContentSize: true,
+      x: initialBounds.x,
+      y: initialBounds.y,
+      width: initialBounds.width,
+      height: initialBounds.height,
+      minWidth: initialMode === "expanded" ? EXPANDED_MIN_WIDTH : COMPACT_WIDTH,
+      minHeight: initialMode === "expanded" ? EXPANDED_MIN_HEIGHT : COMPACT_MIN_HEIGHT,
+      maxWidth: initialMode === "expanded" ? EXPANDED_MAX_WIDTH : COMPACT_WIDTH,
+      maxHeight: initialMode === "expanded" ? EXPANDED_MAX_HEIGHT : COMPACT_MAX_HEIGHT,
       show: false,
       frame: false,
+      transparent: false,
+      roundedCorners: true,
+      hasShadow: true,
       focusable: true,
-      resizable: false,
+      resizable: initialMode === "expanded",
       maximizable: false,
       minimizable: false,
       fullscreenable: false,
       skipTaskbar: true,
       alwaysOnTop: true,
-      ...(process.platform === "darwin"
-        ? { acceptFirstMouse: true, hiddenInMissionControl: true, vibrancy: "popover", visualEffectState: "active", backgroundColor: "#00000000", hasShadow: true }
-        : { backgroundColor: nativeTheme.shouldUseDarkColors ? "#1d1e22" : "#fcfcfa" }),
+      backgroundColor: getChatBackgroundColor(),
+      ...(process.platform === "darwin" ? { acceptFirstMouse: true } : {}),
       webPreferences: {
         preload: path.join(__dirname, "preload-chat.js"),
         contextIsolation: true, sandbox: true, nodeIntegration: false,
@@ -825,52 +919,56 @@ function createChatWindow({
       },
     });
     win = window;
-    // Use MoveToActiveSpace | FullScreenAuxiliary (identical to Workspace) instead
-    // of CanJoinAllSpaces so 4-finger trackpad Space swipes never flash the launcher.
-    if (process.platform === "darwin") {
-      applyActiveSpaceWindowBehavior(window);
-    }
-    if (typeof window.setAlwaysOnTop === "function") window.setAlwaysOnTop(true, "floating");
-    placeNearTop();
+    applyCrossSpaceBehavior(window);
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     window.webContents.on("will-navigate", event => event.preventDefault());
     window.once("ready-to-show", () => {
-      if (win !== window || window.isDestroyed()) return;
-      isOpening = true;
-      openedAt = Date.now();
-      try {
-        if (process.platform === "darwin" && app && typeof app.focus === "function") {
-          try { app.focus({ steal: true }); } catch {}
-        }
+      if (win !== window || window.isDestroyed() || panelMode === "collapsed") return;
+      applyCrossSpaceBehavior(window);
+      applyAnchorBounds(window, panelMode);
+      if (focus) {
+        if (typeof window.show === "function") window.show();
+        focusPanelOnce(window);
+      } else if (typeof window.showInactive === "function") {
+        window.showInactive();
+      } else if (typeof window.show === "function") {
         window.show();
-        focusChatInput(window);
-      } finally {
-        isOpening = false;
       }
-      const refocusTimer = setTimeout(() => {
-        if (win === window && !window.isDestroyed() && (typeof window.isVisible !== "function" || window.isVisible())) {
-          focusChatInput(window);
-        }
-      }, 45);
-      if (typeof refocusTimer.unref === "function") refocusTimer.unref();
+      chatDebug("ready-to-show", { focus });
     });
     window.webContents.once("did-finish-load", () => {
+      publish();
       showRequestedModelSettings();
-      if (win === window && !window.isDestroyed() && (typeof window.isVisible !== "function" || window.isVisible())) {
-        focusChatInput(window);
+      if (focus && win === window && !window.isDestroyed() && panelMode !== "collapsed" && (typeof window.isVisible !== "function" || window.isVisible())) {
+        focusPanelOnce(window);
       }
+    });
+    window.on("resize", () => {
+      if (win !== window || window.isDestroyed()) return;
+      if (programmaticResizeDepth > 0 || panelMode !== "expanded") return;
+      if (typeof window.getBounds !== "function") return;
+      const b = window.getBounds();
+      if (!b || b.width < EXPANDED_MIN_WIDTH || b.height < EXPANDED_MIN_HEIGHT) return;
+      if (saveSizeTimer) clearTimeout(saveSizeTimer);
+      saveSizeTimer = setTimeout(() => {
+        saveSizeTimer = null;
+        savePanelState({ expandedWidth: Math.round(b.width), expandedHeight: Math.round(b.height) });
+      }, 300);
+      if (typeof saveSizeTimer.unref === "function") saveSizeTimer.unref();
     });
     window.on("focus", () => {
       if (win !== window || window.isDestroyed()) return;
-      clearBlurHideTimer();
+      chatDebug("window-focus");
       try {
-        if (window.webContents && !window.webContents.isDestroyed()) {
-          if (typeof window.webContents.focus === "function") window.webContents.focus();
+        if (window.webContents && !window.webContents.isDestroyed() && typeof window.webContents.focus === "function") {
+          window.webContents.focus();
         }
       } catch {}
     });
+    // Companion panel deliberately stays visible when focus moves to another app.
     window.on("blur", () => {
-      scheduleBlurHide(window);
+      if (win !== window || window.isDestroyed()) return;
+      chatDebug("window-blur-kept-visible");
     });
     window.on("close", (event) => {
       if (win === window && !isQuitting()) {
@@ -879,11 +977,70 @@ function createChatWindow({
       }
     });
     window.on("closed", () => {
-      clearBlurHideTimer();
+      if (saveSizeTimer) { clearTimeout(saveSizeTimer); saveSizeTimer = null; }
+      endDrag();
       win = null;
+      panelMode = "collapsed";
       stop();
     });
     void window.loadFile(PAGE).catch(() => { if (!window.isDestroyed()) window.close(); });
+    return window;
+  }
+
+  function setPanelMode(nextMode, { focus = true } = {}) {
+    const mode = ["collapsed", "compact", "expanded"].includes(nextMode) ? nextMode : "compact";
+    if (mode === "collapsed") {
+      endDrag();
+      panelMode = "collapsed";
+      if (win && !win.isDestroyed() && (typeof win.isVisible !== "function" || win.isVisible())) {
+        try { win.hide(); } catch {}
+      }
+      chatDebug("collapsed");
+      if (typeof onLayoutChanged === "function") {
+        try { onLayoutChanged(); } catch {}
+      }
+      publish();
+      return;
+    }
+
+    const wasCollapsed = panelMode === "collapsed";
+    loadPanelState();
+    panelMode = mode;
+    if (mode === "expanded") hasUnreadReply = false;
+    savePanelState({ lastOpenMode: mode });
+
+    if (typeof onBeforeOpen === "function") {
+      try { onBeforeOpen(); } catch {}
+    }
+
+    const hadWindow = Boolean(win && !win.isDestroyed());
+    const targetWin = ensureWindow(mode, { focus });
+    if (hadWindow && targetWin && !targetWin.isDestroyed()) {
+      if (wasCollapsed) applyCrossSpaceBehavior(targetWin);
+      applyAnchorBounds(targetWin, mode);
+      if (typeof targetWin.setTitle === "function") targetWin.setTitle(resolveWindowTitle());
+      if (typeof targetWin.setIgnoreMouseEvents === "function") targetWin.setIgnoreMouseEvents(false);
+      if (typeof targetWin.setFocusable === "function") targetWin.setFocusable(true);
+      if (typeof targetWin.isMinimized === "function" && targetWin.isMinimized()) targetWin.restore();
+      if (focus) {
+        if (typeof targetWin.show === "function") targetWin.show();
+        focusPanelOnce(targetWin);
+      } else if (typeof targetWin.isVisible !== "function" || !targetWin.isVisible()) {
+        if (typeof targetWin.showInactive === "function") targetWin.showInactive();
+        else if (typeof targetWin.show === "function") targetWin.show();
+      }
+    }
+    publish();
+  }
+
+  function open(options = {}) {
+    captureExternalFrontApp();
+    loadPanelState();
+    const requested = options && typeof options === "object" ? options.mode : null;
+    const nextMode = ["compact", "expanded"].includes(requested)
+      ? requested
+      : (panelMode === "collapsed" ? (panelState.lastOpenMode || "compact") : panelMode);
+    setPanelMode(nextMode, { focus: options?.focus !== false });
   }
 
   function syncLang() {
@@ -901,11 +1058,22 @@ function createChatWindow({
 
   function openModelSettings() {
     modelSettingsRequested = true;
-    open();
+    open({ mode: "expanded", focus: true });
     if (!win?.webContents.isLoading()) showRequestedModelSettings();
   }
 
-  return { open, hide, openModelSettings, stop, syncLang, getLastExternalFrontApp };
+  return {
+    open,
+    hide,
+    setPanelMode,
+    getPanelMode: () => panelMode,
+    getWindow: () => win || null,
+    syncAnchorPosition,
+    openModelSettings,
+    stop,
+    syncLang,
+    getLastExternalFrontApp,
+  };
 }
 
 module.exports = { createChatWindow };
