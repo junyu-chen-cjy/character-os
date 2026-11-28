@@ -335,3 +335,11 @@ textarea.confirm-msg, .confirm-meta select { box-sizing: border-box; width: 100%
 textarea.confirm-msg { resize: vertical; }
 
 .confirm-meta input { width: 100%; box-sizing: border-box; border: 1px solid var(--line); }
+
+.history-row { display: flex; align-items: baseline; gap: 4px; }
+.history-row .session { flex: 1; min-width: 0; }
+.history-row summary { cursor: pointer; color: var(--text-2); }
+.history-edit { display: flex; align-items: center; gap: 4px; }
+.compact-input { color: var(--text); background: var(--hover); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 5px; min-width: 0; }
+#history-search { box-sizing: border-box; width: 100%; margin-bottom: 5px; }
+.reply-actions { display: flex; gap: 10px; font-size: var(--fs-xs); color: var(--text-2); }

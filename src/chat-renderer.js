@@ -2,6 +2,7 @@
 
 const STRINGS = {
   en: {
+    searchChats: "Search chats", renameChat: "Rename", deleteChat: "Delete", deleteChatConfirm: "Delete this local chat?", copyReply: "Copy", regenerateReply: "Regenerate text", retryReply: "Retry text",
     windowTitle: "Character OS · Command",
     title: "Command",
     newChat: "New",
@@ -59,6 +60,7 @@ const STRINGS = {
     scrollToBottomTitle: "Scroll to bottom",
   },
   zh: {
+    searchChats: "搜索聊天", renameChat: "重命名", deleteChat: "删除", deleteChatConfirm: "删除这条本地聊天？", copyReply: "复制", regenerateReply: "重新生成文本", retryReply: "重试文本",
     windowTitle: "Character OS · 指令",
     title: "指令",
     newChat: "新对话",
@@ -116,6 +118,7 @@ const STRINGS = {
     scrollToBottomTitle: "回到底部",
   },
   "zh-TW": {
+    searchChats: "搜尋聊天", renameChat: "重新命名", deleteChat: "刪除", deleteChatConfirm: "刪除這條本機聊天？", copyReply: "複製", regenerateReply: "重新產生文字", retryReply: "重試文字",
     windowTitle: "Character OS · 指令",
     title: "指令",
     newChat: "新對話",
@@ -238,6 +241,8 @@ function applyLocaleChrome() {
   el("system-prompt").placeholder = t("systemPromptPlaceholder");
   el("cancel-settings").textContent = t("cancel");
   el("save-model").textContent = t("save");
+  el("history-search").placeholder = t("searchChats");
+  el("history-search").ariaLabel = t("searchChats");
   if (scrollBottomBtn) {
     scrollBottomBtn.title = t("scrollToBottomTitle");
     scrollBottomBtn.setAttribute("aria-label", t("scrollToBottomTitle"));
@@ -528,7 +533,7 @@ function renderStepsBlock(steps) {
   return wrap;
 }
 
-function buildMessageElement(message) {
+function buildMessageElement(message, isLast) {
   const row = document.createElement("article");
   row.className = message.role === "assistant" ? "message assistant" : "message user";
   if (message.role !== "assistant") {
@@ -549,11 +554,32 @@ function buildMessageElement(message) {
     detail.textContent = message.detail;
     row.append(detail);
   }
+  if (message.status !== "streaming") {
+    const actions = document.createElement("div");
+    actions.className = "reply-actions";
+    if (message.text) {
+      const copy = document.createElement("button");
+      copy.type = "button";
+      copy.className = "link";
+      copy.textContent = t("copyReply");
+      copy.addEventListener("click", () => void navigator.clipboard.writeText(message.text).catch(() => showError(el("chat-error"), t("unreachable"))));
+      actions.append(copy);
+    }
+    if (isLast) {
+      const retry = document.createElement("button");
+      retry.type = "button";
+      retry.className = "link";
+      retry.textContent = t(message.status === "error" ? "retryReply" : "regenerateReply");
+      retry.addEventListener("click", () => void action(() => window.chat.regenerate(state.selectedId)));
+      actions.append(retry);
+    }
+    row.append(actions);
+  }
   return row;
 }
 
 function patchTranscriptMessages(nextSessionId, nextMessages) {
-  const serialized = nextMessages.map((m) => JSON.stringify(m));
+  const serialized = nextMessages.map((m, i) => JSON.stringify([m, i === nextMessages.length - 1]));
   const sessionSwitched = nextSessionId !== renderedSessionId;
   const shrunk = serialized.length < renderedMessages.length;
 
@@ -566,7 +592,7 @@ function patchTranscriptMessages(nextSessionId, nextMessages) {
   }
 
   if (sessionSwitched || shrunk || firstDiff === 0) {
-    transcript.replaceChildren(...nextMessages.map(buildMessageElement));
+    transcript.replaceChildren(...nextMessages.map((message, index) => buildMessageElement(message, index === nextMessages.length - 1)));
   } else {
     // Preserve untouched earlier message DOM nodes so selecting/copying text in
     // earlier messages is NEVER disrupted by streaming deltas in the latest reply.
@@ -574,13 +600,15 @@ function patchTranscriptMessages(nextSessionId, nextMessages) {
       transcript.lastElementChild.remove();
     }
     for (let i = firstDiff; i < nextMessages.length; i += 1) {
-      transcript.appendChild(buildMessageElement(nextMessages[i]));
+      transcript.appendChild(buildMessageElement(nextMessages[i], i === nextMessages.length - 1));
     }
   }
   renderedSessionId = nextSessionId;
   renderedMessages = serialized;
   return true;
 }
+
+const unsentBySession = new Map();
 
 function render(next) {
   if (!next || (state && next.revision <= state.revision)) return;
@@ -591,6 +619,11 @@ function render(next) {
     && nextMsgCount > prevMsgCount
     && next.messages[nextMsgCount - 1]?.role === "user";
 
+  if (changedSession && state) {
+    unsentBySession.set(state.selectedId, messageInput.value);
+    messageInput.value = unsentBySession.get(next.selectedId) || "";
+    syncTextareaHeight();
+  }
   state = next;
   if (typeof state.lang === "string" && state.lang) {
     currentLang = state.lang;
@@ -616,7 +649,48 @@ function render(next) {
           scheduleScrollToBottom({ force: true });
         }
       });
-      return button;
+      const row = document.createElement("div");
+      row.className = "history-row";
+      row.append(button);
+      const manage = document.createElement("details");
+      const more = document.createElement("summary");
+      more.textContent = "…";
+      more.ariaLabel = t("moreTitle");
+      manage.append(more);
+      for (const mode of ["renameChat", "deleteChat"]) {
+        const control = document.createElement("button");
+        control.type = "button";
+        control.className = "ui-btn quiet";
+        control.textContent = t(mode);
+        control.addEventListener("click", () => {
+          const inline = document.createElement("form");
+          inline.className = "history-edit";
+          const title = document.createElement("input");
+          title.className = "compact-input";
+          title.value = session.title;
+          title.maxLength = 100;
+          title.ariaLabel = t("renameChat");
+          const rename = mode === "renameChat";
+          inline.append(rename ? title : document.createTextNode(t("deleteChatConfirm")));
+          const submit = document.createElement("button");
+          submit.type = "submit";
+          submit.className = "ui-btn primary";
+          submit.textContent = t(rename ? "save" : "deleteChat");
+          inline.append(submit);
+          inline.addEventListener("submit", async event => {
+            event.preventDefault();
+            if (await action(() => rename
+              ? window.chat.rename({ id: session.id, title: title.value })
+              : window.chat.remove({ id: session.id, confirmed: true }))) manage.open = false;
+          });
+          manage.querySelector("form")?.remove();
+          manage.append(inline);
+          if (rename) title.focus();
+        });
+        manage.append(control);
+      }
+      row.append(manage);
+      return row;
     });
     if (!buttons.length) {
       const note = document.createElement("div");
@@ -648,7 +722,7 @@ function render(next) {
   if (settingsRequested) showSettings();
 }
 
-async function action(run, errorTarget = el("chat-error")) {
+async function action(run, errorTarget = view === "history" ? el("history-error") : el("chat-error")) {
   if (pending) return false;
   pending = true;
   updateComposer();
@@ -732,6 +806,12 @@ toggleHistoryBtn.addEventListener("click", () => {
   setToolsOpen(false);
   setView("history");
 });
+let searchTimer;
+el("history-search").addEventListener("input", event => {
+  clearTimeout(searchTimer);
+  const query = event.target.value;
+  searchTimer = setTimeout(() => void action(() => window.chat.search(query), el("history-error")), 180);
+});
 el("new-chat").addEventListener("click", newConversation);
 el("configure").addEventListener("click", showSettings);
 el("model-settings").addEventListener("click", showSettings);
@@ -795,7 +875,7 @@ function hasTranscriptSelection() {
 }
 
 function focusComposerSafely() {
-  if (view === "model") return;
+  if (view !== "chat") return;
   if (hasTranscriptSelection() || document.activeElement?.closest(".confirm-msg, .confirm-meta select")) return;
   if (document.activeElement !== messageInput) {
     messageInput.focus({ preventScroll: true });

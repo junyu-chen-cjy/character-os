@@ -83,6 +83,7 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
   const hasToolsRegistry = Boolean(toolsRegistry && typeof toolsRegistry === "object" && Object.keys(toolsRegistry).length > 0);
   let win;
   let history;
+  let historyQuery = "";
   let settings;
   let active;
   const pendingConfirmations = new Map();
@@ -150,6 +151,7 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
       return {
         role: "assistant",
         html: rendered.get(message),
+        text: message.text,
         status: message.status,
         detail: message.detail,
         ...(Array.isArray(message.steps) && message.steps.length ? { steps: message.steps } : {}),
@@ -166,7 +168,9 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
     return {
       revision: ++revision,
       lang: resolveLang(),
-      sessions: history.sessions.map(({ id, title }) => ({ id, title })),
+      sessions: history.sessions.filter(item => !historyQuery || item.title.toLowerCase().includes(historyQuery)
+        || item.messages.some(message => message.text.toLowerCase().includes(historyQuery)))
+        .map(({ id, title, updatedAt }) => ({ id, title, updatedAt })),
       selectedId: history.selectedId,
       messages,
       generating: Boolean(active),
@@ -200,6 +204,21 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
     const session = newSession();
     saveHistory({ ...history, sessions: [session, ...history.sessions], selectedId: session.id });
     notice = "";
+  }
+
+  function renameSession({ id, title } = {}) {
+    const label = typeof title === "string" ? title.replace(/\s+/g, " ").trim() : "";
+    if (!label || label.length > 100) throw new ChatError("Enter a title of up to 100 characters.");
+    if (!history.sessions.some(item => item.id === id)) throw new ChatError("Chat not found.");
+    saveHistory({ ...history, sessions: history.sessions.map(item => item.id === id ? { ...item, title: label } : item) });
+  }
+
+  function deleteSession({ id, confirmed } = {}) {
+    if (confirmed !== true) throw new ChatError("Confirm deletion of the selected local chat.");
+    if (active?.sessionId === id) throw new ChatError("Stop this chat's current reply before deleting it.");
+    const sessions = history.sessions.filter(item => item.id !== id);
+    if (sessions.length === history.sessions.length) throw new ChatError("Chat not found.");
+    saveHistory({ ...history, sessions, selectedId: history.selectedId === id ? sessions[0]?.id || null : history.selectedId });
   }
 
   function requireSecureStorage() {
@@ -247,6 +266,7 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
     }
     pendingConfirmations.clear();
     const session = history.sessions.find(item => item.id === request.sessionId);
+    if (!session) return;
     const savedSteps = Array.isArray(request.steps) && request.steps.length
       ? request.steps.map((s) => (s.status === "confirming" ? { ...s, status: "cancelled" } : s))
       : undefined;
@@ -260,8 +280,8 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
     try {
       saveHistory({
         ...history,
-        sessions: history.sessions.map(item => item === session
-          ? { ...item, messages: [...item.messages, assistant] } : item),
+        sessions: [{ ...session, updatedAt: Date.now(), messages: [...session.messages, assistant] },
+          ...history.sessions.filter(item => item !== session)],
       });
     } catch (error) {
       // Keep the reply visible and allow a subsequent save to retry persistence.
@@ -307,9 +327,9 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
     }
   }
 
-  function send(text) {
+  function send(text, regenerate = false) {
     if (active) throw new ChatError("Stop the current reply before sending another message.");
-    if (typeof text !== "string" || !text.trim() || text.length > 32000) {
+    if (!regenerate && (typeof text !== "string" || !text.trim() || text.length > 32000)) {
       throw new ChatError("Enter a message of up to 32,000 characters.");
     }
     if (!settings.baseUrl || !settings.model) throw new ChatError("Configure your model before sending.");
@@ -323,17 +343,23 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
     }
 
     const previous = history.sessions.find(item => item.id === history.selectedId) || newSession();
-    const message = { role: "user", text: text.trim() };
-    const session = {
-      id: previous.id,
-      title: previous.title || message.text.replace(/\s+/g, " ").slice(0, 64),
-      messages: [...previous.messages, message],
-    };
-    saveHistory({ ...history, selectedId: session.id,
-      sessions: [session, ...history.sessions.filter(item => item.id !== session.id)] });
+    let session = previous;
+    let context = previous.messages;
+    if (regenerate) {
+      const index = context.findLastIndex(message => message.role === "user");
+      if (index < 0) throw new ChatError("There is no earlier message to retry.");
+      context = context.slice(0, index + 1);
+    } else {
+      const message = { role: "user", text: text.trim() };
+      context = [...context, message];
+      session = { ...previous, updatedAt: Date.now(), messages: context,
+        title: previous.title || Array.from(message.text.split(/\r?\n/, 1)[0].trim()).slice(0, 64).join("") };
+      saveHistory({ ...history, selectedId: session.id,
+        sessions: [session, ...history.sessions.filter(item => item.id !== session.id)] });
+    }
     notice = "";
 
-    const messages = session.messages.filter(item => item.text).map(item => ({ role: item.role, content: item.text }));
+    const messages = context.filter(item => item.text).map(item => ({ role: item.role, content: item.text }));
     const request = { sessionId: session.id, controller: new AbortController(), text: "", steps: [], timer: null };
     active = request;
     const timeout = AbortSignal.timeout(5 * 60 * 1000);
@@ -350,7 +376,7 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
       schedulePublish();
     };
 
-    const runPromise = hasToolsRegistry
+    const runPromise = hasToolsRegistry && !regenerate
       ? runAgentTurn({
         endpoint,
         model: settings.model,
@@ -378,9 +404,9 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
         },
       })
       : (() => {
-        const plainMessages = settings.systemPrompt
-          ? [{ role: "system", content: settings.systemPrompt }, ...messages]
-          : messages;
+        const system = [settings.systemPrompt, regenerate
+          ? "Only regenerate the text reply. You have no tools in this retry. Do not claim that a task was sent, repeated, or completed." : ""].filter(Boolean).join("\n");
+        const plainMessages = system ? [{ role: "system", content: system }, ...messages] : messages;
         return streamReply({
           endpoint,
           model: settings.model,
@@ -432,7 +458,14 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
   handle("get", () => {});
   handle("select", select);
   handle("create", create);
-  handle("send", send);
+  handle("send", text => send(text));
+  handle("regenerate", id => {
+    if (id !== history.selectedId) throw new ChatError("The active chat changed.");
+    send(null, true);
+  });
+  handle("rename", renameSession);
+  handle("delete", deleteSession);
+  handle("search", query => { historyQuery = typeof query === "string" ? query.trim().slice(0, 120).toLowerCase() : ""; });
   handle("stop", stop);
   handle("save-model", saveModel);
   handle("open-link", openLink);

@@ -5,6 +5,10 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("chat", {
   get: () => ipcRenderer.invoke("chat:get"),
   select: id => ipcRenderer.invoke("chat:select", id),
+  rename: value => ipcRenderer.invoke("chat:rename", value),
+  remove: value => ipcRenderer.invoke("chat:delete", value),
+  search: query => ipcRenderer.invoke("chat:search", query),
+  regenerate: id => ipcRenderer.invoke("chat:regenerate", id),
   create: () => ipcRenderer.invoke("chat:create"),
   send: text => ipcRenderer.invoke("chat:send", text),
   stop: () => ipcRenderer.invoke("chat:stop"),
