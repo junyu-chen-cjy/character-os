@@ -7,12 +7,13 @@ const { randomUUID } = require("node:crypto");
 const MarkdownIt = require("markdown-it");
 const { atomicWriteJson } = require("./quota-credential-store");
 const { ChatError, parseEndpoint, streamReply } = require("./chat-provider");
+const { DEFAULT_PROFILE, loadProfiles, publicProfile, validateModelProfile, discoverCompatibleModels } = require("./chat-model-profiles");
 const { runAgentTurn } = require("./personal-agent-core");
 const { applyActiveSpaceWindowBehavior } = require("./mac-window");
 
 const PAGE = path.join(__dirname, "chat.html");
 const PAGE_URL = pathToFileURL(PAGE).href;
-const SETTINGS_DEFAULT = { baseUrl: "", model: "", systemPrompt: "", encryptedKey: "" };
+const SETTINGS_DEFAULT = { version: 2, selectedId: null, profiles: [] };
 const markdown = new MarkdownIt({ html: false, linkify: true }).disable("image");
 
 function readJson(file, fallback) {
@@ -125,12 +126,8 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
             || typeof message.text !== "string"))) {
       throw new ChatError("The chat history format is unsupported.");
     }
-    const nextSettings = readJson(dataPath("model.json"), SETTINGS_DEFAULT);
-    if (!nextSettings || Object.keys(SETTINGS_DEFAULT).some(key => typeof nextSettings[key] !== "string")) {
-      throw new ChatError("The model settings file is invalid.");
-    }
+    settings = loadProfiles(readJson(dataPath("model.json"), SETTINGS_DEFAULT));
     history = nextHistory;
-    settings = nextSettings;
     if (!history.sessions.some(session => session.id === history.selectedId)) {
       history.selectedId = history.sessions[0]?.id ?? null;
     }
@@ -175,12 +172,8 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
       messages,
       generating: Boolean(active),
       notice,
-      model: {
-        baseUrl: settings.baseUrl,
-        model: settings.model,
-        systemPrompt: settings.systemPrompt,
-        hasKey: Boolean(settings.encryptedKey),
-      },
+      model: publicProfile(activeProfile()),
+      models: settings.profiles.map(publicProfile),
     };
   }
 
@@ -228,33 +221,71 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
     }
   }
 
-  function saveModel(input) {
-    const baseUrl = typeof input?.baseUrl === "string" ? input.baseUrl.trim() : "";
-    const model = typeof input?.model === "string" ? input.model.trim() : "";
-    const systemPrompt = input?.systemPrompt;
-    const apiKey = input?.apiKey;
-    if (!baseUrl || baseUrl.length > 2048 || !model || model.length > 512
-        || typeof systemPrompt !== "string" || systemPrompt.length > 16000
-        || typeof apiKey !== "string" || apiKey.length > 4096 || /[^\x21-\x7e]/.test(apiKey)
-        || typeof input.clearKey !== "boolean") {
-      throw new ChatError("Enter a Base URL and Model ID. Check the length and formatting of the other fields.");
-    }
-    const endpoint = parseEndpoint(baseUrl);
-    const sameEndpoint = Boolean(settings.baseUrl) && parseEndpoint(settings.baseUrl) === endpoint;
-    // A saved key belongs to this endpoint. Changing it requires a fresh key.
-    let encryptedKey = sameEndpoint && !input.clearKey ? settings.encryptedKey : "";
-    if (apiKey) {
-      requireSecureStorage();
-      try { encryptedKey = safeStorage.encryptString(apiKey).toString("base64"); } catch {
-        throw new ChatError("The system could not encrypt the API key.");
-      }
-    }
-    const next = { baseUrl, model, systemPrompt, encryptedKey };
+  function activeProfile() {
+    return settings.profiles.find(p => p.id === settings.selectedId) || DEFAULT_PROFILE;
+  }
+
+  function persistProfiles(next) {
     try { atomicWriteJson(dataPath("model.json"), next); } catch {
       throw new ChatError("Model settings could not be saved.");
     }
     settings = next;
     notice = "";
+  }
+
+  function savedProfile(id) {
+    const profile = settings.profiles.find(p => p.id === id);
+    if (!profile) throw new ChatError("The model profile is no longer available.");
+    return profile;
+  }
+
+  function saveModel(input) {
+    const existing = input?.id ? savedProfile(input.id) : null;
+    if (!existing && settings.profiles.length >= 30) throw new ChatError("At most 30 model profiles can be saved.");
+    const profile = validateModelProfile(input || {}, existing, apiKey => {
+      requireSecureStorage();
+      try { return safeStorage.encryptString(apiKey).toString("base64"); } catch {
+        throw new ChatError("The system could not encrypt the API key.");
+      }
+    });
+    const profiles = existing ? settings.profiles.map(p => p === existing ? profile : p) : [...settings.profiles, profile];
+    persistProfiles({ ...settings, selectedId: profile.id, profiles });
+  }
+
+  function selectModel(id) {
+    persistProfiles({ ...settings, selectedId: savedProfile(id).id });
+  }
+
+  function deleteModel({ id, confirmed } = {}) {
+    if (confirmed !== true) throw new ChatError("Confirm deletion of the model profile.");
+    const profile = savedProfile(id);
+    const profiles = settings.profiles.filter(p => p !== profile);
+    const selectedId = settings.selectedId === id ? profiles[0]?.id || null : settings.selectedId;
+    persistProfiles({ ...settings, selectedId, profiles });
+  }
+
+  function decryptKey(profile) {
+    if (!profile.encryptedKey) return "";
+    requireSecureStorage();
+    try { return safeStorage.decryptString(Buffer.from(profile.encryptedKey, "base64")); } catch {
+      throw new ChatError("The API key could not be read. Enter it again in model settings.");
+    }
+  }
+
+  async function listModels(input) {
+    const baseUrl = typeof input?.baseUrl === "string" ? input.baseUrl.trim() : "";
+    if (baseUrl.length > 2048) throw new ChatError("Invalid Base URL.");
+    const endpoint = parseEndpoint(baseUrl);
+    const profile = input?.id ? savedProfile(input.id) : null;
+    let apiKey = typeof input?.apiKey === "string" ? input.apiKey : "";
+    if (apiKey.length > 4096 || /[^\x21-\x7e]/.test(apiKey)) throw new ChatError("Invalid API key.");
+    if (!apiKey && input?.clearKey !== true && profile?.baseUrl && parseEndpoint(profile.baseUrl) === endpoint) {
+      apiKey = decryptKey(profile);
+    }
+    try { return await discoverCompatibleModels({ baseUrl, apiKey }); } catch (err) {
+      if (err instanceof ChatError) throw err;
+      throw new ChatError("Could not load models. Enter a Model ID manually.");
+    }
   }
 
   function finish(request, status, detail = "") {
@@ -332,15 +363,10 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
     if (!regenerate && (typeof text !== "string" || !text.trim() || text.length > 32000)) {
       throw new ChatError("Enter a message of up to 32,000 characters.");
     }
-    if (!settings.baseUrl || !settings.model) throw new ChatError("Configure your model before sending.");
-    const endpoint = parseEndpoint(settings.baseUrl);
-    let apiKey = "";
-    if (settings.encryptedKey) {
-      requireSecureStorage();
-      try { apiKey = safeStorage.decryptString(Buffer.from(settings.encryptedKey, "base64")); } catch {
-        throw new ChatError("The API key could not be read. Enter it again in model settings.");
-      }
-    }
+    const profile = activeProfile();
+    if (!profile.baseUrl || !profile.model) throw new ChatError("Configure your model before sending.");
+    const endpoint = parseEndpoint(profile.baseUrl);
+    const apiKey = decryptKey(profile);
 
     const previous = history.sessions.find(item => item.id === history.selectedId) || newSession();
     let session = previous;
@@ -379,10 +405,11 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
     const runPromise = hasToolsRegistry && !regenerate
       ? runAgentTurn({
         endpoint,
-        model: settings.model,
+        model: profile.model,
+        reasoningEffort: profile.effort,
         apiKey,
         messages,
-        userSystemPrompt: settings.systemPrompt,
+        userSystemPrompt: profile.systemPrompt,
         registry: toolsRegistry,
         signal: combinedSignal,
         onDelta,
@@ -404,12 +431,13 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
         },
       })
       : (() => {
-        const system = [settings.systemPrompt, regenerate
+        const system = [profile.systemPrompt, regenerate
           ? "Only regenerate the text reply. You have no tools in this retry. Do not claim that a task was sent, repeated, or completed." : ""].filter(Boolean).join("\n");
         const plainMessages = system ? [{ role: "system", content: system }, ...messages] : messages;
         return streamReply({
           endpoint,
-          model: settings.model,
+          model: profile.model,
+          reasoningEffort: profile.effort,
           apiKey,
           messages: plainMessages,
           signal: combinedSignal,
@@ -445,7 +473,7 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
         const maybePromise = action(value);
         if (maybePromise && typeof maybePromise.then === "function") {
           return maybePromise.then(
-            () => ({ state: snapshot() }),
+            (data) => ({ state: snapshot(), data }),
             (error) => ({ error: error instanceof ChatError ? error.message : "The chat action failed." }),
           );
         }
@@ -468,6 +496,9 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
   handle("search", query => { historyQuery = typeof query === "string" ? query.trim().slice(0, 120).toLowerCase() : ""; });
   handle("stop", stop);
   handle("save-model", saveModel);
+  handle("select-model", selectModel);
+  handle("delete-model", deleteModel);
+  handle("list-models", listModels);
   handle("open-link", openLink);
   handle("confirm-tool", confirmTool);
   handle("open-file", openFileFromUi);

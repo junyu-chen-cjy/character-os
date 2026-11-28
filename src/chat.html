@@ -57,11 +57,31 @@
     </nav>
 
     <form id="model-form" class="sheet" hidden>
+      <div class="model-profile-actions">
+        <select id="edit-profile" class="compact-input" aria-label="Model profile"></select>
+        <button type="button" id="remove-profile" class="ui-btn quiet">Delete</button>
+        <button type="button" id="confirm-remove-profile" class="ui-btn quiet" hidden>Confirm deletion</button>
+      </div>
+      <label><span id="lbl-profile-name">Name</span>
+        <input id="profile-name" maxlength="100" autocomplete="off">
+      </label>
       <label><span id="lbl-base-url">Base URL</span>
         <input id="base-url" type="url" placeholder="https://api.openai.com/v1" maxlength="2048" required spellcheck="false" autocomplete="off">
       </label>
       <label><span id="lbl-model-id">Model ID</span>
         <input id="model-id" placeholder="gpt-4.1-mini" maxlength="512" required spellcheck="false" autocomplete="off">
+      </label>
+      <div class="model-profile-actions">
+        <button type="button" id="discover-models" class="ui-btn quiet">Fetch model list</button>
+        <select id="remote-models" class="compact-input" hidden aria-label="Available models"></select>
+      </div>
+      <label><span id="lbl-reasoning-effort">Reasoning effort (compatible endpoints)</span>
+        <select id="reasoning-effort" class="compact-input">
+          <option value="">Provider default</option>
+          <option value="none">None</option><option value="minimal">Minimal</option><option value="low">Low</option>
+          <option value="medium">Medium</option><option value="high">High</option><option value="xhigh">Extra High</option>
+          <option value="max">Max</option><option value="ultra">Ultra</option>
+        </select>
       </label>
       <label><span id="lbl-api-key">API Key</span>
         <input id="api-key" type="password" maxlength="4096" autocomplete="off" spellcheck="false">
@@ -84,6 +104,7 @@
     <div id="tools" class="tools" hidden>
       <button type="button" id="new-chat" class="tool"><span id="new-chat-label">New</span><kbd class="ui-kbd">⌘N</kbd></button>
       <button type="button" id="toggle-history" class="tool"><span id="history-label">History</span></button>
+      <select id="quick-model" class="compact-input" hidden aria-label="Current chat model"></select>
       <button type="button" id="model-settings" class="tool"><span id="model-label">Model</span></button>
     </div>
   </div>

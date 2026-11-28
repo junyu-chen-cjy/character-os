@@ -343,3 +343,9 @@ textarea.confirm-msg { resize: vertical; }
 .compact-input { color: var(--text); background: var(--hover); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 5px; min-width: 0; }
 #history-search { box-sizing: border-box; width: 100%; margin-bottom: 5px; }
 .reply-actions { display: flex; gap: 10px; font-size: var(--fs-xs); color: var(--text-2); }
+
+.model-profile-actions { display: flex; align-items: center; gap: 6px; }
+.model-profile-actions select { flex: 1; max-width: 100%; }
+#quick-model { max-width: 140px; }
+
+.sheet { max-height: 440px; overflow-y: auto; }

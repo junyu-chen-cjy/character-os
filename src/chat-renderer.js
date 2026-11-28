@@ -2,6 +2,7 @@
 
 const STRINGS = {
   en: {
+    profileName: "Profile name", newModelProfile: "New model profile", discoverModels: "Fetch model list", reasoningEffort: "Reasoning effort (compatible endpoints)", providerDefault: "Provider default", confirmDeleteProfile: "Confirm profile deletion",
     searchChats: "Search chats", renameChat: "Rename", deleteChat: "Delete", deleteChatConfirm: "Delete this local chat?", copyReply: "Copy", regenerateReply: "Regenerate text", retryReply: "Retry text",
     windowTitle: "Character OS · Command",
     title: "Command",
@@ -60,6 +61,7 @@ const STRINGS = {
     scrollToBottomTitle: "Scroll to bottom",
   },
   zh: {
+    profileName: "配置名称", newModelProfile: "新建模型配置", discoverModels: "获取模型列表", reasoningEffort: "推理档位（仅兼容接口）", providerDefault: "服务商默认", confirmDeleteProfile: "确认删除模型配置",
     searchChats: "搜索聊天", renameChat: "重命名", deleteChat: "删除", deleteChatConfirm: "删除这条本地聊天？", copyReply: "复制", regenerateReply: "重新生成文本", retryReply: "重试文本",
     windowTitle: "Character OS · 指令",
     title: "指令",
@@ -118,6 +120,7 @@ const STRINGS = {
     scrollToBottomTitle: "回到底部",
   },
   "zh-TW": {
+    profileName: "設定名稱", newModelProfile: "新增模型設定", discoverModels: "取得模型清單", reasoningEffort: "推理等級（僅相容介面）", providerDefault: "供應商預設", confirmDeleteProfile: "確認刪除模型設定",
     searchChats: "搜尋聊天", renameChat: "重新命名", deleteChat: "刪除", deleteChatConfirm: "刪除這條本機聊天？", copyReply: "複製", regenerateReply: "重新產生文字", retryReply: "重試文字",
     windowTitle: "Character OS · 指令",
     title: "指令",
@@ -241,6 +244,12 @@ function applyLocaleChrome() {
   el("system-prompt").placeholder = t("systemPromptPlaceholder");
   el("cancel-settings").textContent = t("cancel");
   el("save-model").textContent = t("save");
+  el("lbl-profile-name").textContent = t("profileName");
+  el("discover-models").textContent = t("discoverModels");
+  el("lbl-reasoning-effort").textContent = t("reasoningEffort");
+  el("reasoning-effort").options[0].textContent = t("providerDefault");
+  el("remove-profile").textContent = t("deleteChat");
+  el("confirm-remove-profile").textContent = t("confirmDeleteProfile");
   el("history-search").placeholder = t("searchChats");
   el("history-search").ariaLabel = t("searchChats");
   if (scrollBottomBtn) {
@@ -705,7 +714,15 @@ function render(next) {
 
   const configured = Boolean(state.model.baseUrl && state.model.model);
   el("setup").hidden = configured;
-  el("model-label").textContent = configured ? state.model.model : t("modelLabel");
+  el("model-label").textContent = configured ? (state.model.name || state.model.model) : t("modelLabel");
+  const quick = el("quick-model");
+  const quickKey = JSON.stringify([state.model.id, state.models.map(p => [p.id, p.name, p.model])]);
+  if (quick.dataset.key !== quickKey) {
+    quick.dataset.key = quickKey;
+    quick.replaceChildren(...state.models.map(p => new Option(p.name || p.model, p.id)));
+    quick.value = state.model.id;
+    quick.hidden = state.models.length < 2;
+  }
   el("model-settings").title = configured
     ? `${state.model.model} · ${t("editModelTitle")}`
     : t("editModelTitle");
@@ -745,21 +762,37 @@ async function action(run, errorTarget = view === "history" ? el("history-error"
   }
 }
 
+let editingProfileId = "";
+
+function editProfile(id) {
+  const profile = state.models.find(p => p.id === id) || {};
+  editingProfileId = profile.id || "";
+  el("edit-profile").value = editingProfileId;
+  el("profile-name").value = profile.name || "";
+  el("base-url").value = profile.baseUrl || "";
+  el("model-id").value = profile.model || "";
+  el("reasoning-effort").value = profile.effort || "";
+  el("api-key").value = "";
+  el("api-key").placeholder = profile.hasKey ? t("apiKeySavedPlaceholder") : t("apiKeyPlaceholder");
+  el("key-hint").textContent = profile.hasKey ? t("keySavedHint") : t("keyHint");
+  el("clear-key").checked = false;
+  el("clear-key-row").hidden = !profile.hasKey;
+  el("system-prompt").value = profile.systemPrompt || "";
+  el("remove-profile").hidden = !editingProfileId;
+  el("confirm-remove-profile").hidden = true;
+  el("remote-models").hidden = true;
+  showError(el("settings-error"));
+}
+
 function showSettings() {
   if (!state) {
     settingsRequested = true;
     return;
   }
   settingsRequested = false;
-  el("base-url").value = state.model.baseUrl;
-  el("model-id").value = state.model.model;
-  el("api-key").value = "";
-  el("api-key").placeholder = state.model.hasKey ? t("apiKeySavedPlaceholder") : t("apiKeyPlaceholder");
-  el("key-hint").textContent = state.model.hasKey ? t("keySavedHint") : t("keyHint");
-  el("clear-key").checked = false;
-  el("clear-key-row").hidden = !state.model.hasKey;
-  el("system-prompt").value = state.model.systemPrompt;
-  showError(el("settings-error"));
+  el("edit-profile").replaceChildren(new Option(t("newModelProfile"), ""),
+    ...state.models.map(p => new Option(p.name || p.model, p.id)));
+  editProfile(state.model.id);
   setToolsOpen(false);
   setView("model");
   el("base-url").focus();
@@ -791,6 +824,7 @@ function newConversation() {
 }
 
 function closeSubview() {
+  if (view === "model") el("api-key").value = "";
   setView("chat");
   messageInput.focus();
 }
@@ -894,9 +928,39 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
+el("quick-model").addEventListener("change", event => {
+  const id = event.target.value;
+  void action(() => window.chat.selectModel(id));
+});
+el("edit-profile").addEventListener("change", event => editProfile(event.target.value));
+el("remove-profile").addEventListener("click", () => { el("confirm-remove-profile").hidden = false; });
+el("confirm-remove-profile").addEventListener("click", async () => {
+  if (await action(() => window.chat.deleteModel({ id: editingProfileId, confirmed: true }), el("settings-error"))) showSettings();
+});
+el("discover-models").addEventListener("click", async () => {
+  const id = editingProfileId;
+  const baseUrl = el("base-url").value;
+  let models;
+  const ok = await action(async () => {
+    const result = await window.chat.listModels({ id, baseUrl, apiKey: el("api-key").value, clearKey: el("clear-key").checked });
+    models = result.data;
+    return result;
+  }, el("settings-error"));
+  if (!ok || id !== editingProfileId || baseUrl !== el("base-url").value || view !== "model") return;
+  const select = el("remote-models");
+  select.replaceChildren(new Option(t("modelId"), ""), ...(models || []).map(model => new Option(model, model)));
+  select.hidden = false;
+});
+el("remote-models").addEventListener("change", event => {
+  if (event.target.value) el("model-id").value = event.target.value;
+});
+
 el("model-form").addEventListener("submit", async event => {
   event.preventDefault();
   const ok = await action(() => window.chat.saveModel({
+    id: editingProfileId,
+    name: el("profile-name").value,
+    effort: el("reasoning-effort").value,
     baseUrl: el("base-url").value,
     model: el("model-id").value,
     apiKey: el("api-key").value,

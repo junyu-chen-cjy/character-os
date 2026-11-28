@@ -78,12 +78,13 @@ function finalizeToolCalls(byIndex) {
     .filter((item) => item.function.name);
 }
 
-async function streamReply({ endpoint, model, apiKey, messages, tools, toolChoice, signal, onDelta }) {
+async function streamReply({ endpoint, model, reasoningEffort, apiKey, messages, tools, toolChoice, signal, onDelta }) {
   const hasTools = Array.isArray(tools) && tools.length > 0;
   const payload = {
     model,
     messages,
     stream: true,
+    ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
     ...(hasTools ? { tools, tool_choice: toolChoice || "auto" } : {}),
   };
   const response = await fetch(endpoint, {
