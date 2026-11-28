@@ -3,7 +3,7 @@
 const { randomUUID } = require("node:crypto");
 const { ChatError, streamReply: defaultStreamReply } = require("./chat-provider");
 
-const DEFAULT_MAX_LOOPS = 6;
+const DEFAULT_MAX_LOOPS = 8;
 const DEFAULT_TOOL_TIMEOUT_MS = 20_000;
 const MAX_TOOL_OUTPUT_CHARS = 16_000;
 

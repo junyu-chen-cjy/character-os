@@ -186,4 +186,37 @@ describe("Phase B1: chat-provider tool_calls streaming & Agent Core loop", () =>
     assert.equal(mutated, false);
     assert.equal(declinedRes.text, "Cancelled as requested.");
   });
+
+  it("executes only the selected target and edited prompt confirmed by the user", async () => {
+    let execution;
+    await runAgentTurn({
+      endpoint: "http://127.0.0.1/v1/chat/completions",
+      model: "m",
+      apiKey: "",
+      messages: [{ role: "user", content: "Original request" }],
+      requestConfirmation: async () => ({ sessionKey: "test-b", message: "  approved edit  " }),
+      registry: {
+        send_agent_message: {
+          name: "send_agent_message",
+          description: "send",
+          prepareConfirmation: () => ({ confirm: {
+            action: "send_agent_message", message: "draft",
+            choices: [{ sessionKey: "test-a" }, { sessionKey: "test-b", client: "antigravity" }],
+          } }),
+          execute: async (_args, ctx) => { execution = ctx; return { status: "ok" }; },
+        },
+      },
+      streamReplyFn: async ({ messages }) => ({
+        content: "",
+        toolCalls: messages.some(m => m.role === "tool") ? [] : [
+          { id: "send-1", function: { name: "send_agent_message", arguments: "{}" } },
+        ],
+      }),
+    });
+    assert.equal(execution.originalRequest, "Original request");
+    assert.equal(execution.confirmation.sessionKey, "test-b");
+    assert.equal(execution.confirmation.client, "antigravity");
+    assert.equal(execution.confirmation.message, "  approved edit  ");
+  });
+
 });

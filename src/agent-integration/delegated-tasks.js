@@ -77,7 +77,6 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers } = {}
     }
     if (matches.length !== 1) return;
     const { id, turn } = matches[0];
-    const session = scoped.find(s => s.rawSessionId === id);
     const live = scoped.find(s => s.rawSessionId === id);
     let stage = terminal.has(turn.status) ? turn.status : "started";
     if (live?.status === "awaiting_approval" && stage === "started" && live.updatedAt >= turn.startedAt) {
@@ -85,8 +84,8 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers } = {}
     }
     if (task.client === "antigravity" && live?.lastEvent === "Stop"
         && live.updatedAt >= turn.startedAt && stage === "reply_observed") stage = "completed";
-    update(task.taskId, { sessionId: id, sessionKey: session?.key || `${task.client}:${id}`,
-      title: session?.title || task.title, turnId: turn.turnId, stage,
+    update(task.taskId, { sessionId: id, sessionKey: live?.key || `${task.client}:${id}`,
+      title: live?.title || task.title, turnId: turn.turnId, stage,
       result: turn.answer, error: stage === "failed" ? "Client reported turn failure." : "" });
   }
   function refresh(sessions, recent = []) {
