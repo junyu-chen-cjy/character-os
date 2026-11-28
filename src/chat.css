@@ -333,3 +333,5 @@ html:not([data-platform="mac"]) .cmd { box-shadow: var(--shadow-float); }
 
 textarea.confirm-msg, .confirm-meta select { box-sizing: border-box; width: 100%; font: inherit; color: inherit; }
 textarea.confirm-msg { resize: vertical; }
+
+.confirm-meta input { width: 100%; box-sizing: border-box; border: 1px solid var(--line); }

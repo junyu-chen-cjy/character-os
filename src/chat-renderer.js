@@ -50,6 +50,7 @@ const STRINGS = {
     confirmCreate: "Create folder", shareExcerpt: "Share this excerpt with the configured model", chooseTarget: "Choose project and conversation",
     stepTaskSent: "Submitted (awaiting Agent start)",
     stepTaskQueued: "Codex queued the task",
+    currentTargetModel: "Current client model", targetEffort: "Client effort",
     stepBlankDraftLabel: "Current blank chat",
     stepCancelled: "Cancelled",
     stepFailed: "Failed",
@@ -106,6 +107,7 @@ const STRINGS = {
     confirmCreate: "创建文件夹", shareExcerpt: "向当前模型提供以下摘录", chooseTarget: "选择项目和会话",
     stepTaskSent: "已提交任务（等待 Agent 开始执行）",
     stepTaskQueued: "Codex 已将任务加入队列",
+    currentTargetModel: "保留客户端当前模型", targetEffort: "客户端推理档位",
     stepBlankDraftLabel: "当前空白对话",
     stepCancelled: "已取消",
     stepFailed: "执行失败",
@@ -162,6 +164,7 @@ const STRINGS = {
     confirmCreate: "建立資料夾", shareExcerpt: "向目前模型提供以下摘錄", chooseTarget: "選擇專案及對話",
     stepTaskSent: "已提交任務（等待 Agent 開始執行）",
     stepTaskQueued: "Codex 已將任務加入佇列",
+    currentTargetModel: "保留用戶端目前模型", targetEffort: "用戶端推理等級",
     stepBlankDraftLabel: "目前空白對話",
     stepCancelled: "已取消",
     stepFailed: "執行失敗",
@@ -469,6 +472,18 @@ function renderStepsBlock(steps) {
         meta.append(selector);
       }
       const editable = c.action === "send_agent_message";
+      const model = document.createElement("input");
+      const effort = document.createElement("input");
+      if (editable) {
+        for (const [input, label, value] of [[model, "currentTargetModel", c.model], [effort, "targetEffort", c.effort]]) {
+          input.className = "confirm-msg";
+          input.placeholder = t(label);
+          input.setAttribute("aria-label", t(label));
+          input.maxLength = 120;
+          input.value = value || "";
+          meta.append(input);
+        }
+      }
       const preview = document.createElement(editable ? "textarea" : "div");
       preview.className = "confirm-msg";
       if (editable) {
@@ -500,7 +515,7 @@ function renderStepsBlock(steps) {
       validate();
       okBtn.addEventListener("click", () => {
         if (typeof window.chat.confirmTool === "function") {
-          void window.chat.confirmTool({ stepId: step.id, approved: true, message: editable ? preview.value : undefined, sessionKey: selector.value });
+          void window.chat.confirmTool({ stepId: step.id, approved: true, message: editable ? preview.value : undefined, sessionKey: selector.value, model: model.value, effort: effort.value });
         }
       });
 

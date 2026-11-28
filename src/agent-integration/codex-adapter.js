@@ -8,6 +8,7 @@ const { findCodexBinary } = require("../codex-app-server-quota");
 
 const { promisify } = require("node:util");
 const { CODEX_THREAD_ID_RE } = require("../codex-thread-id");
+const { comparable } = require("./model-selection");
 const { isCodexDesktopOriginator } = require("../../hooks/codex-originator");
 const execFileAsync = promisify(execFile);
 
@@ -491,7 +492,30 @@ function createCodexAdapter({
       evidence: registered ? "registered-project-and-open-request" : "desktop-open-requested" };
   }
 
-  async function deliverMessage({ session, message }) {
+  async function listModels() {
+    const { status, result } = await queryCodexMetadata("model/list", { limit: 100, includeHidden: false });
+    const visible = await platformAdapter.inspectModels?.(CODEX_BUNDLE_ID, "codex");
+    return { status, current: visible?.current || null, source: "app-server-model-list",
+      models: (result?.data || []).filter(m => !m.hidden).map(m => ({
+        id: m.model, name: m.displayName, available: true, isDefault: m.isDefault,
+        defaultEffort: m.defaultReasoningEffort,
+        efforts: (m.supportedReasoningEfforts || []).map(e => e.reasoningEffort),
+      })) };
+  }
+
+  async function deliverMessage({ session, message, selection }) {
+    if (selection?.model) {
+      const { models } = await listModels();
+      const exact = models.find(m => [m.id, m.name].some(value => comparable(value) === comparable(selection.model)));
+      if (!exact || (selection.effort && !exact.efforts.includes(selection.effort))) {
+        return { status: "error", deliveryStatus: "model_not_verified", error: "The official Codex catalog did not advertise this model and effort." };
+      }
+      selection = { ...selection, model: exact.name };
+    }
+    if ((selection?.model || selection?.effort) && !session.isBlankDraft) {
+      return { status: "error", deliveryStatus: "model_not_verified",
+        error: "Exact Codex queue delivery has no model override. Select the model in Codex and send from its composer." };
+    }
     if (session?.kind === "desktop" && session.source?.startsWith("app-server") && CODEX_THREAD_ID_RE.test(session.rawSessionId)) {
       try {
         await executeFile(findCodexBinary(), ["queue", `--thread=${session.rawSessionId}`, `--message=${message}`], { timeout: 8000 });
@@ -504,6 +528,7 @@ function createCodexAdapter({
       bundleId: CODEX_BUNDLE_ID,
       clientType: "codex",
       expectedProject: session?.projectName,
+      selection,
       targetTitle: session?.isBlankDraft ? "" : (session?.title || ""),
       isBlankDraft: Boolean(session?.isBlankDraft),
       message,
@@ -515,6 +540,7 @@ function createCodexAdapter({
     name: "Codex",
     bundleId: CODEX_BUNDLE_ID,
     searchThreads,
+    listModels,
     openProject,
     discover,
     launchClient,

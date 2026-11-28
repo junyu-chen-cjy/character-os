@@ -78,6 +78,9 @@ function createOrchestratorTools({ registry, platform, adapters, taskStore, refr
           "confirmed_send", "scoped_turn_history", ...(c.id === "codex" ? ["open_local_folder", "queue_by_thread_uuid"] : [])] : [],
         cancellation: c.id === "codex" && hasSharedCodexDaemon() ? "confirmed, exact turn on shared daemon" : "Use the client's native Stop control",
       })) })),
+    tool("list_agent_models", "Read real model choices for Codex or standalone Antigravity. Antigravity options are available when its idle composer is foreground. Efforts shown by its menu are observed values, not every supported choice.",
+      { client }, ["client"], async a => Object.hasOwn(adapters, a.client) && adapters[a.client].listModels
+        ? adapters[a.client].listModels() : failure("Unknown client or no model discovery support.")),
     tool("launch_agent", "Open the named desktop client.", { client }, ["client"], a => registry.launchClient(a.client)),
     tool("list_projects", "List or search registered client projects and local Projects folders by name or path.",
       { query: string, client }, [], async a => ({ projects: (await projects()).filter(p =>

@@ -180,11 +180,11 @@ function createPlatformAdapter({
     return runWorkerFn({ command: "focus", bundleId, clientType, targetTitle, targetId, isBlankDraft }, 8000);
   }
 
-  async function deliverDesktopMessage({ bundleId, clientType, targetTitle, targetId, isBlankDraft, expectedProject, message }) {
+  async function deliverDesktopMessage({ bundleId, clientType, targetTitle, targetId, isBlankDraft, expectedProject, message, selection }) {
     if (!isMac) {
       return { status: "error", deliveryStatus: "unsupported_platform", error: "Desktop delegation requires macOS." };
     }
-    return runWorkerFn({ command: "deliver", bundleId, clientType, targetTitle, targetId, isBlankDraft, expectedProject, message }, 18_000);
+    return runWorkerFn({ command: "deliver", bundleId, clientType, targetTitle, targetId, isBlankDraft, expectedProject, message, selection }, 20_000);
   }
 
   return {
@@ -200,6 +200,8 @@ function createPlatformAdapter({
       ? runWorkerFn({ command: "create-project-draft", bundleId, clientType, project }, 15000)
       : Promise.resolve({ status: "unsupported" }),
     inspectDesktopApp,
+    inspectModels: (bundleId, clientType, inspectMenu = false) => isMac
+      ? runWorkerFn({ command: "models", bundleId, clientType, inspectMenu }) : Promise.resolve({ status: "unsupported" }),
     focusDesktopSession,
     deliverDesktopMessage,
   };

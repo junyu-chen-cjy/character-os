@@ -289,6 +289,8 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
     if (!resolver) return;
     pendingConfirmations.delete(stepId);
     resolver(approved ? { message: typeof payload.message === "string" ? payload.message : undefined,
+      model: typeof payload.model === "string" ? payload.model : undefined,
+      effort: typeof payload.effort === "string" ? payload.effort : undefined,
       sessionKey: typeof payload.sessionKey === "string" ? payload.sessionKey : undefined } : false);
   }
 

@@ -268,7 +268,7 @@ function createAntigravityAdapter({
     return axRes;
   }
 
-  async function deliverMessage({ session, message }) {
+  async function deliverMessage({ session, message, selection }) {
     return platformAdapter.deliverDesktopMessage({
       bundleId: ANTIGRAVITY_BUNDLE_ID,
       clientType: "antigravity",
@@ -276,6 +276,7 @@ function createAntigravityAdapter({
       targetTitle: session?.isBlankDraft ? "" : (session?.title || ""),
       isBlankDraft: Boolean(session?.isBlankDraft),
       expectedProject: session?.projectName,
+      selection,
       message,
     });
   }
@@ -284,6 +285,14 @@ function createAntigravityAdapter({
     id: ANTIGRAVITY_CLIENT_ID,
     name: "Antigravity",
     bundleId: ANTIGRAVITY_BUNDLE_ID,
+    async listModels() {
+      const live = await platformAdapter.inspectModels?.(ANTIGRAVITY_BUNDLE_ID, ANTIGRAVITY_CLIENT_ID, true);
+      return { ...live, source: "desktop-accessibility", models: (live?.choices || []).map(c => ({
+        id: c.model, name: c.model, available: c.available, efforts: c.effort ? [c.effort] : [],
+        quotaGroup: /^Gemini\b/i.test(c.model) ? "antigravity-gemini"
+          : /^(Claude|GPT)\b/i.test(c.model) ? "antigravity-claude-gpt" : null,
+      })) };
+    },
     discover,
     launchClient,
     focusSession,

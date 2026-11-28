@@ -574,7 +574,11 @@ function createAgentTools({
         const choices = prepared.candidates.filter(c => (!args.client || c.client === args.client)
           && (!args.project || [c.project, c.cwd].some(v => v?.toLowerCase() === args.project.toLowerCase()))
           && !["running", "awaiting_approval"].includes(c.status)).map(c => ({ ...c, sessionTitle: c.title }));
-        if (choices.length) return { confirm: { action: "send_agent_message", choices, message: args.message } };
+        if (choices.length) return { confirm: { action: "send_agent_message", choices, message: args.message, model: args.model || "", effort: args.effort || "" } };
+      }
+      if (prepared?.confirm) {
+        prepared.confirm.model = args.model || "";
+        prepared.confirm.effort = args.effort || "";
       }
       return prepared;
     }
@@ -609,6 +613,7 @@ function createAgentTools({
       return agentRegistry.delegateMessage({
         client: confirmation.client, sessionKey: confirmation.sessionKey, message: confirmation.message,
         originalRequest,
+        selection: { model: confirmation.model, effort: confirmation.effort },
         expectedTarget: { key: confirmation.sessionKey, cwd: confirmation.cwd || "",
           projectName: confirmation.project || "", isBlankDraft: Boolean(confirmation.isBlankDraft),
           title: confirmation.isBlankDraft ? "" : confirmation.sessionTitle },
@@ -730,9 +735,11 @@ function createAgentTools({
           session_id: { type: "string", description: "Target live session ID from list_agent_sessions when known." },
           project: { type: "string", description: "Target project name or directory hint to narrow down sessions." },
           message: { type: "string", description: "Exact instruction text to send to the Agent." },
+          model: { type: "string", description: "Exact model ID or name from list_agent_models. Omit to retain the target's selection." },
+          effort: { type: "string", description: "Requested reasoning effort, e.g. high. Omit to retain current or use the selected model's client setting." },
         },
       },
-      timeoutMs: 22_000,
+      timeoutMs: 42_000,
       prepareConfirmation: prepareSendConfirmation,
       execute: sendAgentMessage,
     },

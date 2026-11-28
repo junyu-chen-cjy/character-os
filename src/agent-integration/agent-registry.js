@@ -443,7 +443,7 @@ function createAgentRegistry({
     try {
       task = taskStore?.begin(resolved.session, resolved.message, args.originalRequest || resolved.message,
         snap.sessions.filter(s => s.clientId === resolved.client.id).map(s => s.rawSessionId).filter(Boolean));
-      outcome = await adapter.deliverMessage({ session: resolved.session, message: resolved.message });
+      outcome = await adapter.deliverMessage({ session: resolved.session, message: resolved.message, selection: args.selection });
     } catch (err) {
       outcome = { status: "error", error: task ? "Delivery unconfirmed. Inspect the client before retrying." : err.message };
     } finally {
