@@ -9,7 +9,14 @@ const { atomicWriteJson } = require("./quota-credential-store");
 const { ChatError, parseEndpoint, streamReply } = require("./chat-provider");
 const { DEFAULT_PROFILE, loadProfiles, publicProfile, validateModelProfile, discoverCompatibleModels, testCompatibleConnection } = require("./chat-model-profiles");
 const { runAgentTurn } = require("./personal-agent-core");
-const { applyActiveSpaceWindowBehavior, getFrontmostMacApp } = require("./mac-window");
+const {
+  applyActiveSpaceWindowBehavior,
+  getFrontmostMacApp,
+  isMacAppActive,
+  isNativeKeyWindow,
+  forceActivateMacKeyWindow,
+  getMacWindowInteractionState,
+} = require("./mac-window");
 
 const PAGE = path.join(__dirname, "chat.html");
 const PAGE_URL = pathToFileURL(PAGE).href;
@@ -81,7 +88,23 @@ function summarizeStepForUi(step) {
   return out;
 }
 
-function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorage, shell, getLang, screen, isAppQuitting, toolsRegistry }) {
+function createChatWindow({
+  app,
+  BrowserWindow,
+  ipcMain,
+  nativeTheme,
+  safeStorage,
+  shell,
+  getLang,
+  screen,
+  isAppQuitting,
+  toolsRegistry,
+  onBeforeOpen,
+  isMacAppActiveFn = isMacAppActive,
+  isNativeKeyWindowFn = isNativeKeyWindow,
+  forceActivateMacKeyWindowFn = forceActivateMacKeyWindow,
+  debugEnabled = process.env.CLAWD_CHAT_DEBUG === "1",
+}) {
   const isQuitting = typeof isAppQuitting === "function" ? isAppQuitting : () => false;
   const hasToolsRegistry = Boolean(toolsRegistry && typeof toolsRegistry === "object" && Object.keys(toolsRegistry).length > 0);
   let win;
@@ -550,14 +573,70 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
   }
 
   let pendingContentHeight = 0;
+  let dragAnchor = null;
 
-  function resizeTo(height) {
-    if (!win || win.isDestroyed() || !Number.isFinite(height)) return;
+  function chatDebug(eventName, detail = {}) {
+    if (!debugEnabled) return;
+    try {
+      const native = process.platform === "darwin" && win && !win.isDestroyed()
+        ? getMacWindowInteractionState(win)
+        : null;
+      console.info(`[chat-debug] ${eventName}`, JSON.stringify({ ...detail, native }));
+    } catch {}
+  }
+
+  function applyContentHeight(targetWin, height) {
+    if (!targetWin || targetWin.isDestroyed() || !Number.isFinite(height)) return;
     const next = Math.round(Math.min(CMD_MAX_HEIGHT, Math.max(CMD_MIN_HEIGHT, height)));
     pendingContentHeight = next;
-    if (typeof win.isVisible === "function" && !win.isVisible()) return;
-    const [width, current] = win.getContentSize();
-    if (width !== CMD_WIDTH || current !== next) win.setContentSize(CMD_WIDTH, next);
+    if (typeof targetWin.isVisible === "function" && !targetWin.isVisible()) return;
+    const [width, current] = targetWin.getContentSize();
+    if (width === CMD_WIDTH && current === next) return;
+    // Pin top-left origin atomically via setBounds on macOS so frameless vibrancy
+    // windows never shift vertically or leave NSVisualEffectView / Chromium hit-test
+    // tracking bounds desynced after height changes.
+    if (process.platform === "darwin" && typeof targetWin.getBounds === "function" && typeof targetWin.setBounds === "function") {
+      try {
+        const bounds = targetWin.getBounds();
+        targetWin.setBounds({ x: bounds.x, y: bounds.y, width: CMD_WIDTH, height: next }, false);
+      } catch {
+        targetWin.setContentSize(CMD_WIDTH, next);
+      }
+    } else {
+      targetWin.setContentSize(CMD_WIDTH, next);
+    }
+    if (typeof targetWin.setIgnoreMouseEvents === "function") targetWin.setIgnoreMouseEvents(false);
+    chatDebug("resize", { height: next });
+  }
+
+  function resizeTo(height) {
+    applyContentHeight(win, height);
+  }
+
+  function beginDrag() {
+    if (!win || win.isDestroyed() || !screen || typeof screen.getCursorScreenPoint !== "function") return;
+    try {
+      const cursor = screen.getCursorScreenPoint();
+      const [wx, wy] = win.getPosition();
+      dragAnchor = { dx: cursor.x - wx, dy: cursor.y - wy };
+      chatDebug("drag-start", dragAnchor);
+    } catch {
+      dragAnchor = null;
+    }
+  }
+
+  function stepDrag() {
+    if (!dragAnchor || !win || win.isDestroyed() || !screen || typeof screen.getCursorScreenPoint !== "function") return;
+    try {
+      const cursor = screen.getCursorScreenPoint();
+      win.setPosition(Math.round(cursor.x - dragAnchor.dx), Math.round(cursor.y - dragAnchor.dy), false);
+    } catch {}
+  }
+
+  function endDrag() {
+    if (!dragAnchor) return;
+    dragAnchor = null;
+    chatDebug("drag-end");
   }
 
   let blurHideTimer = null;
@@ -586,7 +665,7 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
     blurHideTimer = null;
   }
 
-  function focusChatInput(targetWin) {
+  function focusChatInput(targetWin, reason = "open") {
     if (!targetWin || targetWin.isDestroyed()) return;
     if (typeof targetWin.isVisible === "function" && !targetWin.isVisible()) return;
     try {
@@ -596,33 +675,51 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
         app.focus({ steal: true });
       }
       if (typeof targetWin.focus === "function") targetWin.focus();
+      if (process.platform === "darwin" && typeof forceActivateMacKeyWindowFn === "function") {
+        forceActivateMacKeyWindowFn(targetWin);
+      }
       if (targetWin.webContents && !targetWin.webContents.isDestroyed()) {
         if (typeof targetWin.webContents.focus === "function") targetWin.webContents.focus();
         if (typeof targetWin.webContents.send === "function") {
           targetWin.webContents.send("chat:focus-input");
         }
       }
+      chatDebug("focus-input", { reason });
     } catch {}
   }
 
-  function scheduleBlurHide(targetWin) {
+  function scheduleBlurHide(targetWin, source = "window-blur") {
     if (!targetWin || targetWin.isDestroyed() || win !== targetWin) return;
-    if (isOpening || Date.now() - openedAt <= 320) return;
+    if (isOpening || Date.now() - openedAt <= 340) return;
     clearBlurHideTimer();
-    // Wait a tiny beat before hiding so macOS Space transitions, IME popups,
-    // or immediate re-activation never spuriously dismiss the launcher.
+    // Wait briefly so macOS Space transitions, IME candidate windows, or native
+    // <select> NSMenu popups inside Command never spuriously dismiss the launcher.
     blurHideTimer = setTimeout(() => {
       blurHideTimer = null;
       if (!targetWin || targetWin.isDestroyed() || win !== targetWin) return;
-      if (isOpening || Date.now() - openedAt <= 320) return;
+      if (isOpening || Date.now() - openedAt <= 340) return;
       if (typeof targetWin.isFocused === "function" && targetWin.isFocused()) return;
+      if (process.platform === "darwin") {
+        const focusedOtherWin = typeof BrowserWindow?.getFocusedWindow === "function"
+          ? BrowserWindow.getFocusedWindow()
+          : null;
+        // Native <select> popups and IME windows keep Character OS as the active
+        // macOS app without focusing a different BrowserWindow. Keep Command open!
+        const appStillActive = typeof isMacAppActiveFn === "function" ? Boolean(isMacAppActiveFn()) : false;
+        if (appStillActive && (!focusedOtherWin || focusedOtherWin === targetWin)) {
+          chatDebug("blur-kept-open", { source, reason: "same-app-popup-or-ime" });
+          return;
+        }
+      }
+      chatDebug("blur-hide", { source });
       hide();
-    }, 45);
+    }, 90);
     if (typeof blurHideTimer.unref === "function") blurHideTimer.unref();
   }
 
   function hide() {
     clearBlurHideTimer();
+    endDrag();
     if (!win || win.isDestroyed()) return;
     if (typeof win.isVisible === "function" && !win.isVisible()) return;
     try {
@@ -630,23 +727,34 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
         win.setAlwaysOnTop(false);
       }
       win.hide();
+      chatDebug("hide");
     } catch {}
   }
 
   if (ipcMain && typeof ipcMain.on === "function") {
     ipcMain.on("chat:resize", (event, height) => { if (fromWindow(event)) resizeTo(Number(height)); });
+    ipcMain.on("chat:drag-start", (event) => { if (fromWindow(event)) beginDrag(); });
+    ipcMain.on("chat:drag-move", (event) => { if (fromWindow(event)) stepDrag(); });
+    ipcMain.on("chat:drag-end", (event) => { if (fromWindow(event)) endDrag(); });
     ipcMain.on("chat:dismiss", (event) => { if (fromWindow(event)) hide(); });
     ipcMain.on("chat:blurred", (event) => {
-      // Rely on native window blur with focus re-verification instead of hiding
-      // immediately on renderer blur (which can race with IME or Space transitions).
-      if (fromWindow(event) && win) scheduleBlurHide(win);
+      // Rely on native window blur with focus/app-active verification instead of
+      // hiding immediately on renderer blur (which races with IME / <select>).
+      if (fromWindow(event) && win) scheduleBlurHide(win, "renderer-blur");
+    });
+    ipcMain.on("chat:debug-log", (event, payload) => {
+      if (fromWindow(event)) chatDebug("renderer", payload && typeof payload === "object" ? payload : { payload });
     });
   }
 
   function open() {
     captureExternalFrontApp();
+    if (typeof onBeforeOpen === "function") {
+      try { onBeforeOpen(); } catch {}
+    }
     openedAt = Date.now();
     clearBlurHideTimer();
+    endDrag();
     if (win && !win.isDestroyed()) {
       isOpening = true;
       try {
@@ -675,18 +783,23 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
           try { app.focus({ steal: true }); } catch {}
         }
         if (typeof win.show === "function") win.show();
-        focusChatInput(win);
+        focusChatInput(win, "reopen");
       } finally {
         isOpening = false;
       }
-      // Second focus pass after macOS finishes ordering the window into the active Space
-      // guarantees webContents + textarea hold keyboard focus and I-beam tracking.
+      // Post-order verification: confirm native macOS Key Window + webContents focus
+      // after WindowServer settles the window in the active Space.
       const targetWin = win;
       const refocusTimer = setTimeout(() => {
         if (win === targetWin && !targetWin.isDestroyed() && (typeof targetWin.isVisible !== "function" || targetWin.isVisible())) {
-          focusChatInput(targetWin);
+          const needsNativeKey = process.platform === "darwin" && typeof isNativeKeyWindowFn === "function" && !isNativeKeyWindowFn(targetWin);
+          if (needsNativeKey || (typeof targetWin.isFocused === "function" && !targetWin.isFocused())) {
+            focusChatInput(targetWin, "reopen-settle-recover");
+          } else {
+            focusChatInput(targetWin, "reopen-settle");
+          }
         }
-      }, 45);
+      }, 55);
       if (typeof refocusTimer.unref === "function") refocusTimer.unref();
       return;
     }

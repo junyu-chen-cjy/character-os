@@ -4744,6 +4744,7 @@ const chatWindow = require("./chat-window").createChatWindow({
   getLang: () => lang,
   isAppQuitting: () => isQuitting,
   toolsRegistry: personalAgentTools,
+  onBeforeOpen: () => { try { _petHalo?.notifyImmediateSuppression?.(); } catch {} },
 });
 app.on("before-quit", chatWindow.stop);
 

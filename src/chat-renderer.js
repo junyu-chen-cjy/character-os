@@ -663,7 +663,7 @@ function renderModelPicker() {
     button.addEventListener("click", async () => {
       if (await action(() => window.chat.selectModel(profile.id))) {
         setModelPickerOpen(false);
-        picker.focus();
+        messageInput.focus({ preventScroll: true });
       }
     });
     return button;
@@ -970,11 +970,71 @@ function hasTranscriptSelection() {
 
 function focusComposerSafely() {
   if (view !== "chat") return;
-  if (modelPickerOpen || hasTranscriptSelection() || document.activeElement?.closest(".confirm-msg, .confirm-meta select, .model-chip")) return;
+  if (modelPickerOpen || hasTranscriptSelection() || document.activeElement?.closest(".confirm-msg, .confirm-meta select, .confirm-meta input")) return;
   if (document.activeElement !== messageInput) {
     messageInput.focus({ preventScroll: true });
   }
 }
+
+// Manual pointer dragging for the left .mark grip icon (replaces -webkit-app-region: drag
+// completely so Chromium never creates a macOS draggable-region hit-test overlay).
+const dragMark = cmd.querySelector(".mark");
+if (dragMark) {
+  let dragging = false;
+  dragMark.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    dragging = true;
+    dragMark.classList.add("is-dragging");
+    try { dragMark.setPointerCapture(event.pointerId); } catch {}
+    if (typeof window.chat.dragStart === "function") window.chat.dragStart();
+  });
+  dragMark.addEventListener("pointermove", () => {
+    if (!dragging) return;
+    if (typeof window.chat.dragMove === "function") window.chat.dragMove();
+  });
+  const stopDrag = (event) => {
+    if (!dragging) return;
+    dragging = false;
+    dragMark.classList.remove("is-dragging");
+    try { dragMark.releasePointerCapture(event.pointerId); } catch {}
+    if (typeof window.chat.dragEnd === "function") window.chat.dragEnd();
+    focusComposerSafely();
+  };
+  dragMark.addEventListener("pointerup", stopDrag);
+  dragMark.addEventListener("pointercancel", stopDrag);
+}
+
+// Keep clicks on the composer bar reliably focused on #message and dismiss
+// transient popovers (#model-picker / #tools) when clicking outside them.
+document.addEventListener("mousedown", (event) => {
+  const target = event.target instanceof Element ? event.target : null;
+  if (typeof window.chat.debugLog === "function") {
+    window.chat.debugLog({
+      event: "mousedown",
+      targetId: target?.id || "",
+      targetClass: typeof target?.className === "string" ? target.className : "",
+      activeId: document.activeElement?.id || "",
+      view,
+      modelPickerOpen,
+      toolsOpen,
+    });
+  }
+  if (!target) return;
+  if (modelPickerOpen && !target.closest("#model-picker, #model-picker-button")) {
+    setModelPickerOpen(false);
+  }
+  if (toolsOpen && !target.closest("#tools, #more")) {
+    setToolsOpen(false);
+  }
+  if (target === messageInput || (target.closest("#composer") && !target.closest("button, .mark, select, input"))) {
+    if (view !== "chat") setView("chat");
+    requestAnimationFrame(() => {
+      if (document.activeElement !== messageInput) {
+        messageInput.focus({ preventScroll: true });
+      }
+    });
+  }
+});
 
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !event.isComposing && !imeComposing) {

@@ -22,19 +22,17 @@ html:not([data-platform="mac"]) .cmd { box-shadow: var(--shadow-float); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 
 /* ── input row ── */
-/* Keep -webkit-app-region: drag isolated ONLY on the left .mark grip icon —
-   NEVER on the .bar ancestor of #message, because Chromium's macOS draggable
-   region mask can desync across dynamic resizes / hide-show cycles and eat
-   mouse clicks, I-beam cursor tracking, and text selection inside #message. */
+/* Never use -webkit-app-region: drag anywhere inside this frameless vibrancy
+   window: Chromium's macOS draggable-region NSView hit-test mask desyncs
+   across dynamic resizes and hide/show Space cycles, eating mouse clicks over
+   #message and buttons. Dragging .mark is handled cleanly via pointer events. */
 .bar {
   display: flex;
   align-items: flex-start;
   gap: 12px;
   padding: 0 12px 0 18px;
   min-height: 60px;
-  -webkit-app-region: no-drag;
 }
-.bar > * { -webkit-app-region: no-drag; }
 .mark {
   flex: none;
   display: grid;
@@ -43,8 +41,11 @@ html:not([data-platform="mac"]) .cmd { box-shadow: var(--shadow-float); }
   height: 60px;
   color: var(--text-3);
   cursor: grab;
-  -webkit-app-region: drag;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
 }
+.mark.is-dragging { cursor: grabbing; }
 .mark svg { width: 20px; height: 20px; pointer-events: none; }
 #message {
   flex: 1;
@@ -63,10 +64,9 @@ html:not([data-platform="mac"]) .cmd { box-shadow: var(--shadow-float); }
   cursor: text;
   user-select: text;
   -webkit-user-select: text;
-  -webkit-app-region: no-drag;
 }
 #message::placeholder { color: var(--text-3); }
-.trail { flex: none; display: flex; align-items: center; gap: 4px; height: 60px; -webkit-app-region: no-drag; }
+.trail { flex: none; display: flex; align-items: center; gap: 4px; height: 60px; }
 
 .round {
   appearance: none;

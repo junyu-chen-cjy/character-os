@@ -31,6 +31,10 @@ let selSetAnimationBehavior = null;
 let selSetCanHide = null;
 let selSetHidesOnDeactivate = null;
 let selSetMovable = null;
+let selSetIgnoresMouseEvents = null;
+let selIgnoresMouseEvents = null;
+let selMakeKeyAndOrderFront = null;
+let selActivateIgnoringOtherApps = null;
 let selLevel = null;
 let selSetLevel = null;
 let selIsKeyWindow = null;
@@ -83,6 +87,10 @@ function initObjc() {
   selSetCanHide = sel_registerName("setCanHide:");
   selSetHidesOnDeactivate = sel_registerName("setHidesOnDeactivate:");
   selSetMovable = sel_registerName("setMovable:");
+  selSetIgnoresMouseEvents = sel_registerName("setIgnoresMouseEvents:");
+  selIgnoresMouseEvents = sel_registerName("ignoresMouseEvents");
+  selMakeKeyAndOrderFront = sel_registerName("makeKeyAndOrderFront:");
+  selActivateIgnoringOtherApps = sel_registerName("activateIgnoringOtherApps:");
   selLevel = sel_registerName("level");
   selSetLevel = sel_registerName("setLevel:");
   selIsKeyWindow = sel_registerName("isKeyWindow");
@@ -194,6 +202,57 @@ function isNativeKeyWindow(browserWindow) {
     return Boolean(msgBool(nsWindow, selIsKeyWindow));
   } catch {
     return false;
+  }
+}
+
+function getMacWindowInteractionState(browserWindow) {
+  if (!isMac || !browserWindow || (typeof browserWindow.isDestroyed === "function" && browserWindow.isDestroyed())) {
+    return null;
+  }
+  try {
+    if (typeof browserWindow.getNativeWindowHandle !== "function") return null;
+    const { NSApplication, msgPtr, msgBool, msgLong } = initObjc();
+    const nsView = nativeHandleToPointer(browserWindow.getNativeWindowHandle());
+    if (!nsView) return null;
+    const nsWindow = msgPtr(nsView, selWindow);
+    if (!nsWindow) return null;
+    const nsApp = msgPtr(NSApplication, selSharedApplication);
+    return {
+      isKeyWindow: Boolean(msgBool(nsWindow, selIsKeyWindow)),
+      ignoresMouseEvents: Boolean(msgBool(nsWindow, selIgnoresMouseEvents)),
+      windowLevel: Number(msgLong(nsWindow, selLevel)),
+      isAppActive: Boolean(nsApp && msgBool(nsApp, selIsActive)),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function forceActivateMacKeyWindow(browserWindow) {
+  if (!isMac || !browserWindow || (typeof browserWindow.isDestroyed === "function" && browserWindow.isDestroyed())) {
+    return null;
+  }
+  try {
+    if (typeof browserWindow.getNativeWindowHandle !== "function") return null;
+    const { NSApplication, msgPtr, msgPtrPtr, msgVoidBool, msgBool, msgLong } = initObjc();
+    const nsView = nativeHandleToPointer(browserWindow.getNativeWindowHandle());
+    if (!nsView) return null;
+    const nsWindow = msgPtr(nsView, selWindow);
+    if (!nsWindow) return null;
+    const nsApp = msgPtr(NSApplication, selSharedApplication);
+    msgVoidBool(nsWindow, selSetIgnoresMouseEvents, false);
+    if (nsApp) {
+      msgVoidBool(nsApp, selActivateIgnoringOtherApps, true);
+    }
+    msgPtrPtr(nsWindow, selMakeKeyAndOrderFront, null);
+    return {
+      isKeyWindow: Boolean(msgBool(nsWindow, selIsKeyWindow)),
+      ignoresMouseEvents: Boolean(msgBool(nsWindow, selIgnoresMouseEvents)),
+      windowLevel: Number(msgLong(nsWindow, selLevel)),
+      isAppActive: Boolean(nsApp && msgBool(nsApp, selIsActive)),
+    };
+  } catch {
+    return null;
   }
 }
 
@@ -577,6 +636,8 @@ module.exports = {
   ensureNormalMacWindowLevel,
   getNativeWindowLevel,
   isNativeKeyWindow,
+  getMacWindowInteractionState,
+  forceActivateMacKeyWindow,
   isActiveMacSpaceFullscreen,
   isMacAppActive,
   getFrontmostMacApp,

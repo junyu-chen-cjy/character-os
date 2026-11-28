@@ -341,4 +341,107 @@ describe("Phase A: halo proximity and macOS window lifecycle", () => {
 
     fs.rmSync(tmp, { recursive: true, force: true });
   });
+
+  it("keeps Command open on macOS blur during in-app <select>/IME popups, hides when another app activates, and pins top-left on resize", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "char-cmd-mouse-"));
+    let createdWin = null;
+    let appActive = true;
+    let forceKeyCalls = 0;
+    const listeners = new Map();
+    const boundsLog = [];
+    const posLog = [];
+    let cursor = { x: 200, y: 120 };
+    class FakeWin extends EventEmitter {
+      constructor() {
+        super();
+        createdWin = this;
+        this._visible = false;
+        this._focused = false;
+        this._bounds = { x: 160, y: 100, width: 520, height: 60 };
+        this.webContents = new EventEmitter();
+        this.webContents.send = () => {};
+        this.webContents.focus = () => {};
+        this.webContents.isDestroyed = () => false;
+        this.webContents.setWindowOpenHandler = () => {};
+        this.webContents.isLoading = () => false;
+      }
+      static getFocusedWindow() { return null; }
+      isDestroyed() { return false; }
+      isVisible() { return this._visible; }
+      isFocused() { return this._focused; }
+      isMinimized() { return false; }
+      setIgnoreMouseEvents() {}
+      setFocusable() {}
+      show() { this._visible = true; this._focused = true; }
+      hide() { this._visible = false; this._focused = false; }
+      focus() { this._focused = true; }
+      setTitle() {}
+      setAlwaysOnTop() {}
+      getSize() { return [this._bounds.width, this._bounds.height]; }
+      getPosition() { return [this._bounds.x, this._bounds.y]; }
+      setPosition(x, y) { this._bounds.x = x; this._bounds.y = y; posLog.push([x, y]); }
+      getBounds() { return { ...this._bounds }; }
+      setBounds(b) { this._bounds = { ...b }; boundsLog.push({ ...b }); }
+      getContentSize() { return [this._bounds.width, this._bounds.height]; }
+      setContentSize(w, h) { this._bounds.width = w; this._bounds.height = h; }
+      loadFile() { return Promise.resolve(); }
+    }
+    const cmd = createChatWindow({
+      app: { getPath: () => tmp, focus: () => {} },
+      BrowserWindow: FakeWin,
+      ipcMain: { handle: () => {}, on: (c, fn) => listeners.set(c, fn) },
+      screen: {
+        getCursorScreenPoint: () => ({ ...cursor }),
+        getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 25, width: 1440, height: 875 } }),
+      },
+      nativeTheme: { shouldUseDarkColors: true },
+      safeStorage: { isEncryptionAvailable: () => false },
+      shell: { openExternal: () => Promise.resolve() },
+      getLang: () => "zh",
+      isAppQuitting: () => false,
+      isMacAppActiveFn: () => appActive,
+      isNativeKeyWindowFn: () => true,
+      forceActivateMacKeyWindowFn: () => { forceKeyCalls += 1; return { isKeyWindow: true }; },
+    });
+
+    cmd.open();
+    createdWin.emit("ready-to-show");
+    assert.ok(forceKeyCalls >= 1);
+
+    // Dynamic resize must pin top-left (x, y) via setBounds on macOS
+    const beforeBounds = createdWin.getBounds();
+    listeners.get("chat:resize")({ sender: createdWin.webContents }, 260);
+    if (process.platform === "darwin") {
+      assert.equal(boundsLog.length, 1);
+      assert.equal(boundsLog[0].x, beforeBounds.x);
+      assert.equal(boundsLog[0].y, beforeBounds.y);
+      assert.equal(boundsLog[0].height, 260);
+    }
+
+    // Manual pointer drag via IPC moves window smoothly without -webkit-app-region
+    cursor = { x: beforeBounds.x + 20, y: beforeBounds.y + 20 };
+    listeners.get("chat:drag-start")({ sender: createdWin.webContents });
+    cursor = { x: beforeBounds.x + 70, y: beforeBounds.y + 50 };
+    listeners.get("chat:drag-move")({ sender: createdWin.webContents });
+    listeners.get("chat:drag-end")({ sender: createdWin.webContents });
+    assert.deepEqual(posLog.at(-1), [beforeBounds.x + 50, beforeBounds.y + 30]);
+
+    // Wait past open grace window (340ms) and simulate native <select> / IME blur while app stays active
+    await new Promise((r) => setTimeout(r, 380));
+    createdWin._focused = false;
+    appActive = true;
+    createdWin.emit("blur");
+    await new Promise((r) => setTimeout(r, 140));
+    if (process.platform === "darwin") {
+      assert.equal(createdWin.isVisible(), true, "must stay visible while in-app <select>/IME popup holds macOS focus");
+    }
+
+    // When another macOS app activates (appActive = false), blur MUST hide Command cleanly
+    appActive = false;
+    createdWin.emit("blur");
+    await new Promise((r) => setTimeout(r, 140));
+    assert.equal(createdWin.isVisible(), false);
+
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
 });
