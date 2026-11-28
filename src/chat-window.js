@@ -7,7 +7,7 @@ const { randomUUID } = require("node:crypto");
 const MarkdownIt = require("markdown-it");
 const { atomicWriteJson } = require("./quota-credential-store");
 const { ChatError, parseEndpoint, streamReply } = require("./chat-provider");
-const { DEFAULT_PROFILE, loadProfiles, publicProfile, validateModelProfile, discoverCompatibleModels } = require("./chat-model-profiles");
+const { DEFAULT_PROFILE, loadProfiles, publicProfile, validateModelProfile, discoverCompatibleModels, testCompatibleConnection } = require("./chat-model-profiles");
 const { runAgentTurn } = require("./personal-agent-core");
 const { applyActiveSpaceWindowBehavior } = require("./mac-window");
 
@@ -174,6 +174,7 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
       notice,
       model: publicProfile(activeProfile()),
       models: settings.profiles.map(publicProfile),
+      defaultModelId: settings.defaultId,
     };
   }
 
@@ -249,11 +250,17 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
       }
     });
     const profiles = existing ? settings.profiles.map(p => p === existing ? profile : p) : [...settings.profiles, profile];
-    persistProfiles({ ...settings, selectedId: profile.id, profiles });
+    persistProfiles({ ...settings, selectedId: settings.selectedId || profile.id,
+      defaultId: settings.defaultId || profile.id, profiles });
   }
 
   function selectModel(id) {
     persistProfiles({ ...settings, selectedId: savedProfile(id).id });
+  }
+
+  function setDefaultModel(id) {
+    const profile = savedProfile(id);
+    persistProfiles({ ...settings, selectedId: profile.id, defaultId: profile.id });
   }
 
   function deleteModel({ id, confirmed } = {}) {
@@ -261,7 +268,8 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
     const profile = savedProfile(id);
     const profiles = settings.profiles.filter(p => p !== profile);
     const selectedId = settings.selectedId === id ? profiles[0]?.id || null : settings.selectedId;
-    persistProfiles({ ...settings, selectedId, profiles });
+    const defaultId = settings.defaultId === id ? profiles[0]?.id || null : settings.defaultId;
+    persistProfiles({ ...settings, selectedId, defaultId, profiles });
   }
 
   function decryptKey(profile) {
@@ -272,7 +280,7 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
     }
   }
 
-  async function listModels(input) {
+  function modelRequest(input) {
     const baseUrl = typeof input?.baseUrl === "string" ? input.baseUrl.trim() : "";
     if (baseUrl.length > 2048) throw new ChatError("Invalid Base URL.");
     const endpoint = parseEndpoint(baseUrl);
@@ -282,9 +290,24 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
     if (!apiKey && input?.clearKey !== true && profile?.baseUrl && parseEndpoint(profile.baseUrl) === endpoint) {
       apiKey = decryptKey(profile);
     }
-    try { return await discoverCompatibleModels({ baseUrl, apiKey }); } catch (err) {
+    return { baseUrl, apiKey };
+  }
+
+  async function listModels(input) {
+    const request = modelRequest(input);
+    try { return await discoverCompatibleModels(request); } catch (err) {
       if (err instanceof ChatError) throw err;
       throw new ChatError("Could not load models. Enter a Model ID manually.");
+    }
+  }
+
+  async function testModel(input) {
+    const request = modelRequest(input);
+    try {
+      return await testCompatibleConnection({ ...request, model: input?.model, effort: input?.effort });
+    } catch (err) {
+      if (err instanceof ChatError) throw err;
+      throw new ChatError("The connection test could not verify a model response.");
     }
   }
 
@@ -497,6 +520,8 @@ function createChatWindow({ app, BrowserWindow, ipcMain, nativeTheme, safeStorag
   handle("stop", stop);
   handle("save-model", saveModel);
   handle("select-model", selectModel);
+  handle("default-model", setDefaultModel);
+  handle("test-model", testModel);
   handle("delete-model", deleteModel);
   handle("list-models", listModels);
   handle("open-link", openLink);

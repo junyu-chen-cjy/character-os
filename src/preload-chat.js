@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld("chat", {
   create: () => ipcRenderer.invoke("chat:create"),
   send: text => ipcRenderer.invoke("chat:send", text),
   stop: () => ipcRenderer.invoke("chat:stop"),
+  setDefaultModel: id => ipcRenderer.invoke("chat:default-model", id),
+  testModel: value => ipcRenderer.invoke("chat:test-model", value),
   selectModel: id => ipcRenderer.invoke("chat:select-model", id),
   deleteModel: value => ipcRenderer.invoke("chat:delete-model", value),
   listModels: value => ipcRenderer.invoke("chat:list-models", value),

@@ -19,6 +19,9 @@
       <textarea id="message" rows="1" maxlength="32000" spellcheck="false"></textarea>
       <span id="chat-status" class="sr" role="status"></span>
       <div class="trail">
+        <button type="button" id="model-picker-button" class="model-chip" aria-expanded="false" aria-controls="model-picker">
+          <span id="model-label">Model</span><span aria-hidden="true">⌄</span>
+        </button>
         <button type="button" id="stop" class="round stop" hidden>
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"></rect></svg>
         </button>
@@ -33,6 +36,14 @@
         </button>
       </div>
     </form>
+
+    <nav id="model-picker" class="model-picker" hidden aria-label="Chat models">
+      <div id="model-options"></div>
+      <div class="model-picker-actions">
+        <button type="button" id="add-model" class="ui-btn quiet">Add model</button>
+        <button type="button" id="model-settings" class="ui-btn quiet">Manage models</button>
+      </div>
+    </nav>
 
     <div id="setup" class="setup" hidden>
       <span id="setup-message"></span>
@@ -57,8 +68,11 @@
     </nav>
 
     <form id="model-form" class="sheet" hidden>
+      <h1 id="model-settings-heading" class="section-label">Character OS chat models</h1>
       <div class="model-profile-actions">
         <select id="edit-profile" class="compact-input" aria-label="Model profile"></select>
+        <button type="button" id="new-profile" class="ui-btn quiet">Add model</button>
+        <button type="button" id="make-default-profile" class="ui-btn quiet">Set default</button>
         <button type="button" id="remove-profile" class="ui-btn quiet">Delete</button>
         <button type="button" id="confirm-remove-profile" class="ui-btn quiet" hidden>Confirm deletion</button>
       </div>
@@ -72,6 +86,7 @@
         <input id="model-id" placeholder="gpt-4.1-mini" maxlength="512" required spellcheck="false" autocomplete="off">
       </label>
       <div class="model-profile-actions">
+        <button type="button" id="test-connection" class="ui-btn quiet">Test connection</button>
         <button type="button" id="discover-models" class="ui-btn quiet">Fetch model list</button>
         <select id="remote-models" class="compact-input" hidden aria-label="Available models"></select>
       </div>
@@ -94,6 +109,7 @@
       <label><span id="lbl-system-prompt">System Prompt</span>
         <textarea id="system-prompt" rows="3" maxlength="16000"></textarea>
       </label>
+      <p class="hint" id="settings-status" role="status" hidden></p>
       <p class="error" id="settings-error" role="alert" hidden></p>
       <footer class="sheet-actions">
         <button type="button" id="cancel-settings" class="ui-btn quiet">Cancel</button>
@@ -104,8 +120,6 @@
     <div id="tools" class="tools" hidden>
       <button type="button" id="new-chat" class="tool"><span id="new-chat-label">New</span><kbd class="ui-kbd">⌘N</kbd></button>
       <button type="button" id="toggle-history" class="tool"><span id="history-label">History</span></button>
-      <select id="quick-model" class="compact-input" hidden aria-label="Current chat model"></select>
-      <button type="button" id="model-settings" class="tool"><span id="model-label">Model</span></button>
     </div>
   </div>
 </body>

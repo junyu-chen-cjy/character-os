@@ -346,6 +346,14 @@ textarea.confirm-msg { resize: vertical; }
 
 .model-profile-actions { display: flex; align-items: center; gap: 6px; }
 .model-profile-actions select { flex: 1; max-width: 100%; }
-#quick-model { max-width: 140px; }
+.model-chip { min-width: 0; max-width: 128px; display: flex; align-items: center; gap: 6px;
+  border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--hover); color: var(--text);
+  padding: 5px 8px; cursor: pointer; font: inherit; font-size: var(--fs-xs); }
+.model-chip #model-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-picker { border-top: 1px solid var(--line); padding: 6px 8px; max-height: 190px; overflow: auto; }
+.model-picker-actions { display: flex; gap: 6px; justify-content: flex-end; }
+#model-options .session[aria-current="true"] { background: var(--accent-bg); }
+#model-settings-heading { margin: 0; }
+.cmd[data-view="model"] .model-chip { visibility: hidden; }
 
 .sheet { max-height: 440px; overflow-y: auto; }

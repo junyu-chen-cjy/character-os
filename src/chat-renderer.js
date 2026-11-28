@@ -2,6 +2,7 @@
 
 const STRINGS = {
   en: {
+    chatModelsHeading: "Character OS chat models", manageModels: "Manage models", addModel: "Add model", setDefaultModel: "Set default", defaultModel: "Default", testConnection: "Test connection", testConnected: "Verified response from {model}", noModels: "No models configured",
     profileName: "Profile name", newModelProfile: "New model profile", discoverModels: "Fetch model list", reasoningEffort: "Reasoning effort (compatible endpoints)", providerDefault: "Provider default", confirmDeleteProfile: "Confirm profile deletion",
     searchChats: "Search chats", renameChat: "Rename", deleteChat: "Delete", deleteChatConfirm: "Delete this local chat?", copyReply: "Copy", regenerateReply: "Regenerate text", retryReply: "Retry text",
     windowTitle: "Character OS · Command",
@@ -61,6 +62,7 @@ const STRINGS = {
     scrollToBottomTitle: "Scroll to bottom",
   },
   zh: {
+    chatModelsHeading: "Character OS 聊天模型", manageModels: "管理模型", addModel: "添加模型", setDefaultModel: "设为默认", defaultModel: "默认", testConnection: "测试连接", testConnected: "已收到 {model} 的测试响应", noModels: "还没有模型配置",
     profileName: "配置名称", newModelProfile: "新建模型配置", discoverModels: "获取模型列表", reasoningEffort: "推理档位（仅兼容接口）", providerDefault: "服务商默认", confirmDeleteProfile: "确认删除模型配置",
     searchChats: "搜索聊天", renameChat: "重命名", deleteChat: "删除", deleteChatConfirm: "删除这条本地聊天？", copyReply: "复制", regenerateReply: "重新生成文本", retryReply: "重试文本",
     windowTitle: "Character OS · 指令",
@@ -120,6 +122,7 @@ const STRINGS = {
     scrollToBottomTitle: "回到底部",
   },
   "zh-TW": {
+    chatModelsHeading: "Character OS 聊天模型", manageModels: "管理模型", addModel: "新增模型", setDefaultModel: "設為預設", defaultModel: "預設", testConnection: "測試連線", testConnected: "已收到 {model} 的測試回應", noModels: "尚未設定模型",
     profileName: "設定名稱", newModelProfile: "新增模型設定", discoverModels: "取得模型清單", reasoningEffort: "推理等級（僅相容介面）", providerDefault: "供應商預設", confirmDeleteProfile: "確認刪除模型設定",
     searchChats: "搜尋聊天", renameChat: "重新命名", deleteChat: "刪除", deleteChatConfirm: "刪除這條本機聊天？", copyReply: "複製", regenerateReply: "重新產生文字", retryReply: "重試文字",
     windowTitle: "Character OS · 指令",
@@ -204,6 +207,8 @@ let renderedSessionId = "";
 let renderedMessages = [];
 let view = "chat";
 let toolsOpen = false;
+let modelPickerOpen = false;
+let modelOptionsKey = "";
 let lastReportedHeight = 0;
 let autoFollow = true;
 let isProgrammaticScroll = false;
@@ -245,6 +250,14 @@ function applyLocaleChrome() {
   el("cancel-settings").textContent = t("cancel");
   el("save-model").textContent = t("save");
   el("lbl-profile-name").textContent = t("profileName");
+  el("model-settings-heading").textContent = t("chatModelsHeading");
+  el("model-settings").textContent = t("manageModels");
+  el("add-model").textContent = t("addModel");
+  el("new-profile").textContent = t("addModel");
+  el("make-default-profile").textContent = t("setDefaultModel");
+  el("test-connection").textContent = t("testConnection");
+  el("model-picker").ariaLabel = t("chatModelsHeading");
+
   el("discover-models").textContent = t("discoverModels");
   el("lbl-reasoning-effort").textContent = t("reasoningEffort");
   el("reasoning-effort").options[0].textContent = t("providerDefault");
@@ -329,6 +342,7 @@ new ResizeObserver(() => {
 }).observe(viewport);
 
 function setView(next) {
+  if (next !== "chat") modelPickerOpen = false;
   view = next;
   cmd.dataset.view = view;
   historyPanel.hidden = view !== "history";
@@ -344,6 +358,8 @@ function setToolsOpen(next) {
 
 function syncChrome() {
   toolsStrip.hidden = !(toolsOpen && view === "chat");
+  el("model-picker").hidden = !(modelPickerOpen && view === "chat");
+  el("model-picker-button").setAttribute("aria-expanded", String(modelPickerOpen && view === "chat"));
   const hasContent = Boolean(state && (state.messages.length || state.notice));
   const showBody = view === "chat" && hasContent;
   viewport.classList.toggle("has-content", showBody);
@@ -625,6 +641,51 @@ function patchTranscriptMessages(nextSessionId, nextMessages) {
 
 const unsentBySession = new Map();
 
+function renderModelPicker() {
+  if (!state) return;
+  const picker = el("model-picker-button");
+  const label = state.model.name || state.model.model || t("modelLabel");
+  el("model-label").textContent = label;
+  picker.ariaLabel = `${t("chatModelsHeading")} · ${label}`;
+  picker.title = state.model.model ? `${label} · ${state.model.model}` : t("addModel");
+  const key = JSON.stringify([currentLang, state.model.id, state.defaultModelId, state.models.map(p => [p.id, p.name, p.model])]);
+  if (key === modelOptionsKey) return;
+  modelOptionsKey = key;
+  const choices = state.models.map(profile => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "session";
+    const selected = profile.id === state.model.id;
+    const label = profile.name || profile.model;
+    button.textContent = `${selected ? "✓ " : ""}${label}${profile.id === state.defaultModelId ? ` · ${t("defaultModel")}` : ""}`;
+    button.title = profile.model;
+    if (selected) button.setAttribute("aria-current", "true");
+    button.addEventListener("click", async () => {
+      if (await action(() => window.chat.selectModel(profile.id))) {
+        setModelPickerOpen(false);
+        picker.focus();
+      }
+    });
+    return button;
+  });
+  if (!choices.length) {
+    const empty = document.createElement("div");
+    empty.className = "hint";
+    empty.textContent = t("noModels");
+    choices.push(empty);
+  }
+  el("model-options").replaceChildren(...choices);
+}
+
+function setModelPickerOpen(open) {
+  modelPickerOpen = open;
+  if (open) {
+    setToolsOpen(false);
+    renderModelPicker();
+  }
+  syncChrome();
+}
+
 function render(next) {
   if (!next || (state && next.revision <= state.revision)) return;
   const changedSession = next.selectedId !== state?.selectedId;
@@ -720,18 +781,7 @@ function render(next) {
 
   const configured = Boolean(state.model.baseUrl && state.model.model);
   el("setup").hidden = configured;
-  el("model-label").textContent = configured ? (state.model.name || state.model.model) : t("modelLabel");
-  const quick = el("quick-model");
-  const quickKey = JSON.stringify([state.model.id, state.models.map(p => [p.id, p.name, p.model])]);
-  if (quick.dataset.key !== quickKey) {
-    quick.dataset.key = quickKey;
-    quick.replaceChildren(...state.models.map(p => new Option(p.name || p.model, p.id)));
-    quick.value = state.model.id;
-    quick.hidden = state.models.length < 2;
-  }
-  el("model-settings").title = configured
-    ? `${state.model.model} · ${t("editModelTitle")}`
-    : t("editModelTitle");
+  renderModelPicker();
   showError(el("chat-error"), state.notice);
   updateComposer();
   syncChrome();
@@ -785,12 +835,14 @@ function editProfile(id) {
   el("clear-key-row").hidden = !profile.hasKey;
   el("system-prompt").value = profile.systemPrompt || "";
   el("remove-profile").hidden = !editingProfileId;
+  el("make-default-profile").hidden = !editingProfileId || editingProfileId === state.defaultModelId;
+  showError(el("settings-status"));
   el("confirm-remove-profile").hidden = true;
   el("remote-models").hidden = true;
   showError(el("settings-error"));
 }
 
-function showSettings() {
+function showSettings(id = state?.model.id || "") {
   if (!state) {
     settingsRequested = true;
     return;
@@ -798,10 +850,10 @@ function showSettings() {
   settingsRequested = false;
   el("edit-profile").replaceChildren(new Option(t("newModelProfile"), ""),
     ...state.models.map(p => new Option(p.name || p.model, p.id)));
-  editProfile(state.model.id);
+  editProfile(id);
   setToolsOpen(false);
   setView("model");
-  el("base-url").focus();
+  el(id ? "profile-name" : "base-url").focus();
 }
 
 async function submitMessage() {
@@ -853,8 +905,10 @@ el("history-search").addEventListener("input", event => {
   searchTimer = setTimeout(() => void action(() => window.chat.search(query), el("history-error")), 180);
 });
 el("new-chat").addEventListener("click", newConversation);
-el("configure").addEventListener("click", showSettings);
-el("model-settings").addEventListener("click", showSettings);
+el("configure").addEventListener("click", () => showSettings(""));
+el("model-settings").addEventListener("click", () => showSettings());
+el("add-model").addEventListener("click", () => showSettings(""));
+el("model-picker-button").addEventListener("click", () => setModelPickerOpen(!modelPickerOpen));
 el("cancel-settings").addEventListener("click", closeSubview);
 el("stop").addEventListener("click", () => void action(() => window.chat.stop()));
 
@@ -916,7 +970,7 @@ function hasTranscriptSelection() {
 
 function focusComposerSafely() {
   if (view !== "chat") return;
-  if (hasTranscriptSelection() || document.activeElement?.closest(".confirm-msg, .confirm-meta select")) return;
+  if (modelPickerOpen || hasTranscriptSelection() || document.activeElement?.closest(".confirm-msg, .confirm-meta select, .model-chip")) return;
   if (document.activeElement !== messageInput) {
     messageInput.focus({ preventScroll: true });
   }
@@ -926,6 +980,7 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !event.isComposing && !imeComposing) {
     event.preventDefault();
     if (view !== "chat") closeSubview();
+    else if (modelPickerOpen) { setModelPickerOpen(false); el("model-picker-button").focus(); }
     else if (toolsOpen) { setToolsOpen(false); messageInput.focus(); }
     else if (typeof window.chat.dismiss === "function") window.chat.dismiss();
   } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "n" && view !== "model") {
@@ -934,9 +989,23 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-el("quick-model").addEventListener("change", event => {
-  const id = event.target.value;
-  void action(() => window.chat.selectModel(id));
+el("new-profile").addEventListener("click", () => editProfile(""));
+el("make-default-profile").addEventListener("click", async () => {
+  const id = editingProfileId;
+  if (await action(() => window.chat.setDefaultModel(id), el("settings-error"))) showSettings(id);
+});
+el("test-connection").addEventListener("click", async () => {
+  const profile = profileInput();
+  showError(el("settings-status"));
+  let replyModel;
+  const ok = await action(async () => {
+    const result = await window.chat.testModel(profile);
+    replyModel = result.data;
+    return result;
+  }, el("settings-error"));
+  if (ok && view === "model" && profile.id === editingProfileId && profile.baseUrl === el("base-url").value) {
+    showError(el("settings-status"), t("testConnected").replace("{model}", replyModel));
+  }
 });
 el("edit-profile").addEventListener("change", event => editProfile(event.target.value));
 el("remove-profile").addEventListener("click", () => { el("confirm-remove-profile").hidden = false; });
@@ -961,9 +1030,8 @@ el("remote-models").addEventListener("change", event => {
   if (event.target.value) el("model-id").value = event.target.value;
 });
 
-el("model-form").addEventListener("submit", async event => {
-  event.preventDefault();
-  const ok = await action(() => window.chat.saveModel({
+function profileInput() {
+  return {
     id: editingProfileId,
     name: el("profile-name").value,
     effort: el("reasoning-effort").value,
@@ -972,8 +1040,15 @@ el("model-form").addEventListener("submit", async event => {
     apiKey: el("api-key").value,
     clearKey: el("clear-key").checked,
     systemPrompt: el("system-prompt").value,
-  }), el("settings-error"));
-  if (ok) closeSubview();
+  };
+}
+
+el("model-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const profile = profileInput();
+  if (await action(() => window.chat.saveModel(profile), el("settings-error"))) {
+    showSettings(profile.id || state.models.at(-1)?.id);
+  }
 });
 
 transcript.addEventListener("click", event => {
@@ -994,7 +1069,7 @@ window.addEventListener("focus", () => {
 });
 
 window.chat.onChanged(render);
-window.chat.onOpenModelSettings(showSettings);
+window.chat.onOpenModelSettings(() => showSettings());
 if (typeof window.chat.onFocusInput === "function") {
   window.chat.onFocusInput(() => {
     focusComposerSafely();

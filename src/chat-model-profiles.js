@@ -10,14 +10,16 @@ function loadProfiles(saved) {
   if (saved?.version === 2 && Array.isArray(saved.profiles) && saved.profiles.length <= 30
       && saved.profiles.every(p => p && Object.keys(DEFAULT_PROFILE).every(k => typeof p[k] === "string"))
       && new Set(saved.profiles.map(p => p.id)).size === saved.profiles.length) {
-    return { ...saved, selectedId: saved.profiles.find(p => p.id === saved.selectedId)?.id || saved.profiles[0]?.id || null };
+    const selected = saved.profiles.find(p => p.id === saved.selectedId)?.id || saved.profiles[0]?.id || null;
+    const defaultId = saved.profiles.find(p => p.id === saved.defaultId)?.id || selected;
+    return { ...saved, selectedId: selected, defaultId };
   }
   if (saved && ["baseUrl", "model", "systemPrompt", "encryptedKey"].every(k => typeof saved[k] === "string")) {
     const profile = { ...DEFAULT_PROFILE, id: randomUUID(), name: saved.model, baseUrl: saved.baseUrl,
       model: saved.model, systemPrompt: saved.systemPrompt, encryptedKey: saved.encryptedKey };
     return saved.baseUrl && saved.model
-      ? { version: 2, selectedId: profile.id, profiles: [profile] }
-      : { version: 2, selectedId: null, profiles: [] };
+      ? { version: 2, selectedId: profile.id, defaultId: profile.id, profiles: [profile] }
+      : { version: 2, selectedId: null, defaultId: null, profiles: [] };
   }
   throw new ChatError("The model settings file is invalid.");
 }
@@ -72,4 +74,41 @@ async function discoverCompatibleModels({ baseUrl, apiKey, fetchFn = fetch }) {
   }
 }
 
-module.exports = { DEFAULT_PROFILE, loadProfiles, publicProfile, validateModelProfile, discoverCompatibleModels };
+async function testCompatibleConnection({ baseUrl, apiKey, model, effort, fetchFn = fetch }) {
+  const endpoint = parseEndpoint(baseUrl);
+  if (typeof model !== "string" || !model.trim() || model.length > 512) throw new ChatError("Enter a Model ID to test.");
+  const response = await fetchFn(endpoint, { method: "POST", redirect: "error", signal: AbortSignal.timeout(15_000),
+    headers: { "Content-Type": "application/json", ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
+    body: JSON.stringify({
+      model: model.trim(),
+      messages: [{ role: "user", content: "Reply OK." }],
+      ...(new URL(endpoint).hostname === "api.openai.com" ? { max_completion_tokens: 16 } : { max_tokens: 16 }),
+      ...(EFFORTS.has(effort) && effort ? { reasoning_effort: effort } : {}),
+      stream: false,
+    }),
+  });
+  const reader = response.body?.getReader();
+  if (!response.ok || !reader) {
+    await reader?.cancel();
+    throw new ChatError(`Connection test failed (HTTP ${response.status}).`);
+  }
+  const decoder = new TextDecoder();
+  let raw = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      raw += decoder.decode(value, { stream: true });
+      if (raw.length > 48_000) throw new ChatError("Connection test response was too large.");
+    }
+    const reply = JSON.parse(raw + decoder.decode());
+    if (!Array.isArray(reply.choices) || !reply.choices.length || !reply.choices[0]?.message) {
+      throw new ChatError("The endpoint did not return a compatible model response.");
+    }
+    return typeof reply.model === "string" && /^[\w.\-:/ ]{1,160}$/.test(reply.model) ? reply.model : model.trim();
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
+module.exports = { DEFAULT_PROFILE, loadProfiles, publicProfile, validateModelProfile, discoverCompatibleModels, testCompatibleConnection };
