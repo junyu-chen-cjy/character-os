@@ -10,8 +10,12 @@ if (maybeRunPackageKoffiSmoke({ app, BrowserWindow })) {
   return;
 }
 // Use an independent, stable data directory for the packaged Character OS app
-// (leaving the dev `clawd-on-desk` directory untouched for safe migration & rollback).
-if (app.isPackaged) {
+// (leaving the dev `clawd-on-desk` directory untouched for safe migration & rollback),
+// while still honoring an explicit `--user-data-dir` CLI override for isolated testing.
+const _hasExplicitUserDataArg = process.argv.some(
+  (arg) => arg === "--user-data-dir" || arg.startsWith("--user-data-dir=")
+);
+if (app.isPackaged && !_hasExplicitUserDataArg) {
   const _path = require("path");
   app.setName("Character OS");
   app.setPath("userData", _path.join(app.getPath("appData"), "Character OS"));

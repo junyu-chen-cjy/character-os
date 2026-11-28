@@ -91,3 +91,19 @@ npm run generate:icon
   - 源码遵循 **AGPL-3.0-only**（保留 `LICENSE`、`NOTICE.md` 及上游 `rullerzhou-afk/clawd-on-desk` 归属与第三方声明）。
   - 独立临时应用图标（`assets/character-os-icon.icns`）由本仓库纯代码脚本原创生成，无版权限制。
   - **禁止公开分发当前 Alpha 包**：内置桌宠主题素材（`assets/svg/*`、`themes/clawd`、`themes/calico`、`themes/cloudling`）受 `assets/LICENSE` 约束，仅允许个人非商业使用，**在下一阶段替换为完全原创角色资产前，不得公开上传或发布安装包**。
+
+## 7. 跨 Mac 可移植性与兼容性说明
+
+- **支持架构**：当前 `arm64` 包（`Character-OS-0.1.0-alpha.1-arm64.dmg`）仅适用于 **Apple Silicon Mac（M1/M2/M3/M4 系列）**；**Intel Mac** 需单独使用 `npm run build:mac:x64` 构建 `x64` 版本（本包原生二进制均为纯 `arm64` Mach-O）。
+- **最低系统版本**：`LSMinimumSystemVersion = 12.0`（macOS Monterey 12.0 及以上）。
+- **系统依赖**：App 本身**不依赖**源码仓库、终端、`npm`、Homebrew 或 Python，原生 `koffi.node` 仅链接系统自带的 `/usr/lib/libc++.1.dylib` 与 `/usr/lib/libSystem.B.dylib`。
+- **外部软件按需依赖**：
+  - 聊天功能：仅需用户在聊天面板中配置兼容 OpenAI 格式的 API Endpoint 与 Key。
+  - Codex / Antigravity 委托与额度：需要对应客户端/CLI 已安装（未安装时优雅提示，不影响应用启动和其余功能）。
+  - Claude / Codex 外部 Hook 脚本：若启用本地 Hook，仍需目标机安装 `node`（macOS Finder PATH 已自动探测 Homebrew / `/usr/local/bin` / nvm）。
+  - Gemini 日常聊天额度：可选安装随包同步的 Chrome 扩展（**设置 → 数据 → Gemini 额度 Chrome 扩展目录**）。
+- **其他 Mac 首次安装与 Ad-hoc 签名注意**：
+  - 由于当前未经过 Apple Developer ID 签名与公证，通过网络传到另一台 Mac 时（携带 `com.apple.quarantine` 隔离属性），首次打开会触发 macOS Gatekeeper 拦截（「无法验证开发者」或「已损坏」提示），用户需在「系统设置 → 隐私与安全性」手动允许或在访达右键打开（不建议关闭全局 Gatekeeper）。
+  - 首次使用 Agent 桌面控制时需在「系统设置 → 隐私与安全性 → 辅助功能」勾选 `Character OS.app`。
+  - 注：当前仅完成了隔离用户环境模拟测试，**尚未在另一台真实 Mac 上做跨设备实机验证**。
+
