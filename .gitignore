@@ -56,6 +56,7 @@ docs/**
 !docs/guides/supported-agents.ja-JP.md
 !docs/guides/supported-agents.es.md
 !docs/guides/permission-external-review.md
+!docs/guides/macos-alpha-build.md
 !docs/investigations/
 !docs/investigations/permission-hook-fail-deny-investigation.md
 !docs/investigations/codex-subagent-session-meta.md
@@ -141,6 +142,8 @@ scripts/apt/__pycache__/
 !scripts/apt/*.py
 # Deterministic source-backed macOS tray asset generator
 !scripts/generate-mac-tray-icons.js
+!scripts/generate-character-os-icon.js
+!scripts/deploy-mac.js
 !scripts/generate-readme-contributors.js
 !scripts/update-official-theme-catalog-snapshot.js
 !scripts/manual/

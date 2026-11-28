@@ -10,18 +10,23 @@
 - **目标架构**：Apple Silicon `arm64`（保留 `x64` / Windows / Linux 构建脚本供后续扩展）
 - **开发模式**：仍保留 `npm start`
 
-### 可重复构建命令
+### 可重复构建与快速部署命令
 
 ```bash
-# 如需重新生成独立临时应用图标（纯 Node，无外部素材依赖）
-npm run generate:icon
+# 本地日常快速部署（仅构建 arm64 .app，跳过 DMG/ZIP；成功后停旧版、原子替换 /Applications/Character OS.app、启动并校验健康状态，失败自动回滚）
+npm run deploy:mac
 
-# 构建 Apple Silicon arm64 DMG + ZIP（输出至 dist/）
+# 完整发行构建：Apple Silicon arm64 DMG + ZIP（输出至 dist/）
 npm run build:mac:arm64
 
-# 或仅构建 arm64 DMG（快捷命令）
+# 快捷仅构建 arm64 DMG
 npm run build:mac:alpha
+
+# 如需重新生成独立临时应用图标（纯 Node，无外部素材依赖）
+npm run generate:icon
 ```
+
+> 提示：如果后续在本机钥匙串创建了自签名或 Apple Developer Code Signing 证书，可通过环境变量 `CHARACTER_OS_SIGN_IDENTITY="你的证书名" npm run deploy:mac` 固定签名身份，进一步避免每次重建后的 macOS 辅助功能重新勾选提示。
 
 构建产物位于 `dist/`：
 

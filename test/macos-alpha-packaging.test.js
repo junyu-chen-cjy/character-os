@@ -10,6 +10,7 @@ const { buildMacEnrichedPath } = require("../src/mac-env");
 const { migrateLegacyUserData, MIGRATION_RECEIPT_FILE } = require("../src/user-data-migration");
 const { syncStableChromeExtension } = require("../src/chrome-extension-sync");
 const { findAntigravityBinary } = require("../src/antigravity-cli-quota");
+const { swapWithBackup, rollbackFromBackup, EXPECTED_BUNDLE_ID } = require("../scripts/deploy-mac");
 
 describe("macOS Alpha packaging: PATH, safe migration, extension sync & build contract", () => {
   it("enriches minimal Finder PATH with Homebrew, Antigravity CLI, Codex CLI, and nvm without duplicates", () => {
@@ -167,5 +168,35 @@ describe("macOS Alpha packaging: PATH, safe migration, extension sync & build co
     assert.ok(pkg.build.asarUnpack.includes("src/antigravity-usage-worker.js"));
     assert.ok(fs.existsSync(path.resolve(__dirname, "..", "assets", "character-os-icon.icns")));
     assert.ok(fs.existsSync(path.resolve(__dirname, "..", "build", "entitlements.mac.plist")));
+    assert.equal(pkg.scripts["deploy:mac"], "node scripts/deploy-mac.js");
+    assert.equal(pkg.scripts["build:mac:arm64"], "electron-builder --mac dmg:arm64 zip:arm64");
+    assert.equal(EXPECTED_BUNDLE_ID, "ai.junyuchen.characteros");
+  });
+
+  it("atomically swaps staged app into target and cleanly rolls back to previous working version on failure", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "char-deploy-swap-"));
+    try {
+      const target = path.join(root, "Character OS.app");
+      const staging = path.join(root, ".Character OS.app.staging");
+      const backup = path.join(root, ".Character OS.app.previous");
+      fs.mkdirSync(target);
+      fs.writeFileSync(path.join(target, "version.txt"), "old-working");
+      fs.mkdirSync(staging);
+      fs.writeFileSync(path.join(staging, "version.txt"), "new-candidate");
+
+      const swapped = swapWithBackup({ stagingPath: staging, targetPath: target, backupPath: backup });
+      assert.equal(swapped.hadPrevious, true);
+      assert.equal(fs.readFileSync(path.join(target, "version.txt"), "utf8"), "new-candidate");
+      assert.equal(fs.readFileSync(path.join(backup, "version.txt"), "utf8"), "old-working");
+      assert.equal(fs.existsSync(staging), false);
+
+      // Simulate post-launch health failure -> rollback restores old-working cleanly
+      const rolledBack = rollbackFromBackup({ targetPath: target, backupPath: backup });
+      assert.equal(rolledBack, true);
+      assert.equal(fs.readFileSync(path.join(target, "version.txt"), "utf8"), "old-working");
+      assert.equal(fs.existsSync(backup), false);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });
