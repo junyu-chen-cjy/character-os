@@ -1,19 +1,27 @@
 # Character OS · Agent Orchestrator v1
 
-分支 `feature/agent-orchestrator-v1`，最新功能提交 `9aca5d16`。本文另有交接提交。
+分支 `feature/agent-orchestrator-v1`，最新功能提交 `246d2e27`。本文另有交接提交。
 
-- `be00fb68`：输入框旁的模型选择器，清晰的配置管理、默认模型和连接测试。
-- `d27b652e`：用项目目录打开 Codex 桌面草稿，从真实项目选择器核实归属。
-- `e30b5808`：Codex 模型弹层、Antigravity 模型子菜单、投递前回读与前台焦点保障。
-- `9aca5d16`：历史 Codex 线程调档修复和正式指令浮窗重开入口验收。
+## 最近关键提交
 
-## 实机验收
+- `a656060d`：消除 `koffi` worker `worker.terminate()` 导致的 Electron 崩溃（改为 `SharedArrayBuffer` 协作取消）；修复 Codex 历史线程恢复（`thread/read` + 窗口/WebArea 标题回退 + 重复标题正文片段核验 + 动态模型目录识别）与 Antigravity 非前台模型检查、子菜单档位读取及 `. Applies to ...` 后缀解析。
+- `6767d1fb`：实现 Codex 已有线程模型/档位已匹配时直接走 `codex queue` 纯后台投递（`deliveryMode: "background"`）；压缩必需前台操作耗时，并在投递后自动恢复用户原前台应用（仅当目标 Agent 仍在前台、用户未切走时恢复，`deliveryMode: "brief_foreground_restored"`）。
+- `913f56a5`：彻底移除指令浮窗 `-webkit-app-region: drag` 改用 JS 指针拖拽；修复 macOS `setBounds` 缩放顶边偏移与 `<select>`/IME 失焦误隐藏；加入 AppKit Key Window 强制激活与 `CLAWD_CHAT_DEBUG=1` 诊断日志。
+- `246d2e27`：优化 Gemini Chrome 扩展读取策略（先零标签页 authenticated `fetch` 探测登录/SSR → 复用并静默刷新已有 `/usage` 标签页 → 优先最小化/非前台窗口打开临时标签 + 指数退避），并在 Workspace → Quotas 新增后台同步模式与频率切换。
+- 既有基线提交：`be00fb68`、`d27b652e`、`e30b5808`、`9aca5d16`。
+
+## 实机与自动化验收
 
 | 范围 | 结果 |
 | --- | --- |
-| Codex 新会话 | 在 `character-os` 项目打开空白草稿，从 GPT-6 Luna 切换到 GPT-5.6 Luna Low。经用户确认发送一次，真实回复为 `MODEL_SWITCH_OK`。官方线程记录确认了项目目录、桌面来源、模型和档位，正式线程 `01a222f8-2dd6-7790-bfda-59f7085c117e` |
-| Codex 已有线程 | 在上述测试线程按 UUID 重新打开，实机把 Low 改成 Medium，再恢复 Low。明确选择模型或档位时走桌面控件，沿用现有配置的历史线程仍可用官方队列 |
-| 独立 Antigravity | 在 `CharacterOS-Orchestrator-Smoke` 项目新建草稿，从 Hydrogen Low 切到 Hydrogen Medium，再从原生子菜单选 Carbon High。经用户确认发送一次，关联真实线程 `2d1ec509-4a83-4dbf-a3d0-ac226290d8a8` 并读到 `MODEL_SWITCH_OK` |
-| 正式 Character OS 窗口 | 点击输入框旁模型名称可展开列表。用临时本机配置验证了新增、编辑、连接测试、切换、设为默认、重启保留和删除。测试端点核对了请求 Model ID 和默认省略推理参数。临时配置已移除，原配置与已保存密钥保留 |
+| 模型解析与目录读取（实机只读） | Codex 后台读取 `currentModel: GPT-6 Luna / low` 及 `model/list`（10 个动态模型）；Antigravity 正确剥离 `. Applies to /btw and messages sent after this turn` 后缀，读取 `Gemini 4 Neon / xhigh` |
+| 指令浮窗鼠标与焦点（实机 Electron + OS `CGEvent`） | 连续 hide/open/动态高度变化（60→136、83→136）验证：`dragRegions === 0`、顶边 `y=236` 零漂移、真实 OS 点击命中 `#model-picker-button` 与 `#message` 并稳定恢复输入焦点与 Key Window 状态 |
+| 定向单元测试 | 45 项测试全通过（`agent-model-selection`、`agent-integration-v2`、`orchestrator-tasks`、`personal-agent-*`、`phase-a-window-quota`、`chat-model-profiles`、`quota-*`） |
+| 4 组主动切模端到端发消息 | 待用户确认测试目标后再向真实 Codex/Antigravity 测试对话发送无害消息验收（本轮未擅自注入任何用户对话或当前开发对话） |
 
-原生控件受客户端版本、系统前台状态和辅助功能权限约束。无法核实目标、模型或档位时中止发送。Codex 共享 daemon 离线时仍需用客户端原生 Stop。测试连接从模型服务请求最多 16 个输出 token。34 项定向测试通过。
+## 已知边界
+
+- Codex 已有线程不改模或目标模型/档位已一致时可走 `codex queue` 纯后台；新建会话或主动切换模型/档位受桌面客户端协议限制需短暂切前台并自动恢复原应用焦点。
+- Antigravity 暂无官方后台派发协议，主动切模/发消息走短暂切前台 + 自动恢复原应用焦点。
+- `https://gemini.google.com/usage` 返回 `X-Frame-Options: DENY` 且为前端 SPA 渲染，无已开 `/usage` 标签且仅有一个活动 Chrome 窗口时仍需短暂使用非活动标签页；可在 Workspace 切换为「仅复用已开标签页」或「暂停后台同步」实现完全零弹窗。
+- 注意：`extensions/gemini-quota/` 更新后，需在 Chrome `chrome://extensions` 中点一次刷新（Reload）让新后台脚本生效。
