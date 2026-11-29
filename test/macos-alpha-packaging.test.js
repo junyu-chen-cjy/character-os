@@ -10,7 +10,13 @@ const { buildMacEnrichedPath } = require("../src/mac-env");
 const { migrateLegacyUserData, MIGRATION_RECEIPT_FILE } = require("../src/user-data-migration");
 const { syncStableChromeExtension } = require("../src/chrome-extension-sync");
 const { findAntigravityBinary } = require("../src/antigravity-cli-quota");
-const { swapWithBackup, rollbackFromBackup, EXPECTED_BUNDLE_ID } = require("../scripts/deploy-mac");
+const {
+  swapWithBackup,
+  rollbackFromBackup,
+  resolveSigningIdentity,
+  saveLocalSigningIdentity,
+  EXPECTED_BUNDLE_ID,
+} = require("../scripts/deploy-mac");
 
 describe("macOS Alpha packaging: PATH, safe migration, extension sync & build contract", () => {
   it("enriches minimal Finder PATH with Homebrew, Antigravity CLI, Codex CLI, and nvm without duplicates", () => {
@@ -195,6 +201,33 @@ describe("macOS Alpha packaging: PATH, safe migration, extension sync & build co
       assert.equal(rolledBack, true);
       assert.equal(fs.readFileSync(path.join(target, "version.txt"), "utf8"), "old-working");
       assert.equal(fs.existsSync(backup), false);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("persists and reuses local macOS signing identity outside git while honoring explicit env overrides", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "char-sign-cfg-"));
+    try {
+      const cfg = path.join(root, "local-signing.json");
+      assert.equal(resolveSigningIdentity({ env: {}, configPath: cfg }).identity, "");
+
+      assert.equal(saveLocalSigningIdentity("Character OS Local Development", { configPath: cfg }), true);
+      assert.equal(saveLocalSigningIdentity("-", { configPath: cfg }), false);
+
+      const saved = resolveSigningIdentity({ env: {}, configPath: cfg });
+      assert.equal(saved.identity, "Character OS Local Development");
+      assert.equal(saved.explicit, false);
+
+      const envOverride = resolveSigningIdentity({ env: { CHARACTER_OS_SIGN_IDENTITY: "-" }, configPath: cfg });
+      assert.equal(envOverride.identity, "-");
+      assert.equal(envOverride.explicit, true);
+
+      const cscOverride = resolveSigningIdentity({
+        env: { CSC_NAME: "Other Cert", CHARACTER_OS_SIGN_IDENTITY: "Ignored" },
+        configPath: cfg,
+      });
+      assert.equal(cscOverride.identity, "Other Cert");
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

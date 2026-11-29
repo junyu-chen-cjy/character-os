@@ -30,7 +30,41 @@ const TARGET_APP = path.join("/Applications", `${APP_NAME}.app`);
 const STAGING_APP = path.join("/Applications", `.${APP_NAME}.app.staging`);
 const BACKUP_APP = path.join("/Applications", `.${APP_NAME}.app.previous`);
 const USER_DATA_DIR = path.join(os.homedir(), "Library", "Application Support", APP_NAME);
+const LOCAL_SIGNING_CONFIG_PATH = path.join(os.homedir(), ".config", "character-os", "local-signing.json");
 const HEALTH_URL = "http://127.0.0.1:23333/state";
+
+function resolveSigningIdentity({
+  env = process.env,
+  configPath = LOCAL_SIGNING_CONFIG_PATH,
+  fsApi = fs,
+} = {}) {
+  const fromCsc = String(env.CSC_NAME || "").trim();
+  if (fromCsc) return { identity: fromCsc, source: "env:CSC_NAME", explicit: true };
+  const fromEnv = String(env.CHARACTER_OS_SIGN_IDENTITY || "").trim();
+  if (fromEnv) return { identity: fromEnv, source: "env:CHARACTER_OS_SIGN_IDENTITY", explicit: true };
+  try {
+    if (configPath && fsApi.existsSync(configPath)) {
+      const parsed = JSON.parse(fsApi.readFileSync(configPath, "utf8"));
+      const saved = typeof parsed?.identity === "string" ? parsed.identity.trim() : "";
+      if (saved && saved !== "-") {
+        return { identity: saved, source: `local-config:${configPath}`, explicit: false };
+      }
+    }
+  } catch {}
+  return { identity: "", source: "default:ad-hoc", explicit: false };
+}
+
+function saveLocalSigningIdentity(identity, {
+  configPath = LOCAL_SIGNING_CONFIG_PATH,
+  fsApi = fs,
+} = {}) {
+  const trimmed = typeof identity === "string" ? identity.trim() : "";
+  if (!trimmed || trimmed === "-" || !configPath) return false;
+  fsApi.mkdirSync(path.dirname(configPath), { recursive: true, mode: 0o700 });
+  const payload = JSON.stringify({ identity: trimmed, updatedAt: new Date().toISOString() }, null, 2) + "\n";
+  fsApi.writeFileSync(configPath, payload, { mode: 0o600 });
+  return true;
+}
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -64,11 +98,38 @@ function verifyAppBundle(appPath, { requireCertificate = false } = {}) {
   execFileSync("/usr/bin/codesign", ["--verify", "--verbose=1", appPath], { stdio: "pipe" });
   const detail = spawnSync("/usr/bin/codesign", ["-dv", "--verbose=2", appPath], { encoding: "utf8" });
   if (detail.status !== 0) throw new Error("Could not inspect the macOS app signing identity.");
-  const hasCertificate = /^Authority=.+$/m.test(detail.stderr);
+  const authorities = [...detail.stderr.matchAll(/^Authority=(.+)$/gm)].map((m) => m[1].trim());
+  const cdhash = (/^CDHash=(.+)$/m.exec(detail.stderr)?.[1] || "").trim();
+  const hasCertificate = authorities.length > 0;
   if (requireCertificate && !hasCertificate) {
     throw new Error("Configured signing identity did not produce a certificate-signed app. Installed app was preserved.");
   }
-  return { bundleId, bundleName, version, hasCertificate, requirement: getDesignatedRequirement(appPath) };
+  const frameworksDir = path.join(appPath, "Contents", "Frameworks");
+  const helperApps = [];
+  if (fs.existsSync(frameworksDir)) {
+    for (const entry of fs.readdirSync(frameworksDir)) {
+      if (!entry.endsWith(".app")) continue;
+      const helperPath = path.join(frameworksDir, entry);
+      execFileSync("/usr/bin/codesign", ["--verify", "--verbose=1", helperPath], { stdio: "pipe" });
+      const helperDetail = spawnSync("/usr/bin/codesign", ["-dv", "--verbose=2", helperPath], { encoding: "utf8" });
+      if (helperDetail.status !== 0) throw new Error(`Could not inspect helper signature: ${entry}`);
+      const helperAuth = (/^Authority=(.+)$/m.exec(helperDetail.stderr)?.[1] || "").trim();
+      if (requireCertificate && !helperAuth) {
+        throw new Error(`Helper bundle was not certificate-signed: ${entry}`);
+      }
+      helperApps.push({ name: entry, authority: helperAuth || "ad-hoc" });
+    }
+  }
+  return {
+    bundleId,
+    bundleName,
+    version,
+    hasCertificate,
+    authority: authorities[0] || "ad-hoc",
+    cdhash,
+    helperApps,
+    requirement: getDesignatedRequirement(appPath),
+  };
 }
 
 function pgrepExact(pattern) {
@@ -232,17 +293,27 @@ async function main() {
   const totalStart = Date.now();
 
   // 1. Build new .app FIRST (existing app stays untouched & running if build fails!)
-  const identity = (process.env.CSC_NAME || process.env.CHARACTER_OS_SIGN_IDENTITY || "").trim();
+  const resolvedSign = resolveSigningIdentity();
+  const identity = resolvedSign.identity;
   const verification = { requireCertificate: Boolean(identity && identity !== "-") };
+  log(`Signing identity: ${identity || "- (ad-hoc)"} (${resolvedSign.source})`);
   const buildMs = runFastArm64DirBuild(identity);
   const meta = verifyAppBundle(BUILT_APP, verification);
+  if (resolvedSign.explicit && verification.requireCertificate && meta.hasCertificate) {
+    try {
+      if (saveLocalSigningIdentity(identity)) {
+        log(`Saved local signing identity "${identity}" to ${LOCAL_SIGNING_CONFIG_PATH} for future npm run deploy:mac runs.`);
+      }
+    } catch {}
+  }
   if (fs.existsSync(TARGET_APP)) {
     try {
       const previous = getDesignatedRequirement(TARGET_APP);
       if (previous !== meta.requirement) log("macOS code requirement changed. Accessibility or Keychain may request authorization.");
+      else log("macOS designated requirement unchanged across deployment.");
     } catch {}
   }
-  log(`Build verified in ${(buildMs / 1000).toFixed(1)}s: ${meta.bundleName} ${meta.version} (${meta.bundleId})`);
+  log(`Build verified in ${(buildMs / 1000).toFixed(1)}s: ${meta.bundleName} ${meta.version} (${meta.bundleId}) | Authority: ${meta.authority} | CDHash: ${meta.cdhash || "n/a"} | Helpers verified: ${meta.helperApps.length}`);
 
   // 2. Stage copy inside /Applications BEFORE stopping the running app
   if (fs.existsSync(STAGING_APP)) {
@@ -314,6 +385,9 @@ if (require.main === module) {
 
 module.exports = {
   EXPECTED_BUNDLE_ID,
+  LOCAL_SIGNING_CONFIG_PATH,
+  resolveSigningIdentity,
+  saveLocalSigningIdentity,
   findRunningCharacterOsPids,
   swapWithBackup,
   rollbackFromBackup,
