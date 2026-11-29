@@ -85,9 +85,10 @@
             <div class="telemetry-card">
               <div class="telemetry-card-head">
                 <h3 data-telemetry="consumptionTitle"></h3>
-                <span class="note" data-telemetry="consumptionRate"></span>
+                <div class="telemetry-rate-wrap" data-telemetry="consumptionRate"></div>
               </div>
-              <div data-telemetry="consumptionChart"></div>
+              <div class="telemetry-chart-meta" data-telemetry="consumptionMeta"></div>
+              <div class="telemetry-chart-host" data-telemetry="consumptionChart"></div>
               <p class="note" data-telemetry-label="rateDistinction"></p>
               <p class="note" data-telemetry="latestRequest"></p>
             </div>
@@ -101,8 +102,13 @@
           <section class="telemetry-section">
             <h2 class="block-title" data-telemetry-label="liveStreamSection"></h2>
             <div class="telemetry-card">
-              <h3 data-telemetry-label="trace"></h3>
-              <div data-telemetry="liveChart"></div>
+              <div class="telemetry-card-head">
+                <h3 data-telemetry-label="trace"></h3>
+                <span class="telemetry-live-rate-badge" data-telemetry="liveRateBadge"></span>
+              </div>
+              <div class="telemetry-chart-meta" data-telemetry="liveMetaBar"></div>
+              <div class="telemetry-chart-host" data-telemetry="liveChart"></div>
+              <p class="note" data-telemetry-label="speedDistinction"></p>
             </div>
           </section>
           <section class="telemetry-section">

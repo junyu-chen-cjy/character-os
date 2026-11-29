@@ -335,19 +335,16 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
 
     let starts;
     let bucketMs = 60_000;
-    let spanMinutes = 60;
     if (activeRange === "1m") {
       // 12 x 5-second buckets covering the last 60 seconds
       bucketMs = 5_000;
       const endBucket = Math.floor(currentNow / bucketMs) * bucketMs + bucketMs;
       starts = Array.from({ length: 13 }, (_, i) => endBucket - (12 - i) * bucketMs);
-      spanMinutes = 1;
     } else if (activeRange === "1h") {
       // 60 x 1-minute buckets covering the last 60 minutes (per-minute token spend)
       bucketMs = 60_000;
       const endBucket = Math.floor(currentNow / bucketMs) * bucketMs + bucketMs;
       starts = Array.from({ length: 61 }, (_, i) => endBucket - (60 - i) * bucketMs);
-      spanMinutes = 60;
     } else {
       const days = activeRange === "30d" ? 30 : activeRange === "7d" ? 7 : 1;
       const dayStarts = Array.from({ length: days + 1 }, (_, i) => localDay(currentNow, i - days + 1));
@@ -355,22 +352,29 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
         bucketMs = 3_600_000;
         const hourCount = Math.max(1, Math.round((dayStarts[1] - dayStarts[0]) / bucketMs));
         starts = Array.from({ length: hourCount + 1 }, (_, i) => dayStarts[0] + i * bucketMs);
-        spanMinutes = Math.max(1, (Math.min(currentNow, dayStarts[1]) - dayStarts[0]) / 60_000);
       } else {
         bucketMs = 86_400_000;
         starts = dayStarts;
-        spanMinutes = Math.max(1, (Math.min(currentNow, dayStarts[days]) - dayStarts[0]) / 60_000);
       }
     }
 
     const startAt = starts[0];
     const endAt = starts[starts.length - 1];
+    const effectiveEndAt = Math.max(startAt, Math.min(currentNow, endAt));
+    // Actual elapsed statistical duration in minutes: total tokens in range / elapsed minutes.
+    const elapsedMinutes = Math.max(1 / 60, (effectiveEndAt - startAt) / 60_000);
+    const hasOpenBucket = currentNow < endAt;
     const bucketRows = Array.from({ length: starts.length - 1 }, () => []);
     const options = { client: new Map(), model: new Map(), effort: new Map(), projectId: new Map(), sessionId: new Map() };
     const matchedRows = [];
     let latestRequest = null;
+    let globalEarliestAt = null;
+    let earliestMatchedAt = null;
 
     for (const row of records.values()) {
+      if (INPUTS.some(k => row.tokens[k] !== null)) {
+        if (globalEarliestAt === null || row.at < globalEarliestAt) globalEarliestAt = row.at;
+      }
       if (row.at < startAt || row.at >= endAt) continue;
       for (const key of ["client", "model", "effort", "projectId"]) {
         if (row[key]) options[key].set(row[key], key === "projectId" ? row.project : row[key]);
@@ -382,8 +386,9 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
       }
       if (!dimensions.every((key, i) => !selected[i] || row[key] === selected[i])) continue;
       matchedRows.push(row);
-      if (INPUTS.some(k => row.tokens[k] !== null) && (!latestRequest || row.at >= latestRequest.at)) {
-        latestRequest = row;
+      if (INPUTS.some(k => row.tokens[k] !== null)) {
+        if (earliestMatchedAt === null || row.at < earliestMatchedAt) earliestMatchedAt = row.at;
+        if (!latestRequest || row.at >= latestRequest.at) latestRequest = row;
       }
       const idx = starts.findLastIndex(start => row.at >= start);
       if (idx >= 0 && idx < bucketRows.length) bucketRows[idx].push(row);
@@ -391,31 +396,50 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
 
     const summary = summarize(matchedRows);
     let runningTotal = 0;
+    let runningRequests = 0;
     let hasSeenTokenValue = false;
+    const runningParts = { input: null, uncached: null, cached: null, output: null, reasoning: null };
+    const addPart = (key, val) => {
+      if (val == null) return;
+      runningParts[key] = (runningParts[key] ?? 0) + val;
+    };
     const points = bucketRows.map((entries, index) => {
+      const bucketStart = starts[index];
+      const bucketEnd = starts[index + 1];
+      const isFuture = bucketStart > currentNow;
+      const isCurrent = bucketStart <= currentNow && currentNow < bucketEnd;
       const stats = summarize(entries);
       const tokenRecords = entries.filter(r => INPUTS.some(k => r.tokens[k] !== null));
       const hasData = tokenRecords.length > 0 && stats.tokens.total !== null;
       if (hasData) {
         runningTotal += stats.tokens.total;
+        runningRequests += tokenRecords.length;
         hasSeenTokenValue = true;
+        for (const key of Object.keys(runningParts)) addPart(key, stats.tokens[key]);
       }
+      const cumulativeReady = !isFuture && hasSeenTokenValue;
       return {
-        at: starts[index],
-        endAt: starts[index + 1],
+        at: bucketStart,
+        endAt: bucketEnd,
+        isFuture,
+        isCurrent,
         hasData,
         requests: tokenRecords.length,
         value: hasData ? stats.tokens.total : null,
-        cumulative: hasSeenTokenValue ? runningTotal : null,
+        cumulative: cumulativeReady ? runningTotal : null,
+        cumulativeRequests: isFuture ? 0 : runningRequests,
+        cumulativeTokens: cumulativeReady ? { ...runningParts, total: runningTotal } : null,
         tokens: stats.tokens,
       };
     });
 
     const tokenRecordCount = matchedRows.filter(r => INPUTS.some(k => r.tokens[k] !== null)).length;
-    // Aggregated completed-request consumption rate (tok/min), explicitly distinct from live streaming tok/s.
-    const perMinuteRate = summary.tokens.total !== null && spanMinutes > 0
-      ? summary.tokens.total / spanMinutes
+    // Range average token consumption rate (tok/min) = total recorded tokens in range / actual elapsed minutes.
+    // Explicitly distinct from live visible streaming tok/s and single-generation average output tok/s.
+    const perMinuteRate = summary.tokens.total !== null && elapsedMinutes > 0
+      ? summary.tokens.total / elapsedMinutes
       : null;
+    const partialCoverage = Boolean(globalEarliestAt !== null && globalEarliestAt > startAt + bucketMs);
 
     const sessionOptions = [...options.sessionId.entries()]
       .sort((a, b) => b[1].at - a[1].at)
@@ -426,7 +450,13 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
       range: activeRange,
       startAt,
       endAt,
+      effectiveEndAt,
       bucketMs,
+      elapsedMinutes,
+      hasOpenBucket,
+      partialCoverage,
+      globalEarliestAt,
+      earliestMatchedAt,
       ...summary,
       hasData: tokenRecordCount > 0,
       recordCount: tokenRecordCount,
