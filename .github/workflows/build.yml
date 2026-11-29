@@ -4,6 +4,8 @@ on:
   push:
     tags:
       - "v*"
+      # Character OS personal alpha is a Git tag only.
+      - "!v0.1.0-alpha.2"
   workflow_dispatch:
     inputs:
       artifact_validation_only:

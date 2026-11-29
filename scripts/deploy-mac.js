@@ -208,7 +208,7 @@ function runFastArm64DirBuild(identity) {
   const started = Date.now();
   log("Building arm64 Character OS.app (dir-only, skipping DMG/ZIP)...");
   const builderBin = path.join(ROOT, "node_modules", ".bin", "electron-builder");
-  const args = ["--mac", "dir", "--arm64"];
+  const args = ["--mac", "dir", "--arm64", "--publish", "never", "-c.mac.notarize=false"];
   const env = { ...process.env };
   // Explicit config overrides the package's local ad-hoc default. CSC_NAME
   // alone has lower priority than mac.identity in electron-builder v26.

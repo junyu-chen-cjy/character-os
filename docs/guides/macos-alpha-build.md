@@ -26,7 +26,7 @@ npm run build:mac:alpha
 npm run generate:icon
 ```
 
-> 提示：如果后续在本机钥匙串创建了自签名或 Apple Developer Code Signing 证书，可通过环境变量 `CHARACTER_OS_SIGN_IDENTITY="你的证书名" npm run deploy:mac` 固定签名身份，进一步避免每次重建后的 macOS 辅助功能重新勾选提示。
+本机长期签名的配置与验证见[个人开发签名](#6-个人开发签名公证与发布边界)。
 
 构建产物位于 `dist/`：
 
@@ -65,7 +65,7 @@ npm run generate:icon
 ### Keychain / `safeStorage` 加密密钥说明
 
 - 正式版 `Character OS.app` 拥有独立的 macOS 应用身份（`ai.junyuchen.characteros`），与开发版 `Electron.app` 使用不同的系统钥匙串条目。
-- 出于安全原则，迁移流程**绝不以明文导出或转移 API Key**。所有模型配置（名称、Base URL、Model ID、系统提示词等）会完整迁移，但若原配置保存了加密 API Key，首次在正式版中发送消息或打开模型配置时会明确提示**重新输入一次 API Key**，保存后即由 `Character OS` 专属钥匙串加密存储。
+- 出于安全原则，迁移流程**绝不以明文导出或转移 API Key**。所有模型配置（名称、Base URL、Model ID、系统提示词等）会完整迁移，但若原配置保存了加密 API Key，首次在正式版使用密钥时，macOS 可能弹出钥匙串访问请求。打开模型配置本身不读取密钥。由旧身份加密且当前正式版确实无法读取的密钥，可在模型配置中重新输入。
 
 ## 4. Chrome Gemini 额度扩展（脱离源码仓库）
 
@@ -78,13 +78,24 @@ npm run generate:icon
 1. **辅助功能（Accessibility）**：
    - 开发版授予给 `Electron.app` 的权限**不会**自动继承到 `Character OS.app`。
    - 首次使用时打开 **Workspace → Connections**，点击 **「打开辅助功能设置」**（或 **「在 Finder 中显示应用」**），在「系统设置 → 隐私与安全性 → 辅助功能」中勾选 `/Applications/Character OS.app`。
-   - 注意：因为本轮为临时 Ad-hoc 签名，**每次重新打包并覆盖 `/Applications/Character OS.app` 后**，若 macOS 提示辅助功能未授权，只需在列表中取消勾选再重新勾选（或移除后重新添加）即可。
-2. **钥匙串（Keychain）**：保存或读取聊天模型 API Key 时，macOS 可能弹出一次钥匙串访问确认，点「始终允许」即可。
+   - Ad-hoc 签名会随应用内容变化而改变 designated requirement。重建后遇到真实未授权时，为当前 `/Applications/Character OS.app` 重新授权。
+2. **钥匙串（Keychain）**：保存或读取聊天模型 API Key 时，macOS 可能弹出钥匙串访问确认。核对对话框中的应用和钥匙串项目后，用系统提供的授权选项继续。
 3. **文件与文件夹（Files & Folders）**：使用个人文件搜索（Spotlight / `mdfind`）访问桌面、文稿或下载目录时，macOS 会按需弹出标准系统确认框。
 
-## 6. 签名、公证、自动更新与素材授权边界
+## 6. 个人开发签名、公证与发布边界
 
-- **当前签名方式**：本地未配置 Apple Developer ID 证书，采用 Ad-hoc 临时签名（`identity: "-"`，仅限本机个人使用）。
+默认使用 Ad-hoc 签名。本机个人开发可以在「登录」钥匙串保留同一个自签名代码签名身份，和固定的 `ai.junyuchen.characteros` Bundle ID 一起复用。构建内容仍会改变 CDHash。能否保留 Accessibility 授权，以两个不同版本在同一台 Mac 的实测为准。
+
+1. 在「钥匙串访问 → 证书助理 → 创建证书」中创建 `Character OS Local Development`。身份类型选「自签名根证书」，证书类型选「代码签名」，保存到「登录」钥匙串。使用自定义有效期时可选 1825 天并保留代码签名用途。
+2. 运行 `security find-identity -v -p codesigning`。身份出现后即可签名。如果需要设置信任，由用户只在该证书的「代码签名」策略下设置，其他用途留在默认值。私钥留在本机钥匙串。
+3. 在本地终端使用 `CHARACTER_OS_SIGN_IDENTITY='Character OS Local Development' npm run deploy:mac`。如环境已经设置 `CSC_NAME`，它优先。用户在钥匙串提示中核对证书和请求程序后亲自决定是否放行。
+4. 第一版部署后，在系统设置为 `/Applications/Character OS.app` 授权一次。打开工作台，在「额度 → 连接」确认「辅助功能」显示「已授权」。记录 `codesign -d -r- '/Applications/Character OS.app'`、CDHash 和应用版本。
+5. 用同一证书部署一个内容或版本不同的应用。重新读取 designated requirement，并在执行任何授权操作前检查正式版的辅助功能状态。版本和 CDHash 应不同，Bundle ID 与 designated requirement 应相同。授权仍为「已授权」才算通过这台 Mac 的验证。
+6. 若证书流程卡住，使用普通的 `npm run deploy:mac` 保留默认 Ad-hoc 路径。签名身份切换或重建 Ad-hoc 产物后，macOS 可能要求重新授权。证书到期、遗失或替换也应重新验证。
+
+[Apple 证书助理](https://support.apple.com/en-mide/guide/keychain-access/kyca8916/mac) · [Apple 代码签名与身份](https://developer.apple.com/library/archive/technotes/tn2206/) · [electron-builder 代码签名](https://www.electron.build/v26/docs/features/code-signing/code-signing-mac/)
+
+- **本地部署**：`npm run deploy:mac` 打包、签名、安装并校验本机应用。发布与公证在这个命令中关闭。
 - **未启用自动更新**：`package.json` 中 `publish: null`，不开启未经验证的自动更新弹窗或后台下载。
 - **未来正式发布预留**：已预留 `build/entitlements.mac.plist` 与 `scripts/prepare-macos-signing.js`。未来获得 Apple Developer ID 后，只需配置 `CSC_LINK` / `CSC_KEY_PASSWORD` / `APPLE_ID` / `APPLE_APP_SPECIFIC_PASSWORD` / `APPLE_TEAM_ID` 并开启 `hardenedRuntime: true` 与 notarization，即可发布可公证的公开版本。
 - **许可证与美术素材边界**：

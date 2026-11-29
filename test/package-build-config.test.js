@@ -78,9 +78,9 @@ describe("package build config", () => {
       assert.strictEqual(linuxTest.if, "runner.os == 'Linux'");
     });
 
-    it("keeps tag release jobs on full tests and limits focused mode to manual dispatch", () => {
+    it("excludes the tag-only Character OS alpha and keeps release jobs on full tests", () => {
       const workflow = loadWorkflow("build.yml");
-      assert.deepStrictEqual(workflow.on.push.tags, ["v*"]);
+      assert.deepStrictEqual(workflow.on.push.tags, ["v*", "!v0.1.0-alpha.2"]);
       assert.ok(workflow.on.workflow_dispatch.inputs.artifact_validation_only);
       for (const [jobName, fullCommand] of [
         ["build-windows", "npm test"],
