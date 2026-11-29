@@ -1,0 +1,169 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { setTimeout: delay } = require("node:timers/promises");
+const { test } = require("node:test");
+const { createTelemetry, fingerprint } = require("../src/telemetry/core");
+const { ingestCodex } = require("../src/telemetry/codex");
+const { ingestAntigravity } = require("../src/telemetry/antigravity");
+const { createTelemetryStore } = require("../src/telemetry/store");
+const { createJsonlReader } = require("../src/telemetry/jsonl-reader");
+const { createCharacterObserver } = require("../src/telemetry/character-api");
+const { streamReply } = require("../src/chat-provider");
+
+const RAW = "aabbccdd-aabb-ccdd-aabb-aabbccddaabb";
+const row = { id: fingerprint("record"), sessionId: fingerprint("session"), client: "codex-desktop",
+  agent: "codex", source: "codex-rollout", scope: "request" };
+
+test("native and cumulative Codex mirrors do not double-count and resets admit the current request", () => {
+  const now = Date.now();
+  const telemetry = createTelemetry({ now: () => now });
+  const counts = (input, cached, output, reasoning) => ({ input_tokens: input, cached_input_tokens: cached,
+    output_tokens: output, reasoning_output_tokens: reasoning, total_tokens: input + output });
+  let state = {};
+  function event(type, payload, at = now - 1000) {
+    state = ingestCodex(telemetry, RAW, state, { type, payload, timestamp: new Date(at).toISOString() });
+  }
+  const first = counts(50, 20, 10, 4);
+  const second = counts(60, 30, 5, 2);
+  const total = counts(110, 50, 15, 6);
+  const countEvent = (cumulative, last, at) => event("event_msg", { type: "token_count", info: {
+    total_token_usage: cumulative, last_token_usage: last, last_usage_includes_reasoning: true, model_context_window: 200,
+  } }, at);
+
+  event("session_meta", { id: RAW, cwd: "/private/projects/Example", originator: "Codex Desktop" });
+  event("event_msg", { type: "task_started", turn_id: RAW });
+  event("token_usage_record", { thread_id: RAW, response_id: "a", usage: first, thread_token_usage: first });
+  countEvent(first, first, now - 900);
+  countEvent(first, first, now - 800);
+  event("token_usage_record", { thread_id: RAW, response_id: "b", usage: second, thread_token_usage: total });
+  countEvent(total, second, now - 700);
+  countEvent(first, first, now - 500);
+  assert.deepEqual(telemetry.history().tokens, { input: 160, cached: 70, uncached: 90,
+    output: 25, reasoning: 10, total: 185 });
+  assert.equal(telemetry.history().cacheRate, 70 / 160);
+  assert.equal(telemetry.live().items[0].context.value.fraction, 0.3);
+  assert.equal(telemetry.live().rate, null);
+  assert.equal(telemetry.history(7, { client: "codex-cli" }).tokens.total, null);
+});
+
+test("Antigravity mirrors preserve native uncached counts and leave unknown reasoning empty", () => {
+  const now = Date.now();
+  const telemetry = createTelemetry({ now: () => now });
+  const step = { type: "PLANNER_RESPONSE", source: "MODEL", status: "DONE", step_index: 1, created_at: now,
+    input_tokens: 17, cache_read_tokens: 52, output_tokens: 9 };
+  ingestAntigravity(telemetry, RAW, "antigravity-desktop", { ...step, model: "gemini-4-hydrogen-low" });
+  ingestAntigravity(telemetry, RAW, "antigravity-ide", step);
+  assert.deepEqual(telemetry.history().tokens, { input: 69, cached: 52, uncached: 17, output: 9, reasoning: null, total: 78 });
+  assert.deepEqual(telemetry.history().options.client, [["antigravity-desktop", "antigravity-desktop"]]);
+  ingestAntigravity(telemetry, RAW, "antigravity-desktop", { ...step, step_index: 2, cache_read_tokens: undefined });
+  assert.equal(telemetry.history().tokens.uncached, 34);
+  assert.equal(telemetry.history().tokens.total, 78);
+});
+
+test("SSE usage, retries, timing, and visible rate are independently measured", async t => {
+  const telemetry = createTelemetry();
+  const observer = createCharacterObserver(telemetry, { sessionId: RAW, model: "requested" });
+  const requestBodies = [];
+  let caseIndex = 0;
+  t.mock.method(globalThis, "fetch", async (_endpoint, { body }) => {
+    requestBodies.push(JSON.parse(body));
+    const index = caseIndex++;
+    if (index === 0) return new Response(null, { status: 502 });
+    if (index === 2) throw new Error("closed");
+    const encode = new TextEncoder();
+    return new Response(new ReadableStream({
+      async start(controller) {
+        for (const frame of [
+          { choices: [{ delta: { role: "assistant" } }] },
+          { choices: [{ delta: { content: "Hello to " } }] },
+          { choices: [{ delta: { content: "you today." }, finish_reason: "stop" }] },
+          { model: "actual", choices: [], usage: { prompt_tokens: 30, completion_tokens: 10, total_tokens: 40,
+            prompt_tokens_details: { cached_tokens: 10 }, completion_tokens_details: { reasoning_tokens: 4 } } },
+        ]) {
+          await delay(10);
+          controller.enqueue(encode.encode(`data: ${JSON.stringify(frame)}\n\n`));
+        }
+        controller.close();
+      },
+    }), { headers: { "content-type": "text/event-stream" } });
+  });
+
+  const options = { endpoint: "https://api.openai.com/v1/chat/completions", model: "requested", telemetry: observer };
+  await assert.rejects(streamReply(options), /502/);
+  const result = await streamReply({ ...options, telemetryRetry: true });
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(streamReply({ ...options, endpoint: "http://localhost:1234", signal: controller.signal }));
+  assert.deepEqual(requestBodies[0].stream_options, { include_usage: true });
+  assert.equal(Object.hasOwn(requestBodies[2], "stream_options"), false);
+  assert.equal(result.content, "Hello to you today.");
+  const stats = telemetry.history(1, { model: "actual" });
+  assert.deepEqual(stats.requests, { completed: 1, failed: 0, cancelled: 0, retries: 1 });
+  assert.deepEqual(telemetry.history().requests, { completed: 1, failed: 1, cancelled: 1, retries: 1 });
+  assert.equal(stats.tokens.total, 40);
+  assert.equal(stats.tokens.reasoning, 4);
+  assert.equal(telemetry.live().rate, null);
+  const points = telemetry.live().series.map(x => x.value).filter(x => x != null);
+  if (points.length) assert.equal(points.reduce((a, b) => a + b, 0), result.content.length / 4);
+});
+
+test("SQLite restores only normalized records and cursors, with local-day expiry", t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "character-telemetry-store-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  let now = new Date(2026, 10, 29, 20).getTime();
+  const store = createTelemetryStore({ directory, now: () => now });
+  const telemetry = createTelemetry({ now: () => now, onRecord: store.record });
+  const cursorId = fingerprint("cursor");
+  store.open(telemetry);
+  telemetry.record({ ...row, at: now, tokens: { input: 90, output: 10, total: 100 }, prompt: "never serialize" });
+  store.saveCursor(cursorId, { identity: "device:inode:birth", offset: 20, at: now, state: { model: "model" } });
+  store.close();
+  const reopened = createTelemetryStore({ directory, now: () => now });
+  const restored = createTelemetry({ now: () => now, onRecord: reopened.record });
+  reopened.open(restored);
+  assert.equal(restored.history().tokens.total, 100);
+  assert.equal(reopened.loadCursor(cursorId).offset, 20);
+  assert.equal(restored.record({ ...row, at: now, tokens: { input: 90, output: 10, total: 100 } }), false);
+  assert.equal(fs.readFileSync(path.join(directory, "history.sqlite")).includes("never serialize"), false);
+  reopened.close();
+  now += 33 * 86_400_000;
+  const expired = createTelemetryStore({ directory, now: () => now });
+  const empty = createTelemetry({ now: () => now });
+  expired.open(empty);
+  assert.equal(empty.history(30).tokens.total, null);
+  assert.equal(expired.loadCursor(cursorId), null);
+  expired.close();
+});
+
+test("reader checkpoints only complete lines and recognizes same-size rewrites", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "character-telemetry-reader-"));
+  const file = path.join(root, "events.jsonl");
+  const loaded = [];
+  let cursor;
+  const reader = createJsonlReader({ rescanMs: 200, sources: [{
+    root, matches: name => name === "events.jsonl", discover: async () => [file],
+    key: () => "cursor", onLine: (_file, state, line) => { loaded.push(JSON.parse(line).n); return state; },
+  }], saveCursor: (_id, value) => { cursor = structuredClone(value); }, loadCursor: () => cursor });
+  t.after(() => { reader.stop(); fs.rmSync(root, { recursive: true, force: true }); });
+
+  async function until(predicate) {
+    for (let attempt = 0; attempt < 80 && !predicate(); attempt++) await delay(40);
+    assert.ok(predicate());
+  }
+
+  fs.writeFileSync(file, '{"n":1}\n{"n":');
+  reader.start();
+  await until(() => cursor?.offset === 8);
+  assert.deepEqual(loaded, [1]);
+  assert.equal(cursor.offset, 8);
+  fs.appendFileSync(file, '2}\n');
+  await until(() => cursor?.offset === 16);
+  assert.deepEqual(loaded, [1, 2]);
+  fs.writeFileSync(file, '{"n":3}\n{"n":4}\n');
+  await until(() => loaded.length > 3);
+  assert.deepEqual(loaded, [1, 2, 3, 4]);
+});

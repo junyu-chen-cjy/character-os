@@ -19,7 +19,7 @@
       subset: "Cached tokens are part of input. Thinking tokens are part of output.",
       unavailable: "Telemetry is currently unavailable.", calls: "Requests", failed: "Failed", retries: "Retries",
       cancelled: "Cancelled",
-      "codex-rollout": "Codex rollout", "codex-turn-event": "Codex turn", "codex-app-server": "Codex App Server",
+      "codex-rollout": "Codex rollout", "codex-turn-event": "Codex turn", "codex-app-server": "Codex App Server", "codex-message-timing": "Codex message timing",
       "character-api": "Model API", "character-stream": "Model stream",
       "antigravity-transcript": "Antigravity transcript", "character-visible-stream": "Visible stream",
       "codex-desktop": "Codex Desktop", "codex-cli": "Codex CLI", "character-os": "Character OS",
@@ -36,7 +36,7 @@
       measured: "本地测量", official: "原生计数", composition: "Token 构成", trend: "Token 趋势",
       subset: "缓存计入输入，推理计入输出。",
       unavailable: "遥测暂不可用。", calls: "请求", failed: "失败", retries: "重试", cancelled: "取消",
-      "codex-rollout": "Codex 会话日志", "codex-turn-event": "Codex 回合事件", "codex-app-server": "Codex App Server",
+      "codex-rollout": "Codex 会话日志", "codex-turn-event": "Codex 回合事件", "codex-app-server": "Codex App Server", "codex-message-timing": "Codex 消息时间",
       "character-api": "模型 API", "character-stream": "模型流", "antigravity-transcript": "Antigravity 会话日志",
       "character-visible-stream": "可见输出流",
     },
@@ -85,27 +85,73 @@
     return node;
   }
 
-  function drawChart(target, points, title, empty, axis, digits = 0, suffix = "") {
+  function drawLiveCurve(target, points) {
+    const numbers = points.flatMap(point => point.value == null ? [] : [point.value]);
+    if (!numbers.length) {
+      target.replaceChildren(element("p", "telemetry-no-chart", t("noStream")));
+      return;
+    }
+    const canvas = element("canvas", "telemetry-curve");
+    canvas.width = 1200;
+    canvas.height = 168;
+    const max = Math.max(...numbers, 1);
+    const ctx = canvas.getContext("2d");
+    const style = getComputedStyle(panel);
+    ctx.strokeStyle = style.getPropertyValue("--line-2");
+    for (const y of [3, 84, 165]) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(canvas.width, y);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = ctx.fillStyle = style.getPropertyValue("--accent");
+    ctx.lineWidth = 3;
+    let previous;
+    for (const [index, point] of points.entries()) {
+      if (point.value == null) { previous = null; continue; }
+      const x = 4 + index * (canvas.width - 8) / (points.length - 1);
+      const y = 165 - point.value / max * 160;
+      if (previous) {
+        ctx.beginPath();
+        ctx.moveTo(...previous);
+        ctx.lineTo(x, y);
+        ctx.stroke();
+      }
+      ctx.beginPath();
+      ctx.arc(x, y, 3, 0, Math.PI * 2);
+      ctx.fill();
+      previous = [x, y];
+    }
+    const peak = `${number(Math.max(...numbers), 1)} tok/s · ${t("estimated")}`;
+    canvas.setAttribute("role", "img");
+    canvas.setAttribute("aria-label", `${t("trace")} · ${peak}`);
+    const axis = element("div", "telemetry-axis");
+    const clock = at => time(at, { hour: "numeric", minute: "2-digit", second: "2-digit" });
+    axis.append(element("span", "", clock(points[0].at)), element("span", "", clock(points.at(-1).at)));
+    target.replaceChildren(element("div", "telemetry-peak", peak), canvas, axis);
+  }
+
+  function drawChart(target, points, title, empty, axis) {
     const values = points.map(point => point.value).filter(value => value != null);
     if (!values.length) {
       target.replaceChildren(element("p", "telemetry-no-chart", t(empty)));
       return;
     }
-    const max = Math.max(...values, 1);
+    const max = Math.max(...values);
     const grid = element("div", "telemetry-chart-grid");
     grid.setAttribute("role", "img");
-    grid.setAttribute("aria-label", `${t(title)} · ${number(max, digits)}${suffix}`);
+    grid.setAttribute("aria-label", `${t(title)} · ${number(max)}`);
     for (const point of points) {
       const column = element("div", "telemetry-chart-column");
       const fill = element("i", point.value == null ? "telemetry-chart-missing" : "telemetry-chart-fill");
-      if (point.value != null) fill.style.height = `${Math.max(2, point.value * 100 / max)}%`;
-      column.title = `${axis(point.at)} · ${number(point.value, digits)}${point.value != null ? suffix : ""}`;
+      if (point.value != null) fill.style.height = `${Math.max(2, max ? point.value * 100 / max : 0)}%`;
+      column.title = `${axis(point.at)} · ${number(point.value)}`;
       column.append(fill);
       grid.append(column);
     }
     const axes = element("div", "telemetry-axis");
     axes.append(element("span", "", axis(points[0].at)), element("span", "", axis(points.at(-1).at)));
-    const peak = element("div", "telemetry-peak", `${number(max, digits)}${suffix}`);
+    const peak = element("div", "telemetry-peak", `${number(max)}`);
     target.replaceChildren(peak, grid, axes);
   }
 
@@ -120,6 +166,7 @@
         const row = element("div", "telemetry-session");
         const heading = element("div", "telemetry-session-title");
         heading.append(element("strong", "", item.model || t("missing")),
+          element("span", "note", `#${item.sessionId.slice(0, 6)}`),
           element("span", "note", [item.effort, t(item.client), item.project, item.active ? t("run") : null].filter(Boolean).join(" · ")));
         const usage = item.usage;
         const context = item.context?.value;
@@ -205,8 +252,7 @@
     targets.summary.replaceChildren(metricBlock("rate", speed(live.rate)),
       metricBlock("daily", number(today.tokens.total)), metricBlock("hit", percent(today.cacheRate)),
       metricBlock("active", number(live.active)));
-    drawChart(targets.liveChart, live.series, "trace", "noStream",
-      at => time(at, { hour: "numeric", minute: "2-digit", second: "2-digit" }), 1, " tok/s");
+    drawLiveCurve(targets.liveChart, live.series);
     renderAgents(live.items);
     updateFilterOptions(history);
     const summary = ["input", "uncached", "cached", "output", "reasoning", "total"].map(key => metricBlock(key, number(history.tokens[key])));

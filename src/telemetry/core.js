@@ -10,12 +10,11 @@ const ACTIVE_MS = 15 * 60_000;
 const INPUTS = ["input", "cached", "uncached", "output", "reasoning", "total"];
 const SOURCES = Object.freeze({
   "codex-rollout": "official",
-  "codex-app-server": "official",
   "codex-turn-event": "measured",
   "antigravity-transcript": "official",
   "character-api": "official",
   "character-stream": "measured",
-  "codex-visible-stream": "estimated",
+  "codex-message-timing": "estimated",
   "character-visible-stream": "estimated",
 });
 
@@ -185,9 +184,10 @@ function createTelemetry({ now = Date.now, onRecord = () => {} } = {}) {
         current.lastOutputAt = null;
         current.estimatedTokens = 0;
         current.ttft = null;
+        current.completedAverage = null;
       }
       if (fields.active !== undefined) current.active = fields.active;
-      for (const key of ["usage", "context", "ttft"]) {
+      for (const key of ["usage", "context", "ttft", "completedAverage"]) {
         if (fields[key] !== undefined) current[key] = fields[key];
       }
       current.at = at;
@@ -233,7 +233,7 @@ function createTelemetry({ now = Date.now, onRecord = () => {} } = {}) {
         usage: item.usage ?? null, context: item.context ?? null, ttft: item.ttft ?? null,
         rate: sourceMetric(item.active && recent > 0 ? recent / 3 : null, item.streamSource, item.lastOutputAt, "visible-3s"),
         averageRate: sourceMetric(duration > 0 ? item.estimatedTokens / duration : null,
-          item.streamSource, item.lastOutputAt, "visible-first-to-last"),
+          item.streamSource, item.lastOutputAt, "visible-first-to-last") ?? item.completedAverage ?? null,
       });
     }
     for (const row of latest.values()) {

@@ -2,6 +2,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { createHash } = require("node:crypto");
 
 const READ_SIZE = 512 * 1024;
 const MAX_LINE_SIZE = 2 * 1024 * 1024;
@@ -14,12 +15,22 @@ async function directories(dir) {
 
 // The same reader serves Codex and Antigravity. Cursor state contains only
 // adapter metadata and counters. Incomplete records are reread after restart.
-function createJsonlReader({ sources, loadCursor = () => null, saveCursor = () => {}, now = Date.now }) {
+async function boundaryHash(handle, offset) {
+  const size = Math.min(offset, 256);
+  const bytes = Buffer.alloc(size);
+  await handle.read(bytes, 0, size, offset - size);
+  return createHash("sha256").update(bytes).digest("hex").slice(0, 16);
+}
+
+function createJsonlReader({
+  sources, loadCursor = () => null, saveCursor = () => {}, now = Date.now, rescanMs = DISCOVER_MS,
+}) {
   const queue = new Map();
   const cursors = new Map();
   const watches = new Map();
   let lastDiscovery = -Infinity;
   let timer;
+  let scheduledAt = Infinity;
   let stopped = true;
   let running = false;
   let wakePending = false;
@@ -40,11 +51,21 @@ function createJsonlReader({ sources, loadCursor = () => null, saveCursor = () =
       if (directoryEntry.ino !== stat.ino || directoryEntry.dev !== stat.dev) return false;
       const identity = [stat.dev, stat.ino, stat.birthtimeMs].join(":");
       const sourceKey = source.key(file);
-      let cursor = cursors.get(file) || loadCursor(sourceKey);
-      if (!cursor || cursor.identity !== identity || stat.size < cursor.offset) {
-        cursor = { identity, offset: 0, state: {}, discard: false, at: now() };
+      let cursor = cursors.get(file);
+      if (!cursor) {
+        cursor = loadCursor(sourceKey);
       }
-      if (stat.size === cursor.offset) return false;
+      const fromDisk = cursor && !cursors.has(file);
+      if (!cursor || cursor.identity !== identity || stat.size < cursor.offset
+        || (cursor.boundary && cursor.mtime !== stat.mtimeMs && cursor.boundary !== await boundaryHash(handle, cursor.offset))) {
+        cursor = { identity, offset: 0, state: {}, discard: false, at: now() };
+      } else if (fromDisk) {
+        source.restore?.(file, cursor.state);
+      }
+      if (stat.size === cursor.offset) {
+        if (cursor.offset > 0) cursors.set(file, cursor);
+        return false;
+      }
       const buffer = Buffer.allocUnsafe(Math.min(MAX_LINE_SIZE, stat.size - cursor.offset));
       let length = 0;
       while (length < buffer.length) {
@@ -73,6 +94,9 @@ function createJsonlReader({ sources, loadCursor = () => null, saveCursor = () =
       if (processed > 0) {
         cursor.offset += processed;
         cursor.at = now();
+        cursor.boundary = await boundaryHash(handle, cursor.offset);
+        cursor.mtime = stat.mtimeMs;
+        if (stopped) return false;
         if (cursors.size >= MAX_QUEUE) cursors.delete(cursors.keys().next().value);
         cursors.set(file, cursor);
         saveCursor(sourceKey, cursor);
@@ -87,8 +111,14 @@ function createJsonlReader({ sources, loadCursor = () => null, saveCursor = () =
 
   function schedule(delay) {
     if (stopped) return;
+    const deadline = now() + delay;
+    if (deadline >= scheduledAt) return;
     clearTimeout(timer);
-    timer = setTimeout(poll, delay);
+    scheduledAt = deadline;
+    timer = setTimeout(() => {
+      scheduledAt = Infinity;
+      void poll();
+    }, delay);
     timer.unref?.();
   }
 
@@ -97,7 +127,7 @@ function createJsonlReader({ sources, loadCursor = () => null, saveCursor = () =
     running = true;
     wakePending = false;
     try {
-      if (now() - lastDiscovery >= DISCOVER_MS) {
+      if (now() - lastDiscovery >= rescanMs) {
         lastDiscovery = now();
         for (const source of sources) {
           if (!watches.has(source.root)) {
@@ -113,7 +143,9 @@ function createJsonlReader({ sources, loadCursor = () => null, saveCursor = () =
               watches.set(source.root, watcher);
             } catch {}
           }
-          for (const file of await source.discover()) enqueue(source, file);
+          try {
+            for (const file of await source.discover()) enqueue(source, file);
+          } catch {}
         }
       }
       for (const [file, source] of [...queue].slice(0, 24)) {
@@ -123,7 +155,7 @@ function createJsonlReader({ sources, loadCursor = () => null, saveCursor = () =
       }
     } finally {
       running = false;
-      schedule(wakePending || queue.size ? 350 : DISCOVER_MS);
+      schedule(wakePending || queue.size ? 350 : rescanMs);
     }
   }
 
@@ -137,6 +169,7 @@ function createJsonlReader({ sources, loadCursor = () => null, saveCursor = () =
   function stop() {
     stopped = true;
     clearTimeout(timer);
+    scheduledAt = Infinity;
     for (const watcher of watches.values()) watcher.close();
     watches.clear();
     queue.clear();

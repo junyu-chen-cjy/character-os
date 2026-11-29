@@ -2505,11 +2505,21 @@ const { codexSources } = require("./telemetry/codex");
 const { antigravitySources } = require("./telemetry/antigravity");
 const { createJsonlReader } = require("./telemetry/jsonl-reader");
 const { hoverSnapshot, liveSnapshot } = require("./telemetry/surfaces");
-const telemetry = createTelemetry();
+const { createTelemetryStore } = require("./telemetry/store");
+const telemetryStore = createTelemetryStore({
+  directory: path.join(app.getPath("userData"), "telemetry-v1"),
+  onError: () => console.warn("Character OS: telemetry history storage unavailable."),
+});
+const telemetry = createTelemetry({ onRecord: telemetryStore.record });
 const telemetryReader = createJsonlReader({
   sources: [...codexSources(codexProfiles, telemetry), ...antigravitySources(telemetry)],
+  loadCursor: telemetryStore.loadCursor,
+  saveCursor: telemetryStore.saveCursor,
 });
-app.on("will-quit", () => telemetryReader.stop());
+app.on("will-quit", () => {
+  telemetryReader.stop();
+  telemetryStore.close();
+});
 let quotaRefreshManager;
 const _stateCtx = {
   get theme() { return getActiveTheme(); },
@@ -6473,6 +6483,7 @@ if (!gotTheLock) {
     });
     createWindow();
     quotaRefreshManager?.start();
+    telemetryStore.open(telemetry);
     telemetryReader.start();
     void agentRegistry.refresh({ force: true }).catch(() => {});
     // nativeTheme reads are only used to pick an appearance, so subscribing
