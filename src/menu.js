@@ -381,6 +381,7 @@ module.exports = function initMenu(ctx) {
     getTray: () => ctx.tray,
     applyDockVisibility,
     buildMacDockMenu,
+    prepareStandardWindow: () => macDockVisibility?.prepareStandardWindow(),
     registerStandardWindow: (win) => macDockVisibility?.registerStandardWindow(win),
     enterCompanionOverlay: () => macDockVisibility?.enterCompanionOverlay(),
     leaveCompanionOverlay: () => macDockVisibility?.leaveCompanionOverlay(),

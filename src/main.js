@@ -1022,6 +1022,7 @@ const settingsWindowRuntime = createSettingsWindowRuntime({
   path,
   discordDefaultAppIdPresent: !!discordPresenceSettings.DEFAULT_CLAWD_DISCORD_APP_ID,
   isAppQuitting: () => isQuitting,
+  onBeforeStandardCreate: () => { if (isMac) _menu.prepareStandardWindow(); },
   onOrdinaryShow: (window) => _menu.registerStandardWindow(window),
   getPetWindowBounds: () => getPetWindowBounds(),
   getNearestWorkArea: (cx, cy) => getNearestWorkArea(cx, cy),
@@ -1306,13 +1307,6 @@ const petWindowRuntime = createPetWindowRuntime({
   buildTrayMenu: () => buildTrayMenu(),
   buildContextMenu: () => buildContextMenu(),
   reapplyMacVisibility: () => reapplyMacVisibility(),
-  onStandardWindowBlur: () => {
-    if (!isMac) return;
-    const t = setTimeout(() => {
-      try { topmostRuntime?.syncFocusablePollTick?.(); } catch {}
-    }, 150);
-    if (typeof t.unref === "function") t.unref();
-  },
   reassertWinTopmost: (...args) => reassertWinTopmost(...args),
   scheduleHwndRecovery: () => scheduleHwndRecovery(),
   cloakInspector: _cloakInspector,
@@ -2186,8 +2180,6 @@ const topmostRuntime = createTopmostRuntime({
   getHitRectScreen: (bounds) => getHitRectScreen(bounds),
   getShowDock: () => showDock,
   hasStandardMacWindows: () => _menu.isRegularActivationActive(),
-  shouldTrackMacFullscreenSpace: () => _menu.hasStandardWindows() || showDock,
-  onMacFullscreenSpaceChange: (active) => { if (isMac) _menu.setThirdPartyFullscreenSpace(active); },
   isDragLocked: () => petWindowRuntime.isDragLocked(),
   isMiniAnimating: () => _mini.getIsAnimating(),
   isMiniTransitioning: () => _mini.getMiniTransitioning(),
@@ -3085,6 +3077,7 @@ const _dashboard = require("./dashboard")({
   getI18n: () => getDashboardI18nPayload(),
   focusSession: (sessionId, options) => focusDashboardSession(sessionId, options),
   isAppQuitting: () => isQuitting,
+  onBeforeStandardCreate: () => { if (isMac) _menu.prepareStandardWindow(); },
   onOrdinaryShow: (window) => _menu.registerStandardWindow(window),
   onQuotaSurfaceShown: (reason) => quotaRefreshManager?.onUserInspect(reason),
   getPetWindowBounds,

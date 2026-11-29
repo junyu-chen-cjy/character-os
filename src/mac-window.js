@@ -674,11 +674,60 @@ function applyCompanionPanelBehavior(browserWindow) {
   }
 }
 
+// Configures Workspace and Settings as genuine ordinary macOS application windows:
+// - Managed desktop window participating in Window menu, Mission Control, and Cmd+`
+// - Supports native macOS fullscreen (`FullScreenPrimary`)
+// - Explicitly strips floating / cross-Space / fullscreen-auxiliary bits so macOS
+//   never floats the window over a third-party Fullscreen Space
+// - Standard normal window level (0), canHide=true, hidesOnDeactivate=false
+function applyOrdinaryMacWindowBehavior(browserWindow) {
+  if (!isMac || !browserWindow || (typeof browserWindow.isDestroyed === "function" && browserWindow.isDestroyed())) {
+    return false;
+  }
+  try {
+    if (typeof browserWindow.getNativeWindowHandle !== "function") return false;
+    const { msgPtr, msgULong, msgVoidULong, msgVoidLong, msgVoidBool } = initObjc();
+    const nsView = nativeHandleToPointer(browserWindow.getNativeWindowHandle());
+    if (!nsView) return false;
+    const nsWindow = msgPtr(nsView, selWindow);
+    if (!nsWindow) return false;
+
+    const current = Number(msgULong(nsWindow, selCollectionBehavior)) || 0;
+    const clearMask =
+      NSWindowCollectionBehaviorCanJoinAllSpaces |
+      NSWindowCollectionBehaviorMoveToActiveSpace |
+      NSWindowCollectionBehaviorTransient |
+      NSWindowCollectionBehaviorStationary |
+      NSWindowCollectionBehaviorIgnoresCycle |
+      NSWindowCollectionBehaviorFullScreenAuxiliary |
+      NSWindowCollectionBehaviorFullScreenNone |
+      NSWindowCollectionBehaviorFullScreenAllowsTiling |
+      NSWindowCollectionBehaviorFullScreenDisallowsTiling |
+      NSWindowCollectionBehaviorAuxiliary |
+      NSWindowCollectionBehaviorCanJoinAllApplications;
+    const setMask =
+      NSWindowCollectionBehaviorManaged |
+      NSWindowCollectionBehaviorParticipatesInCycle |
+      NSWindowCollectionBehaviorFullScreenPrimary;
+    const next = (current & ~clearMask) | setMask;
+    if (next !== current) {
+      msgVoidULong(nsWindow, selSetCollectionBehavior, next);
+    }
+    msgVoidLong(nsWindow, selSetLevel, NSNormalWindowLevel);
+    msgVoidBool(nsWindow, selSetCanHide, true);
+    msgVoidBool(nsWindow, selSetHidesOnDeactivate, false);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 module.exports = {
   applyStationaryCollectionBehavior,
   deDelegateWindowFromStationarySpace,
   applyActiveSpaceWindowBehavior,
   applyCompanionPanelBehavior,
+  applyOrdinaryMacWindowBehavior,
   ensureNormalMacWindowLevel,
   getNativeWindowLevel,
   isNativeKeyWindow,

@@ -9,6 +9,7 @@ const {
   getSettingsWindowTaskbarDetails,
 } = require("./settings-window-icon");
 const { clampTextScale, scaleWidth, scaleHeight, applyZoomToWindow } = require("./text-scale");
+const { applyOrdinaryMacWindowBehavior } = require("./mac-window");
 
 const DEFAULT_WIDTH = 800;
 const DEFAULT_HEIGHT = 660;
@@ -98,6 +99,7 @@ function createSettingsWindowRuntime(options = {}) {
   let settingsWindow = null;
   let readyToShowFallbackTimer = null;
   let liftTimer = null;
+  let pendingOrdinaryShowTimer = null;
   let saveBoundsTimer = null;
   let recapChangedTimer = null;
   let lastSavedBounds = null;
@@ -151,6 +153,12 @@ function createSettingsWindowRuntime(options = {}) {
     if (!liftTimer) return;
     clearScheduled(liftTimer);
     liftTimer = null;
+  }
+
+  function clearPendingOrdinaryShowTimer() {
+    if (!pendingOrdinaryShowTimer) return;
+    clearScheduled(pendingOrdinaryShowTimer);
+    pendingOrdinaryShowTimer = null;
   }
 
   function clearSaveBoundsTimer() {
@@ -404,8 +412,29 @@ function createSettingsWindowRuntime(options = {}) {
       win.restore();
     }
     if (isMac) {
-      options.onOrdinaryShow?.(win);
-      win.show();
+      clearPendingOrdinaryShowTimer();
+      applyOrdinaryMacWindowBehavior(win);
+      const promoted = options.onOrdinaryShow?.(win);
+      const settleMs = promoted && typeof promoted === "object"
+        && Number.isFinite(promoted.settleMs) && promoted.settleMs > 0
+        ? promoted.settleMs
+        : 0;
+      const runShow = () => {
+        if (win !== settingsWindow || !isLiveWindow(win)) return;
+        applyOrdinaryMacWindowBehavior(win);
+        if (app && typeof app.focus === "function") {
+          try { app.focus({ steal: true }); } catch {}
+        }
+        win.show();
+      };
+      if (settleMs > 0) {
+        pendingOrdinaryShowTimer = scheduleTimer(() => {
+          pendingOrdinaryShowTimer = null;
+          runShow();
+        }, settleMs);
+      } else {
+        runShow();
+      }
       return true;
     }
     if (typeof win.show === "function") {
@@ -471,8 +500,10 @@ function createSettingsWindowRuntime(options = {}) {
     };
     if (iconPath) opts.icon = iconPath;
 
+    if (isMac && typeof options.onBeforeStandardCreate === "function") options.onBeforeStandardCreate();
     if (typeof options.onBeforeCreate === "function") options.onBeforeCreate();
     settingsWindow = new BrowserWindow(opts);
+    if (isMac) applyOrdinaryMacWindowBehavior(settingsWindow);
     settingsRendererLoaded = false;
     const createdWindow = settingsWindow;
     // BrowserWindow's constructor can quantize framed window geometry at
@@ -547,6 +578,7 @@ function createSettingsWindowRuntime(options = {}) {
       // `closed` is too late to query native geometry. Flush while the window
       // is still live so a pending debounce cannot lose the user's last move.
       createdWindow.on("close", (event) => {
+        clearPendingOrdinaryShowTimer();
         persistWindowBoundsNow(createdWindow);
         if (hideOnClose && !isAppQuitting()) {
           if (event && typeof event.preventDefault === "function") event.preventDefault();
@@ -573,6 +605,7 @@ function createSettingsWindowRuntime(options = {}) {
       const isCurrentWindow = settingsWindow === createdWindow;
       if (isCurrentWindow) {
         showPendingSettingsWindow = null;
+        clearPendingOrdinaryShowTimer();
         clearReadyToShowFallbackTimer();
         clearLiftTimer();
         clearSaveBoundsTimer();

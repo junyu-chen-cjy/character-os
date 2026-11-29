@@ -218,13 +218,18 @@ describe("macOS Dock visibility coordinator", () => {
     workspace.emit("focus");
     assert.strictEqual(coordinator.isRegularActive(), true);
 
-    // User swipes to a third-party fullscreen Space (Workspace loses focus)
+    // Background fullscreen-space polling must NOT drop standard windows out of regular policy
     workspace._focused = false;
     coordinator.setThirdPartyFullscreenSpace(true);
-    assert.strictEqual(coordinator.isRegularActive(), false);
+    assert.strictEqual(coordinator.isRegularActive(), true);
 
-    // Re-opening already-registered Workspace restores regular cleanly
-    coordinator.registerStandardWindow(workspace);
+    // Entering companion overlay while Workspace is NOT focused drops to accessory;
+    // re-opening standard window returns { transitioned: true, settleMs > 0 }
+    coordinator.enterCompanionOverlay();
+    assert.strictEqual(coordinator.isRegularActive(), false);
+    const prepared = coordinator.prepareStandardWindow();
+    assert.strictEqual(prepared.transitioned, true);
+    assert.ok(prepared.settleMs > 0);
     assert.strictEqual(coordinator.isRegularActive(), true);
 
     // Entering companion overlay while Workspace is NOT focused drops to accessory; collapsing restores regular

@@ -1,5 +1,7 @@
 "use strict";
 
+const REGULAR_PROMOTION_SETTLE_MS = 120;
+
 function createMacDockVisibilityCoordinator(options = {}) {
   const app = options.app || null;
   const dock = options.dock || (app && app.dock) || null;
@@ -7,13 +9,14 @@ function createMacDockVisibilityCoordinator(options = {}) {
   const shouldInstallDockIcon = options.shouldInstallDockIcon || (() => true);
   const reapplyMacVisibility = options.reapplyMacVisibility || (() => {});
   const onStandardWindowBlur = options.onStandardWindowBlur || (() => {});
+  const now = typeof options.now === "function" ? options.now : () => Date.now();
   const logWarn = options.logWarn || ((...args) => console.warn(...args));
 
   let desiredVisible = null;
   let lastApplied = null;
+  let lastPromotedRegularAt = 0;
   const standardWindows = new Set();
   let companionOverlayActive = false;
-  let thirdPartyFullscreenSpace = false;
   let needsDrain = false;
   let activeRun = null;
   let disposed = false;
@@ -32,7 +35,7 @@ function createMacDockVisibilityCoordinator(options = {}) {
 
   function computeEffectiveRegular() {
     if (hasFocusedStandardWindow()) return true;
-    if (thirdPartyFullscreenSpace || companionOverlayActive) return false;
+    if (companionOverlayActive) return false;
     return desiredVisible === true || standardWindows.size > 0;
   }
 
@@ -72,7 +75,8 @@ function createMacDockVisibilityCoordinator(options = {}) {
     // Electron's dock.show() deliberately performs two delayed app activations
     // when the app is frontmost. Switching NSApplication activation policy is
     // synchronous and avoids exposing that ~2 second sequence to Settings.
-    if (!force && visible === lastApplied) return;
+    if (!force && visible === lastApplied) return false;
+    const wasRegular = lastApplied === true;
     // Older macOS and development builds still pin the padded runtime icon
     // immediately before and after promotion. Packaged Tahoe+ deliberately
     // skips both writes so the system can render the themed bundle icon.
@@ -81,12 +85,25 @@ function createMacDockVisibilityCoordinator(options = {}) {
     if (!app || typeof app.setActivationPolicy !== "function") {
       warn("Clawd: macOS activation policy API is unavailable");
       reapplyVisibility();
-      return;
+      return false;
     }
     app.setActivationPolicy(visible ? "regular" : "accessory");
     if (installIcon) installDockIcon();
     lastApplied = visible;
+    if (visible && !wasRegular) {
+      lastPromotedRegularAt = now();
+    } else if (!visible) {
+      lastPromotedRegularAt = 0;
+    }
     reapplyVisibility();
+    return visible && !wasRegular;
+  }
+
+  function remainingRegularSettleMs() {
+    if (!lastPromotedRegularAt || lastApplied !== true) return 0;
+    const elapsed = now() - lastPromotedRegularAt;
+    if (!Number.isFinite(elapsed) || elapsed < 0) return REGULAR_PROMOTION_SETTLE_MS;
+    return elapsed < REGULAR_PROMOTION_SETTLE_MS ? Math.ceil(REGULAR_PROMOTION_SETTLE_MS - elapsed) : 0;
   }
 
   function scheduleDrain() {
@@ -120,15 +137,24 @@ function createMacDockVisibilityCoordinator(options = {}) {
 
   function promoteForStandardWindow(force = false) {
     companionOverlayActive = false;
-    thirdPartyFullscreenSpace = false;
-    try { applyNativeVisibility(true, { force }); }
+    let transitioned = false;
+    try { transitioned = applyNativeVisibility(true, { force }); }
     catch (err) { warn("Clawd: macOS Dock transition failed:", err); }
+    return { transitioned, settleMs: remainingRegularSettleMs() };
+  }
+
+  // Promote NSApplication to regular BEFORE creating a standard native window
+  // (Workspace / Settings) so the NSWindow is born under regular policy and
+  // never attaches to a third-party Fullscreen Space.
+  function prepareStandardWindow() {
+    if (disposed) return { transitioned: false, settleMs: 0 };
+    return promoteForStandardWindow(false);
   }
 
   // Reserve ordinary activation before showing a native window. A minimized
   // window stays registered so the Dock and Window menu can restore it.
   function registerStandardWindow(win) {
-    if (disposed || !win) return;
+    if (disposed || !win) return { transitioned: false, settleMs: 0 };
     const isNew = !standardWindows.has(win);
     if (isNew) {
       standardWindows.add(win);
@@ -154,7 +180,7 @@ function createMacDockVisibilityCoordinator(options = {}) {
         });
       }
     }
-    promoteForStandardWindow(isNew && standardWindows.size === 1);
+    return promoteForStandardWindow(isNew && standardWindows.size === 1);
   }
 
   // Temporarily drop NSApplication to accessory before showing/focusing the
@@ -176,19 +202,10 @@ function createMacDockVisibilityCoordinator(options = {}) {
     void scheduleDrain();
   }
 
-  function setThirdPartyFullscreenSpace(active) {
-    if (disposed) return;
-    const next = Boolean(active) && !hasFocusedStandardWindow();
-    if (next === thirdPartyFullscreenSpace) return;
-    thirdPartyFullscreenSpace = next;
-    if (next) {
-      try { applyNativeVisibility(false); }
-      catch (err) { warn("Clawd: macOS Dock transition failed:", err); }
-    } else {
-      needsDrain = true;
-      void scheduleDrain();
-    }
-  }
+  // Kept as a no-op for compatibility: standard desktop windows (Workspace &
+  // Settings) must keep regular activation, Dock, and Mission Control presence
+  // without background polling flipping activationPolicy while in other Spaces.
+  function setThirdPartyFullscreenSpace() {}
 
   function dispose() {
     disposed = true;
@@ -197,6 +214,7 @@ function createMacDockVisibilityCoordinator(options = {}) {
 
   return {
     apply,
+    prepareStandardWindow,
     registerStandardWindow,
     enterCompanionOverlay,
     leaveCompanionOverlay,

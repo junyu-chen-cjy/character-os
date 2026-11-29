@@ -11,6 +11,7 @@ const {
 } = require("./text-scale");
 const { createDashboardHost } = require("./dashboard-host");
 const { createDashboardQuickMode } = require("./dashboard-quick-mode");
+const { applyOrdinaryMacWindowBehavior } = require("./mac-window");
 
 const DEFAULT_WIDTH = 480;
 const DEFAULT_HEIGHT = 600;
@@ -93,6 +94,7 @@ module.exports = function initDashboard(ctx) {
   // on darwin/win32, plain BrowserWindow on Linux.
   let dashboardHost = null;
   let saveBoundsTimer = null;
+  let pendingOrdinaryShowTimer = null;
   let lastSavedBounds = null;
   let programmaticEventBounds = null;
   let programmaticBoundsMutationDepth = 0;
@@ -111,6 +113,40 @@ module.exports = function initDashboard(ctx) {
     if (!saveBoundsTimer) return;
     clearScheduled(saveBoundsTimer);
     saveBoundsTimer = null;
+  }
+
+  function clearPendingOrdinaryShowTimer() {
+    if (!pendingOrdinaryShowTimer) return;
+    clearScheduled(pendingOrdinaryShowTimer);
+    pendingOrdinaryShowTimer = null;
+  }
+
+  function presentOrdinaryMacWindow(win, afterShow) {
+    clearPendingOrdinaryShowTimer();
+    if (!win || (typeof win.isDestroyed === "function" && win.isDestroyed())) return;
+    applyOrdinaryMacWindowBehavior(win);
+    const promoted = ctx.onOrdinaryShow?.(win);
+    const settleMs = promoted && typeof promoted === "object"
+      && Number.isFinite(promoted.settleMs) && promoted.settleMs > 0
+      ? promoted.settleMs
+      : 0;
+    const runShow = () => {
+      if (win !== dashboardWindow || (typeof win.isDestroyed === "function" && win.isDestroyed())) return;
+      applyOrdinaryMacWindowBehavior(win);
+      if (ctx.app && typeof ctx.app.focus === "function") {
+        try { ctx.app.focus({ steal: true }); } catch {}
+      }
+      win.show();
+      if (typeof afterShow === "function") afterShow();
+    };
+    if (settleMs > 0) {
+      pendingOrdinaryShowTimer = scheduleTimer(() => {
+        pendingOrdinaryShowTimer = null;
+        runShow();
+      }, settleMs);
+    } else {
+      runShow();
+    }
   }
 
   function getSavedDashboardBounds() {
@@ -469,12 +505,18 @@ module.exports = function initDashboard(ctx) {
     };
     if (ctx.iconPath) opts.icon = ctx.iconPath;
 
+    if (platform === "darwin" && autoShow) {
+      ctx.onBeforeStandardCreate?.();
+    }
     dashboardHost = createDashboardHost({
       platform,
       electron: ctx.electron || electron,
       windowOptions: opts,
     });
     dashboardWindow = dashboardHost.window;
+    if (platform === "darwin") {
+      applyOrdinaryMacWindowBehavior(dashboardWindow);
+    }
     // BrowserWindow's constructor can quantize framed window geometry at
     // fractional Windows DPI. Re-apply the requested outer bounds before
     // listeners are attached, and treat the post-correction rectangle as the
@@ -565,6 +607,7 @@ module.exports = function initDashboard(ctx) {
     // `closed` is too late to query native geometry. Flush while the window
     // is still live so a pending debounce cannot lose the user's last move.
     dashboardWindow.on("close", (event) => {
+      clearPendingOrdinaryShowTimer();
       persistWindowBoundsNow(createdWindow);
       if (hideOnClose && !isAppQuitting()) {
         if (event && typeof event.preventDefault === "function") event.preventDefault();
@@ -590,10 +633,13 @@ module.exports = function initDashboard(ctx) {
       if (!dashboardWindow || dashboardWindow.isDestroyed()) return;
       if (!autoShow) return;
       applySettingsPlacement(options);
-      if (platform === "darwin") ctx.onOrdinaryShow?.(dashboardWindow);
+      if (platform === "darwin") {
+        presentOrdinaryMacWindow(dashboardWindow, () => scheduleSettingsPlacementSync(options));
+        return;
+      }
       dashboardWindow.show();
       scheduleSettingsPlacementSync(options);
-      if (platform !== "darwin") focusPage();
+      focusPage();
     });
     // A crashed or closed page must never leave a parked, invisible,
     // click-through ordinary host behind.
@@ -619,6 +665,7 @@ module.exports = function initDashboard(ctx) {
       quickMode.handlePageGone();
     });
     dashboardWindow.on("closed", () => {
+      clearPendingOrdinaryShowTimer();
       clearSaveBoundsTimer();
       if (moveTextScaleTimer) {
         clearScheduled(moveTextScaleTimer);
@@ -721,10 +768,11 @@ module.exports = function initDashboard(ctx) {
         persistWindowBoundsNow(dashboardWindow);
       }
       applySettingsPlacement(options);
-      if (platform === "darwin") ctx.onOrdinaryShow?.(dashboardWindow);
-      dashboardWindow.show();
-      scheduleSettingsPlacementSync(options);
-      if (platform !== "darwin") {
+      if (platform === "darwin") {
+        presentOrdinaryMacWindow(dashboardWindow, () => scheduleSettingsPlacementSync(options));
+      } else {
+        dashboardWindow.show();
+        scheduleSettingsPlacementSync(options);
         if (typeof dashboardWindow.moveTop === "function") dashboardWindow.moveTop();
         focusPage();
       }
