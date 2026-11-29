@@ -421,7 +421,7 @@
   quotaPanelEl.addEventListener("click", () => window.petHaloAPI.openWorkspace("quotas"));
   btnCodex.addEventListener("click", () => window.petHaloAPI.launchClient("codex"));
   btnAntigravity.addEventListener("click", () => window.petHaloAPI.launchClient("antigravity"));
-  btnWorkspace.addEventListener("click", () => window.petHaloAPI.openWorkspace("overview"));
+  btnWorkspace.addEventListener("click", () => window.petHaloAPI.openWorkspace());
 
   window.petHaloAPI.onState((next) => {
     if (!next || typeof next !== "object") return;

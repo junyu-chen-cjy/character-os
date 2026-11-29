@@ -3067,6 +3067,12 @@ const openDashboardSessionFolder = createSessionFolderOpener({
   openPath: (cwd) => shell.openPath(cwd),
 });
 
+const { createWorkspaceUiState } = require("./workspace-ui-state");
+const workspaceUiState = createWorkspaceUiState({
+  filePath: path.join(app.getPath("userData"), "workspace-ui-state.json"),
+});
+app.on("before-quit", () => workspaceUiState.flush());
+
 const _dashboard = require("./dashboard")({
   app,
   defaultWidth: 1000,
@@ -5575,6 +5581,14 @@ async function runWorkspaceActionFromDashboard(payload) {
     });
     try { atomicWriteJson(GEMINI_SYNC_CONFIG_PATH, next); } catch {}
     return { status: "ok", policy: next };
+  }
+  if (type === "get-ui-state") {
+    return { status: "ok", state: workspaceUiState.get() };
+  }
+  if (type === "save-ui-state") {
+    const patch = payload.state && typeof payload.state === "object" ? payload.state : payload;
+    const saved = workspaceUiState.update(patch, { immediate: payload.immediate === true });
+    return { status: "ok", state: saved };
   }
   if (type === "open-command") {
     chatWindow.open();

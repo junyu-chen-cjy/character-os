@@ -41,6 +41,7 @@ const quickBannerEl = document.getElementById("quickBanner");
 
 // Optional Workspace Control Center nodes (null in legacy minimal test harnesses).
 const wsBodyEl = document.getElementById("wsBody");
+const wsScrollEl = document.querySelector(".scroll");
 const wsStatusDotEl = document.getElementById("wsStatusDot");
 const wsNavEl = document.getElementById("wsNav");
 const wsBtnCommandEl = document.getElementById("wsBtnCommand");
@@ -3740,6 +3741,70 @@ function renderWorkspaceChrome(sessions) {
   }
 }
 
+let workspaceScrollByView = { overview: 0, sessions: 0, projects: 0, quotas: 0, telemetry: 0 };
+let explicitViewSelected = false;
+let uiStateLoaded = false;
+let uiStateSaveTimer = null;
+let pendingScrollRestoreView = null;
+
+function isValidWorkspaceView(view) {
+  return view === "overview" || view === "sessions" || view === "projects" || view === "quotas" || view === "telemetry";
+}
+
+function captureActiveViewScroll() {
+  if (!wsScrollEl || !isValidWorkspaceView(workspaceView)) return;
+  workspaceScrollByView[workspaceView] = Math.max(0, Math.round(wsScrollEl.scrollTop || 0));
+}
+
+function restoreActiveViewScroll() {
+  if (!wsScrollEl || !isValidWorkspaceView(workspaceView)) return;
+  const target = Math.max(0, Math.round(Number(workspaceScrollByView[workspaceView]) || 0));
+  const applyScroll = () => {
+    if (!wsScrollEl) return;
+    wsScrollEl.scrollTop = target;
+  };
+  requestAnimationFrame(applyScroll);
+  if (workspaceView === "telemetry") {
+    pendingScrollRestoreView = "telemetry";
+  } else {
+    pendingScrollRestoreView = null;
+  }
+}
+
+function persistWorkspaceUiState({ immediate = false, telemetry = null } = {}) {
+  if (!uiStateLoaded || !window.dashboardAPI || typeof window.dashboardAPI.workspaceAction !== "function") return;
+  const send = () => {
+    uiStateSaveTimer = null;
+    const state = {
+      view: workspaceView,
+      scrollByView: { ...workspaceScrollByView },
+      ...(telemetry ? { telemetry } : {}),
+    };
+    void window.dashboardAPI.workspaceAction({ type: "save-ui-state", state, immediate }).catch(() => {});
+  };
+  if (immediate) {
+    if (uiStateSaveTimer) { clearTimeout(uiStateSaveTimer); uiStateSaveTimer = null; }
+    send();
+    return;
+  }
+  if (uiStateSaveTimer) clearTimeout(uiStateSaveTimer);
+  uiStateSaveTimer = setTimeout(send, 180);
+}
+
+function switchWorkspaceView(next, { persist = true, explicit = false } = {}) {
+  if (!isValidWorkspaceView(next)) return;
+  if (explicit) explicitViewSelected = true;
+  if (next === workspaceView) {
+    if (persist) persistWorkspaceUiState();
+    return;
+  }
+  captureActiveViewScroll();
+  workspaceView = next;
+  render({ force: true });
+  restoreActiveViewScroll();
+  if (persist) persistWorkspaceUiState({ immediate: true });
+}
+
 function initWorkspaceControls() {
   wsOpenGeminiUsage?.addEventListener("click", () => {
     void window.dashboardAPI?.workspaceAction({ type: "open-gemini-chat-usage" }).catch(() => {});
@@ -3763,11 +3828,26 @@ function initWorkspaceControls() {
       if (!btn) return;
       const next = btn.getAttribute("data-ws-view");
       if (next && next !== workspaceView) {
-        workspaceView = next;
-        render({ force: true });
+        switchWorkspaceView(next, { persist: true, explicit: true });
       }
     });
   }
+  if (wsScrollEl) {
+    wsScrollEl.addEventListener("scroll", () => {
+      if (!uiStateLoaded) return;
+      pendingScrollRestoreView = null;
+      captureActiveViewScroll();
+      persistWorkspaceUiState();
+    }, { passive: true });
+  }
+  window.addEventListener("pagehide", () => {
+    captureActiveViewScroll();
+    persistWorkspaceUiState({ immediate: true });
+  });
+  window.addEventListener("beforeunload", () => {
+    captureActiveViewScroll();
+    persistWorkspaceUiState({ immediate: true });
+  });
 
   if (wsReadGeminiQuota) {
     wsReadGeminiQuota.addEventListener("click", () => {
@@ -3942,9 +4022,8 @@ async function init() {
   });
   if (typeof window.dashboardAPI.onSelectView === "function") {
     window.dashboardAPI.onSelectView((view) => {
-      if (view === "overview" || view === "sessions" || view === "projects" || view === "quotas" || view === "telemetry") {
-        workspaceView = view;
-        render({ force: true });
+      if (isValidWorkspaceView(view)) {
+        switchWorkspaceView(view, { persist: true, explicit: true });
       }
     });
   }
@@ -3966,7 +4045,7 @@ async function init() {
     render();
   });
 
-  const [nextI18n, nextSnapshot, nextKimiQuotaStatus, nextWorkspaceCtx] = await Promise.all([
+  const [nextI18n, nextSnapshot, nextKimiQuotaStatus, nextWorkspaceCtx, savedUiRes] = await Promise.all([
     window.dashboardAPI.getI18n(),
     window.dashboardAPI.getSnapshot(),
     window.dashboardAPI && typeof window.dashboardAPI.getKimiQuotaStatus === "function"
@@ -3975,6 +4054,9 @@ async function init() {
     window.dashboardAPI && typeof window.dashboardAPI.getWorkspaceContext === "function"
       ? window.dashboardAPI.getWorkspaceContext().catch(() => null)
       : Promise.resolve(null),
+    window.dashboardAPI && typeof window.dashboardAPI.workspaceAction === "function"
+      ? window.dashboardAPI.workspaceAction({ type: "get-ui-state" }).catch(() => null)
+      : Promise.resolve(null),
   ]);
   i18nPayload = nextI18n || i18nPayload;
   snapshot = nextSnapshot || snapshot;
@@ -3982,7 +4064,35 @@ async function init() {
   if (nextWorkspaceCtx && !nextWorkspaceCtx.reason && typeof nextWorkspaceCtx === "object") {
     workspaceCtx = nextWorkspaceCtx;
   }
+  const savedUi = savedUiRes && savedUiRes.status === "ok" && savedUiRes.state ? savedUiRes.state : null;
+  if (savedUi) {
+    if (savedUi.scrollByView && typeof savedUi.scrollByView === "object") {
+      workspaceScrollByView = { ...workspaceScrollByView, ...savedUi.scrollByView };
+    }
+    if (savedUi.telemetry && typeof window.workspaceTelemetry?.hydrate === "function") {
+      window.workspaceTelemetry.hydrate(savedUi.telemetry);
+    }
+    if (!explicitViewSelected && isValidWorkspaceView(savedUi.view)) {
+      workspaceView = savedUi.view;
+    }
+  }
+  uiStateLoaded = true;
+  if (typeof window.workspaceTelemetry?.setPersistenceHooks === "function") {
+    window.workspaceTelemetry.setPersistenceHooks({
+      onStateChange(telemetryState) {
+        persistWorkspaceUiState({ telemetry: telemetryState, immediate: true });
+      },
+      onFirstRender() {
+        if (pendingScrollRestoreView === "telemetry" && workspaceView === "telemetry" && wsScrollEl) {
+          pendingScrollRestoreView = null;
+          const target = Math.max(0, Math.round(Number(workspaceScrollByView.telemetry) || 0));
+          requestAnimationFrame(() => { if (wsScrollEl) wsScrollEl.scrollTop = target; });
+        }
+      },
+    });
+  }
   render();
+  restoreActiveViewScroll();
   void reloadSessionHistory();
 
   setInterval(render, 1000);
