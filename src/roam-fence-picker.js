@@ -338,7 +338,7 @@ function createRoamFencePicker(options = {}) {
         if (typeof win.setAlwaysOnTop === "function") win.setAlwaysOnTop(true, "screen-saver");
       } catch {}
       if (typeof win.setVisibleOnAllWorkspaces === "function") {
-        try { win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch {}
+        try { win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true }); } catch {}
       }
       if (typeof win.webContents.setWindowOpenHandler === "function") {
         win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));

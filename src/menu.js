@@ -68,7 +68,6 @@ module.exports = function initMenu(ctx) {
         return "";
       },
     }),
-    getSettingsWindow: ctx.getSettingsWindow,
     reapplyMacVisibility: ctx.reapplyMacVisibility,
   }) : null;
 
@@ -103,6 +102,14 @@ module.exports = function initMenu(ctx) {
     ctx.tray.setContextMenu(Menu.buildFromTemplate(buildPetMenuTemplate()));
   }
 
+  function buildMacDockMenu() {
+    if (!isMac || typeof app.dock?.setMenu !== "function") return;
+    app.dock.setMenu(Menu.buildFromTemplate([
+      { label: t("openDashboard"), click: () => ctx.openDashboard?.() },
+      { label: t("settings"), click: () => ctx.openSettingsWindow() },
+    ]));
+  }
+
   function buildAgentClientsMenuItem() {
     const clients = [
       { label: "Codex", args: ["-b", "com.openai.codex"] },
@@ -128,6 +135,7 @@ module.exports = function initMenu(ctx) {
 
   function rebuildAllMenus() {
     buildTrayMenu();
+    buildMacDockMenu();
     buildContextMenu();
   }
 
@@ -371,6 +379,9 @@ module.exports = function initMenu(ctx) {
     destroyTray,
     getTray: () => ctx.tray,
     applyDockVisibility,
+    buildMacDockMenu,
+    registerStandardWindow: (win) => macDockVisibility?.registerStandardWindow(win),
+    hasStandardWindows: () => macDockVisibility?.hasStandardWindows() === true,
     ensureContextMenuOwner,
     popupMenuAt,
     showPetContextMenu,

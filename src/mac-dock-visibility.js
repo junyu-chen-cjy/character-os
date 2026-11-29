@@ -5,11 +5,12 @@ function createMacDockVisibilityCoordinator(options = {}) {
   const dock = options.dock || (app && app.dock) || null;
   const dockIconPath = options.dockIconPath || null;
   const shouldInstallDockIcon = options.shouldInstallDockIcon || (() => true);
-  const getSettingsWindow = options.getSettingsWindow || (() => null);
   const reapplyMacVisibility = options.reapplyMacVisibility || (() => {});
   const logWarn = options.logWarn || ((...args) => console.warn(...args));
 
   let desiredVisible = null;
+  let lastApplied = null;
+  const standardWindows = new Set();
   let needsDrain = false;
   let activeRun = null;
   let disposed = false;
@@ -46,35 +47,11 @@ function createMacDockVisibilityCoordinator(options = {}) {
     }
   }
 
-  function captureFocusedSettingsWindow() {
-    try {
-      const win = getSettingsWindow();
-      if (!win) return null;
-      if (typeof win.isDestroyed === "function" && win.isDestroyed()) return null;
-      if (typeof win.isVisible === "function" && !win.isVisible()) return null;
-      if (typeof win.isFocused !== "function" || !win.isFocused()) return null;
-      return win;
-    } catch (err) {
-      warn("Clawd: failed to inspect Settings focus before Dock transition:", err);
-      return null;
-    }
-  }
-
-  function restoreSettingsFocus(win) {
-    if (!win) return;
-    try {
-      if (app && typeof app.focus === "function") app.focus({ steal: true });
-      if (typeof win.focus === "function") win.focus();
-    } catch (err) {
-      warn("Clawd: failed to preserve Settings focus while hiding Dock:", err);
-    }
-  }
-
-  function applyNativeVisibility(visible) {
+  function applyNativeVisibility(visible, { force = false } = {}) {
     // Electron's dock.show() deliberately performs two delayed app activations
     // when the app is frontmost. Switching NSApplication activation policy is
     // synchronous and avoids exposing that ~2 second sequence to Settings.
-    const focusedSettingsWindow = visible ? null : captureFocusedSettingsWindow();
+    if (!force && visible === lastApplied) return;
     // Older macOS and development builds still pin the padded runtime icon
     // immediately before and after promotion. Packaged Tahoe+ deliberately
     // skips both writes so the system can render the themed bundle icon.
@@ -87,7 +64,7 @@ function createMacDockVisibilityCoordinator(options = {}) {
     }
     app.setActivationPolicy(visible ? "regular" : "accessory");
     if (installIcon) installDockIcon();
-    if (!visible) restoreSettingsFocus(focusedSettingsWindow);
+    lastApplied = visible;
     reapplyVisibility();
   }
 
@@ -98,13 +75,13 @@ function createMacDockVisibilityCoordinator(options = {}) {
       .then(() => {
         while (needsDrain && !disposed) {
           needsDrain = false;
-          const target = desiredVisible;
+          const target = desiredVisible === true || standardWindows.size > 0;
           try {
             applyNativeVisibility(target);
           } catch (err) {
             warn("Clawd: macOS Dock transition failed:", err);
           }
-          needsDrain = desiredVisible !== target;
+          needsDrain = target !== (desiredVisible === true || standardWindows.size > 0);
         }
       })
       .finally(() => {
@@ -120,6 +97,20 @@ function createMacDockVisibilityCoordinator(options = {}) {
     return scheduleDrain();
   }
 
+  // Reserve ordinary activation before showing a native window. A minimized
+  // window stays registered so the Dock and Window menu can restore it.
+  function registerStandardWindow(win) {
+    if (disposed || !win || standardWindows.has(win)) return;
+    standardWindows.add(win);
+    win.once("closed", () => {
+      standardWindows.delete(win);
+      needsDrain = true;
+      void scheduleDrain();
+    });
+    try { applyNativeVisibility(true, { force: standardWindows.size === 1 }); }
+    catch (err) { warn("Clawd: macOS Dock transition failed:", err); }
+  }
+
   function dispose() {
     disposed = true;
     needsDrain = false;
@@ -127,6 +118,8 @@ function createMacDockVisibilityCoordinator(options = {}) {
 
   return {
     apply,
+    registerStandardWindow,
+    hasStandardWindows: () => standardWindows.size > 0,
     dispose,
     getDesiredVisible: () => desiredVisible,
   };

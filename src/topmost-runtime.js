@@ -90,6 +90,7 @@ function createTopmostRuntime(options = {}) {
     ? options.imeEditingFadeMs
     : IME_EDIT_PET_FADE_MS;
   const getShowDock = options.getShowDock || (() => true);
+  const hasStandardMacWindows = options.hasStandardMacWindows || (() => false);
   const isDragLocked = options.isDragLocked || (() => false);
   const isMiniAnimating = options.isMiniAnimating || (() => false);
   const isMiniTransitioning = options.isMiniTransitioning || (() => false);
@@ -286,7 +287,9 @@ function createTopmostRuntime(options = {}) {
     if (!isMac) return;
     const applyElectronCrossSpace = (win) => {
       const options = { visibleOnFullScreen: true };
-      if (!getShowDock()) options.skipTransformProcessType = true;
+      // Electron may call DockHide for a fullscreen auxiliary window.
+      // Keep app activation regular while any normal window is open.
+      if (!getShowDock() || hasStandardMacWindows()) options.skipTransformProcessType = true;
       win.setVisibleOnAllWorkspaces(true, options);
     };
     const apply = (win) => {

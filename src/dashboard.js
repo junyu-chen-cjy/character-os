@@ -98,7 +98,6 @@ module.exports = function initDashboard(ctx) {
   let programmaticBoundsMutationDepth = 0;
   let pendingUserBounds = null;
   let pendingUserBoundsRevision = 0;
-  const appRef = ctx.app || electron.app || null;
   const scheduleLater = typeof ctx.setTimeout === "function" ? ctx.setTimeout : setTimeout;
   const clearScheduled = typeof ctx.clearTimeout === "function" ? ctx.clearTimeout : clearTimeout;
 
@@ -311,7 +310,7 @@ module.exports = function initDashboard(ctx) {
   function computeInitialBounds() {
     const savedBounds = getSavedDashboardBounds();
     let petBounds = null;
-    if (!savedBounds && typeof ctx.getPetWindowBounds === "function") {
+    if (platform !== "darwin" && !savedBounds && typeof ctx.getPetWindowBounds === "function") {
       try { petBounds = ctx.getPetWindowBounds(); } catch { petBounds = null; }
     }
     const anchor = savedBounds || petBounds;
@@ -367,7 +366,7 @@ module.exports = function initDashboard(ctx) {
   }
 
   function getDashboardPlacement(options = {}) {
-    if (options.source !== "settings") {
+    if (platform === "darwin" || options.source !== "settings") {
       return { bounds: computeInitialBounds() };
     }
     // Keep Settings-opened dashboards visually attached with absolute bounds.
@@ -384,7 +383,7 @@ module.exports = function initDashboard(ctx) {
   }
 
   function applySettingsPlacement(options = {}) {
-    if (options.source !== "settings") return;
+    if (platform === "darwin" || options.source !== "settings") return;
     if (!dashboardWindow || dashboardWindow.isDestroyed()) return;
     const placement = getDashboardPlacement(options);
     if (isUsableBounds(placement.bounds) && typeof dashboardWindow.setBounds === "function") {
@@ -406,7 +405,7 @@ module.exports = function initDashboard(ctx) {
   }
 
   function scheduleSettingsPlacementSync(options = {}) {
-    if (options.source !== "settings") return;
+    if (platform === "darwin" || options.source !== "settings") return;
     for (const delay of [0, 80]) {
       scheduleLater(() => {
         applySettingsPlacement(options);
@@ -459,10 +458,7 @@ module.exports = function initDashboard(ctx) {
       maximizable: true,
       skipTaskbar: false,
       alwaysOnTop: false,
-      // macOS: the pet app mostly lives in the background, so the first click
-      // on the inactive Dashboard window must reach the page instead of only
-      // activating the window — same treatment the permission prompts get.
-      ...(platform === "darwin" ? { acceptFirstMouse: true, titleBarStyle: "hiddenInset", trafficLightPosition: { x: 16, y: 16 } } : {}),
+      ...(platform === "darwin" ? { fullscreenable: true } : {}),
       title: typeof ctx.t === "function" ? ctx.t("dashboardWindowTitle") : "Sessions",
       backgroundColor: getDashboardBackgroundColor(),
       webPreferences: {
@@ -497,7 +493,7 @@ module.exports = function initDashboard(ctx) {
       }
     } catch {}
     lastSavedBounds = getNormalWindowBounds(dashboardWindow) || placement.bounds;
-    dashboardWindow.setMenuBarVisibility(false);
+    if (platform !== "darwin") dashboardWindow.setMenuBarVisibility(false);
     dashboardHost.loadFile(path.join(__dirname, "dashboard.html"));
     // textScale is per-display: re-resolve after the user drags the window
     // somewhere else (debounced — "move" fires continuously during drags).
@@ -559,9 +555,6 @@ module.exports = function initDashboard(ctx) {
       if (dashboardWindow !== createdWindow) return;
       quickMode.handleNormalHostBlur();
     });
-    // On macOS, minimizing to the Dock creates a lingering thumbnail tile on
-    // the right side of the Dock; hide the window instead and restore cleanly
-    // when reopened from the pet or menu.
     dashboardWindow.on("minimize", (event) => {
       if (hideOnMinimize && !isAppQuitting()) {
         if (event && typeof event.preventDefault === "function") event.preventDefault();
@@ -571,8 +564,6 @@ module.exports = function initDashboard(ctx) {
     });
     // `closed` is too late to query native geometry. Flush while the window
     // is still live so a pending debounce cannot lose the user's last move.
-    // On macOS, closing hides the single Workspace instance instead of
-    // destroying it so reopening restores state immediately.
     dashboardWindow.on("close", (event) => {
       persistWindowBoundsNow(createdWindow);
       if (hideOnClose && !isAppQuitting()) {
@@ -599,12 +590,10 @@ module.exports = function initDashboard(ctx) {
       if (!dashboardWindow || dashboardWindow.isDestroyed()) return;
       if (!autoShow) return;
       applySettingsPlacement(options);
-      if (platform === "darwin" && appRef && typeof appRef.focus === "function") {
-        try { appRef.focus({ steal: true }); } catch {}
-      }
+      if (platform === "darwin") ctx.onOrdinaryShow?.(dashboardWindow);
       dashboardWindow.show();
       scheduleSettingsPlacementSync(options);
-      focusPage();
+      if (platform !== "darwin") focusPage();
     });
     // A crashed or closed page must never leave a parked, invisible,
     // click-through ordinary host behind.
@@ -732,13 +721,13 @@ module.exports = function initDashboard(ctx) {
         persistWindowBoundsNow(dashboardWindow);
       }
       applySettingsPlacement(options);
-      if (platform === "darwin" && appRef && typeof appRef.focus === "function") {
-        try { appRef.focus({ steal: true }); } catch {}
-      }
+      if (platform === "darwin") ctx.onOrdinaryShow?.(dashboardWindow);
       dashboardWindow.show();
       scheduleSettingsPlacementSync(options);
-      if (typeof dashboardWindow.moveTop === "function") dashboardWindow.moveTop();
-      focusPage();
+      if (platform !== "darwin") {
+        if (typeof dashboardWindow.moveTop === "function") dashboardWindow.moveTop();
+        focusPage();
+      }
       sendI18n();
       sendSnapshot();
       if (typeof options.view === "string" && options.view) {

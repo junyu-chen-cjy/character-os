@@ -329,15 +329,18 @@ test("settings window runtime creates the Settings BrowserWindow with taskbar id
   assert.strictEqual(runtime.getWindow(), null);
 });
 
-test("macOS settings window passes acceptFirstMouse so the first click reaches the page", () => {
+test("macOS Settings uses native window chrome, minimize and close", () => {
   let runtime;
   ({ runtime } = createRuntime({ runtime: { platform: "darwin", isWin: false } }));
 
   runtime.open();
   assert.strictEqual(FakeBrowserWindow.instances.length, 1);
   const win = FakeBrowserWindow.instances[0];
-  assert.strictEqual(win.options.acceptFirstMouse, true,
-    "the pet app lives in the background; the first click must not be eaten by window activation");
+  assert.strictEqual(win.options.titleBarStyle, undefined);
+  assert.strictEqual(win.options.fullscreenable, true);
+  assert.strictEqual(win.options.alwaysOnTop, false);
+  win.emit("minimize", { preventDefault() { assert.fail("native minimize must proceed"); } });
+  win.emit("close", { preventDefault() { assert.fail("native close must proceed"); } });
 });
 
 test("settings window uses and refreshes the localized title", () => {

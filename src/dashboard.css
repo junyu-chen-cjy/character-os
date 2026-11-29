@@ -2,8 +2,7 @@
    Sidebar for place, one scroll column for work. Lists are single grouped
    surfaces separated by hairlines rather than stacks of boxed cards. */
 
-:root { --side-w: 212px; --inset-top: 0px; }
-html[data-platform="mac"] { --inset-top: 38px; }
+:root { --side-w: 212px; }
 
 html, body { height: 100%; overflow: hidden; background: var(--bg); }
 
@@ -21,7 +20,7 @@ html, body { height: 100%; overflow: hidden; background: var(--bg); }
   user-select: none;
   -webkit-user-select: none;
 }
-.side-drag { height: calc(var(--inset-top) + 8px); flex: none; -webkit-app-region: drag; margin: 0 -10px; }
+.side-drag { height: 8px; flex: none; -webkit-app-region: drag; margin: 0 -10px; }
 .nav { display: flex; flex-direction: column; gap: 1px; }
 .nav-btn, .foot-btn {
   appearance: none; border: 0; background: transparent; width: 100%;
@@ -45,12 +44,12 @@ html, body { height: 100%; overflow: hidden; background: var(--bg); }
 /* ── main ── */
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .top {
-  flex: none; height: calc(var(--inset-top) + 14px); min-height: 52px;
+  flex: none; height: 52px;
   display: flex; align-items: center; gap: 10px;
-  padding: calc(var(--inset-top) - 24px) 28px 0;
+  padding: 0 28px;
   -webkit-app-region: drag;
 }
-html:not([data-platform="mac"]) .top { padding-top: 0; height: 52px; }
+html[data-platform="mac"] .top, html[data-platform="mac"] .side-drag { -webkit-app-region: no-drag; }
 .top h1 { margin: 0; font-family: var(--font-display); font-size: var(--fs-lg); font-weight: 620; letter-spacing: -0.012em; }
 .count { display: inline-flex; align-items: center; gap: 12px; font-size: var(--fs-sm); color: var(--text-3); font-variant-numeric: tabular-nums; }
 .count .tag { display: inline-flex; align-items: center; gap: 6px; }

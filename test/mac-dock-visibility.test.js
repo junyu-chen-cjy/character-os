@@ -2,6 +2,7 @@
 
 const assert = require("node:assert");
 const { describe, it } = require("node:test");
+const { EventEmitter } = require("node:events");
 
 const { createMacDockVisibilityCoordinator } = require("../src/mac-dock-visibility");
 
@@ -104,55 +105,31 @@ describe("macOS Dock visibility coordinator", () => {
     ]);
   });
 
-  it("preserves a focused Settings window while switching to accessory policy", async () => {
+  it("keeps the app regular until the last standard window closes without seizing focus", async () => {
     const calls = [];
-    const settingsWindow = {
-      isDestroyed: () => false,
-      isVisible: () => true,
-      isFocused: () => true,
-      focus: () => calls.push(["settingsFocus"]),
-    };
+    const settings = new EventEmitter();
+    const workspace = new EventEmitter();
     const coordinator = createMacDockVisibilityCoordinator({
       app: {
         setActivationPolicy: (policy) => calls.push(["policy", policy]),
-        focus: (options) => calls.push(["appFocus", options]),
+        focus: () => assert.fail("activation policy must not force focus"),
       },
-      getSettingsWindow: () => settingsWindow,
       reapplyMacVisibility: () => calls.push(["reapply"]),
     });
 
     await coordinator.apply(false);
-
-    assert.deepStrictEqual(calls, [
-      ["policy", "accessory"],
-      ["appFocus", { steal: true }],
-      ["settingsFocus"],
-      ["reapply"],
-    ]);
-  });
-
-  it("does not steal focus when Settings was not focused", async () => {
-    const calls = [];
-    const coordinator = createMacDockVisibilityCoordinator({
-      app: {
-        setActivationPolicy: (policy) => calls.push(["policy", policy]),
-        focus: () => calls.push(["appFocus"]),
-      },
-      getSettingsWindow: () => ({
-        isDestroyed: () => false,
-        isVisible: () => true,
-        isFocused: () => false,
-        focus: () => calls.push(["settingsFocus"]),
-      }),
-      reapplyMacVisibility: () => calls.push(["reapply"]),
-    });
-
+    coordinator.registerStandardWindow(workspace);
+    coordinator.registerStandardWindow(settings);
     await coordinator.apply(false);
-
+    workspace.emit("minimize");
+    settings.emit("closed");
+    await coordinator.apply(false);
     assert.deepStrictEqual(calls, [
-      ["policy", "accessory"],
-      ["reapply"],
+      ["policy", "accessory"], ["reapply"], ["policy", "regular"], ["reapply"],
     ]);
+    workspace.emit("closed");
+    await coordinator.apply(false);
+    assert.deepStrictEqual(calls.slice(-2), [["policy", "accessory"], ["reapply"]]);
   });
 
   it("collapses a same-turn show-hide-show burst to the final visible state", async () => {

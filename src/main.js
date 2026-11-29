@@ -1022,7 +1022,7 @@ const settingsWindowRuntime = createSettingsWindowRuntime({
   path,
   discordDefaultAppIdPresent: !!discordPresenceSettings.DEFAULT_CLAWD_DISCORD_APP_ID,
   isAppQuitting: () => isQuitting,
-  hideOnClose: isMac,
+  onOrdinaryShow: (window) => _menu.registerStandardWindow(window),
   getPetWindowBounds: () => getPetWindowBounds(),
   getNearestWorkArea: (cx, cy) => getNearestWorkArea(cx, cy),
   getTextScale: (bounds) => effectiveTextScaleForKey(
@@ -2178,6 +2178,7 @@ const topmostRuntime = createTopmostRuntime({
   // #640: tight sprite rect for the editing-overlap dodge test
   getHitRectScreen: (bounds) => getHitRectScreen(bounds),
   getShowDock: () => showDock,
+  hasStandardMacWindows: () => _menu.hasStandardWindows(),
   isDragLocked: () => petWindowRuntime.isDragLocked(),
   isMiniAnimating: () => _mini.getIsAnimating(),
   isMiniTransitioning: () => _mini.getMiniTransitioning(),
@@ -3061,7 +3062,7 @@ const _dashboard = require("./dashboard")({
   getI18n: () => getDashboardI18nPayload(),
   focusSession: (sessionId, options) => focusDashboardSession(sessionId, options),
   isAppQuitting: () => isQuitting,
-  hideOnClose: isMac,
+  onOrdinaryShow: (window) => _menu.registerStandardWindow(window),
   onQuotaSurfaceShown: (reason) => quotaRefreshManager?.onUserInspect(reason),
   getPetWindowBounds,
   getNearestWorkArea,
@@ -5683,9 +5684,10 @@ function createWindow() {
     _settingsController.applyUpdate("size", migrated); // subscriber updates currentSize mirror
     prefs = _settingsController.getSnapshot();
   }
-  // macOS: apply dock visibility (default visible — but persisted state wins).
+  // macOS starts in the pet's Dock mode until a standard window is opened.
   if (isMac) {
     applyDockVisibility();
+    _menu.buildMacDockMenu();
   }
   const launchSizingWorkArea = getLaunchSizingWorkArea(
     prefs,

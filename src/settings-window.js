@@ -198,7 +198,7 @@ function createSettingsWindowRuntime(options = {}) {
     if (savedBounds) {
       cx = savedBounds.x + savedBounds.width / 2;
       cy = savedBounds.y + savedBounds.height / 2;
-    } else if (typeof options.getPetWindowBounds === "function") {
+    } else if (!isMac && typeof options.getPetWindowBounds === "function") {
       try {
         const petBounds = options.getPetWindowBounds();
         if (isUsableBounds(petBounds)) {
@@ -403,8 +403,10 @@ function createSettingsWindowRuntime(options = {}) {
     ) {
       win.restore();
     }
-    if (isMac && app && typeof app.focus === "function") {
-      try { app.focus({ steal: true }); } catch {}
+    if (isMac) {
+      options.onOrdinaryShow?.(win);
+      win.show();
+      return true;
     }
     if (typeof win.show === "function") {
       win.show();
@@ -451,16 +453,12 @@ function createSettingsWindowRuntime(options = {}) {
       maximizable: true,
       skipTaskbar: false,
       alwaysOnTop: false,
-      // macOS: the pet app mostly lives in the background, so the first click
-      // on the inactive Settings window must reach the page instead of only
-      // activating the window — same treatment the permission prompts get.
-      ...(isMac ? { acceptFirstMouse: true } : {}),
+      ...(isMac ? { fullscreenable: true } : {}),
       title: getTitle(),
       // Match settings.html's dark-mode palette to avoid a white flash before
       // CSS media query kicks in. Hex values must stay in sync with the
       // `--bg` CSS variable in settings.html for each theme.
       backgroundColor: nativeTheme.shouldUseDarkColors ? "#141517" : "#f7f7f5",
-      ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 16, y: 16 } } : {}),
       webPreferences: {
         preload: preloadPath,
         nodeIntegration: false,
@@ -505,7 +503,7 @@ function createSettingsWindowRuntime(options = {}) {
         createdWindow.setAppDetails(taskbarDetails);
       }
     }
-    createdWindow.setMenuBarVisibility(false);
+    if (!isMac) createdWindow.setMenuBarVisibility(false);
     createdWindow.loadFile(settingsHtmlPath);
     if (createdWindow.webContents && typeof createdWindow.webContents.once === "function") {
       createdWindow.webContents.once("did-finish-load", () => {

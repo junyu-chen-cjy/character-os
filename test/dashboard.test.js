@@ -219,6 +219,7 @@ describe("dashboard window", () => {
         || (() => ({ x: 100, y: 100, width: 120, height: 120 })),
       getNearestWorkArea: options.getNearestWorkArea || (() => ({ x: 0, y: 0, width: 1280, height: 800 })),
       getSettingsWindow: options.getSettingsWindow,
+      onOrdinaryShow: options.onOrdinaryShow,
       getSavedBounds: options.getSavedBounds,
       onSaveBounds: options.onSaveBounds,
       getTextScale: options.getTextScale,
@@ -258,21 +259,27 @@ describe("dashboard window", () => {
     assert.deepStrictEqual(createdWindow.backgroundColors, ["#f7f7f5", "#141517"]);
   });
 
-  it("centers the dashboard on the pet work area by default", () => {
-    const { dashboard, getCreatedWindow } = createWindowHarness();
-
-    dashboard.showDashboard();
-
-    assert.deepStrictEqual(getCreatedWindow().bounds, {
-      x: 400,
-      y: 100,
-      width: 480,
-      height: 600,
+  it("uses a standard macOS frame and keeps independent bounds when activated from Settings", () => {
+    const ordinaryOpens = [];
+    const { dashboard, getCreatedWindow } = createWindowHarness({
+      getPetWindowBounds: () => assert.fail("ordinary macOS Dashboard must not follow the pet"),
+      getSettingsWindow: () => assert.fail("ordinary macOS Dashboard must not re-anchor"),
+      onOrdinaryShow: (win) => ordinaryOpens.push(win),
     });
-    assert.strictEqual(getCreatedWindow().opts.parent, undefined);
-    assert.strictEqual(getCreatedWindow().opts.modal, undefined);
-    assert.strictEqual(getCreatedWindow().opts.acceptFirstMouse, true,
-      "macOS: the pet app lives in the background, the first click must reach the page");
+    dashboard.showDashboard({ source: "settings" });
+    const win = getCreatedWindow();
+    win.emitReadyToShow();
+    assert.deepStrictEqual(win.bounds, { x: 400, y: 100, width: 480, height: 600 });
+    assert.strictEqual(win.opts.parent, undefined);
+    assert.strictEqual(win.opts.titleBarStyle, undefined);
+    assert.strictEqual(win.opts.fullscreenable, true);
+    win.emit("blur");
+    assert.strictEqual(win.hiddenCount, 0);
+    dashboard.showDashboard({ source: "settings" });
+    assert.deepStrictEqual(win.setBoundsCalls, []);
+    assert.deepStrictEqual(ordinaryOpens, [win, win]);
+    assert.strictEqual(win.focusCount, 0);
+    win.emit("close", { preventDefault() { assert.fail("native close must proceed"); } });
   });
 
   it("anchors dashboard windows opened from settings to the settings window bounds", () => {
@@ -282,6 +289,7 @@ describe("dashboard window", () => {
       getBounds: () => ({ x: 100, y: 50, width: 800, height: 560 }),
     };
     const { dashboard, getCreatedWindow } = createWindowHarness({
+      platform: "win32",
       getSettingsWindow: () => settingsWindow,
     });
 
@@ -305,6 +313,7 @@ describe("dashboard window", () => {
       getBounds: () => ({ x: 900, y: 500, width: 500, height: 700 }),
     };
     const { dashboard, getCreatedWindow } = createWindowHarness({
+      platform: "win32",
       getSettingsWindow: () => settingsWindow,
       getNearestWorkArea: () => ({ x: 0, y: 0, width: 1000, height: 600 }),
     });
@@ -325,6 +334,7 @@ describe("dashboard window", () => {
       getBounds: () => ({ x: 100, y: 50, width: 800, height: 560 }),
     };
     const { dashboard, getCreatedWindow } = createWindowHarness({
+      platform: "win32",
       getSettingsWindow: () => settingsWindow,
     });
 
@@ -346,6 +356,7 @@ describe("dashboard window", () => {
       getBounds: () => ({ x: 100, y: 50, width: 800, height: 560 }),
     };
     const { dashboard, getCreatedWindow } = createWindowHarness({
+      platform: "win32",
       getSettingsWindow: () => settingsWindow,
     });
 
@@ -369,6 +380,7 @@ describe("dashboard window", () => {
       getBounds: () => settingsBounds,
     };
     const { dashboard, getCreatedWindow, timers } = createWindowHarness({
+      platform: "win32",
       getSettingsWindow: () => settingsWindow,
     });
 
@@ -602,6 +614,7 @@ describe("dashboard window", () => {
       getBounds: () => ({ x: 100, y: 50, width: 800, height: 560 }),
     };
     const { dashboard, getCreatedWindow } = createWindowHarness({
+      platform: "win32",
       getSettingsWindow: () => settingsWindow,
       getSavedBounds: () => ({ x: 10, y: 20, width: 500, height: 500 }),
     });
@@ -1156,6 +1169,7 @@ describe("dashboard window", () => {
       getBounds: () => ({ x: 100, y: 50, width: 800, height: 560 }),
     };
     const { dashboard, getCreatedWindow, timers } = createWindowHarness({
+      platform: "win32",
       getSettingsWindow: () => settingsWindow,
       getSavedBounds: () => persisted,
       onSaveBounds: (bounds) => {
@@ -1446,6 +1460,7 @@ describe("dashboard window", () => {
         getBounds: () => ({ x: 100, y: 50, width: 800, height: 560 }),
       };
       const { dashboard, getCreatedWindow } = createWindowHarness({
+        platform: "win32",
         getSettingsWindow: () => settingsWindow,
         getSavedBounds: () => persisted,
         onSaveBounds: (bounds) => {
