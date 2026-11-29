@@ -182,6 +182,9 @@ const WS_STRINGS = {
     axLabel: "macOS Accessibility",
     axTrusted: "Authorized",
     axMissing: "Permission needed",
+    axUnknown: "Cannot verify right now",
+    axWorkerUnavailable: "Native UI reader unavailable",
+    axTargetUnavailable: "Client UI unavailable",
     axTitle: "macOS Accessibility permission required",
     axBody: "Grant {app} access in macOS Privacy & Security → Accessibility to inspect active desktop conversations and deliver delegated tasks.",
     axDevNote: "Running in development mode — authorize Electron.app below (re-toggle if updated).",
@@ -302,6 +305,9 @@ const WS_STRINGS = {
     axLabel: "macOS 辅助功能",
     axTrusted: "已授权",
     axMissing: "需要授权",
+    axUnknown: "暂时无法检测",
+    axWorkerUnavailable: "原生辅助功能 Worker 不可用",
+    axTargetUnavailable: "目标客户端界面不可访问",
     axTitle: "需要 macOS 辅助功能权限",
     axBody: "请在「系统设置 → 隐私与安全性 → 辅助功能」中勾选 {app}，以识别 Codex / Antigravity 当前对话并向目标会话可靠发送消息。",
     axDevNote: "当前处于开发运行模式，请在列表中授权下方 Electron.app（如已添加可取消后重新勾选）。",
@@ -2947,9 +2953,23 @@ function createAccessibilityActionButtons() {
   return wrap;
 }
 
+function accessibilityStatusKey(status) {
+  return {
+    authorized: "axTrusted", denied: "axMissing", unknown: "axUnknown",
+    worker_unavailable: "axWorkerUnavailable", target_unavailable: "axTargetUnavailable",
+  }[status];
+}
+
+function clientAccessibilityNote(client) {
+  const status = client.accessStatus;
+  if (status === "target_unavailable" && !client.running) return "";
+  return ["unknown", "worker_unavailable", "target_unavailable"].includes(status)
+    ? wt(accessibilityStatusKey(status)) : "";
+}
+
 function appendAccessibilityGuideBanner(fragment) {
   const ax = workspaceCtx?.agentRegistry?.accessibility;
-  if (!ax || !ax.supported || ax.trusted) return;
+  if (!ax || ax.status !== "denied") return;
 
   const card = document.createElement("section");
   card.className = "ax-guide-card";
@@ -3015,7 +3035,8 @@ function appendAgentClientsSection(fragment) {
     top.append(titleWrap, createText("span", `status-pill ${st.tone}`.trim(), st.text));
     card.appendChild(top);
 
-    let summary = wt("clientNoActiveSession");
+    const accessNote = clientAccessibilityNote(client);
+    let summary = accessNote || wt("clientNoActiveSession");
     if (client.running) {
       if (client.isBlankDraft) {
         summary = client.activeProjectName
@@ -3622,8 +3643,8 @@ function renderWorkspaceChrome(sessions) {
     lang: (i18nPayload && i18nPayload.lang) || "en",
     serverPort: sys.serverPort || 0,
     agents: workspaceCtx && workspaceCtx.agents,
-    regClients: (regSnap?.clients || []).map((c) => [c.id, c.status, c.running, c.sessionCount]),
-    ax: regSnap?.accessibility ? [regSnap.accessibility.supported, regSnap.accessibility.trusted, regSnap.accessibility.appDisplayName] : null,
+    regClients: (regSnap?.clients || []).map((c) => [c.id, c.status, c.running, c.sessionCount, c.accessStatus]),
+    ax: regSnap?.accessibility ? [regSnap.accessibility.status, regSnap.accessibility.disagreement, regSnap.accessibility.appDisplayName] : null,
   });
 
   if (railSig === lastWorkspaceRailSig) return;
@@ -3663,7 +3684,8 @@ function renderWorkspaceChrome(sessions) {
         }
         left.appendChild(document.createTextNode(c.name));
         const st = formatClientStatus(c.status);
-        r.append(left, createText("span", `status-pill ${st.tone}`.trim(), st.text));
+        const accessNote = clientAccessibilityNote(c);
+        r.append(left, createText("span", `status-pill ${accessNote ? "" : st.tone}`.trim(), accessNote || st.text));
         wsRuntimeListEl.appendChild(r);
       }
     }
@@ -3674,12 +3696,14 @@ function renderWorkspaceChrome(sessions) {
       axBlock.className = "runtime-ax-block";
       const top = document.createElement("div");
       top.className = "runtime-ax-top";
+      const denied = ax.status === "denied";
       top.append(
         createText("span", "runtime-left", wt("axLabel")),
-        createText("span", `status-pill ${ax.trusted ? "is-ready" : "is-warn"}`, ax.trusted ? wt("axTrusted") : wt("axMissing"))
+        createText("span", `status-pill ${ax.trusted ? "is-ready" : denied ? "is-warn" : ""}`,
+          wt(accessibilityStatusKey(ax.status) || "axUnknown"))
       );
       axBlock.appendChild(top);
-      if (!ax.trusted) {
+      if (denied) {
         const appLabel = ax.appDisplayName || "Character OS";
         axBlock.appendChild(createText("div", "runtime-ax-note", wt("axBody").replace("{app}", appLabel)));
         const actions = createAccessibilityActionButtons();
@@ -3965,11 +3989,11 @@ async function init() {
   if (hasWorkspaceDom()) {
     setInterval(() => {
       const prevRegAt = workspaceCtx?.agentRegistry?.updatedAt || 0;
-      const prevAxTrusted = workspaceCtx?.agentRegistry?.accessibility?.trusted;
+      const prevAxStatus = workspaceCtx?.agentRegistry?.accessibility?.status;
       void reloadWorkspaceContext().then(() => {
         const nextRegAt = workspaceCtx?.agentRegistry?.updatedAt || 0;
-        const nextAxTrusted = workspaceCtx?.agentRegistry?.accessibility?.trusted;
-        if (nextRegAt !== prevRegAt || nextAxTrusted !== prevAxTrusted) {
+        const nextAxStatus = workspaceCtx?.agentRegistry?.accessibility?.status;
+        if (nextRegAt !== prevRegAt || nextAxStatus !== prevAxStatus) {
           render();
         } else {
           renderWorkspaceChrome(snapshot.sessions || []);

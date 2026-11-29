@@ -8,6 +8,10 @@ const { Worker } = require("node:worker_threads");
 
 const execFileAsync = promisify(execFile);
 
+const TRUST_SAMPLE_MS = 700;
+const TRUST_DENIAL_CONFIRM_MS = 1200;
+const WORKER_EVIDENCE_MS = 10_000;
+
 const MAC_ACCESSIBILITY_SETTINGS_URL = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
 // In packaged ASAR builds, worker_threads + native koffi load most reliably from app.asar.unpacked.
 const WORKER_PATH = path.join(__dirname, "platform-adapter-macos-worker.js")
@@ -41,7 +45,7 @@ function runMacWorker(workerData, timeoutMs = 12_000) {
         workerData: cancelBuffer ? { ...workerData, cancelBuffer } : workerData,
       });
     } catch (err) {
-      resolve({ status: "error", error: err?.message || "Failed to start macOS platform worker." });
+      resolve({ status: "error", workerStatus: "unavailable", error: err?.message || "Failed to start macOS platform worker." });
       return;
     }
     let settled = false;
@@ -61,12 +65,12 @@ function runMacWorker(workerData, timeoutMs = 12_000) {
       resolve(value);
     };
     const timer = setTimeout(() => {
-      finish({ status: "error", deliveryStatus: "timeout", error: "Desktop UI operation timed out." }, { timedOut: true });
+      finish({ status: "error", deliveryStatus: "timeout", workerStatus: "timeout", error: "Desktop UI operation timed out." }, { timedOut: true });
     }, timeoutMs);
     if (typeof timer.unref === "function") timer.unref();
     worker.once("message", (value) => finish(value));
-    worker.once("error", (err) => finish({ status: "error", error: err?.message || "Worker error." }));
-    worker.once("exit", (code) => finish({ status: "error", error: `Worker exited (${code}).` }));
+    worker.once("error", (err) => finish({ status: "error", workerStatus: "unavailable", error: err?.message || "Worker error." }));
+    worker.once("exit", (code) => finish({ status: "error", workerStatus: "unavailable", error: `Worker exited (${code}).` }));
   });
 }
 
@@ -80,38 +84,51 @@ function createPlatformAdapter({
   existsSync = fs.existsSync,
   execFileFn = execFileAsync,
   runWorkerFn = runMacWorker,
+  now = Date.now,
 } = {}) {
   const isMac = platform === "darwin";
 
-  function getAccessibilityStatus({ prompt = false } = {}) {
-    if (!isMac) {
-      return {
-        platform,
-        supported: false,
-        trusted: false,
-        processPath: execPath,
-        appBundlePath: execPath,
-        appDisplayName: path.basename(execPath || "Character OS"),
-        isDevElectron: false,
-        settingsUrl: "",
-      };
-    }
-    let trusted = false;
-    try {
-      if (systemPreferences && typeof systemPreferences.isTrustedAccessibilityClient === "function") {
-        trusted = Boolean(systemPreferences.isTrustedAccessibilityClient(Boolean(prompt)));
+  const bundle = resolveMacAppBundleFromExecPath(execPath);
+  const workerTrust = new Map();
+  let lastProbeAt = -Infinity;
+  let denialSince = null;
+  let mainTrust = null;
+
+  function invalidateAccessibilityStatus() {
+    lastProbeAt = -Infinity;
+    denialSince = null;
+    mainTrust = null;
+    workerTrust.clear();
+  }
+
+  function getAccessibilityStatus({ prompt = false, refresh = false } = {}) {
+    const at = now();
+    if (isMac && (prompt || refresh || at - lastProbeAt >= TRUST_SAMPLE_MS)) {
+      lastProbeAt = at;
+      try {
+        const result = systemPreferences?.isTrustedAccessibilityClient?.(Boolean(prompt));
+        mainTrust = typeof result === "boolean" ? result : null;
+      } catch {
+        mainTrust = null;
       }
-    } catch {
-      trusted = false;
+      denialSince = mainTrust === false ? (denialSince ?? at) : null;
     }
-    const bundle = resolveMacAppBundleFromExecPath(execPath);
+    const recentWorkerTrust = [...workerTrust.values()]
+      .filter(sample => at - sample.at <= WORKER_EVIDENCE_MS).map(sample => sample.trusted);
+    const disagreement = mainTrust !== null && recentWorkerTrust.some(trusted => trusted !== mainTrust);
+    let status = "unknown";
+    if (!isMac) status = "unsupported";
+    else if (mainTrust === true) status = "authorized";
+    else if (mainTrust === false && !disagreement && at - denialSince >= TRUST_DENIAL_CONFIRM_MS) status = "denied";
     return {
       platform,
-      supported: true,
-      trusted,
+      supported: isMac,
+      status,
+      trusted: status === "authorized",
+      disagreement,
       processPath: execPath,
       ...bundle,
-      settingsUrl: MAC_ACCESSIBILITY_SETTINGS_URL,
+      settingsUrl: isMac ? MAC_ACCESSIBILITY_SETTINGS_URL : "",
     };
   }
 
@@ -186,7 +203,20 @@ function createPlatformAdapter({
 
   async function inspectDesktopApp({ bundleId, clientType }) {
     if (!isMac) return { status: "unsupported", trusted: false, running: false };
-    return runWorkerFn({ command: "inspect", bundleId, clientType }, 6500);
+    let result;
+    try {
+      result = await runWorkerFn({ command: "inspect", bundleId, clientType }, 6500);
+    } catch {
+      result = { status: "error", workerStatus: "unavailable" };
+    }
+    if (typeof result?.trusted === "boolean") workerTrust.set(bundleId, { at: now(), trusted: result.trusted });
+    const trust = getAccessibilityStatus();
+    let accessStatus = "available";
+    if (result?.workerStatus === "unavailable" || !result) accessStatus = "worker_unavailable";
+    else if (result.workerStatus === "timeout" || result.status === "error" || trust.disagreement) accessStatus = "unknown";
+    else if (result.trusted === false) accessStatus = trust.status === "denied" ? "denied" : "unknown";
+    else if (result.targetUnavailable || !result.running) accessStatus = "target_unavailable";
+    return { ...result, accessStatus };
   }
 
   async function focusDesktopSession({ bundleId, clientType, targetTitle, targetId, isBlankDraft }) {
@@ -238,6 +268,7 @@ function createPlatformAdapter({
     platform,
     isMac,
     getAccessibilityStatus,
+    invalidateAccessibilityStatus,
     openAccessibilitySettings,
     revealAuthorizedAppInFinder,
     findInstalledAppPath,

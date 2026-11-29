@@ -5576,7 +5576,7 @@ async function runWorkspaceActionFromDashboard(payload) {
     return agentRegistry.revealAuthorizedAppInFinder();
   }
   if (type === "recheck-accessibility") {
-    const accessibility = agentRegistry.getAccessibilityStatus({ prompt: payload.prompt === true });
+    const accessibility = agentRegistry.getAccessibilityStatus({ prompt: payload.prompt === true, refresh: true });
     if (accessibility && accessibility.trusted) {
       void agentRegistry.refresh({ force: true }).catch(() => {});
     }
@@ -6518,6 +6518,18 @@ if (!gotTheLock) {
       ),
     });
     systemWakeRecovery.start();
+    if (isMac) {
+      const refreshAccessibilityAfterWake = () => {
+        platformAdapter.invalidateAccessibilityStatus();
+        void agentRegistry.refresh({ force: true }).catch(() => {});
+      };
+      powerMonitor.on("resume", refreshAccessibilityAfterWake);
+      powerMonitor.on("unlock-screen", refreshAccessibilityAfterWake);
+      app.once("will-quit", () => {
+        powerMonitor.removeListener("resume", refreshAccessibilityAfterWake);
+        powerMonitor.removeListener("unlock-screen", refreshAccessibilityAfterWake);
+      });
+    }
     // #525: sleep/wake and lock/unlock are prime DWM-cloak moments. Hang the
     // cloak recovery directly on powerMonitor rather than onRecovered above:
     // onRecovered only fires after a renderer round-trip and is skipped on

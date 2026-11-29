@@ -653,15 +653,18 @@ function createAgentRegistry({
       }))
       : true;
 
-    const ax = platformAdapter ? platformAdapter.getAccessibilityStatus() : { trusted: false };
+    const ax = platformAdapter ? platformAdapter.getAccessibilityStatus({ refresh: true }) : { trusted: false };
     if (needsForeground && !ax.trusted) {
+      const denied = ax.status === "denied" || ax.status === undefined;
       return {
         status: "error",
         stage: "failed",
-        deliveryStatus: "needs_accessibility",
+        deliveryStatus: denied ? "needs_accessibility" : "accessibility_unavailable",
         executionStatus: "not_started",
         accessibility: ax,
-        error: `macOS Accessibility permission is required for ${ax.appDisplayName || "Character OS"} (${ax.appBundlePath}). Open Workspace → Connections to grant access.`,
+        error: denied
+          ? `macOS Accessibility permission is required for ${ax.appDisplayName || "Character OS"} (${ax.appBundlePath}). Open Workspace → Connections to grant access.`
+          : "macOS Accessibility trust currently could not be verified. Recheck Accessibility in Workspace.",
       };
     }
 

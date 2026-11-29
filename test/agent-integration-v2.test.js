@@ -906,3 +906,41 @@ describe("Agent Integration v2: Platform, Adapters & Unified Registry", () => {
     assert.match(res.note, /brief foreground/i);
   });
 });
+
+it("separates TCC authorization from transient trust, Worker failures, and inaccessible targets", async () => {
+  let now = 0;
+  let probe = true;
+  let observed = { status: "ok", trusted: true, running: true };
+  const adapter = createPlatformAdapter({
+    platform: "darwin",
+    systemPreferences: { isTrustedAccessibilityClient() {
+      if (probe === null) throw new Error("not ready");
+      return probe;
+    } },
+    runWorkerFn: async () => observed,
+    now: () => now,
+  });
+  const target = { bundleId: CODEX_BUNDLE_ID, clientType: "codex" };
+  assert.equal(adapter.getAccessibilityStatus().status, "authorized");
+  assert.equal((await adapter.inspectDesktopApp(target)).accessStatus, "available");
+  probe = false;
+  now += 1500;
+  assert.equal(adapter.getAccessibilityStatus().status, "unknown");
+  now += 1500;
+  assert.equal(adapter.getAccessibilityStatus().status, "unknown");
+  assert.equal(adapter.getAccessibilityStatus().disagreement, true);
+  observed = { status: "error", workerStatus: "timeout" };
+  assert.equal((await adapter.inspectDesktopApp(target)).accessStatus, "unknown");
+  assert.equal(adapter.getAccessibilityStatus().status, "unknown");
+  now += 10_000;
+  assert.equal(adapter.getAccessibilityStatus().status, "denied");
+  probe = null;
+  assert.equal(adapter.getAccessibilityStatus({ refresh: true }).status, "unknown");
+  observed = { status: "error", workerStatus: "unavailable" };
+  assert.equal((await adapter.inspectDesktopApp(target)).accessStatus, "worker_unavailable");
+  probe = true;
+  adapter.invalidateAccessibilityStatus();
+  observed = { status: "ok", trusted: true, running: true, targetUnavailable: true };
+  assert.equal((await adapter.inspectDesktopApp(target)).accessStatus, "target_unavailable");
+  assert.equal(adapter.getAccessibilityStatus().status, "authorized");
+});

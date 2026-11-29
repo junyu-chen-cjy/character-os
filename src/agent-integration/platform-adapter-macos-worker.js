@@ -837,7 +837,7 @@ function inspectSnapshot(ax, { bundleId, clientType, knownModels = null }) {
   }
 
   const axApp = ax.createApp(running.pid);
-  if (!axApp) return { status: "ok", trusted, running: true, pid: running.pid, windows: [] };
+  if (!axApp) return { status: "ok", trusted, running: true, targetUnavailable: true, pid: running.pid, windows: [] };
 
   try {
     ax.enableManualAccessibility(axApp);
@@ -850,6 +850,7 @@ function inspectSnapshot(ax, { bundleId, clientType, knownModels = null }) {
       isHidden: running.isHidden,
       isActive: running.isActive,
       windowCount: wins.length,
+      targetUnavailable: wins.length === 0,
       activeWindowTitle: "",
       webAreaTitle: "",
       activeConversationTitle: "",

@@ -42,7 +42,12 @@ function readPlistKey(plistPath, key) {
   return execFileSync("/usr/bin/plutil", ["-extract", key, "raw", plistPath], { encoding: "utf8" }).trim();
 }
 
-function verifyAppBundle(appPath) {
+function getDesignatedRequirement(appPath) {
+  return execFileSync("/usr/bin/codesign", ["-d", "-r-", appPath], { stdio: ["ignore", "pipe", "pipe"] })
+    .toString("utf8").trim();
+}
+
+function verifyAppBundle(appPath, { requireCertificate = false } = {}) {
   const plistPath = path.join(appPath, "Contents", "Info.plist");
   if (!fs.existsSync(plistPath)) {
     throw new Error(`Missing Info.plist in ${appPath}`);
@@ -57,7 +62,13 @@ function verifyAppBundle(appPath) {
     throw new Error(`Unexpected CFBundleName "${bundleName}" (expected "${APP_NAME}")`);
   }
   execFileSync("/usr/bin/codesign", ["--verify", "--verbose=1", appPath], { stdio: "pipe" });
-  return { bundleId, bundleName, version };
+  const detail = spawnSync("/usr/bin/codesign", ["-dv", "--verbose=2", appPath], { encoding: "utf8" });
+  if (detail.status !== 0) throw new Error("Could not inspect the macOS app signing identity.");
+  const hasCertificate = /^Authority=.+$/m.test(detail.stderr);
+  if (requireCertificate && !hasCertificate) {
+    throw new Error("Configured signing identity did not produce a certificate-signed app. Installed app was preserved.");
+  }
+  return { bundleId, bundleName, version, hasCertificate, requirement: getDesignatedRequirement(appPath) };
 }
 
 function pgrepExact(pattern) {
@@ -193,16 +204,15 @@ function rollbackFromBackup({
   return true;
 }
 
-function runFastArm64DirBuild() {
+function runFastArm64DirBuild(identity) {
   const started = Date.now();
   log("Building arm64 Character OS.app (dir-only, skipping DMG/ZIP)...");
   const builderBin = path.join(ROOT, "node_modules", ".bin", "electron-builder");
   const args = ["--mac", "dir", "--arm64"];
   const env = { ...process.env };
-  // Optional persistent local signing identity (reduces macOS TCC re-prompts if configured).
-  if (env.CHARACTER_OS_SIGN_IDENTITY && !env.CSC_NAME) {
-    env.CSC_NAME = env.CHARACTER_OS_SIGN_IDENTITY;
-  }
+  // Explicit config overrides the package's local ad-hoc default. CSC_NAME
+  // alone has lower priority than mac.identity in electron-builder v26.
+  if (identity) args.push(`-c.mac.identity=${identity}`, "-c.forceCodeSigning=true");
   const res = spawnSync(builderBin, args, {
     cwd: ROOT,
     env,
@@ -222,8 +232,16 @@ async function main() {
   const totalStart = Date.now();
 
   // 1. Build new .app FIRST (existing app stays untouched & running if build fails!)
-  const buildMs = runFastArm64DirBuild();
-  const meta = verifyAppBundle(BUILT_APP);
+  const identity = (process.env.CSC_NAME || process.env.CHARACTER_OS_SIGN_IDENTITY || "").trim();
+  const verification = { requireCertificate: Boolean(identity && identity !== "-") };
+  const buildMs = runFastArm64DirBuild(identity);
+  const meta = verifyAppBundle(BUILT_APP, verification);
+  if (fs.existsSync(TARGET_APP)) {
+    try {
+      const previous = getDesignatedRequirement(TARGET_APP);
+      if (previous !== meta.requirement) log("macOS code requirement changed. Accessibility or Keychain may request authorization.");
+    } catch {}
+  }
   log(`Build verified in ${(buildMs / 1000).toFixed(1)}s: ${meta.bundleName} ${meta.version} (${meta.bundleId})`);
 
   // 2. Stage copy inside /Applications BEFORE stopping the running app
@@ -232,7 +250,7 @@ async function main() {
   }
   try {
     execFileSync("/usr/bin/ditto", [BUILT_APP, STAGING_APP], { stdio: "pipe" });
-    verifyAppBundle(STAGING_APP);
+    verifyAppBundle(STAGING_APP, verification);
   } catch (err) {
     if (fs.existsSync(STAGING_APP)) fs.rmSync(STAGING_APP, { recursive: true, force: true });
     throw new Error(`Staging copy to /Applications failed (previous version untouched): ${err.message}`);

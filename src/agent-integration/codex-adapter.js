@@ -478,6 +478,7 @@ function createCodexAdapter({
         running: desktopRunning,
         pid: desktop?.pid || null,
         status: clientStatus,
+        accessStatus: desktop?.accessStatus || null,
         hasComposer: Boolean(desktop?.hasComposer),
         isBlankDraft: Boolean(desktop?.isBlankDraft),
         activeSessionTitle: desktop?.activeConversationTitle || "",
