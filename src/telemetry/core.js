@@ -305,6 +305,7 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
       (_, i) => ({ at: starts[0] + i * 3_600_000, value: null }),
     ) : null;
     const options = { client: new Map(), model: new Map(), effort: new Map(), projectId: new Map() };
+    const byAgentRows = new Map();
     for (const row of records.values()) {
       if (row.at < starts[0] || row.at >= starts[days]) continue;
       for (const key of Object.keys(options)) {
@@ -312,13 +313,27 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
       }
       if (!dimensions.every((key, i) => !selected[i] || row[key] === selected[i])) continue;
       rows.push(row);
+      if (row.agent) {
+        let bucket = byAgentRows.get(row.agent);
+        if (!bucket) { bucket = []; byAgentRows.set(row.agent, bucket); }
+        bucket.push(row);
+      }
       if (hours && row.tokens.total !== null) {
         const point = hours[Math.floor((row.at - starts[0]) / 3_600_000)];
         if (point) point.value = (point.value ?? 0) + row.tokens.total;
       }
       buckets[starts.findLastIndex(start => row.at >= start)].push(row);
     }
-    const result = { ...summarize(rows), hours,
+    const byAgent = {};
+    for (const [agentKey, agentEntries] of byAgentRows.entries()) {
+      const agentSummary = summarize(agentEntries);
+      byAgent[agentKey] = {
+        total: agentSummary.tokens.total,
+        tokens: agentSummary.tokens,
+        requests: agentEntries.filter(r => INPUTS.some(k => r.tokens[k] !== null)).length,
+      };
+    }
+    const result = { ...summarize(rows), hours, byAgent,
       options: Object.fromEntries(Object.entries(options).map(([key, values]) => [key, [...values]])),
       daily: buckets.map((entries, index) => ({ at: starts[index], ...summarize(entries) })) };
     if (historyCache.size >= 12) historyCache.delete(historyCache.keys().next().value);

@@ -23,6 +23,8 @@
       hAgo: "{n}h ago",
       teleLast: "Last",
       teleToday: "Today",
+      teleClientToday: "Client today",
+      teleAllToday: "All-platform today",
       teleIdle: "Recent",
     },
     zh: {
@@ -46,6 +48,8 @@
       hAgo: "{n}小时前",
       teleLast: "最近",
       teleToday: "今日",
+      teleClientToday: "本端今日",
+      teleAllToday: "全平台今日累计",
       teleIdle: "最近使用",
     },
     "zh-TW": {
@@ -69,6 +73,8 @@
       hAgo: "{n}小時前",
       teleLast: "最近",
       teleToday: "今日",
+      teleClientToday: "本端今日",
+      teleAllToday: "全平台今日累計",
       teleIdle: "最近使用",
     },
     ja: {
@@ -92,6 +98,8 @@
       hAgo: "{n}時間前",
       teleLast: "直近",
       teleToday: "今日",
+      teleClientToday: "本日",
+      teleAllToday: "全クライアント本日計",
       teleIdle: "最近",
     },
     ko: {
@@ -115,6 +123,8 @@
       hAgo: "{n}시간 전",
       teleLast: "최근",
       teleToday: "오늘",
+      teleClientToday: "오늘",
+      teleAllToday: "전체 오늘 누적",
       teleIdle: "최근",
     },
   };
@@ -336,8 +346,22 @@
     return new Intl.NumberFormat(state.lang, { maximumFractionDigits: 0 }).format(value);
   }
 
+  function formatShortUpdatedTime(at) {
+    if (!Number.isFinite(at)) return "";
+    const diff = Date.now() - at;
+    if (diff < 60_000) return t("justNow");
+    if (diff < 3_600_000) return t("mAgo").replace("{n}", String(Math.floor(diff / 60_000)));
+    try {
+      return new Intl.DateTimeFormat(state.lang || "en", { hour: "2-digit", minute: "2-digit", hour12: false }).format(at);
+    } catch {
+      return "";
+    }
+  }
+
   function renderTelemetrySummary(summary) {
-    if (!summary || (!summary.primary && summary.todayTotal == null)) {
+    const clients = Array.isArray(summary?.clients) ? summary.clients : [];
+    const charLive = summary?.characterLive || null;
+    if (!summary || (!clients.length && !charLive && !summary.primary && summary.todayTotal == null)) {
       if (lastTelemetrySignature !== "") {
         lastTelemetrySignature = "";
         telemetryEl.replaceChildren();
@@ -354,8 +378,54 @@
     const number = new Intl.NumberFormat(state.lang, { maximumFractionDigits: 1 });
     const nodes = [];
 
-    if (summary.primary) {
+    // Extra real-time visible tok/s banner ONLY when Character OS API is actively streaming.
+    if (charLive && charLive.rate != null) {
+      const liveBanner = el("div", "ht-live-banner");
+      const wrap = el("span", "ht-agent-wrap");
+      wrap.append(
+        el("i", "ht-dot is-live"),
+        el("span", "ht-agent", agentNames.character),
+      );
+      if (charLive.model) wrap.append(el("span", "ht-model", charLive.model));
+      liveBanner.append(wrap, el("span", "ht-rate", `≈${number.format(charLive.rate)} tok/s`));
+      nodes.push(liveBanner);
+    }
+
+    // Dedicated per-client rows for Codex and Antigravity (retained even when idle).
+    for (const c of clients) {
+      const block = el("div", "ht-client");
+      const line1 = el("div", "ht-line");
+      const wrap = el("span", "ht-agent-wrap");
+      wrap.append(
+        el("i", `ht-dot${c.active ? " is-active" : ""}`),
+        el("span", "ht-agent", agentNames[c.agent] || c.agent),
+      );
+      if (c.model) wrap.append(el("span", "ht-model", c.model));
+      line1.append(wrap);
+      const stampText = formatShortUpdatedTime(c.updatedAt);
+      if (stampText) line1.append(el("span", "ht-time", stampText));
+      block.append(line1);
+
+      const statsLine = el("div", "ht-stats");
+      const lastStat = el("span", "ht-stat");
+      lastStat.append(
+        el("span", "k", t("teleLast")),
+        el("span", "v", c.lastTotal != null ? `${formatCompactTokens(c.lastTotal)} tok` : "—"),
+      );
+      const ownTodayStat = el("span", "ht-stat");
+      ownTodayStat.append(
+        el("span", "k", t("teleClientToday")),
+        el("span", "v", c.todayTotal != null ? `${formatCompactTokens(c.todayTotal)} tok` : "—"),
+      );
+      statsLine.append(lastStat, ownTodayStat);
+      block.append(statsLine);
+      nodes.push(block);
+    }
+
+    // Fallback when neither Codex nor Antigravity has records yet (e.g., Character OS only)
+    if (!clients.length && summary.primary && !charLive) {
       const p = summary.primary;
+      const block = el("div", "ht-client");
       const line1 = el("div", "ht-line");
       const wrap = el("span", "ht-agent-wrap");
       wrap.append(
@@ -363,33 +433,27 @@
         el("span", "ht-agent", agentNames[p.agent] || p.agent),
       );
       if (p.model) wrap.append(el("span", "ht-model", p.model));
-      const extraActive = Array.isArray(summary.activeAgents) ? Math.max(0, summary.activeAgents.length - 1) : 0;
-      if (extraActive > 0) wrap.append(el("span", "ht-model", `+${extraActive}`));
       line1.append(wrap);
-      if (p.rate != null) {
-        line1.append(el("span", "ht-rate", `≈${number.format(p.rate)} tok/s`));
+      block.append(line1);
+      if (p.lastTotal != null) {
+        const statsLine = el("div", "ht-stats");
+        const lastStat = el("span", "ht-stat");
+        lastStat.append(el("span", "k", t("teleLast")), el("span", "v", `${formatCompactTokens(p.lastTotal)} tok`));
+        statsLine.append(lastStat);
+        block.append(statsLine);
       }
-      nodes.push(line1);
+      nodes.push(block);
     }
 
-    const statsLine = el("div", "ht-stats");
-    if (summary.primary?.lastTotal != null) {
-      const lastStat = el("span", "ht-stat");
-      lastStat.append(
-        el("span", "k", t("teleLast")),
-        el("span", "v", `${formatCompactTokens(summary.primary.lastTotal)} tok`),
-      );
-      statsLine.append(lastStat);
-    }
+    // Distinct all-platform today cumulative total footer.
     if (summary.todayTotal != null) {
-      const todayStat = el("span", "ht-stat");
-      todayStat.append(
-        el("span", "k", t("teleToday")),
+      const allRow = el("div", "ht-all-today");
+      allRow.append(
+        el("span", "k", t("teleAllToday")),
         el("span", "v", `${formatCompactTokens(summary.todayTotal)} tok`),
       );
-      statsLine.append(todayStat);
+      nodes.push(allRow);
     }
-    if (statsLine.childElementCount > 0) nodes.push(statsLine);
 
     telemetryEl.replaceChildren(...nodes);
     telemetryEl.hidden = nodes.length === 0;
@@ -404,7 +468,7 @@
       const summary = await window.petHaloAPI.getTelemetry().catch(() => null);
       if (generation !== telemetryGeneration || !shellEl.classList.contains("is-visible")) return;
       renderTelemetrySummary(summary);
-      const isActive = Boolean(summary?.primary?.active || summary?.primary?.rate != null);
+      const isActive = Boolean(summary?.characterLive || summary?.clients?.some(c => c.active) || summary?.primary?.active);
       scheduleTelemetry(isActive ? 1200 : 4000);
     }, delay);
   }

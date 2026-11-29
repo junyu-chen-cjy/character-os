@@ -244,12 +244,34 @@ test("hoverSnapshot reports active agent, model, latest tokens, and today total 
   assert.equal(activeHover.primary.lastTotal, 50500);
   assert.equal(activeHover.todayTotal, 50500);
 
-  // Even after becoming idle, hover summary still shows recent agent/model + today cumulative tokens
+  // Even after becoming idle, hover summary still shows separate client rows + own vs all-platform totals
   now += 5 * 60_000;
-  const idleHover = hoverSnapshot(liveSnapshot(telemetry, []), telemetry.history(1));
-  assert.ok(idleHover);
-  assert.equal(idleHover.primary.active, false);
-  assert.equal(idleHover.primary.model, "gemini-4-neon-xhigh");
-  assert.equal(idleHover.primary.lastTotal, 50500);
-  assert.equal(idleHover.todayTotal, 50500);
+  // Also add an older idle Codex record and an active Character OS stream
+  ingestCodex(telemetry, RAW, { client: "codex-desktop", model: "gpt-6.2-sol", active: false }, {
+    type: "token_usage_record",
+    timestamp: new Date(now - 60 * 60_000).toISOString(),
+    payload: { response_id: "resp-hover-codex", usage: { input_tokens: 1000, cached_input_tokens: 400, output_tokens: 200, total_tokens: 1200 } },
+  });
+  const charMeta = { sessionId: "char-live-hover", agent: "character", client: "character-os", model: "deepseek-chat" };
+  telemetry.session(charMeta, now - 1_000, { active: true, resetStream: true });
+  telemetry.visible(charMeta, now - 500, 60, "character-visible-stream");
+
+  const splitHover = hoverSnapshot(liveSnapshot(telemetry, []), telemetry.history(1));
+  assert.ok(splitHover);
+  assert.equal(splitHover.clients.length, 2);
+  const codexRow = splitHover.clients.find(c => c.agent === "codex");
+  const agRow = splitHover.clients.find(c => c.agent === "antigravity");
+  assert.equal(codexRow.model, "gpt-6.2-sol");
+  assert.equal(codexRow.active, false);
+  assert.equal(codexRow.lastTotal, 1200);
+  assert.equal(codexRow.todayTotal, 1200);
+  assert.ok(codexRow.updatedAt);
+  assert.equal(agRow.model, "gemini-4-neon-xhigh");
+  assert.equal(agRow.active, false);
+  assert.equal(agRow.lastTotal, 50500);
+  assert.equal(agRow.todayTotal, 50500);
+  assert.equal(splitHover.todayTotal, 51700);
+  assert.ok(splitHover.characterLive);
+  assert.equal(splitHover.characterLive.model, "deepseek-chat");
+  assert.ok(splitHover.characterLive.rate > 0);
 });

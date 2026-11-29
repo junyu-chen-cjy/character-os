@@ -13,7 +13,7 @@ const isWin = process.platform === "win32";
 const HALO_WIDTH = 304;
 const HALO_DEFAULT_HEIGHT = 186;
 const HALO_MIN_HEIGHT = 96;
-const HALO_MAX_HEIGHT = 340;
+const HALO_MAX_HEIGHT = 380;
 const HALO_PET_GAP = 1;
 const EDGE_MARGIN = 8;
 const BUBBLE_GAP = 6;

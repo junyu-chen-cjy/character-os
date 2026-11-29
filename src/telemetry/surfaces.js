@@ -70,13 +70,52 @@ function hoverSnapshot(live, today = null) {
     };
   };
 
-  const primary = pickPrimary();
   const todayTotal = today?.tokens?.total ?? null;
-  if (!primary && todayTotal == null) return null;
+  const byAgentToday = today?.byAgent || {};
+
+  // Build dedicated per-client summaries for Codex and Antigravity, preserving
+  // last known model, request tokens, own today cumulative tokens, and timestamp even when idle.
+  const summarizeClient = (agentId) => {
+    const matching = live.items.filter(item => item && item.agent === agentId);
+    const activeItem = matching.find(item => item.active) || null;
+    const usageItem = matching.find(item => item.usage?.value?.total != null) || null;
+    const best = activeItem || usageItem || matching[0] || null;
+    const ownTodayRaw = byAgentToday[agentId]?.total;
+    const ownTodayTotal = ownTodayRaw != null
+      ? ownTodayRaw
+      : (todayTotal != null ? 0 : null);
+    if (!best && ownTodayRaw == null) return null;
+    return {
+      agent: agentId,
+      client: best?.client || agentId,
+      active: Boolean(activeItem),
+      model: activeItem?.model || usageItem?.model || best?.model || null,
+      lastTotal: usageItem?.usage?.value?.total ?? best?.usage?.value?.total ?? null,
+      todayTotal: ownTodayTotal,
+      updatedAt: usageItem?.usage?.sampledAt ?? activeItem?.at ?? best?.at ?? null,
+    };
+  };
+
+  const clients = ["codex", "antigravity"].map(summarizeClient).filter(Boolean);
+
+  // Surface live visible tok/s ONLY when Character OS API is genuinely streaming right now.
+  const charStreaming = live.items.find(item => item && item.agent === "character" && item.active && item.rate?.value != null);
+  const characterLive = charStreaming ? {
+    agent: "character",
+    model: charStreaming.model || null,
+    rate: charStreaming.rate.value,
+    lastTotal: charStreaming.usage?.value?.total ?? null,
+    at: charStreaming.at ?? null,
+  } : null;
+
+  const primary = pickPrimary();
+  if (!primary && !clients.length && !characterLive && todayTotal == null) return null;
 
   return {
     primary,
     activeAgents: activeAgents.slice(0, 3),
+    clients,
+    characterLive,
     todayTotal,
     updatedAt: live.at ?? Date.now(),
   };
