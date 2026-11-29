@@ -13,14 +13,30 @@
   const labels = {
     en: {
       live: "Overview", details: "Agents", consumptionSection: "Token consumption trend",
-      liveStreamSection: "Real-time visible output",
+      liveStreamSection: "Generation throughput",
       daily: "Tokens today", latestSpend: "Latest request", avgSpendRate: "Range avg spend rate", active: "Active sessions",
       rate: "Live visible speed", average: "Avg. generation output",
-      trace: "Visible output · last 60 seconds (Character OS SSE)", estimated: "Est.",
+      estimated: "Est.", tokenizer: "Local tokenizer", native: "Native counts & timing",
+      speed60: "Last 60 seconds", speedHour: "Last hour",
+      modelWindow: "Model output · active item windows",
+      visibleWindow: "Visible text · message windows", reasoningWindow: "Reasoning · item windows",
+      requestWindow: "Model output · request start to finish",
+      decodeWindow: "Model output · native streaming phase",
+      visibleStream: "Visible output · SSE text", visibleRequest: "Visible text · first to last chunk",
+      speedBasis: "Throughput measurement", lastMeasured: "Latest measured request", sessionAvg: "Session average",
+      sessionPeak: "Session peak", sampleCount: "Output tokens", sampleDuration: "Measured window",
+      speedNoSample: "No measurable samples in this window", speedIdle: "Idle", speedUnknown: "Generation state unavailable",
+      speedWaiting: "Waiting for first output", speedGenerating: "Generating", speedTools: "Tool execution",
+      liveSpeedEmpty: "No visible SSE text in the last 60 seconds",
+      liveSpeedSource: "Streaming text observed locally · estimated tokens",
+      codexSpeedSource: "Completed rollout items · tool execution excluded · total model output includes reasoning",
+      antigravitySpeedSource: "Completed SQLite requests · model output includes reasoning and generated tool arguments",
+      estimatedRequestSource: "Completed SSE requests · estimated text tokens",
+      responseTokens: "Non-thinking output", generationReasoning: "Thinking output",
+      "visible-3s": "last 3 seconds", "turn-ttft": "turn", "request-ttft": "request",
+      "codex-item-timing": "Codex rollout timings", "antigravity-native-timing": "Antigravity SQLite timings",
       waiting: "Waiting for telemetry…", missing: "Unavailable", noHistory: "No recorded token usage in this range",
       zeroHistory: "Recorded 0 tokens in this range",
-      noStream: "Live visible tok/s is currently available only during Character OS API streaming. Codex and Antigravity do not expose a live visible token stream — see real token consumption above.",
-      liveUnavailableBadge: "Unavailable (Codex / Antigravity do not expose live stream)",
       input: "Input", uncached: "Uncached input", cached: "Cached input",
       output: "Output", reasoning: "Reasoning", total: "Total tokens", cumulativeTotal: "Cumulative total",
       context: "Context", ttft: "First output",
@@ -33,9 +49,8 @@
       yUnit1m: "Tokens / 5s (bucket sum)", yUnit1h: "Tokens / min (bucket sum)",
       yUnit1d: "Tokens / hour (bucket sum)", yUnitDay: "Tokens / day (bucket sum)",
       yUnitCum: "Cumulative tokens (from range start)",
-      yUnitLive: "Visible tok/s (est.)",
       metaYUnit: "Y-axis", metaPeakBucket: "Peak bucket", metaRangeCum: "Range cumulative",
-      metaYMax: "Y-axis ceiling", metaPeakRate: "60s peak",
+      metaYMax: "Y-axis ceiling",
       partialCoverageTag: "Partial coverage (records start {since})",
       aggRate: "Range avg spend rate: {rate} tok/min",
       aggRateSub: "Range: {range}",
@@ -48,7 +63,6 @@
       rateCoverageFull: "Coverage: local history spans the selected range start.",
       rateCoveragePartial: "Incomplete coverage: local telemetry records begin at {since}, after the start of this range.",
       rateDistinction: "Per-bucket mode shows the sum of recorded tokens inside each time bucket (not an average). Cumulative mode sums from the range start.",
-      speedDistinction: "Strictly separate metrics: Range avg spend rate (tok/min, above) aggregates completed requests; Live visible speed (tok/s, here) measures active Character OS SSE text only; Avg. generation output (tok/s, below in Agents) reflects completed-message visible averages (Codex message timing / Character OS first-to-last).",
       latestRequestText: "Latest request: {client} · {model} · {total} tok (in {input} / cached {cached} / out {output}) · {time} · {source}",
       latestRequestNone: "Latest request: no matching token records in this range",
       tooltipRequests: "Requests", tooltipCurrentBucket: "In progress",
@@ -70,14 +84,30 @@
     },
     zh: {
       live: "遥测概览", details: "Agent 明细", consumptionSection: "Token 消耗趋势",
-      liveStreamSection: "实时可见输出吞吐",
+      liveStreamSection: "生成吞吐",
       daily: "今日累计 Token", latestSpend: "最近一次请求", avgSpendRate: "区间平均消耗速率", active: "活跃会话",
       rate: "实时可见输出速度", average: "单次生成平均输出速度",
-      trace: "可见输出 · 最近 60 秒（Character OS 模型流）", estimated: "估算",
+      estimated: "估算", tokenizer: "本地分词器", native: "原生计数与计时",
+      speed60: "最近 60 秒", speedHour: "最近一小时",
+      modelWindow: "模型总输出 · 模型活动窗口",
+      visibleWindow: "可见正文 · 消息时间窗", reasoningWindow: "推理输出 · 推理时间窗",
+      requestWindow: "模型总输出 · 请求起止",
+      decodeWindow: "模型总输出 · 原生流式阶段",
+      visibleStream: "可见输出 · SSE 文本", visibleRequest: "可见正文 · 首末文本增量",
+      speedBasis: "吞吐采样口径", lastMeasured: "最近一次可测请求", sessionAvg: "会话均速",
+      sessionPeak: "会话峰值", sampleCount: "输出 Token", sampleDuration: "实测时间窗",
+      speedNoSample: "当前时段没有可测样本", speedIdle: "空闲", speedUnknown: "生成状态不可用",
+      speedWaiting: "等待首个输出", speedGenerating: "正在生成", speedTools: "工具执行",
+      liveSpeedEmpty: "最近 60 秒没有可见 SSE 文本",
+      liveSpeedSource: "本机观测流式文本 · Token 数为估算",
+      codexSpeedSource: "请求完成后的会话日志采样 · 排除工具执行 · 模型总输出包含推理",
+      antigravitySpeedSource: "请求完成后的 SQLite 采样 · 模型总输出包含推理及生成的工具参数",
+      estimatedRequestSource: "SSE 请求完成后采样 · 正文 Token 数为估算",
+      responseTokens: "非推理输出", generationReasoning: "推理输出",
+      "visible-3s": "最近 3 秒", "turn-ttft": "回合", "request-ttft": "请求",
+      "codex-item-timing": "Codex 会话计时", "antigravity-native-timing": "Antigravity SQLite 计时",
       waiting: "正在读取遥测…", missing: "不可用", noHistory: "此时间范围内暂无真实消耗记录",
       zeroHistory: "此时间范围内记录为 0 Token",
-      noStream: "当前仅 Character OS 模型 API 流式生成时提供实时可见输出 tok/s；Codex 与 Antigravity 暂不可获取实时可见输出流，请在上方查看真实 Token 消耗趋势。",
-      liveUnavailableBadge: "不可用（Codex / Antigravity 暂不提供实时可见流）",
       input: "输入", uncached: "非缓存输入", cached: "缓存输入",
       output: "输出", reasoning: "推理 Token", total: "总 Token", cumulativeTotal: "累计总 Token",
       context: "上下文", ttft: "首个输出",
@@ -90,9 +120,8 @@
       yUnit1m: "Token / 5 秒（桶内总和）", yUnit1h: "Token / 分钟（桶内总和）",
       yUnit1d: "Token / 小时（桶内总和）", yUnitDay: "Token / 日（桶内总和）",
       yUnitCum: "累计 Token（自区间起点累加）",
-      yUnitLive: "实时可见 tok/s（估算）",
       metaYUnit: "纵轴单位", metaPeakBucket: "峰值单桶", metaRangeCum: "区间累计",
-      metaYMax: "纵轴上界", metaPeakRate: "60 秒峰值",
+      metaYMax: "纵轴上界",
       partialCoverageTag: "数据覆盖不完整（本机记录始于 {since}）",
       aggRate: "区间平均消耗速率：{rate} tok/min",
       aggRateSub: "当前区间：{range}",
@@ -105,7 +134,6 @@
       rateCoverageFull: "数据覆盖：本机历史记录早于当前所选区间起点。",
       rateCoveragePartial: "数据覆盖不完整：本机记录始于 {since}，晚于当前所选区间起点，请结合实际采样范围解读。",
       rateDistinction: "分时段模式表示每个时间桶内的 Token 用量总和（非平均值）；累计模式表示自选定区间起点起的累计用量。",
-      speedDistinction: "三类速率严格区分：① 区间平均消耗速率（tok/min，见上方）按已完成请求聚合；② 实时可见输出速度（tok/s，本区）仅测量 Character OS 正在输出的可见文本流；③ 单次生成平均输出速度（tok/s，见下方 Agent 明细，含 Codex 已完成消息估算与 Character OS 首尾可见速率）。",
       latestRequestText: "最近一次请求：{client} · {model} · {total} tok（输入 {input} / 缓存 {cached} / 输出 {output}）· {time} · {source}",
       latestRequestNone: "最近一次请求：当前筛选范围内暂无记录",
       tooltipRequests: "请求数", tooltipCurrentBucket: "当前时段",
@@ -130,6 +158,12 @@
   let lang = "en";
   let range = "1h";
   let chartMode = "interval"; // "interval" | "cumulative"
+  let speedRange = "1m";
+  const speedCards = new Map();
+  const speedChoices = {
+    codex: { model: "modelWindow", visible: "visibleWindow", reasoning: "reasoningWindow" },
+    antigravity: { model: "requestWindow", decode: "decodeWindow" },
+  };
   let enabled = false;
   let timer;
   let generation = 0;
@@ -219,7 +253,7 @@
 
   function provenance(metric) {
     return [t(metric.source), t(metric.accuracy === "estimated" ? "estimated" : metric.accuracy),
-      time(metric.sampledAt), metric.scope].join(" · ");
+      time(metric.sampledAt), metric.scope && t(metric.scope)].filter(Boolean).join(" · ");
   }
 
   function computeNiceYAxis(maxValue, targetTicks = 5) {
@@ -381,12 +415,24 @@
 
   function populateLiveTooltip(tip, point) {
     const header = element("div", "telemetry-tooltip-title");
-    header.append(element("span", "", clockTime(point.at)));
+    header.append(element("span", "", [clockTime(point.at), point.model, point.sessionId && `#${point.sessionId.slice(0, 6)}`]
+      .filter(Boolean).join(" · ")));
     const grid = element("div", "telemetry-tooltip-grid");
     grid.append(
-      element("span", "telemetry-tooltip-k", t("tooltipLiveSpeed")),
-      element("span", "telemetry-tooltip-v is-total", point.value == null ? t("missing") : `${number(point.value, 1)} tok/s · ${t("estimated")}`),
+      element("span", "telemetry-tooltip-k", point.type ? t("lastMeasured") : t("tooltipLiveSpeed")),
+      element("span", "telemetry-tooltip-v is-total", point.value == null ? t("missing") : `${number(point.value, 1)} tok/s · ${t(point.accuracy || "estimated")}`),
     );
+    const rows = [
+      ["sampleCount", point.outputTokens == null ? null : number(point.outputTokens)],
+      ["sampleDuration", point.durationMs == null ? null : `${number(point.durationMs / 1000, 2)} s`],
+      ["ttft", point.ttftMs == null ? null : `${number(point.ttftMs)} ms`],
+      ["generationReasoning", point.breakdown?.reasoning == null ? null : number(point.breakdown.reasoning)],
+      ["responseTokens", point.breakdown?.response == null ? null : number(point.breakdown.response)],
+    ];
+    for (const [key, value] of rows) {
+      if (value == null) continue;
+      grid.append(element("span", "telemetry-tooltip-k", t(key)), element("span", "telemetry-tooltip-v", value));
+    }
     tip.replaceChildren(header, grid);
   }
 
@@ -400,7 +446,7 @@
     tip.style.left = `${left}px`;
   }
 
-  function renderSvgChart(host, { points, activeRange, mode, emptyText, ariaLabel, liveMode = false }) {
+  function renderSvgChart(host, { points, activeRange, mode, emptyText, ariaLabel, liveMode = false, discrete = null }) {
     const getVal = p => (mode === "cumulative" ? p.cumulative : p.value);
     const values = points.map(getVal).filter(v => v != null && Number.isFinite(v));
     if (!values.length) {
@@ -447,7 +493,9 @@
     }
 
     const n = points.length;
+    const xAtTime = at => pad.left + (at - discrete.startAt) / (discrete.endAt - discrete.startAt) * plotW;
     const xAtIndex = (index) => {
+      if (discrete) return xAtTime(points[index].at);
       if (mode === "interval" && !liveMode) {
         return pad.left + (index + 0.5) * (plotW / n);
       }
@@ -456,19 +504,25 @@
     const yAtValue = (val) => pad.top + plotH - Math.max(0, Math.min(1, val / yAxis.max)) * plotH;
 
     // X-axis ticks (dynamic density, zero overlap)
-    const xTickIndices = selectXTicks(points, activeRange, plotW);
-    for (const idx of xTickIndices) {
-      const cx = xAtIndex(idx);
-      const anchor = idx === 0 ? "start" : idx === n - 1 ? "end" : "middle";
-      const labelX = idx === 0 ? Math.max(pad.left, cx - 2) : idx === n - 1 ? Math.min(pad.left + plotW, cx + 2) : cx;
+    const tickCount = plotW >= 460 ? 5 : 3;
+    const xTicks = discrete
+      ? Array.from({ length: tickCount }, (_, i) => {
+        const at = discrete.startAt + (discrete.endAt - discrete.startAt) * i / (tickCount - 1);
+        return { at, x: xAtTime(at), edge: i === 0 ? "start" : i === tickCount - 1 ? "end" : "middle" };
+      })
+      : selectXTicks(points, activeRange, plotW).map(idx => ({ at: points[idx].at, x: xAtIndex(idx),
+        edge: idx === 0 ? "start" : idx === n - 1 ? "end" : "middle" }));
+    for (const { at, x: cx, edge } of xTicks) {
+      const labelX = edge === "start" ? Math.max(pad.left, cx - 2)
+        : edge === "end" ? Math.min(pad.left + plotW, cx + 2) : cx;
       svg.append(svgEl("line", {
         class: "telemetry-axis-line",
         x1: cx, y1: pad.top + plotH, x2: cx, y2: pad.top + plotH + 4,
       }));
       svg.append(svgEl("text", {
         class: "telemetry-tick-text",
-        x: labelX, y: height - 6, "text-anchor": anchor,
-      }, formatXTick(points[idx].at, activeRange)));
+        x: labelX, y: height - 6, "text-anchor": edge,
+      }, formatXTick(at, activeRange)));
     }
 
     const barRefs = [];
@@ -501,6 +555,10 @@
         } else {
           barRefs.push(null);
         }
+      }
+    } else if (discrete) {
+      for (let i = 0; i < n; i++) {
+        svg.append(svgEl("circle", { class: "telemetry-dot", cx: xAtIndex(i), cy: yAtValue(points[i].value), r: 3 }));
       }
     } else {
       // Cumulative or Live: area + crisp polyline + subtle dots + hover crosshair
@@ -589,6 +647,20 @@
       const rect = svg.getBoundingClientRect();
       if (!rect.width) return;
       const svgX = ((ev.clientX - rect.left) / rect.width) * width;
+      if (discrete) {
+        const svgY = ((ev.clientY - rect.top) / rect.height) * height;
+        let nearest = -1;
+        let distance = 13;
+        for (let i = 0; i < n; i++) {
+          const delta = Math.hypot(svgX - xAtIndex(i), svgY - yAtValue(points[i].value));
+          if (delta < distance) {
+            distance = delta;
+            nearest = i;
+          }
+        }
+        setHoverIndex(nearest);
+        return;
+      }
       const rel = Math.max(0, Math.min(1, (svgX - pad.left) / plotW));
       const idx = (mode === "interval" && !liveMode)
         ? Math.min(n - 1, Math.floor(rel * n))
@@ -692,35 +764,94 @@
     targets.historySources.textContent = srcText ? `${t("sourcesPrefix")}: ${srcText}` : "";
   }
 
-  function renderLiveSection(live) {
-    const hasLiveRate = live?.rate != null;
-    if (targets.liveRateBadge) {
-      targets.liveRateBadge.className = `telemetry-live-rate-badge${hasLiveRate ? " is-live" : ""}`;
-      targets.liveRateBadge.textContent = hasLiveRate
-        ? `${number(live.rate, 1)} tok/s · ${t("estimated")}`
-        : t("liveUnavailableBadge");
-    }
-    const stats = renderSvgChart(targets.liveChart, {
-      points: live?.series || [],
-      activeRange: "live",
-      mode: "cumulative",
-      emptyText: t("noStream"),
-      ariaLabel: t("trace"),
-      liveMode: true,
-    });
-    if (targets.liveMetaBar) {
-      const nodes = [];
-      const u = element("span", "");
-      u.append(document.createTextNode(`${t("metaYUnit")}：`), element("strong", "", t("yUnitLive")));
-      nodes.push(u);
-      if (stats.peak != null) {
-        const pk = element("span", "");
-        pk.append(document.createTextNode(`${t("metaPeakRate")}：`), element("strong", "", `${number(stats.peak, 1)} tok/s · ${t("estimated")}`));
-        nodes.push(pk);
+  function generationCard(agent, name) {
+    if (speedCards.has(agent)) return speedCards.get(agent);
+    const card = element("section", "telemetry-card");
+    const head = element("div", "telemetry-card-head telemetry-head-wrap");
+    const badge = element("span", "telemetry-live-rate-badge");
+    const controls = element("div", "telemetry-controls");
+    const choices = speedChoices[agent];
+    let select = null;
+    if (choices) {
+      select = element("select", "ui-btn");
+      for (const key of Object.keys(choices)) {
+        const option = element("option");
+        option.value = key;
+        select.append(option);
       }
-      targets.liveMetaBar.replaceChildren(...nodes);
+      select.addEventListener("change", () => { if (last) renderLiveSection(last.live); });
+      controls.append(select);
+    }
+    controls.append(badge);
+    head.append(element("h3", "", name), controls);
+    const details = element("dl", "telemetry-metrics telemetry-small-metrics");
+    const basis = element("p", "note");
+    const chart = element("div", "telemetry-chart-host");
+    card.append(head, details, chart, basis);
+    targets.generationCharts.append(card);
+    const result = { select, badge, details, basis, chart };
+    speedCards.set(agent, result);
+    return result;
+  }
+
+  function renderLiveSection(live) {
+    const at = live.at;
+    const startAt = at - (speedRange === "1m" ? 60_000 : 3_600_000);
+    for (const button of targets.speedRanges.querySelectorAll("[data-speed-range]")) {
+      button.setAttribute("aria-pressed", String(button.dataset.speedRange === speedRange));
+    }
+    for (const [agent, name] of Object.entries(agents)) {
+      const { select, badge, details, basis, chart } = generationCard(agent, name);
+      const sse = agent === "character" && speedRange === "1m";
+      const type = select?.value || "visible";
+      const sourceLabel = agent === "codex" ? "codexSpeedSource"
+        : agent === "antigravity" ? "antigravitySpeedSource" : sse ? "liveSpeedSource" : "estimatedRequestSource";
+      const methodLabel = select ? speedChoices[agent][type] : sse ? "visibleStream" : "visibleRequest";
+      if (select) {
+        select.setAttribute("aria-label", `${name} · ${t("speedBasis")}`);
+        for (const option of select.options) option.textContent = t(speedChoices[agent][option.value]);
+      }
+      const items = live.items.filter(item => item.agent === agent);
+      const active = items.find(item => item.generationPhase && item.generationPhase !== "idle") || items.find(item => item.active);
+      const measured = items.filter(item => item.generation?.[type]).sort((a, b) =>
+        b.generation[type].latest.sampledAt - a.generation[type].latest.sampledAt)[0];
+      const item = active?.generation?.[type] ? active : measured || active || items[0];
+      const summary = item?.generation?.[type];
+      const ttft = item?.ttft;
+      const states = { idle: "speedIdle", waiting: "speedWaiting", generating: "speedGenerating", tools: "speedTools" };
+      const phase = active?.generationPhase ?? (!active && items.length ? "idle" : null);
+      const rate = agent === "character" ? live.rate : null;
+      badge.classList.toggle("is-live", rate != null || phase === "generating");
+      badge.textContent = rate != null ? `${number(rate, 1)} tok/s · ${t("estimated")}`
+        : t(states[phase] || "speedUnknown");
+      const stat = (key, metric) => metricBlock(key, speed(metric?.value), metric);
+      details.replaceChildren(
+        stat("lastMeasured", summary?.latest),
+        stat("sessionAvg", summary?.average),
+        stat("sessionPeak", summary?.peak),
+        metricBlock("ttft", ttft ? `${number(ttft.value)} ms` : t("missing"), ttft),
+      );
+      const requests = (live.generationPoints?.[agent] || [])
+        .filter(point => point.type === type && point.at >= startAt);
+      renderSvgChart(chart, {
+        points: sse ? live.series : requests,
+        activeRange: sse ? "live" : speedRange,
+        mode: sse ? "cumulative" : "interval",
+        emptyText: t(sse ? "liveSpeedEmpty" : "speedNoSample"),
+        ariaLabel: `${name} · ${t(methodLabel)} · tok/s`,
+        liveMode: true,
+        discrete: sse ? null : { startAt, endAt: at },
+      });
+      basis.textContent = `${t(methodLabel)} (tok/s) · ${t(sourceLabel)}`;
     }
   }
+
+  targets.speedRanges.addEventListener("click", event => {
+    const range = event.target.closest("[data-speed-range]")?.dataset.speedRange;
+    if (!range || range === speedRange) return;
+    speedRange = range;
+    if (last) renderLiveSection(last.live);
+  });
 
   function renderAgents(items) {
     const sections = Object.entries(agents).map(([agent, name]) => {
@@ -744,7 +875,8 @@
         const metrics = element("dl", "telemetry-metrics telemetry-small-metrics");
         metrics.append(
           metricBlock("rate", speed(item.rate?.value), item.rate),
-          metricBlock("average", speed(item.averageRate?.value), item.averageRate),
+          metricBlock("average", speed((item.generation?.model?.latest ?? item.averageRate)?.value),
+            item.generation?.model?.latest ?? item.averageRate),
           metricBlock("ttft", item.ttft ? `${number(item.ttft.value)} ms` : t("missing"), item.ttft),
           metricBlock("context", contextText, item.context),
         );

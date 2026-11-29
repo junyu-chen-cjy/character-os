@@ -128,7 +128,7 @@ function createGenerationHistory({ now, cutoff, onRecord, onChange }) {
       if (row.at < at - HOUR_MS) { recent.delete(id); continue; }
       if (row.at > at) continue;
       for (const [type, sample] of Object.entries(row.metrics)) {
-        result[row.agent].push({ at: row.at, sessionId: row.sessionId, model: row.model, type,
+        result[row.agent].push({ at: row.at, sessionId: row.sessionId, client: row.client, model: row.model, type,
           value: 1000 * sample.tokens / sample.durationMs, accuracy: sample.accuracy,
           durationMs: sample.durationMs, outputTokens: sample.tokens, ttftMs: row.ttftMs, breakdown: row.breakdown });
       }

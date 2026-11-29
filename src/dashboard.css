@@ -440,6 +440,8 @@ html[data-platform="mac"] .top, html[data-platform="mac"] .side-drag { -webkit-a
 .telemetry-info-wrap:focus-within .telemetry-info-popover { display: block; }
 .telemetry-live-rate-badge { font-size: var(--fs-xs); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text-3); padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); }
 .telemetry-live-rate-badge.is-live { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: var(--accent-bg); }
+.telemetry-generation-charts { display: grid; gap: 10px; }
+.telemetry-generation-charts .telemetry-metrics { margin: 8px 0; }
 .telemetry-no-chart { display: grid; place-items: center; height: 96px; margin: 0; color: var(--text-3); font-size: var(--fs-sm); text-align: center; padding: 0 12px; }
 .telemetry-period, .telemetry-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
 .telemetry-period [aria-pressed="true"] { color: var(--text); background: var(--surface-3); }

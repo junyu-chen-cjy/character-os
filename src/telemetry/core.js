@@ -214,6 +214,7 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
       }
       if (fields.active !== undefined) current.active = fields.active;
       if (Number.isFinite(fields.recentActiveUntil)) current.recentActiveUntil = fields.recentActiveUntil;
+      if (fields.generationPhase !== undefined) current.generationPhaseAt = at;
       for (const key of ["usage", "context", "ttft", "completedAverage", "generationPhase"]) {
         if (fields[key] !== undefined) current[key] = fields[key];
       }
@@ -275,7 +276,8 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
         sessionId: item.sessionId, agent: item.agent, client: item.client, project: item.project ?? null,
         model: item.model ?? null, effort: item.effort ?? null, at: item.at, active: isActive,
         usage: item.usage ?? null, context: item.context ?? null, ttft: item.ttft ?? null,
-        generationPhase: item.generationPhase && (item.generationPhase === "idle" || at - item.at < 30_000) ? item.generationPhase : null,
+        generationPhase: item.generationPhase && (item.generationPhase === "idle" || at - item.generationPhaseAt < 30_000)
+          ? item.generationPhase : null,
         rate: sourceMetric(liveRate, item.streamSource, item.lastOutputAt, "visible-3s"),
         averageRate: sourceMetric(duration > 0 ? item.estimatedTokens / duration : null,
           item.streamSource, item.lastOutputAt, "visible-first-to-last") ?? item.completedAverage ?? null,
@@ -294,7 +296,7 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
     for (const agent of Object.keys(generationPoints)) {
       const lastPoint = generationPoints[agent].reduce((latest, point) => !latest || point.at > latest.at ? point : latest, null);
       if (lastPoint && !items.some(item => item.sessionId === lastPoint.sessionId)) {
-        items.push({ sessionId: lastPoint.sessionId, agent, model: lastPoint.model, at: lastPoint.at, active: false });
+        items.push({ sessionId: lastPoint.sessionId, agent, client: lastPoint.client, model: lastPoint.model, at: lastPoint.at, active: false });
       }
     }
     for (const item of items) {

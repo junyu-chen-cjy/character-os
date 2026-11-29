@@ -80,6 +80,8 @@ function hoverSnapshot(live, today = null) {
     const activeItem = matching.find(item => item.active) || null;
     const usageItem = matching.find(item => item.usage?.value?.total != null) || null;
     const best = activeItem || usageItem || matching[0] || null;
+    const speedItem = matching.find(item => item.active && item.generation?.model)
+      || matching.find(item => item.generation?.model);
     const ownTodayRaw = byAgentToday[agentId]?.total;
     const ownTodayTotal = ownTodayRaw != null
       ? ownTodayRaw
@@ -92,6 +94,7 @@ function hoverSnapshot(live, today = null) {
       model: activeItem?.model || usageItem?.model || best?.model || null,
       lastTotal: usageItem?.usage?.value?.total ?? best?.usage?.value?.total ?? null,
       todayTotal: ownTodayTotal,
+      completedRate: speedItem?.generation.model.latest ?? null,
       updatedAt: usageItem?.usage?.sampledAt ?? activeItem?.at ?? best?.at ?? null,
     };
   };

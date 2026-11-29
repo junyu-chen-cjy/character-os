@@ -22,6 +22,7 @@
       mAgo: "{n}m ago",
       hAgo: "{n}h ago",
       teleLast: "Last",
+      teleLastAverage: "Last avg",
       teleToday: "Today",
       teleClientToday: "Client today",
       teleAllToday: "All-platform today",
@@ -47,6 +48,7 @@
       mAgo: "{n}分钟前",
       hAgo: "{n}小时前",
       teleLast: "最近",
+      teleLastAverage: "请求均速",
       teleToday: "今日",
       teleClientToday: "本端今日",
       teleAllToday: "全平台今日累计",
@@ -72,6 +74,7 @@
       mAgo: "{n}分鐘前",
       hAgo: "{n}小時前",
       teleLast: "最近",
+      teleLastAverage: "請求均速",
       teleToday: "今日",
       teleClientToday: "本端今日",
       teleAllToday: "全平台今日累計",
@@ -97,6 +100,7 @@
       mAgo: "{n}分前",
       hAgo: "{n}時間前",
       teleLast: "直近",
+      teleLastAverage: "直近平均",
       teleToday: "今日",
       teleClientToday: "本日",
       teleAllToday: "全クライアント本日計",
@@ -122,6 +126,7 @@
       mAgo: "{n}분 전",
       hAgo: "{n}시간 전",
       teleLast: "최근",
+      teleLastAverage: "최근 평균",
       teleToday: "오늘",
       teleClientToday: "오늘",
       teleAllToday: "전체 오늘 누적",
@@ -404,6 +409,11 @@
       line1.append(wrap);
       const stampText = formatShortUpdatedTime(c.updatedAt);
       if (stampText) line1.append(el("span", "ht-time", stampText));
+      if (c.completedRate) {
+        const speed = number.format(c.completedRate.value);
+        const label = el("span", "ht-time", `${t("teleLastAverage")} ${speed} tok/s`);
+        line1.append(label);
+      }
       block.append(line1);
 
       const statsLine = el("div", "ht-stats");

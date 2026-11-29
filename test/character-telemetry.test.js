@@ -273,6 +273,30 @@ test("reader checkpoints only complete lines and recognizes same-size rewrites",
   assert.deepEqual(loaded, [1, 2, 3, 4]);
 });
 
+test("generation replay merges timing state at the old checkpoint without replaying usage", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "character-generation-replay-"));
+  const file = path.join(root, "events.jsonl");
+  fs.writeFileSync(file, "first\nsecond\nthird\n");
+  const stat = fs.statSync(file);
+  let cursor = { identity: [stat.dev, stat.ino, stat.birthtimeMs].join(":"), offset: 13, state: { counted: 2 } };
+  const seen = [];
+  const reader = createJsonlReader({ sources: [{
+    root, matches: () => true, discover: async () => [file], key: () => "file", replayTail: 64,
+    finishReplay: (state, replay) => ({ ...state, generation: replay.generation }),
+    onLine(_file, state, line, options) {
+      const replay = options?.replay === true;
+      seen.push({ line, replay });
+      return { ...state, generation: (state.generation ?? 0) + 1,
+        ...(!replay && { counted: state.counted + 1 }) };
+    },
+  }], loadCursor: () => cursor, saveCursor: (_id, value) => { cursor = structuredClone(value); } });
+  t.after(() => { reader.stop(); fs.rmSync(root, { recursive: true, force: true }); });
+  reader.start();
+  for (let attempt = 0; attempt < 50 && cursor.offset !== stat.size; attempt++) await delay(20);
+  assert.deepEqual(seen, [{ line: "first", replay: true }, { line: "second", replay: true }, { line: "third", replay: false }]);
+  assert.deepEqual(cursor.state, { counted: 3, generation: 3 });
+});
+
 test("consumption trend supports 1m/1h/1d/7d/30d, cumulative curve, session filter, change subscription, and no-data vs zero", () => {
   let now = new Date(2026, 10, 29, 16, 10, 30).getTime();
   const events = [];

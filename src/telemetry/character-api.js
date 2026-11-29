@@ -26,9 +26,12 @@ function createCharacterObserver(telemetry, { sessionId, model, effort, retry: u
       const clockStart = performance.now();
       const currentTime = () => startedAt + Math.round(performance.now() - clockStart);
       let firstOutputAt = null;
+      let firstVisibleAt = null;
+      let lastVisibleAt = null;
+      let visibleTokens = 0;
       let tokens = null;
       let resolvedMeta = meta;
-      telemetry.session(meta, startedAt, { active: true, resetStream: true });
+      telemetry.session(meta, startedAt, { active: true, resetStream: true, generationPhase: "waiting" });
 
       function output({ text, streaming, tool } = {}) {
         if (!text && !tool) return;
@@ -39,7 +42,12 @@ function createCharacterObserver(telemetry, { sessionId, model, effort, retry: u
             streaming ? "first-model-output" : "first-response-output") });
         }
         if (streaming && text) {
-          telemetry.visible(resolvedMeta, at, estimateVisibleTokens(text), "character-visible-stream");
+          const estimated = estimateVisibleTokens(text);
+          firstVisibleAt ??= at;
+          lastVisibleAt = at;
+          visibleTokens += estimated;
+          telemetry.session(resolvedMeta, at, { generationPhase: "generating", silent: true });
+          telemetry.visible(resolvedMeta, at, estimated, "character-visible-stream");
         }
       }
 
@@ -53,11 +61,16 @@ function createCharacterObserver(telemetry, { sessionId, model, effort, retry: u
         finish(outcome) {
           const endedAt = currentTime();
           const ttftMs = firstOutputAt === null ? null : count(firstOutputAt - startedAt);
-          telemetry.session(resolvedMeta, endedAt, { active: false,
+          telemetry.session(resolvedMeta, endedAt, { active: false, generationPhase: "idle",
             ...(tokens ? { usage: sourceMetric(tokens, "character-api", endedAt, "request") } : {}) });
           telemetry.record({ ...resolvedMeta, id, at: endedAt, tokens: tokens ?? undefined, startedAt,
             endedAt, firstOutputAt, ttftMs, outcome, retry: retry || userRetry,
             source: tokens ? "character-api" : "character-stream", scope: "request" });
+          if (outcome === "completed" && visibleTokens > 0 && lastVisibleAt > firstVisibleAt) {
+            telemetry.record({ ...resolvedMeta, id, kind: "generation", at: endedAt,
+              source: "character-visible-stream", ttftMs,
+              metrics: { visible: { tokens: visibleTokens, durationMs: lastVisibleAt - firstVisibleAt, accuracy: "estimated" } } });
+          }
         },
       };
     },
