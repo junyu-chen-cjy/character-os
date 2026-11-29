@@ -68,6 +68,8 @@ function normalizeRecord(data) {
       || !SOURCES[data.source] || !["codex", "antigravity", "character"].includes(data.agent)) return null;
   const at = stamp(data.at);
   if (at === null) return null;
+  const tokens = tokenCounts(data.tokens);
+  tokens.uncached ??= count(data.tokens?.uncached);
   return {
     id: data.id,
     sessionId: data.sessionId,
@@ -80,7 +82,7 @@ function normalizeRecord(data) {
     source: data.source,
     scope: ["request", "counter-delta", "step", "turn"].includes(data.scope) ? data.scope : "request",
     at,
-    tokens: tokenCounts(data.tokens),
+    tokens,
     startedAt: stamp(data.startedAt),
     endedAt: stamp(data.endedAt),
     firstOutputAt: stamp(data.firstOutputAt),
@@ -131,6 +133,10 @@ function createTelemetry({ now = Date.now, onRecord = () => {} } = {}) {
       // The same native record may be present in two clients' mirrored files.
       // Enrich its dimensions and counters without adding a second spend row.
       for (const field of ["model", "effort", "project", "projectId"]) row[field] ??= existing[field];
+      if (row.agent === "antigravity") {
+        const precedence = ["antigravity-cli", "antigravity-ide", "antigravity-desktop"];
+        if (precedence.indexOf(existing.client) > precedence.indexOf(row.client)) row.client = existing.client;
+      }
       for (const field of INPUTS) row.tokens[field] ??= existing.tokens[field];
       if (JSON.stringify(existing) === JSON.stringify(row)) return false;
     }

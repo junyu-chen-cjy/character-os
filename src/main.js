@@ -2502,9 +2502,12 @@ function deliverRendererThemeConfig() {
 const codexProfiles = loadCodexProfiles({ logWarn: console.warn });
 const { createTelemetry } = require("./telemetry/core");
 const { codexSources } = require("./telemetry/codex");
+const { antigravitySources } = require("./telemetry/antigravity");
 const { createJsonlReader } = require("./telemetry/jsonl-reader");
 const telemetry = createTelemetry();
-const telemetryReader = createJsonlReader({ sources: codexSources(codexProfiles, telemetry) });
+const telemetryReader = createJsonlReader({
+  sources: [...codexSources(codexProfiles, telemetry), ...antigravitySources(telemetry)],
+});
 app.on("will-quit", () => telemetryReader.stop());
 let quotaRefreshManager;
 const _stateCtx = {
