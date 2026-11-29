@@ -1,6 +1,37 @@
 # Character OS · Telemetry v1 最终验收与 macOS 稳定性
 
-## 最新轮次（2026-11-29 晚 · Antigravity 接手收口）
+## 最新轮次（2026-11-29 20:37 · Workspace 窗口行为与 Telemetry 可视化完善）
+
+分支 `feature/character-telemetry-v1`，在 `509bdcf9` 基础上新增 4 个模块化 checkpoint（`cfc2d011` → `58e75a72`），不带环境变量直接 `npm run deploy:mac` 自动复用 `Character OS Local Development` 证书部署正式版 `/Applications/Character OS.app`（`CDHash=66bc8b73cd856e8897cc656e094b01d0a8c93aec`，4 个 Helper 校验通过，Designated Requirement 与前两版完全一致）。
+
+### 1. 真实实机通过（正式签名 `/Applications/Character OS.app`）
+
+| 模块 | 实机验证结果 |
+| --- | --- |
+| **Workspace / Settings 原生普通窗口行为** | 新增 `applyOrdinaryMacWindowBehavior`（`Managed \| ParticipatesInCycle \| FullScreenPrimary`，`level=0`，显式清除 `CanJoinAllSpaces / FullScreenAuxiliary / MoveToActiveSpace / Stationary`）；移除后台周期性 `setThirdPartyFullscreenSpace` 切换，普通窗口存在期间持续保持 `regular` 策略参与 Dock / Mission Control / Window 菜单；创建前先晋升 `regular` 并在刚由 `accessory` 切换时等待 WindowServer 生效（`~120ms`）后再 `app.focus({ steal: true })` + `show()`。<br>- **TextEdit 全屏 Space (`id=484`) 实机验证**：点击桌宠唤起伴随式聊天面板停留在全屏 Space 内且输入框获得 key 焦点；收起聊天后仍停留在全屏 Space；从全屏 Space 主动打开 Workspace 时不再先悬浮于全屏应用上方，平滑原生切换至普通桌面 Space `id=1` |
+| **Workspace 页面与遥测状态持久化** | 新增 `src/workspace-ui-state.js` 原子持久化至 `~/Library/Application Support/Character OS/workspace-ui-state.json`（并修复桌宠悬停「工作台」按钮不再强行传 `"overview"`）。实机验证：<br>- 完整退出并重启正式 App 后，打开 Workspace 自动恢复上次页面（`telemetry`）、时间范围（`7d`）、统计模式（`cumulative`）与客户端筛选（`antigravity-desktop`）；<br>- 点击原生红色关闭按钮关闭 Workspace 并重新打开后，精准恢复 `view=telemetry`、`scrollTop=260`、`range=7d`、`chartMode=cumulative` 与筛选条件 |
+| **Telemetry 坐标轴、悬停 Tooltip、口径与概览重排** | 1. **概览 4 大核心 KPI 重排**：`今日累计 Token`、`最近一次请求`、`区间平均消耗速率 (i)`、`活跃会话`；实时可见输出速度与最近 60 秒曲线移至独立「实时可见输出吞吐」区域（保留 Codex 单次生成平均输出速度于 Agent 明细）。<br>2. **坐标轴与标题**：SVG 图表支持 4–6 档整洁 Y 轴主刻度（`K/M/B` 紧凑单位）与横向网格线，X 轴按区间与窗口宽度动态排布（`1h` 每 10 分钟、`1d` 每 3 小时、`7d` 每日 `11/23–11/29`），实测全区间 `xOverlap=false`；图表顶部明确标出 `纵轴单位`、`峰值单桶 / 区间累计`、`纵轴上界`，累计模式改用面积折线图 + 悬停十字准星。<br>3. **交互式悬停 Tooltip**：悬停柱形或累计数据点实时展示精确时间桶/截至时间、总 Token、非缓存输入、缓存输入、输出、推理 Token（可用时）与请求数，明确区分无记录时段与 0 消耗且不重复计入子集。<br>4. **区间平均消耗速率（`tok/min`）**：核实并统一公式为「选定区间已记录总 Token ÷ 实际已流逝分钟数」（`core.js` 按 `effectiveEndAt - startAt` 计算，未来小时不计入分母且累计曲线止于当前时段），`ⓘ` 悬浮卡片完整展示实时分子/分母公式、包含字段、当前未结束时段与数据覆盖说明 |
+| **悬停面板 Codex / Antigravity 独立遥测摘要** | 保留 4 类额度与 3 个快捷入口（不恢复额度环），`hoverSnapshot` 与 `pet-halo-renderer` 拆分为 Codex 与 Antigravity 两行独立摘要（空闲仍保留模型、最近请求 Token、`本端今日` 与更新时间），下方以 `全平台今日累计` 明确区分总计，Character OS 流式时额外展示顶部实时 `tok/s` 条。实机截图核验：窗口高度 `262px / 270px` 零裁剪，同时显示 `Codex · gpt-6.2-sol · 38分钟前 · 最近 49.8k tok · 本端今日 127.97M tok`、`Antigravity · gemini-4-neon-xhigh · 2分钟前 · 最近 437.9k tok · 本端今日 116.84M tok` 与 `全平台今日累计 244.87M tok` |
+| **Accessibility 跨版本保留** | 第 3 次连续签名构建（新 `CDHash=66bc8b73...`）在独立 LaunchServices 进程（`ppid=1`）下，未做任何重新授权直接通过 `Accessibility: authorized / trusted: true / disagreement: false` |
+
+### 2. 仅通过自动化测试
+
+- 9 组定向 Node 单测共 **91/91 项通过**（含新增 [workspace-ui-state.test.js](file:///Users/cjy/projects/character-os/test/workspace-ui-state.test.js) 及更新的 [mac-dock-visibility.test.js](file:///Users/cjy/projects/character-os/test/mac-dock-visibility.test.js)、[character-telemetry.test.js](file:///Users/cjy/projects/character-os/test/character-telemetry.test.js)）；遵循约束未运行全量 Electron GUI 测试套件。
+
+### 3. 尚未验收
+
+- 未在另一台独立 Mac 上做跨设备安装与 Gatekeeper 验证。
+- 本机暂无 Antigravity CLI（`~/.gemini/antigravity-cli/brain`）真实生成日志。
+- 未用真实物理鼠标在多显示器间拖放 Workspace 后验证跨屏坐标恢复（主屏关闭重开尺寸与滚动恢复已实测）。
+
+### 4. 客观平台限制
+
+- Codex / Antigravity 仍不提供无侵入实时可见输出流，仅展示原生消耗趋势与已完成消息平均速率（Codex），实时 `tok/s` 诚实标示不可用。
+- `Character OS Local Development` 仅限本机开发与权限保留，未经 Apple Developer ID 签名与公证；内置角色素材受 `assets/LICENSE` 约束。
+
+---
+
+## 上一轮（2026-11-29 晚 · Antigravity 接手收口）
 
 分支 `feature/character-telemetry-v1`，起点 `5bb29ea3`（保留 Codex 全部既有提交与用户数据），本轮完成 6 个功能 checkpoint（`746358db` → `409db03f`）并连续部署两次真实签名版 `/Applications/Character OS.app`。
 
