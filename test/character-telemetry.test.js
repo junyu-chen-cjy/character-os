@@ -159,6 +159,92 @@ test("in-flight throughput needs an observed item start and a recent exact model
     [[next, now]]);
 });
 
+test("historical throughput uses the same filtered requests for averages, highest rate, and chart buckets", () => {
+  const now = Date.UTC(2026, 10, 30, 0);
+  const telemetry = createTelemetry({ now: () => now });
+  const a = fingerprint("session-a");
+  const b = fingerprint("session-b");
+  function put(id, model, sessionId, age, tokens, durationMs, ttftMs) {
+    const at = now - age;
+    telemetry.record({ id: fingerprint(id), kind: "generation", at, model, sessionId, ttftMs,
+      agent: "codex", client: "codex-desktop", source: "codex-item-timing",
+      metrics: { model: { tokens, durationMs, accuracy: "native", windows: [[at - durationMs, at]] },
+        reasoning: { tokens: tokens / 2, durationMs, accuracy: "native" } } });
+  }
+  put("old", "gpt", a, 360_000, 45, 1000, 400);
+  // These requests overlap in wall time. Weight by each request's own generation time.
+  put("a", "gpt", a, 50_000, 90, 1500, 500);
+  put("b", "gpt", b, 49_000, 120, 4000, 600);
+  put("different-model", "other", b, 40_000, 300, 1500, 900);
+  put("older-than-hour", "gpt", a, 3_700_000, 80, 1000, 400);
+
+  const query = { agent: "codex", model: "gpt" };
+  const hourly = telemetry.throughput({ ...query, range: "1h" }).cards.codex;
+  assert.equal(hourly.count, 3);
+  assert.equal(hourly.highest.value, 60);
+  assert.equal(hourly.latest.value, 30);
+  assert.equal(hourly.average.value, 1000 * 255 / 6500);
+  assert.equal(hourly.ttft.value, 600);
+  assert.equal(hourly.points.length, 12);
+  assert.equal(hourly.points.filter(point => point.value == null).length, 10);
+  assert.deepEqual(hourly.points.at(-1).samples.map(sample => sample.value), [30, 60]);
+  assert.equal(hourly.points.at(-1).value, 1000 * 210 / 5500);
+  assert.ok(hourly.points.every(point => point.value == null || point.value <= hourly.highest.value));
+  assert.equal(telemetry.throughput({ ...query, range: "6h" }).cards.codex.count, 4);
+
+  const session = telemetry.throughput({ ...query, sessionId: a, range: "1h", codexType: "reasoning" }).cards.codex;
+  assert.equal(session.count, 2);
+  assert.equal(session.highest.value, 30);
+  assert.equal(session.ttft.value, 500);
+  assert.equal(session.points.at(-1).samples[0].type, "reasoning");
+  assert.equal(telemetry.history().tokens.total, null);
+});
+
+test("the 5- and 15-minute rolling views leave gaps without new completions", () => {
+  const now = Date.UTC(2026, 10, 30, 0);
+  const telemetry = createTelemetry({ now: () => now });
+  const sessionId = fingerprint("rolling-session");
+  for (const [age, output] of [[70_000, 160], [59_000, 90], [31_000, 30]]) {
+    const at = now - age;
+    telemetry.record({ id: fingerprint(age), kind: "generation", at, sessionId, model: "gpt",
+      agent: "codex", client: "codex-desktop", source: "codex-item-timing",
+      metrics: { model: { tokens: output, durationMs: 1000, accuracy: "native" } } });
+  }
+  const five = telemetry.throughput({ range: "5m" });
+  assert.equal(five.averageMs, 60_000);
+  assert.equal(five.cards.codex.points.at(-4).value, 280 / 3);
+  assert.equal(five.cards.codex.points.at(-5).value, null);
+  assert.equal(five.cards.codex.points.at(-1).value, null);
+  assert.deepEqual(five.cards.codex.points.at(-4).samples.map(sample => sample.at), [now - 31_000, now - 59_000, now - 70_000]);
+  const fifteen = telemetry.throughput({ range: "15m" });
+  assert.equal(fifteen.averageMs, 120_000);
+  assert.equal(fifteen.cards.codex.points.at(-2).value, 280 / 3);
+  assert.equal(fifteen.cards.codex.points.at(-1).value, null);
+  assert.deepEqual(telemetry.throughput().cards.codex.points, []);
+});
+
+test("live request intervals stay clipped to 60 seconds and SSE observations follow the same session filter", () => {
+  const now = Date.UTC(2026, 10, 30, 0, 0, 0, 500);
+  const telemetry = createTelemetry({ now: () => now });
+  const sessionId = fingerprint("interval");
+  telemetry.record({ id: fingerprint("clipped"), kind: "generation", at: now - 20_000, sessionId,
+    agent: "codex", client: "codex-desktop", source: "codex-item-timing",
+    metrics: { model: { tokens: 300, durationMs: 20_000, accuracy: "native",
+      windows: [[now - 65_000, now - 55_000], [now - 40_000, now - 30_000]] } } });
+  assert.deepEqual(telemetry.throughput().cards.codex.points.map(p => [p.start, p.end, p.value]),
+    [[now - 60_000, now - 55_000, 15], [now - 40_000, now - 30_000, 15]]);
+
+  const first = { sessionId: fingerprint("first"), agent: "character", client: "character-os", model: "one" };
+  const other = { sessionId: fingerprint("other"), agent: "character", client: "character-os", model: "two" };
+  telemetry.session(first, now - 200, { active: true });
+  telemetry.session(other, now - 200, { active: true });
+  telemetry.visible(first, now - 50, 8, "character-visible-stream");
+  telemetry.visible(other, now - 50, 12, "character-visible-stream");
+  assert.equal(telemetry.throughput().cards.character.stream.series.at(-1).value, 20);
+  assert.equal(telemetry.throughput({ sessionId: first.sessionId }).cards.character.stream.series.at(-1).value, 8);
+  assert.equal(telemetry.throughput({ model: "two" }).cards.character.stream.series.at(-1).value, 12);
+});
+
 test("Antigravity reads incremental SQLite WAL timing without changing usage or duplicating mirrors", async t => {
   const { DatabaseSync } = require("node:sqlite");
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "character-agy-timing-"));

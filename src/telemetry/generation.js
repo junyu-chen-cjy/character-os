@@ -1,5 +1,7 @@
 "use strict";
 
+const { generationScope, buildGenerationTrend } = require("./generation-trend");
+
 const LIMIT = 20_000;
 const HOUR_MS = 3_600_000;
 const TYPES = ["model", "decode", "visible", "reasoning"];
@@ -180,7 +182,8 @@ function createGenerationHistory({ now, cutoff, onRecord, onChange }) {
     return result;
   }
 
-  return { record, summary, snapshot, prune };
+  return { record, summary, snapshot, prune,
+    trend: (query, live) => buildGenerationTrend(rows.values(), generationScope(query, live.at), live) };
 }
 
 module.exports = { GENERATION_LIMIT: LIMIT, createGenerationHistory, mergeWindows };

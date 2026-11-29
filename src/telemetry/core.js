@@ -3,6 +3,7 @@
 const { createHash } = require("node:crypto");
 const path = require("node:path");
 const { createGenerationHistory } = require("./generation");
+const { matchesGenerationScope } = require("./generation-trend");
 
 const HISTORY_DAYS = 30;
 const MAX_RECORDS = 100_000;
@@ -317,6 +318,24 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
     };
   }
 
+  function throughput(query, snapshot = live()) {
+    const report = generation.trend(query, snapshot);
+    if (report.mode !== "live" || !report.cards.character) return report;
+    const series = snapshot.series.map(point => ({ at: point.at, value: null }));
+    const firstSecond = series[0].at / 1000;
+    const rates = [];
+    for (const item of snapshot.items) {
+      if (item.agent !== "character" || !matchesGenerationScope(item, report)) continue;
+      if (item.active && item.rate) rates.push(item.rate.value);
+      for (const [second, value] of sessions.get(item.sessionId)?.buckets || []) {
+        const point = series[second - firstSecond];
+        if (point) point.value = (point.value ?? 0) + value;
+      }
+    }
+    report.cards.character.stream = { series, rate: rates.length ? rates.reduce((sum, value) => sum + value, 0) : null };
+    return report;
+  }
+
   function history(days = 1, filters = {}) {
     if (![1, 7, 30].includes(days)) days = 1;
     const dimensions = ["client", "model", "effort", "projectId", "sessionId", "id"];
@@ -526,7 +545,7 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
     };
   }
 
-  return { record: setRecord, session, visible, live, history, consumption, prune, subscribe, version: () => version };
+  return { record: setRecord, session, visible, live, throughput, history, consumption, prune, subscribe, version: () => version };
 }
 
 // A lightweight text-size estimate, applied only to observable streaming text.

@@ -17,21 +17,36 @@
       daily: "Tokens today", latestSpend: "Latest request", avgSpendRate: "Range avg spend rate", active: "Active sessions",
       rate: "Live visible speed", average: "Avg. generation output",
       estimated: "Est.", tokenizer: "Local tokenizer", native: "Native counts & timing",
-      speed60: "Last 60 seconds", speedHour: "Last hour",
+      speed60: "Last 60 seconds", speedFive: "Last 5 minutes", speedFifteen: "Last 15 minutes",
+      speedHour: "Last hour", speedSixHours: "Last 6 hours",
+      speedLiveMode: "Live activity", speedHistoryMode: "Speed history",
+      speedModel: "Throughput model", speedSession: "Throughput session",
+      allSpeedModels: "All models", allSpeedSessions: "All sessions",
+      scopedAverage: "Average generation speed", highestRequest: "Highest request average",
+      rollingAverage: "Recent average generation speed", bucketAverage: "Average generation speed by time bucket",
+      rollingBasis: "{seconds}s rolling average, updated only where requests completed",
+      bucketBasis: "{minutes}-min buckets · output tokens ÷ total generation time",
+      requestsInScope: "{count} speed samples", samplesShown: "Latest {shown} of {count} requests",
+      historyBucketEmpty: "No completed speed samples in this interval", totalGenerationTime: "Total generation time",
+      latestTtft: "Latest TTFT", currentStreamBasis: "Above, request statistics cover completed requests. The curve shows observed SSE text.",
+      trendTtftBasis: "TTFT uses the same time and filters (Codex per turn).",
       modelWindow: "Model output · active item windows",
       visibleWindow: "Visible text · message windows", reasoningWindow: "Reasoning · item windows",
+      modelSpeedChoice: "Model output", visibleSpeedChoice: "Visible text", reasoningSpeedChoice: "Reasoning",
       decodeWindow: "Model output · native streaming phase",
       visibleStream: "Visible output · SSE text", visibleRequest: "Visible text · first to last chunk",
-      speedBasis: "Throughput measurement", lastMeasured: "Latest measured request", sessionAvg: "Session average",
+      speedBasis: "Throughput measurement", lastMeasured: "Latest measured request",
       requestAverage: "Completed request average", inferredSpeed: "In-flight estimate", sseObserved: "Observed SSE text",
       requestWindowTime: "Generation interval", speedReferences: "Matching recent samples",
       endToEndAverage: "Latest request average incl. TTFT", speedLegend: "Generation throughput legend",
-      sessionPeak: "Session peak", sampleCount: "Output tokens", sampleDuration: "Measured window",
+      sampleCount: "Output tokens", sampleDuration: "Measured window",
       speedNoSample: "No measurable samples in this window", speedIdle: "Idle", speedUnknown: "Generation state unavailable",
       speedWaiting: "Waiting for first output", speedGenerating: "Generating", speedTools: "Tool execution",
       liveSpeedEmpty: "No visible SSE text in the last 60 seconds",
       liveSpeedSource: "Streaming text observed locally · estimated tokens",
       codexSpeedSource: "Completed rollout items · tool execution excluded · total model output includes reasoning",
+      codexVisibleSource: "Completed Codex messages · visible text tokens over message windows",
+      codexReasoningSource: "Native reasoning tokens over completed reasoning item windows",
       antigravitySpeedSource: "Completed SQLite requests · streaming phase excludes TTFT · output includes reasoning and generated tool arguments",
       estimatedRequestSource: "Completed SSE requests · estimated text tokens",
       responseTokens: "Non-thinking output", generationReasoning: "Thinking output",
@@ -89,21 +104,36 @@
       daily: "今日累计 Token", latestSpend: "最近一次请求", avgSpendRate: "区间平均消耗速率", active: "活跃会话",
       rate: "实时可见输出速度", average: "单次生成平均输出速度",
       estimated: "估算", tokenizer: "本地分词器", native: "原生计数与计时",
-      speed60: "最近 60 秒", speedHour: "最近一小时",
+      speed60: "最近 60 秒", speedFive: "最近 5 分钟", speedFifteen: "最近 15 分钟",
+      speedHour: "最近一小时", speedSixHours: "最近 6 小时",
+      speedLiveMode: "实时活动", speedHistoryMode: "历史速度趋势",
+      speedModel: "吞吐模型", speedSession: "吞吐会话",
+      allSpeedModels: "全部模型", allSpeedSessions: "全部会话",
+      scopedAverage: "平均生成速度", highestRequest: "最高请求均速",
+      rollingAverage: "近期平均生成速度", bucketAverage: "分时段平均生成速度",
+      rollingBasis: "{seconds} 秒滚动加权 · 只在有请求完成的时段绘点",
+      bucketBasis: "{minutes} 分钟时间桶 · 输出 Token ÷ 有效生成总时长",
+      requestsInScope: "{count} 条速度样本", samplesShown: "共 {count} 条请求，显示最近 {shown} 条",
+      historyBucketEmpty: "这个时段没有已完成的速度样本", totalGenerationTime: "累计生成时长",
+      latestTtft: "最近 TTFT", currentStreamBasis: "上方数值统计已完成请求，曲线展示实际观测的 SSE 文本。",
+      trendTtftBasis: "TTFT 使用相同的时段和筛选，Codex 按回合计。",
       modelWindow: "模型总输出 · 模型活动窗口",
       visibleWindow: "可见正文 · 消息时间窗", reasoningWindow: "推理输出 · 推理时间窗",
+      modelSpeedChoice: "模型总输出", visibleSpeedChoice: "可见正文", reasoningSpeedChoice: "推理输出",
       decodeWindow: "模型总输出 · 原生流式阶段",
       visibleStream: "可见输出 · SSE 文本", visibleRequest: "可见正文 · 首末文本增量",
-      speedBasis: "吞吐采样口径", lastMeasured: "最近一次可测请求", sessionAvg: "会话均速",
+      speedBasis: "吞吐采样口径", lastMeasured: "最近一次可测请求",
       requestAverage: "已完成请求均速", inferredSpeed: "生成中估算", sseObserved: "SSE 流式观测",
       requestWindowTime: "生成区间", speedReferences: "同模型、同档位近期样本",
       endToEndAverage: "最近请求均速（含 TTFT）", speedLegend: "生成吞吐图例",
-      sessionPeak: "会话峰值", sampleCount: "输出 Token", sampleDuration: "实测时间窗",
+      sampleCount: "输出 Token", sampleDuration: "实测时间窗",
       speedNoSample: "当前时段没有可测样本", speedIdle: "空闲", speedUnknown: "生成状态不可用",
       speedWaiting: "等待首个输出", speedGenerating: "正在生成", speedTools: "工具执行",
       liveSpeedEmpty: "最近 60 秒没有可见 SSE 文本",
       liveSpeedSource: "本机观测流式文本 · Token 数为估算",
       codexSpeedSource: "请求完成后的会话日志采样 · 排除工具执行 · 模型总输出包含推理",
+      codexVisibleSource: "已完成的 Codex 消息 · 可见正文 Token 除以消息窗口时长",
+      codexReasoningSource: "原生推理 Token 除以已完成推理项的有效时长",
       antigravitySpeedSource: "请求完成后的 SQLite 采样 · 流式阶段排除首字等待 · 输出包含推理及生成的工具参数",
       estimatedRequestSource: "SSE 请求完成后采样 · 正文 Token 数为估算",
       responseTokens: "非推理输出", generationReasoning: "推理输出",
@@ -161,17 +191,25 @@
   let range = "1h";
   let chartMode = "interval"; // "interval" | "cumulative"
   let speedRange = "1m";
+  let historySpeedRange = "5m";
   let speedAgent = "";
+  let speedModel = "";
+  let speedSession = "";
+  let codexSpeedType = "model";
+  const speedRangeLabels = { "1m": "speed60", "5m": "speedFive", "15m": "speedFifteen", "1h": "speedHour", "6h": "speedSixHours" };
   const speedCards = new Map();
   const chartPointers = new WeakMap();
-  const speedChoices = {
-    codex: { model: "modelWindow", visible: "visibleWindow", reasoning: "reasoningWindow" },
+  const codexSpeedChoices = {
+    model: ["modelSpeedChoice", "modelWindow", "codexSpeedSource"],
+    visible: ["visibleSpeedChoice", "visibleWindow", "codexVisibleSource"],
+    reasoning: ["reasoningSpeedChoice", "reasoningWindow", "codexReasoningSource"],
   };
   let enabled = false;
   let timer;
   let generation = 0;
   let last;
   let lastUpdatedAt = 0;
+  let lastFullRefresh = 0;
   let firstRendered = false;
   let persistenceHooks = null;
   const filters = { client: "", model: "", effort: "", sessionId: "", projectId: "" };
@@ -289,8 +327,8 @@
   }
 
   function formatXTick(at, activeRange) {
-    if (activeRange === "live" || activeRange === "1m") return clockTime(at);
-    if (activeRange === "1h" || activeRange === "1d") return shortHourMin(at);
+    if (["live", "1m", "5m", "15m"].includes(activeRange)) return clockTime(at);
+    if (["1h", "6h", "1d"].includes(activeRange)) return shortHourMin(at);
     return shortDate(at);
   }
 
@@ -447,6 +485,35 @@
     tip.replaceChildren(header, grid);
   }
 
+  function populateSpeedHistoryTooltip(tip, point, plot) {
+    const heading = element("div", "telemetry-tooltip-title",
+      `${clockTime(point.from)} – ${clockTime(point.end)}`);
+    if (point.value == null) {
+      tip.replaceChildren(heading, element("div", "telemetry-tooltip-note", t("historyBucketEmpty")));
+      return;
+    }
+    const grid = element("div", "telemetry-tooltip-grid");
+    const entries = [
+      [plot === "rolling" ? "rollingAverage" : "bucketAverage", speed(point)],
+      ["sampleCount", number(point.tokens)],
+      ["totalGenerationTime", `${number(point.durationMs / 1000, 2)} s`],
+    ];
+    for (const [key, value] of entries) grid.append(
+      element("span", "telemetry-tooltip-k", t(key)), element("span", "telemetry-tooltip-v", value));
+    const note = element("div", "telemetry-tooltip-note",
+      t("samplesShown", { shown: point.samples.length, count: number(point.count) }));
+    for (const sample of point.samples) {
+      const window = sample.windows?.length ? ` · ${preciseClockTime(sample.windows[0][0])} – ${preciseClockTime(sample.windows.at(-1)[1])}` : "";
+      const row = element("div", "telemetry-tooltip-request",
+        `${preciseClockTime(sample.at)} · ${speed(sample)} · ${number(sample.outputTokens)} tok / ${number(sample.durationMs / 1000, 3)} s`);
+      const meta = [sample.model, sample.sessionId && `#${sample.sessionId.slice(0, 6)}`,
+        sample.ttftMs != null ? `TTFT ${number(sample.ttftMs)} ms` : null].filter(Boolean).join(" · ");
+      row.append(element("div", "telemetry-tooltip-k", meta + window));
+      note.append(row);
+    }
+    tip.replaceChildren(heading, grid, note);
+  }
+
   function positionTooltip(tip, hostWidth, anchorX) {
     tip.hidden = false;
     const flipLeft = anchorX > hostWidth * 0.58;
@@ -457,15 +524,15 @@
     tip.style.left = `${left}px`;
   }
 
-  function renderSvgChart(host, { points, activeRange, mode, emptyText, ariaLabel, liveMode = false, timeWindow = null }) {
+  function renderSvgChart(host, { points, activeRange, mode, emptyText, ariaLabel, liveMode = false, timeWindow = null, plot = null }) {
     const getVal = p => (mode === "cumulative" ? p.cumulative : p.value);
     const values = points.map(getVal).filter(v => v != null && Number.isFinite(v));
-    if (!values.length) {
+    if (!values.length && !plot) {
       host.replaceChildren(element("p", "telemetry-no-chart", emptyText));
       return { yMax: null, peak: null };
     }
 
-    const rawMax = Math.max(...values);
+    const rawMax = values.length ? Math.max(...values) : 0;
     const yAxis = computeNiceYAxis(rawMax, 5);
     const width = Math.max(360, Math.round(host.clientWidth || 720));
     const height = 204;
@@ -480,7 +547,9 @@
       "aria-label": ariaLabel,
     });
 
-    const gradId = liveMode ? "telemetryLiveAreaGrad" : "telemetryConsumptionAreaGrad";
+    const gradId = host.closest(".telemetry-card[data-speed-agent]")
+      ? `telemetrySpeedGrad-${host.closest(".telemetry-card[data-speed-agent]").dataset.speedAgent}`
+      : "telemetryConsumptionAreaGrad";
     const defs = svgEl("defs");
     const grad = svgEl("linearGradient", { id: gradId, x1: "0", y1: "0", x2: "0", y2: "1" });
     grad.append(
@@ -541,20 +610,22 @@
     let crosshair = null;
     let activeDot = null;
 
-    if (mode === "interval" && !liveMode) {
+    const bars = (mode === "interval" && !liveMode) || plot === "buckets";
+    if (bars) {
       const stepW = plotW / n;
-      const gap = Math.max(1, Math.min(6, stepW * 0.22));
-      const barW = Math.max(2, stepW - gap);
       for (let i = 0; i < n; i++) {
         const p = points[i];
-        const colX = pad.left + i * stepW;
-        const bg = svgEl("rect", { class: "telemetry-bar-bg", x: colX, y: pad.top, width: stepW, height: plotH });
+        const colX = timeWindow ? xAtTime(p.start) : pad.left + i * stepW;
+        const colW = timeWindow ? xAtTime(p.end) - colX : stepW;
+        const gap = timeWindow ? Math.min(6, colW * 0.22) : Math.max(1, Math.min(6, colW * 0.22));
+        const barW = timeWindow ? Math.max(0, colW - gap) : Math.max(2, colW - gap);
+        const bg = svgEl("rect", { class: "telemetry-bar-bg", x: colX, y: pad.top, width: colW, height: plotH });
         svg.append(bg);
         bgRefs.push(bg);
         if (p.value != null) {
           const h = p.value > 0 ? Math.max(2, (p.value / yAxis.max) * plotH) : 2;
           const bar = svgEl("rect", {
-            class: "telemetry-bar",
+            class: plot === "buckets" ? "telemetry-bar telemetry-speed-bar" : "telemetry-bar",
             x: colX + gap / 2,
             y: pad.top + plotH - h,
             width: barW,
@@ -567,7 +638,7 @@
           barRefs.push(null);
         }
       }
-    } else if (timeWindow) {
+    } else if (plot === "windows") {
       for (const point of points) {
         const x = xAtTime(point.start);
         const end = xAtTime(point.end);
@@ -596,7 +667,7 @@
         if (s.length >= 2) {
           const linePath = s.map((pt, idx) => `${idx === 0 ? "M" : "L"}${pt.x.toFixed(1)},${pt.y.toFixed(1)}`).join(" ");
           const areaPath = `${linePath} L${s.at(-1).x.toFixed(1)},${(pad.top + plotH).toFixed(1)} L${s[0].x.toFixed(1)},${(pad.top + plotH).toFixed(1)} Z`;
-          svg.append(svgEl("path", { class: "telemetry-area", d: areaPath, fill: `url(#${gradId})` }));
+          if (plot !== "rolling") svg.append(svgEl("path", { class: "telemetry-area", d: areaPath, fill: `url(#${gradId})` }));
           svg.append(svgEl("path", { class: "telemetry-line", d: linePath }));
         }
         const showDots = s.length <= 32;
@@ -636,7 +707,7 @@
       }
       const pt = points[idx];
       const cx = xAtIndex(idx);
-      if (mode === "interval" && !liveMode) {
+      if (bars) {
         if (bgRefs[idx]) bgRefs[idx].classList.add("is-active");
         if (barRefs[idx]) barRefs[idx].classList.add("is-active");
       } else {
@@ -656,7 +727,8 @@
           }
         }
       }
-      if (liveMode) populateLiveTooltip(tooltip, pt);
+      if (plot === "rolling" || plot === "buckets") populateSpeedHistoryTooltip(tooltip, pt, plot);
+      else if (liveMode) populateLiveTooltip(tooltip, pt);
       else populateConsumptionTooltip(tooltip, pt, activeRange, mode);
       positionTooltip(tooltip, width, cx);
     }
@@ -670,7 +742,7 @@
         setHoverIndex(-1);
         return;
       }
-      if (timeWindow) {
+      if (plot === "windows") {
         let nearest = -1;
         let distance = Infinity;
         for (let i = 0; i < n; i++) {
@@ -684,6 +756,10 @@
           }
         }
         setHoverIndex(nearest);
+        return;
+      }
+      if (timeWindow) {
+        setHoverIndex(points.findIndex(point => svgX >= xAtTime(point.start) && svgX <= xAtTime(point.end)));
         return;
       }
       const rel = Math.max(0, Math.min(1, (svgX - pad.left) / plotW));
@@ -702,6 +778,7 @@
     });
 
     host.replaceChildren(svg, tooltip);
+    if (!values.length && plot) host.append(element("p", "telemetry-speed-empty", emptyText));
     const pointer = chartPointers.get(host);
     if (liveMode && pointer) hoverAt(pointer);
     return { yMax: yAxis.max, peak: rawMax };
@@ -805,26 +882,34 @@
     const head = element("div", "telemetry-card-head telemetry-head-wrap");
     const badge = element("span", "telemetry-live-rate-badge");
     const controls = element("div", "telemetry-controls");
-    const choices = speedChoices[agent];
-    let select = null;
-    if (choices) {
-      select = element("select", "ui-btn");
-      for (const key of Object.keys(choices)) {
-        const option = element("option");
-        option.value = key;
-        select.append(option);
+    const typeButtons = new Map();
+    if (agent === "codex") {
+      const types = element("div", "telemetry-period");
+      types.setAttribute("role", "group");
+      types.setAttribute("aria-label", t("speedBasis"));
+      for (const type of Object.keys(codexSpeedChoices)) {
+        const button = element("button", "ui-btn");
+        button.type = "button";
+        button.addEventListener("click", () => {
+          if (codexSpeedType === type) return;
+          codexSpeedType = type;
+          schedule(0);
+        });
+        types.append(button);
+        typeButtons.set(type, button);
       }
-      select.addEventListener("change", () => { if (last) renderLiveSection(last.live); });
-      controls.append(select);
+      controls.append(types);
     }
     controls.append(badge);
     head.append(element("h3", "", name), controls);
+    const scope = element("p", "note telemetry-speed-scope");
     const details = element("dl", "telemetry-metrics telemetry-small-metrics");
+    const caption = element("h4", "telemetry-speed-caption");
     const basis = element("p", "note");
     const chart = element("div", "telemetry-chart-host");
-    card.append(head, details, chart, basis);
+    card.append(head, scope, details, caption, chart, basis);
     targets.generationCharts.append(card);
-    const result = { card, select, badge, details, basis, chart };
+    const result = { card, typeButtons, badge, scope, details, caption, basis, chart };
     speedCards.set(agent, result);
     return result;
   }
@@ -838,8 +923,11 @@
     button.type = "button";
     if (agent) button.dataset.speedAgent = agent;
     button.addEventListener("click", () => {
+      if (speedAgent === agent) return;
       speedAgent = agent;
-      if (last) renderLiveSection(last.live);
+      speedModel = "";
+      speedSession = "";
+      schedule(0);
     });
     choices.append(button);
     speedButtons.set(agent, button);
@@ -849,82 +937,123 @@
   seriesKeys.append(...speedKeys);
   speedLegend.append(choices, seriesKeys);
 
-  function renderLiveSection(live) {
-    const at = live.at;
-    const startAt = at - (speedRange === "1m" ? 60_000 : 3_600_000);
-    speedLegend.setAttribute("aria-label", t("speedLegend"));
-    speedButtons.get("").textContent = t("any");
-    for (const [agent, button] of speedButtons) button.setAttribute("aria-pressed", String(agent === speedAgent));
-    for (const [index, key] of speedKeyLabels.entries()) speedKeys[index].textContent = t(key);
-    for (const button of targets.speedRanges.querySelectorAll("[data-speed-range]")) {
-      button.setAttribute("aria-pressed", String(button.dataset.speedRange === speedRange));
+  function setSpeedOptions(select, selected, placeholder, entries) {
+    const options = new Map([["", t(placeholder)], ...entries]);
+    if (selected && !options.has(selected)) options.set(selected, selected.length === 32 ? `#${selected.slice(0, 6)}` : selected);
+    const signature = JSON.stringify([...options]);
+    if (select.dataset.options !== signature && document.activeElement !== select) {
+      select.dataset.options = signature;
+      select.replaceChildren(...[...options].map(([id, text]) => {
+        const option = element("option", "", text);
+        option.value = id;
+        return option;
+      }));
     }
-    for (const [agent, name] of Object.entries(agents)) {
-      const { card, select, badge, details, basis, chart } = generationCard(agent, name);
-      card.hidden = Boolean(speedAgent && speedAgent !== agent);
-      if (card.hidden) continue;
-      const sse = agent === "character" && speedRange === "1m";
-      const type = select?.value || (agent === "antigravity" ? "decode" : "visible");
-      const sourceLabel = agent === "codex" ? "codexSpeedSource"
-        : agent === "antigravity" ? "antigravitySpeedSource" : sse ? "liveSpeedSource" : "estimatedRequestSource";
-      const methodLabel = select ? speedChoices[agent][type]
-        : agent === "antigravity" ? "decodeWindow" : sse ? "visibleStream" : "visibleRequest";
-      if (select) {
-        select.setAttribute("aria-label", `${name} · ${t("speedBasis")}`);
-        for (const option of select.options) option.textContent = t(speedChoices[agent][option.value]);
-      }
-      const items = live.items.filter(item => item.agent === agent);
-      const active = items.find(item => item.generationPhase && item.generationPhase !== "idle") || items.find(item => item.active);
-      const measured = items.filter(item => item.generation?.[type]).sort((a, b) =>
-        b.generation[type].latest.sampledAt - a.generation[type].latest.sampledAt)[0];
-      const item = active?.generation?.[type] ? active : measured || active || items[0];
-      const summary = item?.generation?.[type];
-      const ttft = item?.ttft;
-      const states = { idle: "speedIdle", waiting: "speedWaiting", generating: "speedGenerating", tools: "speedTools" };
-      const phase = active?.generationPhase ?? (!active && items.length ? "idle" : null);
-      const rate = agent === "character" ? live.rate : null;
-      badge.classList.toggle("is-live", rate != null || phase === "generating");
-      badge.textContent = rate != null ? `${number(rate, 1)} tok/s · ${t("estimated")}`
-        : t(states[phase] || "speedUnknown");
-      const stat = (key, metric) => metricBlock(key, speed(metric), metric);
-      details.replaceChildren(
-        stat("lastMeasured", summary?.latest),
-        stat("sessionAvg", summary?.average),
-        stat("sessionPeak", summary?.peak),
-        metricBlock("ttft", ttft ? `${number(ttft.value)} ms` : t("missing"), ttft),
-      );
-      if (agent === "antigravity") {
-        const endToEnd = items.map(item => item.generation?.model?.latest).filter(Boolean)
-          .sort((a, b) => b.sampledAt - a.sampledAt)[0];
-        details.append(stat("endToEndAverage", endToEnd));
-      }
-      const requests = (live.generationPoints?.[agent] || [])
-        .filter(point => point.type === type)
-        .flatMap(point => (point.windows || []).flatMap(([windowStart, windowEnd]) => {
-          const start = Math.max(windowStart, startAt);
-          const end = Math.min(windowEnd, at);
-          return end > start ? [{ ...point, start, end, windowStart, windowEnd }] : [];
-        }));
-      const estimate = requests.find(point => point.inFlight && point.sessionId === active?.sessionId);
-      if (estimate) badge.textContent = `${speed(estimate)} · ${t("speedGenerating")}`;
-      renderSvgChart(chart, {
-        points: sse ? live.series : requests,
-        activeRange: sse ? "live" : speedRange,
-        mode: sse ? "cumulative" : "interval",
-        emptyText: t(sse ? "liveSpeedEmpty" : "speedNoSample"),
-        ariaLabel: `${name} · ${t(methodLabel)} · tok/s`,
-        liveMode: true,
-        timeWindow: sse ? null : { startAt, endAt: at },
-      });
-      basis.textContent = `${t(methodLabel)} (tok/s) · ${t(sourceLabel)}`;
+    if (select.value !== selected && (selected === "" || [...select.options].some(option => option.value === selected))) {
+      select.value = selected;
     }
   }
 
-  targets.speedRanges.addEventListener("click", event => {
-    const range = event.target.closest("[data-speed-range]")?.dataset.speedRange;
+  function renderLiveSection(live, report) {
+    if (!report) return;
+    const { startAt, endAt, mode } = report;
+    const isLive = mode === "live";
+    speedLegend.setAttribute("aria-label", t("speedLegend"));
+    speedButtons.get("").textContent = t("any");
+    for (const [agent, button] of speedButtons) button.setAttribute("aria-pressed", String(agent === report.agent));
+    for (const [index, key] of speedKeyLabels.entries()) speedKeys[index].textContent = t(key);
+    seriesKeys.hidden = !isLive;
+    for (const button of targets.speedModes.querySelectorAll("[data-speed-mode]")) {
+      button.setAttribute("aria-pressed", String(button.dataset.speedMode === (isLive ? "live" : "history")));
+    }
+    for (const button of targets.speedRanges.querySelectorAll("[data-speed-range]")) {
+      button.setAttribute("aria-pressed", String(button.dataset.speedRange === report.range));
+    }
+    setSpeedOptions(targets.speedModel, report.model, "allSpeedModels", report.options.models.map(model => [model, model]));
+    setSpeedOptions(targets.speedSession, report.sessionId, "allSpeedSessions", report.options.sessions.map(([id, session]) =>
+      [id, [agents[session.agent], session.model, `#${id.slice(0, 6)}`].filter(Boolean).join(" · ")]));
+    for (const [agent, name] of Object.entries(agents)) {
+      const { card, typeButtons, badge, scope, details, caption, basis, chart } = generationCard(agent, name);
+      const data = report.cards[agent];
+      card.hidden = !data;
+      if (card.hidden) continue;
+      const sse = agent === "character" && isLive;
+      const type = report.types[agent];
+      const sourceLabel = agent === "codex" ? codexSpeedChoices[type][2]
+        : agent === "antigravity" ? "antigravitySpeedSource" : sse ? "liveSpeedSource" : "estimatedRequestSource";
+      const methodLabel = agent === "codex" ? codexSpeedChoices[type][1]
+        : agent === "antigravity" ? "decodeWindow" : sse ? "visibleStream" : "visibleRequest";
+      for (const [key, button] of typeButtons) {
+        button.textContent = t(codexSpeedChoices[key][0]);
+        button.setAttribute("aria-pressed", String(type === key));
+      }
+      scope.textContent = [t(speedRangeLabels[report.range]), report.model || t("allSpeedModels"),
+        report.sessionId ? `#${report.sessionId.slice(0, 6)}` : t("allSpeedSessions"),
+        t("requestsInScope", { count: number(data.count) })].join(" · ");
+      const items = live.items.filter(item => item.agent === agent && (!report.model || item.model === report.model)
+        && (!report.sessionId || item.sessionId === report.sessionId));
+      const active = items.find(item => item.generationPhase && item.generationPhase !== "idle") || items.find(item => item.active);
+      const { ttft, latest, average, highest } = data;
+      const states = { idle: "speedIdle", waiting: "speedWaiting", generating: "speedGenerating", tools: "speedTools" };
+      const phase = active?.generationPhase ?? (!active && items.length ? "idle" : null);
+      const rate = data.stream?.rate;
+      badge.hidden = !isLive;
+      badge.classList.toggle("is-live", rate != null || phase === "generating");
+      badge.textContent = rate != null ? `${number(rate, 1)} tok/s · ${t("estimated")}`
+        : t(states[phase] || "speedUnknown");
+      const stat = (key, metric, showSample = false) => metricBlock(key, speed(metric), metric,
+        showSample && metric ? [clockTime(metric.sampledAt), metric.model].filter(Boolean).join(" · ") : null);
+      details.replaceChildren(
+        stat("lastMeasured", latest, true),
+        stat("scopedAverage", average),
+        stat("highestRequest", highest, true),
+        metricBlock("latestTtft", ttft ? `${number(ttft.value)} ms` : t("missing"), ttft,
+          ttft ? [clockTime(ttft.sampledAt), t(ttft.scope)].join(" · ") : null),
+      );
+      if (agent === "antigravity") details.append(stat("endToEndAverage", data.endToEnd, true));
+      const estimate = isLive && data.points.find(point => point.inFlight && point.sessionId === active?.sessionId);
+      if (estimate) badge.textContent = `${speed(estimate)} · ${t("speedGenerating")}`;
+      const chartScope = isLive ? methodLabel : mode === "rolling" ? "rollingAverage" : "bucketAverage";
+      caption.textContent = `${t(chartScope)} · tok/s`;
+      const plot = isLive ? (sse ? "stream" : "windows") : mode;
+      renderSvgChart(chart, {
+        points: sse ? data.stream.series : data.points,
+        activeRange: sse ? "live" : report.range,
+        mode: sse ? "cumulative" : "interval",
+        emptyText: t(sse ? "liveSpeedEmpty" : "speedNoSample"),
+        ariaLabel: `${name} · ${t(chartScope)} · tok/s`,
+        liveMode: true,
+        timeWindow: sse ? null : { startAt, endAt },
+        plot,
+      });
+      const resolution = mode === "rolling" ? t("rollingBasis", { seconds: report.averageMs / 1000 })
+        : mode === "buckets" ? t("bucketBasis", { minutes: report.stepMs / 60_000 }) : null;
+      basis.textContent = [isLive ? null : t(methodLabel), resolution, t(sourceLabel),
+        sse ? t("currentStreamBasis") : t("trendTtftBasis")].filter(Boolean).join(" · ");
+    }
+  }
+
+  function chooseSpeedRange(range) {
     if (!range || range === speedRange) return;
     speedRange = range;
-    if (last) renderLiveSection(last.live);
+    if (range !== "1m") historySpeedRange = range;
+    schedule(0);
+  }
+  targets.speedRanges.addEventListener("click", event => {
+    chooseSpeedRange(event.target.closest("[data-speed-range]")?.dataset.speedRange);
+  });
+  targets.speedModes.addEventListener("click", event => {
+    const mode = event.target.closest("[data-speed-mode]")?.dataset.speedMode;
+    if (mode) chooseSpeedRange(mode === "live" ? "1m" : historySpeedRange);
+  });
+  targets.speedModel.addEventListener("change", event => {
+    speedModel = event.target.value;
+    speedSession = "";
+    schedule(0);
+  });
+  targets.speedSession.addEventListener("change", event => {
+    speedSession = event.target.value;
+    schedule(0);
   });
 
   function renderAgents(items) {
@@ -1056,7 +1185,7 @@
   }
 
   function render(result) {
-    const { live, today, consumption, updatedAt } = result;
+    const { live, throughput, today, consumption, updatedAt } = result;
     lastUpdatedAt = updatedAt || Date.now();
     targets.status.hidden = true;
     renderMeta(live, lastUpdatedAt);
@@ -1079,7 +1208,7 @@
       metricBlock("active", number(live.active), null, activeSub),
     );
     renderConsumption(consumption);
-    renderLiveSection(live);
+    renderLiveSection(live, throughput);
     renderAgents(live.items);
     if (!firstRendered) {
       firstRendered = true;
@@ -1098,13 +1227,13 @@
       if (w > 0 && Math.abs(w - lastObservedW) >= 24) {
         lastObservedW = w;
         renderConsumption(last.consumption);
-        renderLiveSection(last.live);
+        renderLiveSection(last.live, last.throughput);
       }
     });
     ro.observe(targets.consumptionChart);
   }
 
-  function schedule(delay, { nudge = false } = {}) {
+  function schedule(delay, { nudge = false, throughputOnly = false } = {}) {
     clearTimeout(timer);
     const request = ++generation;
     if (!enabled || document.hidden) return;
@@ -1114,6 +1243,8 @@
         range,
         filters,
         nudge,
+        throughput: { range: speedRange, agent: speedAgent, model: speedModel, sessionId: speedSession, codexType: codexSpeedType },
+        throughputOnly,
       }).catch(() => null);
       if (request !== generation) return;
       if (document.hidden) return;
@@ -1123,9 +1254,16 @@
         schedule(9000, { nudge: false });
         return;
       }
-      last = result;
-      render(result);
-      schedule(result.live.active > 0 || result.live.rate != null ? 1000 : 10000, { nudge: true });
+      last = { ...last, ...result };
+      if (throughputOnly) renderLiveSection(last.live, last.throughput);
+      else {
+        lastFullRefresh = Date.now();
+        render(last);
+      }
+      const active = result.live.active > 0 || result.live.rate != null;
+      const animate = speedRange === "1m";
+      const speedOnly = animate && !active && Date.now() - lastFullRefresh < 9000;
+      schedule(active || animate ? 1000 : 10_000, { nudge: !speedOnly, throughputOnly: speedOnly });
     }, delay);
   }
 

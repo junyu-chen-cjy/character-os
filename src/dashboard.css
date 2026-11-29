@@ -443,6 +443,16 @@ html[data-platform="mac"] .top, html[data-platform="mac"] .side-drag { -webkit-a
 .telemetry-generation-charts { display: grid; gap: 10px; }
 .telemetry-generation-charts .telemetry-card[hidden] { display: none; }
 .telemetry-generation-charts .telemetry-metrics { margin: 8px 0; }
+.telemetry-speed-scopes { margin-bottom: 10px; }
+.telemetry-speed-scope { margin: 0; }
+.telemetry-speed-caption { margin: 0; font-size: var(--fs-sm); font-weight: 600; }
+.telemetry-speed-empty {
+  position: absolute; inset: 0; display: grid; place-items: center; margin: 0;
+  color: var(--text-3); font-size: var(--fs-sm); pointer-events: none;
+}
+.telemetry-speed-bar { fill: var(--throughput); }
+.telemetry-generation-charts .telemetry-tooltip { max-width: min(355px, 95%); }
+.telemetry-tooltip-request { margin-top: 6px; color: var(--text-2); }
 [data-speed-agent="codex"] { --throughput: #8d94fa; }
 [data-speed-agent="antigravity"] { --throughput: #48c6ad; }
 [data-speed-agent="character"] { --throughput: #edaa64; }
@@ -452,6 +462,7 @@ html[data-platform="mac"] .top, html[data-platform="mac"] .side-drag { -webkit-a
   width: 7px; height: 7px; margin-inline-end: 6px;
 }
 .telemetry-speed-series-keys { display: flex; gap: 8px 14px; flex-wrap: wrap; color: var(--text-2); font-size: var(--fs-xs); }
+.telemetry-speed-series-keys[hidden] { display: none; }
 .telemetry-speed-key::before {
   content: ""; display: inline-block; vertical-align: middle; margin-inline-end: 5px;
   width: 15px; border-top: 2px solid currentColor;

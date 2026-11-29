@@ -102,12 +102,23 @@
           <section class="telemetry-section">
             <div class="telemetry-card-head telemetry-head-wrap">
               <h2 class="block-title" data-telemetry-label="liveStreamSection"></h2>
+              <div class="telemetry-period" data-telemetry="speedModes">
+                <button type="button" class="ui-btn" data-speed-mode="live" data-telemetry-label="speedLiveMode"></button>
+                <button type="button" class="ui-btn" data-speed-mode="history" data-telemetry-label="speedHistoryMode"></button>
+              </div>
               <div class="telemetry-period" data-telemetry="speedRanges">
                 <button type="button" class="ui-btn" data-speed-range="1m" data-telemetry-label="speed60"></button>
+                <button type="button" class="ui-btn" data-speed-range="5m" data-telemetry-label="speedFive"></button>
+                <button type="button" class="ui-btn" data-speed-range="15m" data-telemetry-label="speedFifteen"></button>
                 <button type="button" class="ui-btn" data-speed-range="1h" data-telemetry-label="speedHour"></button>
+                <button type="button" class="ui-btn" data-speed-range="6h" data-telemetry-label="speedSixHours"></button>
               </div>
             </div>
             <div class="telemetry-speed-legend" data-telemetry="speedLegend"></div>
+            <div class="telemetry-filters telemetry-speed-scopes">
+              <label class="telemetry-filter"><span data-telemetry-label="speedModel"></span><select class="ui-btn quiet" data-telemetry="speedModel"></select></label>
+              <label class="telemetry-filter"><span data-telemetry-label="speedSession"></span><select class="ui-btn quiet" data-telemetry="speedSession"></select></label>
+            </div>
             <div class="telemetry-generation-charts" data-telemetry="generationCharts"></div>
           </section>
           <section class="telemetry-section">
