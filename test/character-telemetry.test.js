@@ -65,6 +65,46 @@ test("Antigravity mirrors preserve native uncached counts and leave unknown reas
   assert.equal(telemetry.history().tokens.total, 78);
 });
 
+test("Codex generation uses disjoint model windows, keeps visible tokens separate, and excludes tool payloads", () => {
+  const now = Date.now();
+  const telemetry = createTelemetry({ now: () => now });
+  const base = now - 30_000;
+  let state = {};
+  function event(type, payload, ms) {
+    state = ingestCodex(telemetry, RAW, state, { type, payload: { turn_id: "turn", ...payload }, timestamp: base + ms });
+  }
+  function item(type, start, end, tokens) {
+    event("event_msg", { type: "item_completed", item: { type }, started_at_ms: base + start,
+      completed_at_ms: base + end, content_token_count: tokens }, end);
+  }
+  const usage = { input_tokens: 10, output_tokens: 70, reasoning_output_tokens: 40, total_tokens: 80 };
+  event("event_msg", { type: "task_started" }, 0);
+  item("Reasoning", 500, 1500);
+  item("AgentMessage", 1250, 2500, 24);
+  event("token_usage_record", { response_id: "a", usage }, 2600);
+  event("response_item", { type: "function_call" }, 3000);
+  item("Reasoning", 3800, 4800);
+  event("token_usage_record", { response_id: "b", usage }, 5000);
+  event("response_item", { type: "function_call_output" }, 21000);
+  item("AgentMessage", 22000, 23000, 30);
+  event("token_usage_record", { response_id: "c", usage: { ...usage, reasoning_output_tokens: 0 } }, 23100);
+  event("event_msg", { type: "task_complete", time_to_first_token_ms: 500 }, 23200);
+  const snapshot = telemetry.live();
+  const { generation, generationPhase, rate, ttft } = snapshot.items[0];
+  assert.equal(generationPhase, "idle");
+  assert.equal(rate, null);
+  assert.equal(ttft.value, 500);
+  assert.equal(generation.model.latest.value, 70);
+  assert.equal(generation.model.average.value, 140 / 3);
+  assert.equal(generation.visible.average.value, 54 / 2.25);
+  assert.equal(generation.visible.latest.accuracy, "tokenizer");
+  assert.equal(generation.reasoning.peak.value, 40);
+  const points = snapshot.generationPoints.codex;
+  assert.equal(points.filter(point => point.type === "model").length, 2);
+  assert.equal(points.filter(point => point.type === "visible").length, 2);
+  assert.equal(telemetry.history().tokens.total, 240);
+});
+
 test("SSE usage, retries, timing, and visible rate are independently measured", async t => {
   const telemetry = createTelemetry();
   const observer = createCharacterObserver(telemetry, { sessionId: RAW, model: "requested" });
@@ -121,12 +161,15 @@ test("SQLite restores only normalized records and cursors, with local-day expiry
   const cursorId = fingerprint("cursor");
   store.open(telemetry);
   telemetry.record({ ...row, at: now, tokens: { input: 90, output: 10, total: 100 }, prompt: "never serialize" });
+  telemetry.record({ ...row, kind: "generation", source: "codex-item-timing", at: now,
+    metrics: { model: { tokens: 10, durationMs: 500, accuracy: "native" } }, prompt: "never serialize" });
   store.saveCursor(cursorId, { identity: "device:inode:birth", offset: 20, at: now, state: { model: "model" } });
   store.close();
   const reopened = createTelemetryStore({ directory, now: () => now });
   const restored = createTelemetry({ now: () => now, onRecord: reopened.record });
   reopened.open(restored);
   assert.equal(restored.history().tokens.total, 100);
+  assert.equal(restored.live().items[0].generation.model.latest.value, 20);
   assert.equal(reopened.loadCursor(cursorId).offset, 20);
   assert.equal(restored.record({ ...row, at: now, tokens: { input: 90, output: 10, total: 100 } }), false);
   assert.equal(fs.readFileSync(path.join(directory, "history.sqlite")).includes("never serialize"), false);

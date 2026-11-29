@@ -2,6 +2,7 @@
 
 const { createHash } = require("node:crypto");
 const path = require("node:path");
+const { createGenerationHistory } = require("./generation");
 
 const HISTORY_DAYS = 30;
 const MAX_RECORDS = 100_000;
@@ -126,6 +127,8 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
   const latest = new Map();
   const historyCache = new Map();
   const listeners = new Set();
+  const generation = createGenerationHistory({ now, cutoff: () => localDay(now(), -HISTORY_DAYS + 1),
+    onRecord, onChange: notifyChange });
   if (typeof onChange === "function") listeners.add(onChange);
   let version = 0;
 
@@ -144,6 +147,7 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
   }
 
   function setRecord(data, { restore = false } = {}) {
+    if (data?.kind === "generation") return generation.record(data, restore);
     const row = normalizeRecord(data);
     if (!row || row.at < localDay(now(), -HISTORY_DAYS + 1) || row.at > now() + 60_000) return false;
     const existing = records.get(row.id);
@@ -172,6 +176,7 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
   }
 
   function prune() {
+    generation.prune();
     const cutoff = localDay(now(), -HISTORY_DAYS + 1);
     let changed = false;
     for (const [id, row] of records) {
@@ -209,7 +214,7 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
       }
       if (fields.active !== undefined) current.active = fields.active;
       if (Number.isFinite(fields.recentActiveUntil)) current.recentActiveUntil = fields.recentActiveUntil;
-      for (const key of ["usage", "context", "ttft", "completedAverage"]) {
+      for (const key of ["usage", "context", "ttft", "completedAverage", "generationPhase"]) {
         if (fields[key] !== undefined) current[key] = fields[key];
       }
       current.at = at;
@@ -270,6 +275,7 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
         sessionId: item.sessionId, agent: item.agent, client: item.client, project: item.project ?? null,
         model: item.model ?? null, effort: item.effort ?? null, at: item.at, active: isActive,
         usage: item.usage ?? null, context: item.context ?? null, ttft: item.ttft ?? null,
+        generationPhase: item.generationPhase && (item.generationPhase === "idle" || at - item.at < 30_000) ? item.generationPhase : null,
         rate: sourceMetric(liveRate, item.streamSource, item.lastOutputAt, "visible-3s"),
         averageRate: sourceMetric(duration > 0 ? item.estimatedTokens / duration : null,
           item.streamSource, item.lastOutputAt, "visible-first-to-last") ?? item.completedAverage ?? null,
@@ -284,8 +290,19 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
         model: row.model, effort: row.effort, at: row.at, active: false, usage });
     }
     const rates = items.flatMap(item => item.rate ? [item.rate.value] : []);
+    const generationPoints = generation.snapshot(at);
+    for (const agent of Object.keys(generationPoints)) {
+      const lastPoint = generationPoints[agent].reduce((latest, point) => !latest || point.at > latest.at ? point : latest, null);
+      if (lastPoint && !items.some(item => item.sessionId === lastPoint.sessionId)) {
+        items.push({ sessionId: lastPoint.sessionId, agent, model: lastPoint.model, at: lastPoint.at, active: false });
+      }
+    }
+    for (const item of items) {
+      item.generation = generation.summary(item.sessionId);
+      item.ttft ??= item.generation?.ttft ?? null;
+    }
     return {
-      at, version, series, items: items.sort((a, b) => Number(b.active) - Number(a.active) || b.at - a.at),
+      at, version, series, generationPoints, items: items.sort((a, b) => Number(b.active) - Number(a.active) || b.at - a.at),
       active: items.filter(item => item.active).length,
       rate: rates.length ? rates.reduce((a, b) => a + b, 0) : null,
     };

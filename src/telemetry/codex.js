@@ -13,6 +13,83 @@ const METRICS = {
   reasoning: "reasoning_output_tokens", total: "total_tokens",
 };
 const USAGE_SOURCE = "codex-rollout";
+const GENERATION_SOURCE = "codex-item-timing";
+const TOOL_ITEMS = new Set(["function_call", "custom_tool_call", "web_search_call", "local_shell_call",
+  "image_generation_call", "computer_call", "mcp_call", "mcp_approval_request"]);
+
+function windowMs(items) {
+  let end = 0;
+  let total = 0;
+  for (const item of [...items].sort((a, b) => a.start - b.start)) {
+    total += Math.max(0, item.end - Math.max(end, item.start));
+    end = Math.max(end, item.end);
+  }
+  return total;
+}
+
+function codexGeneration(telemetry, meta, state, event, at, replay) {
+  const payload = event.payload;
+  const kind = payload.type;
+  const previous = state.generation;
+  const turn = payload.turn_id ? fingerprint(meta.sessionId, payload.turn_id) : null;
+  const phase = value => {
+    if (!replay) telemetry.session(meta, at, { generationPhase: value });
+  };
+  if (event.type === "event_msg" && kind === "task_started") {
+    phase("waiting");
+    return { turn, boundary: at, items: [], tool: false };
+  }
+  if (!previous || (turn && previous.turn && turn !== previous.turn)) return previous;
+  if (event.type === "event_msg" && (kind === "task_complete" || kind === "turn_aborted")) {
+    if (turn && count(payload.time_to_first_token_ms) > 0) telemetry.record({ ...meta, kind: "generation",
+      id: fingerprint(turn, "generation-ttft"), at, source: GENERATION_SOURCE, ttftMs: payload.time_to_first_token_ms });
+    phase("idle");
+    return null;
+  }
+  if (event.type === "response_item" && TOOL_ITEMS.has(kind)) {
+    phase("tools");
+    return { ...previous, tool: true };
+  }
+  const itemKind = payload.item?.type;
+  if (event.type === "event_msg" && ["Reasoning", "AgentMessage"].includes(itemKind)) {
+    if (kind === "item_started") phase("generating");
+    if (kind !== "item_completed") return previous;
+    const start = count(payload.started_at_ms);
+    const end = count(payload.completed_at_ms);
+    if (start === null || end === null || end <= start || start < previous.boundary
+        || end - start > 600_000 || Math.abs(end - at) > 5_000) return previous;
+    if (previous.items.length >= 64) return { ...previous, incomplete: true };
+    const native = count(payload.content_token_count);
+    const tokens = itemKind !== "AgentMessage" ? null : native
+      ?? (typeof payload.item.content === "string" ? estimateVisibleTokens(payload.item.content) : null);
+    return { ...previous, items: [...previous.items, { type: itemKind, start, end, tokens, native: native !== null }] };
+  }
+  if (event.type !== "token_usage_record" || !payload.response_id || at <= previous.boundary) return previous;
+  const { items, tool, incomplete } = previous;
+  if (!incomplete && items.length && items.every(item => item.end <= at)) {
+    const reasoning = items.filter(item => item.type === "Reasoning");
+    const visible = items.filter(item => item.type === "AgentMessage");
+    const metrics = {};
+    if (visible.length && visible.every(item => item.tokens !== null)) metrics.visible = {
+      tokens: visible.reduce((sum, item) => sum + item.tokens, 0), durationMs: windowMs(visible),
+      accuracy: visible.every(item => item.native) ? "tokenizer" : "estimated",
+    };
+    const output = count(payload.usage?.output_tokens);
+    const thinking = count(payload.usage?.reasoning_output_tokens);
+    // A tool-call payload may be generated outside the timed items. Native
+    // total output belongs on the union only when we have the output windows.
+    if (!tool && visible.length && thinking !== null && (thinking === 0 || reasoning.length)) {
+      metrics.model = { tokens: output, durationMs: windowMs(items), accuracy: "native" };
+    }
+    if (reasoning.length && thinking !== null && output !== null && thinking <= output) {
+      metrics.reasoning = { tokens: thinking, durationMs: windowMs(reasoning), accuracy: "native" };
+    }
+    telemetry.record({ ...meta, kind: "generation", id: fingerprint(meta.sessionId, "generation", payload.response_id),
+      source: GENERATION_SOURCE, at, metrics });
+  }
+  phase(tool ? "tools" : null);
+  return { turn: previous.turn, boundary: at, items: [], tool: false };
+}
 
 function codexTokens(raw, includesReasoning = true) {
   const values = Object.fromEntries(Object.entries(METRICS).map(([key, field]) => [key, count(raw?.[field])]));
@@ -48,7 +125,7 @@ function attribution(rawId, state) {
     project: state.project, projectId: state.projectId };
 }
 
-function ingestCodex(telemetry, rawId, state, event) {
+function ingestCodex(telemetry, rawId, state, event, { replay = false } = {}) {
   const at = stamp(event.timestamp);
   const payload = event.payload;
   if (at === null || !payload || state.rejected) return state;
@@ -69,6 +146,9 @@ function ingestCodex(telemetry, rawId, state, event) {
 
   const meta = attribution(rawId, state);
   const { sessionId } = meta;
+  const generation = codexGeneration(telemetry, meta, state, event, at, replay);
+  if (generation !== state.generation) state = { ...state, generation };
+  if (replay || event.type === "response_item") return state;
   if (kind === "task_started") {
     telemetry.session(meta, at, { active: true, resetStream: true });
     return { ...state, limit: count(payload.model_context_window) ?? state.limit, active: true,
@@ -180,6 +260,9 @@ function codexSources(profiles, telemetry, now = Date.now) {
     }
     return {
       root,
+      replayTail: 8 * 1024 * 1024,
+      replaySeed: ({ client, model, effort, project, projectId }) => ({ client, model, effort, project, projectId }),
+      finishReplay: (state, replayState) => ({ ...state, generation: replayState.generation }),
       async discover() {
         const found = await discover(root, 0, !scannedOnce);
         if (found.length) scannedOnce = true;
@@ -193,16 +276,25 @@ function codexSources(profiles, telemetry, now = Date.now) {
       },
       key: file => fingerprint("codex-file", file),
       matches: relative => ROLLOUT.test(path.basename(relative)),
-      onLine(file, state, line) {
+      onLine(file, state, line, options) {
         // Skip large prompts, tool results, reasoning and response text before parsing.
         const type = /^\s*\{[^]*?"type"\s*:\s*"([^"]+)"/.exec(line.slice(0, 256))?.[1];
-        if (!["session_meta", "turn_context", "token_usage_record", "event_msg"].includes(type)) return state;
-        if (type === "event_msg" && !/"type"\s*:\s*"(token_count|thread_settings_applied|task_started|task_complete|turn_aborted|item_completed)"/.test(line.slice(0, 512))) return state;
-        if (type === "event_msg" && /"type"\s*:\s*"item_completed"/.test(line.slice(0, 256))
-          && !/"type"\s*:\s*"AgentMessage"/.test(line.slice(0, 512))) return state;
+        if (!["session_meta", "turn_context", "token_usage_record", "event_msg", "response_item"].includes(type)) return state;
+        const header = line.slice(0, 512);
+        if (type === "event_msg" && !/"type"\s*:\s*"(token_count|thread_settings_applied|task_started|task_complete|turn_aborted|item_started|item_completed)"/.test(header)) return state;
+        if (type === "event_msg" && /"type"\s*:\s*"item_(started|completed)"/.test(header)
+          && !/"type"\s*:\s*"(AgentMessage|Reasoning)"/.test(header)) return state;
+        if (type === "response_item") {
+          const responseKind = /"payload"\s*:\s*\{\s*"type"\s*:\s*"([^"]+)"/.exec(header)?.[1];
+          if (!TOOL_ITEMS.has(responseKind)) return state;
+          // Do not parse or retain tool arguments.
+          const timestamp = /"timestamp"\s*:\s*"([^"]+)"/.exec(header)?.[1];
+          return ingestCodex(telemetry, ROLLOUT.exec(path.basename(file))[1], state,
+            { timestamp, type, payload: { type: responseKind } }, options);
+        }
         let event;
         try { event = JSON.parse(line); } catch { return state; }
-        return ingestCodex(telemetry, ROLLOUT.exec(path.basename(file))[1], state, event);
+        return ingestCodex(telemetry, ROLLOUT.exec(path.basename(file))[1], state, event, options);
       },
     };
   }));

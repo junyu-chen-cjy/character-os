@@ -62,6 +62,17 @@ function createJsonlReader({
       } else if (fromDisk) {
         source.restore?.(file, cursor.state);
       }
+      if (source.replayTail && !cursor.generationReplayed) {
+        cursor.generationReplayed = true;
+        if (cursor.offset > 0 && stat.mtimeMs >= now() - 48 * 3_600_000) {
+          const start = Math.max(0, cursor.offset - source.replayTail);
+          cursor.replay = { end: cursor.offset, state: source.replaySeed?.(cursor.state) ?? {} };
+          cursor.offset = start;
+          cursor.discard = start > 0;
+          cursor.boundary = null;
+        }
+        saveCursor(sourceKey, cursor);
+      }
       if (stat.size === cursor.offset) {
         if (cursor.offset > 0) cursors.set(file, cursor);
         return false;
@@ -81,11 +92,19 @@ function createJsonlReader({
         if (end === -1) break;
         if (!cursor.discard) {
           const line = bytes.toString("utf8", processed, end);
-          const result = source.onLine(file, cursor.state, line);
-          if (result) cursor.state = result;
+          if (cursor.replay) {
+            const { replay } = cursor;
+            replay.state = source.onLine(file, replay.state, line, { replay: true }) ?? replay.state;
+          } else {
+            cursor.state = source.onLine(file, cursor.state, line) ?? cursor.state;
+          }
         }
         cursor.discard = false;
         processed = end + 1;
+        if (cursor.replay && cursor.offset + processed >= cursor.replay.end) {
+          cursor.state = source.finishReplay?.(cursor.state, cursor.replay.state) ?? cursor.state;
+          delete cursor.replay;
+        }
       }
       if (processed === 0 && length === MAX_LINE_SIZE) {
         cursor.discard = true;
