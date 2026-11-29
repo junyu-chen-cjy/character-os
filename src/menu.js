@@ -69,6 +69,7 @@ module.exports = function initMenu(ctx) {
       },
     }),
     reapplyMacVisibility: ctx.reapplyMacVisibility,
+    onStandardWindowBlur: ctx.onStandardWindowBlur,
   }) : null;
 
   // ── System tray ──
@@ -381,7 +382,11 @@ module.exports = function initMenu(ctx) {
     applyDockVisibility,
     buildMacDockMenu,
     registerStandardWindow: (win) => macDockVisibility?.registerStandardWindow(win),
+    enterCompanionOverlay: () => macDockVisibility?.enterCompanionOverlay(),
+    leaveCompanionOverlay: () => macDockVisibility?.leaveCompanionOverlay(),
+    setThirdPartyFullscreenSpace: (active) => macDockVisibility?.setThirdPartyFullscreenSpace(active),
     hasStandardWindows: () => macDockVisibility?.hasStandardWindows() === true,
+    isRegularActivationActive: () => macDockVisibility?.isRegularActive() === true,
     ensureContextMenuOwner,
     popupMenuAt,
     showPetContextMenu,

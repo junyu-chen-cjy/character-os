@@ -6,14 +6,35 @@ function createMacDockVisibilityCoordinator(options = {}) {
   const dockIconPath = options.dockIconPath || null;
   const shouldInstallDockIcon = options.shouldInstallDockIcon || (() => true);
   const reapplyMacVisibility = options.reapplyMacVisibility || (() => {});
+  const onStandardWindowBlur = options.onStandardWindowBlur || (() => {});
   const logWarn = options.logWarn || ((...args) => console.warn(...args));
 
   let desiredVisible = null;
   let lastApplied = null;
   const standardWindows = new Set();
+  let companionOverlayActive = false;
+  let thirdPartyFullscreenSpace = false;
   let needsDrain = false;
   let activeRun = null;
   let disposed = false;
+
+  function isWindowLive(win) {
+    return !!(win && (typeof win.isDestroyed !== "function" || !win.isDestroyed()));
+  }
+
+  function hasFocusedStandardWindow() {
+    for (const win of standardWindows) {
+      if (!isWindowLive(win)) continue;
+      if (typeof win.isFocused === "function" && win.isFocused()) return true;
+    }
+    return false;
+  }
+
+  function computeEffectiveRegular() {
+    if (hasFocusedStandardWindow()) return true;
+    if (thirdPartyFullscreenSpace || companionOverlayActive) return false;
+    return desiredVisible === true || standardWindows.size > 0;
+  }
 
   function warn(message, err) {
     try {
@@ -75,13 +96,13 @@ function createMacDockVisibilityCoordinator(options = {}) {
       .then(() => {
         while (needsDrain && !disposed) {
           needsDrain = false;
-          const target = desiredVisible === true || standardWindows.size > 0;
+          const target = computeEffectiveRegular();
           try {
             applyNativeVisibility(target);
           } catch (err) {
             warn("Clawd: macOS Dock transition failed:", err);
           }
-          needsDrain = target !== (desiredVisible === true || standardWindows.size > 0);
+          needsDrain = target !== computeEffectiveRegular();
         }
       })
       .finally(() => {
@@ -97,18 +118,76 @@ function createMacDockVisibilityCoordinator(options = {}) {
     return scheduleDrain();
   }
 
+  function promoteForStandardWindow(force = false) {
+    companionOverlayActive = false;
+    thirdPartyFullscreenSpace = false;
+    try { applyNativeVisibility(true, { force }); }
+    catch (err) { warn("Clawd: macOS Dock transition failed:", err); }
+  }
+
   // Reserve ordinary activation before showing a native window. A minimized
   // window stays registered so the Dock and Window menu can restore it.
   function registerStandardWindow(win) {
-    if (disposed || !win || standardWindows.has(win)) return;
-    standardWindows.add(win);
-    win.once("closed", () => {
-      standardWindows.delete(win);
+    if (disposed || !win) return;
+    const isNew = !standardWindows.has(win);
+    if (isNew) {
+      standardWindows.add(win);
+      if (typeof win.on === "function") {
+        win.on("focus", () => {
+          if (disposed || !standardWindows.has(win)) return;
+          promoteForStandardWindow(false);
+        });
+        win.on("enter-full-screen", () => {
+          if (disposed || !standardWindows.has(win)) return;
+          promoteForStandardWindow(false);
+        });
+        win.on("blur", () => {
+          if (disposed || !standardWindows.has(win)) return;
+          try { onStandardWindowBlur(win); } catch {}
+        });
+      }
+      if (typeof win.once === "function") {
+        win.once("closed", () => {
+          standardWindows.delete(win);
+          needsDrain = true;
+          void scheduleDrain();
+        });
+      }
+    }
+    promoteForStandardWindow(isNew && standardWindows.size === 1);
+  }
+
+  // Temporarily drop NSApplication to accessory before showing/focusing the
+  // pet-anchored Companion Chat Panel so activating it over another app or a
+  // third-party macOS Fullscreen Space never triggers a Space jump back to
+  // Desktop Space 1 (where Workspace/Settings may be open).
+  function enterCompanionOverlay() {
+    if (disposed) return;
+    companionOverlayActive = true;
+    if (hasFocusedStandardWindow()) return;
+    try { applyNativeVisibility(false); }
+    catch (err) { warn("Clawd: macOS Dock transition failed:", err); }
+  }
+
+  function leaveCompanionOverlay() {
+    if (disposed || !companionOverlayActive) return;
+    companionOverlayActive = false;
+    needsDrain = true;
+    void scheduleDrain();
+  }
+
+  function setThirdPartyFullscreenSpace(active) {
+    if (disposed) return;
+    const next = Boolean(active) && !hasFocusedStandardWindow();
+    if (next === thirdPartyFullscreenSpace) return;
+    thirdPartyFullscreenSpace = next;
+    if (next) {
+      try { applyNativeVisibility(false); }
+      catch (err) { warn("Clawd: macOS Dock transition failed:", err); }
+    } else {
       needsDrain = true;
       void scheduleDrain();
-    });
-    try { applyNativeVisibility(true, { force: standardWindows.size === 1 }); }
-    catch (err) { warn("Clawd: macOS Dock transition failed:", err); }
+    }
   }
 
   function dispose() {
@@ -119,7 +198,11 @@ function createMacDockVisibilityCoordinator(options = {}) {
   return {
     apply,
     registerStandardWindow,
+    enterCompanionOverlay,
+    leaveCompanionOverlay,
+    setThirdPartyFullscreenSpace,
     hasStandardWindows: () => standardWindows.size > 0,
+    isRegularActive: () => lastApplied === true,
     dispose,
     getDesiredVisible: () => desiredVisible,
   };

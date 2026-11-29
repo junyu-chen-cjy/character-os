@@ -1306,6 +1306,13 @@ const petWindowRuntime = createPetWindowRuntime({
   buildTrayMenu: () => buildTrayMenu(),
   buildContextMenu: () => buildContextMenu(),
   reapplyMacVisibility: () => reapplyMacVisibility(),
+  onStandardWindowBlur: () => {
+    if (!isMac) return;
+    const t = setTimeout(() => {
+      try { topmostRuntime?.syncFocusablePollTick?.(); } catch {}
+    }, 150);
+    if (typeof t.unref === "function") t.unref();
+  },
   reassertWinTopmost: (...args) => reassertWinTopmost(...args),
   scheduleHwndRecovery: () => scheduleHwndRecovery(),
   cloakInspector: _cloakInspector,
@@ -2178,7 +2185,9 @@ const topmostRuntime = createTopmostRuntime({
   // #640: tight sprite rect for the editing-overlap dodge test
   getHitRectScreen: (bounds) => getHitRectScreen(bounds),
   getShowDock: () => showDock,
-  hasStandardMacWindows: () => _menu.hasStandardWindows(),
+  hasStandardMacWindows: () => _menu.isRegularActivationActive(),
+  shouldTrackMacFullscreenSpace: () => _menu.hasStandardWindows() || showDock,
+  onMacFullscreenSpaceChange: (active) => { if (isMac) _menu.setThirdPartyFullscreenSpace(active); },
   isDragLocked: () => petWindowRuntime.isDragLocked(),
   isMiniAnimating: () => _mini.getIsAnimating(),
   isMiniTransitioning: () => _mini.getMiniTransitioning(),
@@ -4837,6 +4846,8 @@ const chatWindow = require("./chat-window").createChatWindow({
     void _settingsController.applyUpdate("chatAutoExpandOnSend", Boolean(enabled));
   },
   onBeforeOpen: () => { try { _petHalo?.notifyImmediateSuppression?.(); } catch {} },
+  onBeforeCompanionFocus: () => { if (isMac) _menu.enterCompanionOverlay(); },
+  onCompanionCollapsed: () => { if (isMac) _menu.leaveCompanionOverlay(); },
   onLayoutChanged: () => { try { topmostRuntime?.syncImeEditingPetDodge?.(); } catch {} },
   getAnchorContext: () => {
     try {

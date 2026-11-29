@@ -3,6 +3,7 @@
 const {
   applyStationaryCollectionBehavior: defaultApplyStationaryCollectionBehavior,
   deDelegateWindowFromStationarySpace: defaultDeDelegateWindowFromStationarySpace,
+  applyCompanionPanelBehavior: defaultApplyCompanionPanelBehavior,
 } = require("./mac-window");
 const { animateWindowOpacity } = require("./window-opacity-transition");
 
@@ -91,6 +92,9 @@ function createTopmostRuntime(options = {}) {
     : IME_EDIT_PET_FADE_MS;
   const getShowDock = options.getShowDock || (() => true);
   const hasStandardMacWindows = options.hasStandardMacWindows || (() => false);
+  const shouldTrackMacFullscreenSpace = options.shouldTrackMacFullscreenSpace || (() => false);
+  const onMacFullscreenSpaceChange = options.onMacFullscreenSpaceChange || (() => {});
+  const applyCompanionPanelBehavior = options.applyCompanionPanelBehavior || defaultApplyCompanionPanelBehavior;
   const isDragLocked = options.isDragLocked || (() => false);
   const isMiniAnimating = options.isMiniAnimating || (() => false);
   const isMiniTransitioning = options.isMiniTransitioning || (() => false);
@@ -353,6 +357,12 @@ function createTopmostRuntime(options = {}) {
     apply(getUpdateBubbleWindow());
     apply(getSessionHudWindow());
     apply(getContextMenuOwner());
+    // Keep the Companion Chat Panel cross-Space floating WITHOUT moving it into
+    // the SkyLight private space (which would occlude the OS Chinese IME window).
+    const chatWin = getCompanionChatWindow();
+    if (isLiveWindow(chatWin)) {
+      applyCompanionPanelBehavior(chatWin);
+    }
     syncImeEditingPetDodge();
   }
 
@@ -871,14 +881,21 @@ function createTopmostRuntime(options = {}) {
   }
 
   function syncFocusablePollTick() {
-    // #1275: default Mac settings need no native probe or window writes.
-    // Keep polling a hidden pet so disabling auto-hide can still restore it.
-    if (isMac && !isWin && !getFullscreenAutoHide() && !isFullscreenAutoHidden()) return;
+    // #1275: default Mac settings need no native probe or window writes unless
+    // we also need to track third-party fullscreen Spaces for companion floating.
+    const trackMacSpace = isMac && !isWin && shouldTrackMacFullscreenSpace();
+    const trackAutoHide = getFullscreenAutoHide() || isFullscreenAutoHidden();
+    if (isMac && !isWin && !trackAutoHide && !trackMacSpace) return;
     // One native observation per tick keeps focusability and visibility on the
     // same foreground snapshot during rapid Alt-Tab/tray transitions.
     const fullscreenObservation = isForegroundFullscreen();
+    if (trackMacSpace) {
+      try { onMacFullscreenSpaceChange(Boolean(fullscreenObservation)); } catch {}
+    }
     syncHitWinFocusable(fullscreenObservation);
-    syncFullscreenAutoHide(fullscreenObservation);
+    if (!isMac || isWin || trackAutoHide) {
+      syncFullscreenAutoHide(fullscreenObservation);
+    }
   }
 
   function startFocusablePoll() {
@@ -946,6 +963,7 @@ function createTopmostRuntime(options = {}) {
     stopTopmostWatchdog,
     startFocusablePoll,
     stopFocusablePoll,
+    syncFocusablePollTick,
     noteFullscreenAutoHideOverride,
     clearFullscreenAutoHideOverride,
     applyPetAlwaysOnTopPreference,

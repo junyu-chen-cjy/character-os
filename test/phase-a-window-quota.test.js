@@ -300,6 +300,7 @@ describe("Phase A: halo proximity and macOS window lifecycle", () => {
     let petHitRect = { left: 1200, top: 650, right: 1340, bottom: 810 };
     const posLog = [];
     const boundsLog = [];
+    const companionEvents = [];
     let resizableLog = [];
     class FakeWin extends EventEmitter {
       constructor(opts) {
@@ -352,6 +353,8 @@ describe("Phase A: halo proximity and macOS window lifecycle", () => {
       shell: { openExternal: () => Promise.resolve() },
       getLang: () => "zh",
       isAppQuitting: () => false,
+      onBeforeCompanionFocus: () => { companionEvents.push("enter"); },
+      onCompanionCollapsed: () => { companionEvents.push("leave"); },
       getAnchorContext: () => ({ petHitRect, workArea: { x: 0, y: 25, width: 1440, height: 875 }, haloBounds: null }),
     });
 
@@ -360,6 +363,11 @@ describe("Phase A: halo proximity and macOS window lifecycle", () => {
     assert.equal(cmd.getPanelMode(), "compact");
     assert.equal(createdWin.opts.transparent, false, "Companion panel must be opaque solid Graphite (no alpha hit-test bugs)");
     assert.equal(createdWin.opts.vibrancy, undefined);
+    if (process.platform === "darwin") {
+      assert.equal(createdWin.opts.type, "panel", "macOS companion panel must use non-activating panel window type");
+    }
+    assert.equal(createdWin.opts.webPreferences?.backgroundThrottling, false);
+    assert.ok(companionEvents.includes("enter"), "opening companion chat must notify before focusing");
     createdWin.emit("ready-to-show");
     assert.equal(createdWin.isVisible(), true);
 
@@ -388,6 +396,7 @@ describe("Phase A: halo proximity and macOS window lifecycle", () => {
     cmd.setPanelMode("collapsed");
     assert.equal(cmd.getPanelMode(), "collapsed");
     assert.equal(createdWin.isVisible(), false);
+    assert.equal(companionEvents.at(-1), "leave");
 
     // Pet left-click toggle: collapsed -> compact, compact -> collapsed, expanded -> collapsed
     assert.equal(cmd.toggleFromPet(), "compact");

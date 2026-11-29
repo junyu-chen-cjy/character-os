@@ -189,4 +189,49 @@ describe("macOS Dock visibility coordinator", () => {
       "native failure",
     ]);
   });
+
+  it("drops to accessory for companion chat over another Space even when Workspace is open, and restores regular on focus/collapse", async () => {
+    const calls = [];
+    const workspace = new EventEmitter();
+    workspace._focused = false;
+    workspace.isFocused = () => workspace._focused;
+    workspace.isDestroyed = () => false;
+
+    const coordinator = createMacDockVisibilityCoordinator({
+      app: {
+        setActivationPolicy: (policy) => calls.push(["policy", policy]),
+      },
+      reapplyMacVisibility: () => calls.push(["reapply"]),
+    });
+
+    await coordinator.apply(false);
+    coordinator.registerStandardWindow(workspace);
+    assert.strictEqual(coordinator.isRegularActive(), true);
+
+    // User switches to a fullscreen Space or another app (Workspace unfocused) and clicks pet to open chat
+    coordinator.enterCompanionOverlay();
+    assert.strictEqual(coordinator.isRegularActive(), false);
+    assert.deepStrictEqual(calls.slice(-2), [["policy", "accessory"], ["reapply"]]);
+
+    // User clicks Workspace again -> immediately restores regular
+    workspace._focused = true;
+    workspace.emit("focus");
+    assert.strictEqual(coordinator.isRegularActive(), true);
+
+    // User swipes to a third-party fullscreen Space (Workspace loses focus)
+    workspace._focused = false;
+    coordinator.setThirdPartyFullscreenSpace(true);
+    assert.strictEqual(coordinator.isRegularActive(), false);
+
+    // Re-opening already-registered Workspace restores regular cleanly
+    coordinator.registerStandardWindow(workspace);
+    assert.strictEqual(coordinator.isRegularActive(), true);
+
+    // Entering companion overlay while Workspace is NOT focused drops to accessory; collapsing restores regular
+    coordinator.enterCompanionOverlay();
+    assert.strictEqual(coordinator.isRegularActive(), false);
+    coordinator.leaveCompanionOverlay();
+    await new Promise((r) => setImmediate(r));
+    assert.strictEqual(coordinator.isRegularActive(), true);
+  });
 });

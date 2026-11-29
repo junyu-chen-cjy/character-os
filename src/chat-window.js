@@ -128,6 +128,8 @@ function createChatWindow({
   toolsRegistry,
   telemetry,
   onBeforeOpen,
+  onBeforeCompanionFocus,
+  onCompanionCollapsed,
   getAnchorContext,
   onLayoutChanged,
   getAutoExpandOnSend,
@@ -877,14 +879,14 @@ function createChatWindow({
 
   function applyCrossSpaceBehavior(targetWin) {
     if (!targetWin || targetWin.isDestroyed() || process.platform !== "darwin") return;
+    if (typeof targetWin.setAlwaysOnTop === "function") {
+      try { targetWin.setAlwaysOnTop(true, "floating"); } catch {}
+    }
     const applied = applyCompanionPanelBehavior(targetWin);
     if (!applied && typeof targetWin.setVisibleOnAllWorkspaces === "function") {
       try {
         targetWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
       } catch {}
-    }
-    if (typeof targetWin.setAlwaysOnTop === "function") {
-      targetWin.setAlwaysOnTop(true, "floating");
     }
   }
 
@@ -963,11 +965,12 @@ function createChatWindow({
       skipTaskbar: true,
       alwaysOnTop: true,
       backgroundColor: getChatBackgroundColor(),
-      ...(process.platform === "darwin" ? { acceptFirstMouse: true } : {}),
+      ...(process.platform === "darwin" ? { type: "panel", acceptFirstMouse: true } : {}),
       webPreferences: {
         preload: path.join(__dirname, "preload-chat.js"),
         contextIsolation: true, sandbox: true, nodeIntegration: false,
         spellcheck: false,
+        backgroundThrottling: false,
       },
     });
     win = window;
@@ -976,6 +979,9 @@ function createChatWindow({
     window.webContents.on("will-navigate", event => event.preventDefault());
     window.once("ready-to-show", () => {
       if (win !== window || window.isDestroyed() || panelMode === "collapsed") return;
+      if (focus && typeof onBeforeCompanionFocus === "function") {
+        try { onBeforeCompanionFocus(); } catch {}
+      }
       applyCrossSpaceBehavior(window);
       applyAnchorBounds(window, panelMode);
       if (focus) {
@@ -1033,6 +1039,9 @@ function createChatWindow({
       endDrag();
       win = null;
       panelMode = "collapsed";
+      if (typeof onCompanionCollapsed === "function") {
+        try { onCompanionCollapsed(); } catch {}
+      }
       stop();
     });
     void window.loadFile(PAGE).catch(() => { if (!window.isDestroyed()) window.close(); });
@@ -1046,6 +1055,9 @@ function createChatWindow({
       panelMode = "collapsed";
       if (win && !win.isDestroyed() && (typeof win.isVisible !== "function" || win.isVisible())) {
         try { win.hide(); } catch {}
+      }
+      if (typeof onCompanionCollapsed === "function") {
+        try { onCompanionCollapsed(); } catch {}
       }
       chatDebug("collapsed");
       if (typeof onLayoutChanged === "function") {
@@ -1064,11 +1076,16 @@ function createChatWindow({
     if (typeof onBeforeOpen === "function") {
       try { onBeforeOpen(); } catch {}
     }
+    if (focus && typeof onBeforeCompanionFocus === "function") {
+      try { onBeforeCompanionFocus(); } catch {}
+    }
 
     const hadWindow = Boolean(win && !win.isDestroyed());
     const targetWin = ensureWindow(mode, { focus });
     if (hadWindow && targetWin && !targetWin.isDestroyed()) {
-      if (wasCollapsed) applyCrossSpaceBehavior(targetWin);
+      if (wasCollapsed || (typeof targetWin.isVisible === "function" && !targetWin.isVisible())) {
+        applyCrossSpaceBehavior(targetWin);
+      }
       applyAnchorBounds(targetWin, mode);
       if (typeof targetWin.setTitle === "function") targetWin.setTitle(resolveWindowTitle());
       if (typeof targetWin.setIgnoreMouseEvents === "function") targetWin.setIgnoreMouseEvents(false);
@@ -1140,6 +1157,7 @@ function createChatWindow({
     setPanelMode,
     getPanelMode: () => panelMode,
     getWindow: () => win || null,
+    reapplyCrossSpaceBehavior: () => { if (win && !win.isDestroyed()) applyCrossSpaceBehavior(win); },
     syncAnchorPosition,
     syncAutoExpand,
     openModelSettings,
