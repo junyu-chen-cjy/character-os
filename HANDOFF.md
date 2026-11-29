@@ -1,4 +1,29 @@
-# Character OS · Character Telemetry v1
+# Character OS · Telemetry v1 最终验收与 macOS 稳定性
+
+分支 `feature/character-telemetry-v1`，本轮起点 `496c5e45`。本轮保留现有聊天、委托、额度和遥测数据，部署仍使用 `npm run deploy:mac`。
+
+## 修复与实机结果
+
+| 模块 | 结果 |
+| --- | --- |
+| Electron 崩溃 | 11 月 29 日 14:32–14:42 的 26 份报告对应仓库的 Electron 测试子进程。主线程在 HIServices 注册 AppKit 应用时 `SIGABRT`，与三次完整测试重合。11 月 28 日另有一份开发版 Koffi Worker 崩溃，对应已有修复 `a656060d`。本轮完整测试和部署后未发现新增 Electron 或正式应用报告 |
+| 测试隔离 | 本机 `npm test` 保留 Node 测试。macOS 原生 GUI fixture 从已登录桌面的终端运行 `npm run test:mac-gui`，串行使用临时 profile。CI 继续覆盖原生 fixture。部署只匹配正式应用和常规开发入口 |
+| Workspace / Settings | 恢复原生标题栏、黄绿红按钮及系统窗口生命周期。实机进入并退出 Workspace 全屏，操作 Settings 最小化并从系统 Window 菜单回到 Settings 和 Workspace。仍有普通窗口（含最小化）时保留 Dock 和正常应用激活策略。Finder 失焦后的可见性、Mission Control 跨 Space、拖动和缩放未逐项完成实机测试 |
+| Accessibility | 区分实际未授权、暂不可检测、Worker 不可用和目标界面不可访问。应用直接检查当前进程的 trust，确认持续的 false 才提示授权，保留新鲜的 Worker 反证。部署前后实测指定要求从 `17c2d3ae…` 变为 `f20874cc…`，正式 App 显示需要授权。本机没有可用代码签名证书，稳定签名跨部署保留授权尚未实测 |
+| 流式聊天 | 快照与渲染刷新期间不读 Keychain。真实 DeepSeek（返回模型 `deepseek-flash`）实测生成中出现增量，最后正常落成完整消息，未出现钥匙串弹窗。首个有效输出 454 ms，请求 1,232 ms，原生 3,398 输入、3,200 缓存、106 输出、3,504 总量 |
+| 真实委托 | 从 Character OS 确认卡向已有 Codex 验收会话后台投递单条无工具、无文件修改的验收消息。任务从 `delivered` 到 `completed`，收到预期验收标记。委托的三轮模型请求分别入库 |
+| Telemetry | Workspace 实机显示更新中的 Codex 计数、可读取的 Antigravity 历史、真实 DeepSeek usage，以及 60 秒可见输出峰值 101.3 tok/s（标注估算）。当前 Codex / Antigravity 实时可见输出保持不可用。桌宠悬停实显未捕捉到，Antigravity 未额外发送真实模型请求 |
+| 本机开销 | 正式应用主进程两次观察约 0.1%–2.6% CPU、240–246 MiB RSS。遥测主库约 2.1 MiB，该时刻 WAL 约 452 KiB。这些是现场样本，缺少关闭遥测的同场景对照 |
+| 正式部署 | 安装 `/Applications/Character OS.app`，签名校验和本地端口健康检查通过。当前构建仍采用 Ad-hoc 签名 |
+
+## 测试与剩余限制
+
+- 137 项定向测试通过。完整套件 16,301 项，15,863 通过、311 失败、17 取消、110 跳过。按测试名称对比本轮起点，无新增失败。11 个 GUI fixture 已移到独立的本机运行方式；聊天配置换端点的旧测试修正为更新同一 profile。
+- 历史失败集中在旧 Settings DOM 契约、已裁剪或变更的 Mobile Preview / DeepSeek Harness / OpenCode 分支功能，以及本环境受限的 loopback、子进程和 GUI 启动。也有旧额度头部和窗口策略断言。正式版四类额度、聊天、委托和遥测均有实机证据；历史失败仍保留在测试套件。
+- 当前可见曲线使用 SSE 文本估算。真实请求未返回推理 token 拆分，字段保持空值。首次生成、流中工具回合和尾帧回归已覆盖；收起、切会话和停止由定向测试覆盖。
+- 证书方案及诊断证据见 [macOS 稳定性记录](docs/project/macos-stability.md)。下一次用户批准证书方案并配置有效身份后，需要用同一证书连续部署两次，核对 designated requirement 和正式 App 的 Accessibility 授权。
+
+## 上一阶段 · Character Telemetry v1
 
 分支 `feature/character-telemetry-v1` 基于 `main` 的 `591e6c8f`（`v0.1.0-alpha.1`）。六个 Git checkpoint 依次覆盖数据源与核心、Codex、模型 API、Antigravity、界面、持久化与验收。
 
