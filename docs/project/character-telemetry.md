@@ -1,0 +1,11 @@
+# Character Telemetry v1
+
+Telemetry is a local read model. Consumption is stored per native request, counter delta or generation step. Cached input is part of input, and reasoning is part of output when the source documents that relationship. Unknown counters stay empty. Historical cache rate uses only records with both input and cache counts.
+
+Visible output rates use observed streaming text and a lightweight estimate of tokens from text size. Rates use complete one-second samples and a trailing three-second window. Request usage, subscription quotas and completed response text do not supply live rate points. Every session metric has a source, sample time, scope and accuracy label. History retains dimensions, counters and timings only.
+
+## Source verification
+
+- Codex CLI 0.169.0-alpha.11.1 generated App Server bindings for `thread/tokenUsage/updated` (thread/turn ID, cumulative total, last usage and context window) and `item/agentMessage/delta` (thread/turn/item ID and text delta, without a timestamp). Existing metadata RPCs are short-lived. No shared daemon socket was present in the active default home during inspection. Telemetry must not open or resume threads to obtain notifications. [Codex App Server protocol](https://github.com/openai/codex/tree/main/codex-rs/app-server)
+- Live Codex Desktop rollouts contained `token_usage_record` with per-response `usage` and `thread_token_usage`, followed by `event_msg.token_count` with matching cumulative counts. The latter can also carry quota-only updates. The same consumption must be admitted once. Rollouts showed item completion and turn timing, without live visible text deltas.
+- Antigravity 2.35.2 and Antigravity IDE 2.9.0 both had local `transcript.jsonl` generation steps with native input, cached input and output counters. The CLI directory had no generation transcripts and `agy` was unavailable on PATH. Local SQLite conversation files also exist. Reference projects describe different client generations and additional interfaces. [agy-token-stats (MIT)](https://github.com/vikrant82/agy-token-stats), [Antigravity Usage Monitor (GPL-3.0)](https://github.com/yuhuan-dev/antigravity-usage-monitor), [agy-stats](https://github.com/segfawlt/agy-stats).
