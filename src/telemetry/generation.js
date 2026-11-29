@@ -2,7 +2,7 @@
 
 const LIMIT = 20_000;
 const HOUR_MS = 3_600_000;
-const TYPES = ["model", "visible", "reasoning"];
+const TYPES = ["model", "decode", "visible", "reasoning"];
 
 function normalizeGeneration(row) {
   const { id, sessionId, agent, client, model, source, at } = row;
@@ -19,7 +19,13 @@ function normalizeGeneration(row) {
   }
   const ttftMs = Number.isFinite(row.ttftMs) && row.ttftMs > 0 && row.ttftMs <= HOUR_MS ? row.ttftMs : null;
   if (!Object.keys(metrics).length && ttftMs === null) return null;
-  return { kind: "generation", id, sessionId, agent, client, model, source, at, metrics, ttftMs };
+  let breakdown = null;
+  if (Number.isSafeInteger(row.breakdown?.output) && row.breakdown.output > 0) {
+    const { output, response, reasoning } = row.breakdown;
+    const part = value => Number.isSafeInteger(value) && value >= 0 && value <= output ? value : null;
+    breakdown = { output, response: part(response), reasoning: part(reasoning) };
+  }
+  return { kind: "generation", id, sessionId, agent, client, model, source, at, metrics, ttftMs, breakdown };
 }
 
 function metric(value, row, scope, accuracy = "measured") {
@@ -55,8 +61,15 @@ function createGenerationHistory({ now, cutoff, onRecord, onChange }) {
     const old = rows.get(row.id);
     if (old) {
       // A mirrored or retried read may fill an absent metric.
+      row.sessionId = old.sessionId;
+      row.model ??= old.model;
+      if (row.agent === "antigravity") {
+        const order = ["antigravity-cli", "antigravity-ide", "antigravity-desktop"];
+        if (order.indexOf(old.client) > order.indexOf(row.client)) row.client = old.client;
+      }
       row.metrics = { ...old.metrics, ...row.metrics };
       row.ttftMs ??= old.ttftMs;
+      row.breakdown ??= old.breakdown;
       if (JSON.stringify(old) === JSON.stringify(row)) return false;
     }
     rows.set(row.id, row);
@@ -79,6 +92,13 @@ function createGenerationHistory({ now, cutoff, onRecord, onChange }) {
     if (!entries) return null;
     const result = {};
     let ttft = null;
+    let breakdown = null;
+    for (const row of entries.values()) {
+      if (row.ttftMs != null && (!ttft || row.at >= ttft.sampledAt)) {
+        ttft = metric(row.ttftMs, row, row.agent === "codex" ? "turn-ttft" : "request-ttft");
+      }
+      if (row.breakdown && (!breakdown || row.at >= breakdown.sampledAt)) breakdown = metric(row.breakdown, row, "request");
+    }
     for (const type of TYPES) {
       let tokens = 0;
       let duration = 0;
@@ -86,7 +106,6 @@ function createGenerationHistory({ now, cutoff, onRecord, onChange }) {
       let peak = null;
       let accuracy = "native";
       for (const row of entries.values()) {
-        if (row.ttftMs != null && (!ttft || row.at >= ttft.sampledAt)) ttft = metric(row.ttftMs, row, "request-ttft");
         const sample = row.metrics[type];
         if (!sample) continue;
         const rate = metric(1000 * sample.tokens / sample.durationMs, row, type, sample.accuracy);
@@ -98,7 +117,7 @@ function createGenerationHistory({ now, cutoff, onRecord, onChange }) {
       }
       if (latest) result[type] = { latest, peak, average: { ...latest, value: 1000 * tokens / duration, accuracy } };
     }
-    const value = { ...result, ttft };
+    const value = { ...result, ttft, breakdown };
     summaries.set(sessionId, value);
     return value;
   }
@@ -111,7 +130,7 @@ function createGenerationHistory({ now, cutoff, onRecord, onChange }) {
       for (const [type, sample] of Object.entries(row.metrics)) {
         result[row.agent].push({ at: row.at, sessionId: row.sessionId, model: row.model, type,
           value: 1000 * sample.tokens / sample.durationMs, accuracy: sample.accuracy,
-          durationMs: sample.durationMs, outputTokens: sample.tokens, ttftMs: row.ttftMs });
+          durationMs: sample.durationMs, outputTokens: sample.tokens, ttftMs: row.ttftMs, breakdown: row.breakdown });
       }
     }
     for (const agent of Object.keys(result)) {

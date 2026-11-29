@@ -36,6 +36,7 @@ function createJsonlReader({
   let wakePending = false;
 
   function enqueue(source, absolute) {
+    absolute = source.resolve?.(absolute) ?? absolute;
     const relative = path.relative(source.root, absolute);
     if (!relative || relative.startsWith("..") || path.isAbsolute(relative) || !source.matches(relative)) return;
     if (queue.size < MAX_QUEUE) queue.set(absolute, source);
@@ -46,6 +47,16 @@ function createJsonlReader({
     try {
       const directoryEntry = await fs.promises.lstat(file);
       if (!directoryEntry.isFile()) return false;
+      if (source.scan) {
+        const key = source.key(file);
+        const last = cursors.get(file) ?? loadCursor(key);
+        const update = await source.scan(file, directoryEntry, last);
+        if (!update || stopped) return false;
+        if (cursors.size >= MAX_QUEUE) cursors.delete(cursors.keys().next().value);
+        cursors.set(file, update.cursor);
+        saveCursor(key, update.cursor);
+        return update.more;
+      }
       handle = await fs.promises.open(file, "r");
       const stat = await handle.stat();
       if (directoryEntry.ino !== stat.ino || directoryEntry.dev !== stat.dev) return false;

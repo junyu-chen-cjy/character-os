@@ -2505,6 +2505,7 @@ const codexProfiles = loadCodexProfiles({ logWarn: console.warn });
 const { createTelemetry } = require("./telemetry/core");
 const { codexSources } = require("./telemetry/codex");
 const { antigravitySources } = require("./telemetry/antigravity");
+const { antigravityGenerationSources } = require("./telemetry/antigravity-generation");
 const { createJsonlReader } = require("./telemetry/jsonl-reader");
 const { hoverSnapshot, liveSnapshot } = require("./telemetry/surfaces");
 const { createTelemetryStore } = require("./telemetry/store");
@@ -2514,7 +2515,7 @@ const telemetryStore = createTelemetryStore({
 });
 const telemetry = createTelemetry({ onRecord: telemetryStore.record });
 const telemetryReader = createJsonlReader({
-  sources: [...codexSources(codexProfiles, telemetry), ...antigravitySources(telemetry)],
+  sources: [...codexSources(codexProfiles, telemetry), ...antigravitySources(telemetry), ...antigravityGenerationSources(telemetry)],
   loadCursor: telemetryStore.loadCursor,
   saveCursor: telemetryStore.saveCursor,
 });

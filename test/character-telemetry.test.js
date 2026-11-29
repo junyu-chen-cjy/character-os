@@ -10,6 +10,7 @@ const { createTelemetry, fingerprint } = require("../src/telemetry/core");
 const { hoverSnapshot, liveSnapshot } = require("../src/telemetry/surfaces");
 const { ingestCodex } = require("../src/telemetry/codex");
 const { ingestAntigravity } = require("../src/telemetry/antigravity");
+const { antigravityGenerationSources } = require("../src/telemetry/antigravity-generation");
 const { createTelemetryStore } = require("../src/telemetry/store");
 const { createJsonlReader } = require("../src/telemetry/jsonl-reader");
 const { createCharacterObserver } = require("../src/telemetry/character-api");
@@ -103,6 +104,66 @@ test("Codex generation uses disjoint model windows, keeps visible tokens separat
   assert.equal(points.filter(point => point.type === "model").length, 2);
   assert.equal(points.filter(point => point.type === "visible").length, 2);
   assert.equal(telemetry.history().tokens.total, 240);
+});
+
+test("Antigravity reads incremental SQLite WAL timing without changing usage or duplicating mirrors", async t => {
+  const { DatabaseSync } = require("node:sqlite");
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "character-agy-timing-"));
+  const now = Date.now();
+  const telemetry = createTelemetry({ now: () => now });
+  const [desktop, ide] = antigravityGenerationSources(telemetry, home, () => now);
+  const varint = integer => {
+    const bytes = [];
+    while (integer > 127) {
+      bytes.push((integer % 128) + 128);
+      integer = Math.floor(integer / 128);
+    }
+    return Buffer.from([...bytes, integer]);
+  };
+  const protobuf = (...pairs) => Buffer.concat(pairs.flatMap(([field, value]) => Buffer.isBuffer(value)
+    ? [varint(field * 8 + 2), varint(value.length), value] : [varint(field * 8), varint(value)]));
+  const ts = ms => protobuf([1, Math.floor(ms / 1000)], [2, (ms % 1000) * 1_000_000]);
+  function makeDb(source) {
+    fs.mkdirSync(source.root, { recursive: true });
+    const file = path.join(source.root, `${RAW}.db`);
+    const db = new DatabaseSync(file);
+    db.exec(`PRAGMA journal_mode=WAL;
+      CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, metadata BLOB);
+      CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB)`);
+    return { file, db };
+  }
+  const live = makeDb(desktop);
+  const mirror = makeDb(ide);
+  t.after(() => {
+    live.db.close();
+    mirror.db.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+  function write(db, index, created, decodeMs) {
+    const usage = protobuf([3, 120], [9, 20], [10, 100], [11, Buffer.from(`usage-${index}`)]);
+    const step = protobuf([1, ts(created)], [6, ts(created + 500)], [7, ts(created + 500 + decodeMs)], [9, usage]);
+    db.prepare("INSERT INTO steps VALUES (?, 15, 3, ?)").run(index, step);
+    const chat = protobuf([4, usage], [11, ts(500)], [12, ts(decodeMs)], [19, Buffer.from("gemini")]);
+    db.prepare("INSERT INTO gen_metadata VALUES (?, ?)").run(index, protobuf([1, chat], [2, varint(index)]));
+  }
+  write(live.db, 1, now - 4000, 500);
+  const read = (source, file, cursor) => source.scan(file, fs.lstatSync(file), cursor);
+  const first = await read(desktop, live.file);
+  assert.equal(first.cursor.idx, 1);
+  assert.equal(await read(desktop, live.file, first.cursor), null);
+  write(live.db, 2, now - 1000, 10);
+  const second = await read(desktop, live.file, first.cursor);
+  assert.equal(second.cursor.idx, 2);
+  write(mirror.db, 1, now - 4000, 500);
+  await read(ide, mirror.file);
+  const snapshot = telemetry.live();
+  assert.equal(snapshot.generationPoints.antigravity.filter(point => point.type === "model").length, 2);
+  assert.equal(snapshot.generationPoints.antigravity.filter(point => point.type === "decode").length, 1);
+  assert.equal(snapshot.items[0].generation.decode.latest.value, 240);
+  assert.equal(snapshot.items[0].generation.ttft.value, 500);
+  assert.deepEqual(snapshot.items[0].generation.breakdown.value, { output: 120, response: 100, reasoning: 20 });
+  assert.equal(snapshot.rate, null);
+  assert.equal(telemetry.history().tokens.total, null);
 });
 
 test("SSE usage, retries, timing, and visible rate are independently measured", async t => {
