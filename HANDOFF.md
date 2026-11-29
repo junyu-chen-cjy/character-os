@@ -1,4 +1,37 @@
-# Character OS · Telemetry v1 最终验收与 macOS 稳定性
+# Character OS · Telemetry 交接
+
+## 2026-11-29 · Telemetry v1.1 生成吞吐
+
+功能分支 `feature/character-telemetry-v1` 基于 `59455828`。Codex 采集 checkpoint 为 `44a09404`，Antigravity 采集为 `666f570e`，Workspace 和桌宠摘要为 `2766622c`，准确性显示修正为 `e4fba42d`。
+
+### 数据口径
+
+| 数据源 | 速度和 TTFT | 覆盖边界 |
+| --- | --- | --- |
+| Codex Desktop / CLI rollout | `token_usage_record` 给出响应级模型输出和推理 Token。用同一响应的 `Reasoning`、`AgentMessage` 起止时间取并集，排除工具执行、用户等待与空档。正文使用 `content_token_count` 的本地分词计数，缺失时才采用文本长度估算。TTFT 来自 `task_complete.time_to_first_token_ms`，按回合展示。 | 工具参数缺少对应生成窗的响应只显示可测正文、推理子集。缺少完整计时或无法归属时留空。本机日志未见 `item_started` 或正文 delta，无逐 Token/TBT 数据。 |
+| Antigravity Desktop / IDE / CLI | 只读 SQLite `conversations/*.db`，按 `gen_metadata.step_indices` 关联到唯一 `steps` 的 `PLANNER_RESPONSE`，校验两边输出数。端到端均速为总输出 ÷ 创建至生成结束（含 TTFT），流式阶段均速为总输出 ÷ 原生 `streaming_duration`（至少 150 ms 且与步骤计时吻合）。TTFT 和输出构成来自生成元数据。 | 非推理输出包含生成的工具参数。SQLite 未提供可见正文独立计时或逐字流。已完成或带真实完成时间的清理步骤可采样。CLI 目录没有本机样本。 |
+| Character OS API | 本机观测 SSE 正文文本，Token 数为估算。60 秒按接收时刻画图，最近一小时展示完成请求的首末增量均速。 | 仅观测到的可见正文，不含隐藏推理和工具参数。保留原有聊天流与消费统计。 |
+
+Workspace 提供 60 秒和 1 小时窗口，各客户端独立显示。Codex 和 Antigravity 仅按完成时间绘制实测样本，空档保持空白。会话均速按同口径的总 Token ÷ 总时长加权，峰值取可测请求峰值。悬停摘要将完成请求的速度标为「请求均速」。本机没有稳定的生成阶段进度事件可支持进行中速度估算。开始、结束、工具、等待等状态仅在存在近期事件时展示。
+
+沿用本地 `telemetry-v1/history.sqlite`，增设独立 `generation` 表，最多 30 天及 20,000 条。既有消费记录和计算口径保留。Codex 对最近 48 小时改动的既有日志至多回读尾部 8 MiB 来补采计时，回读期间跳过消费写入。Antigravity 启动补采最近 48 小时有改动的数据库，每库至多 512 条生成记录，之后随 DB/WAL 增量读取。2 MiB 以上的原生元数据行跳过。使用响应或原生用量标识的散列去重。生成表仅保存数值、时间及最小归属元数据。
+
+### 参考项目核查
+
+- **Agent Speed** `1f4ee58`（MIT）从只读 SQLite 增量采集完成时间窗，每数据库约 500 ms 节流。活动期间采用近期可信的同 Agent、同模型或数据源速度估算，将估算和已完成请求分开；本轮采用本地只读数据路径和独立口径。 [SQLite 读取](https://github.com/zoefix/agent-speed/blob/1f4ee58/macos/Sources/AgentSpeedCore/Antigravity/AntigravityDatabase.swift) · [速度估算](https://github.com/zoefix/agent-speed/blob/1f4ee58/macos/Sources/AgentSpeedCore/Engine/LiveRate.swift)
+- **antigravity-usage-monitor** `acf06dc`（GPL-3.0）解析 SQLite 原生字段，速度使用总输出 ÷ `finishedGeneratingAt - createdAt`，防止缓冲的工具参数令原生流式时长失真。Character OS 独立实现同口径，并把经步骤时间戳交叉校验的流式阶段单列。 [速度公式](https://github.com/yuhuan-dev/antigravity-usage-monitor/blob/acf06dc/sidecars/panel/trajectory-metrics.mjs) · [SQLite 字段](https://github.com/yuhuan-dev/antigravity-usage-monitor/blob/acf06dc/sidecars/panel/backend/cli-sqlite-reader.mjs)
+- **agy-pulse** `2314ae7`（MIT）优先用插件 RPC 的原生 TTFT、流式时长和用量，页面每 2 秒刷新；仅有 transcript 时用过滤后的步骤间隔估算端到端速度，decode 留空。 [采集和公式](https://github.com/evenluo/agy-pulse/blob/2314ae7/sidecars/context-monitor/metrics.mjs)
+- **Codex Statusbar** `17f0ddd`（MIT）按回合同步输出计数与推理、正文时间窗并集，使用 0.35 权重平滑并可保留上一测量。本轮仅在响应窗口可归属时采样，图表保留原始离散点。 [窗口与速度算法](https://github.com/dongyue-19/codex-statusbar/blob/17f0ddd/src/CodexStatusbar/TpsTracker.cs)
+- **Codex Speed** `9022492`（MIT）从本地 OTLP 读取 provider/engine TTFT 和 TBT 直方图，并读回合 Token 指标。可选实验是仅对未来单次 Codex 启动显式设置 `--enable runtime_metrics` 与 localhost OTLP exporter；实际计时字段取决于供应商，按维度聚合的直方图无法直接恢复本机外部会话的可见增量。当前未改 Codex 配置。 [直方图解析](https://github.com/xutianyi1999/codex-speed/blob/9022492/src/metrics.rs) · [Codex OTEL 文档](https://github.com/openai/codex/blob/main/codex-rs/otel/README.md)
+- **agy-token-stats** `053bcaa`（MIT）靠 transcript 的用量和文本比例估算推理份额，未提供原生生成计时。本轮使用可配对的原生计数。六个参考项目均未复制源码。 [transcript 解析](https://github.com/vikrant82/agy-token-stats/blob/053bcaa/src/agy_token_stats/parser.py)
+
+### 本机验证
+
+- Codex CLI `0.169.0-alpha.11.1` 的当前开发回合已用应用同一增量读取器验证。监听启动后从当前真实会话收到了两条新样本。一个可见输出样本使用本地分词的 66 tok 和 1.618 s 消息窗口，约 40.8 tok/s。该会话最近记录的回合 TTFT 为 7,800 ms。工具密集回合中另有独立的推理样本，请求无可归属的总输出窗口时保持空缺。
+- Antigravity Desktop 2.35.2 的真实开发数据库得到 687 条端到端采样及原生 TTFT，其中 640 条具备通过验证的流式阶段时长。20:39:24 的真实请求有输出 288 tok（推理 43、非推理 245），请求均速 29.5 tok/s，原生流式阶段 64.9 tok/s，TTFT 5,331 ms。Desktop transcript 仅有完成步骤的创建时间和总量，顶层 `annotations/*.pbtxt` 本机样本只有标题及查看时间。定向测试验证读取已有 WAL、后续提交可见、镜像去重及短窗拒绝。
+- 正式版 Workspace 已见 Codex 最近 60 秒内的请求点，Antigravity 60 秒窗无新样本、切换一小时可见真实请求点及 5,331 ms TTFT。修正标注后在最终签名版复验了 29.5 tok/s 请求均速与 64.9 tok/s 原生流式阶段。验收期间已有 Antigravity 会话处于空闲，未额外发起模型请求，也未重复跑 Character OS API 实机调用。活跃 Antigravity WAL 更新、API SSE 与悬停速度摘要的数据层本轮以定向测试覆盖。
+- 部署前的 3,378 条消耗记录全部保留。最终复验时生成表有 707 条 Codex 采样和 687 条 Antigravity 采样，消耗表有 3,535 条记录。最终构建 `CDHash=98268f612232f89eeed5adb6ebf4705442b3c84b`，复用 `Character OS Local Development`，签名及四个 Helper 通过，designated requirement 一致，正式 App 启动及本地健康检查 HTTP 200。
+- `node --test test/character-telemetry.test.js test/character-chat.test.js` 共 17 项通过，另通过 renderer 语法检查和 `git diff --check`。没有运行 Electron GUI 测试套件。
 
 ## 最新轮次（2026-11-29 20:37 · Workspace 窗口行为与 Telemetry 可视化完善）
 

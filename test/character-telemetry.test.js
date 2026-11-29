@@ -352,7 +352,7 @@ test("consumption trend supports 1m/1h/1d/7d/30d, cumulative curve, session filt
   unsub();
 });
 
-test("hoverSnapshot reports active agent, model, latest tokens, and today total even when live TPS is unavailable", () => {
+test("hoverSnapshot preserves completed request speed separately from live rate and usage", () => {
   let now = new Date(2026, 10, 29, 16, 15, 0).getTime();
   const telemetry = createTelemetry({ now: () => now });
   assert.equal(hoverSnapshot(liveSnapshot(telemetry, []), telemetry.history(1)), null);
@@ -362,6 +362,10 @@ test("hoverSnapshot reports active agent, model, latest tokens, and today total 
     created_at: now - 5_000, model: "gemini-4-neon-xhigh",
     input_tokens: 10000, cache_read_tokens: 40000, output_tokens: 500,
   });
+  telemetry.record({ kind: "generation", id: fingerprint("antigravity-hover-request"),
+    sessionId: fingerprint("antigravity", RAW), agent: "antigravity", client: "antigravity-desktop",
+    source: "antigravity-native-timing", at: now - 1000,
+    metrics: { model: { tokens: 500, durationMs: 5000, accuracy: "native" } } });
 
   const activeHover = hoverSnapshot(liveSnapshot(telemetry, []), telemetry.history(1));
   assert.ok(activeHover);
@@ -398,6 +402,8 @@ test("hoverSnapshot reports active agent, model, latest tokens, and today total 
   assert.equal(agRow.active, false);
   assert.equal(agRow.lastTotal, 50500);
   assert.equal(agRow.todayTotal, 50500);
+  assert.equal(agRow.completedRate.value, 100);
+  assert.equal(agRow.completedRate.accuracy, "native");
   assert.equal(splitHover.todayTotal, 51700);
   assert.ok(splitHover.characterLive);
   assert.equal(splitHover.characterLive.model, "deepseek-chat");
