@@ -243,8 +243,10 @@
     return time(at, { month: "numeric", day: "numeric" });
   }
 
-  function speed(value) {
-    return value == null ? t("missing") : `${number(value, 1)} tok/s · ${t("estimated")}`;
+  function speed(metric) {
+    if (metric?.value == null) return t("missing");
+    const unit = `${number(metric.value, 1)} tok/s`;
+    return ["estimated", "tokenizer"].includes(metric.accuracy) ? `${unit} · ${t(metric.accuracy)}` : unit;
   }
 
   function percent(value) {
@@ -824,7 +826,7 @@
       badge.classList.toggle("is-live", rate != null || phase === "generating");
       badge.textContent = rate != null ? `${number(rate, 1)} tok/s · ${t("estimated")}`
         : t(states[phase] || "speedUnknown");
-      const stat = (key, metric) => metricBlock(key, speed(metric?.value), metric);
+      const stat = (key, metric) => metricBlock(key, speed(metric), metric);
       details.replaceChildren(
         stat("lastMeasured", summary?.latest),
         stat("sessionAvg", summary?.average),
@@ -873,10 +875,10 @@
           context.window == null ? t("missing") : number(context.window),
         ].join(" / ") + (context.fraction == null ? "" : ` · ${percent(context.fraction)}`) : t("missing");
         const metrics = element("dl", "telemetry-metrics telemetry-small-metrics");
+        const average = item.generation?.model?.latest ?? item.averageRate;
         metrics.append(
-          metricBlock("rate", speed(item.rate?.value), item.rate),
-          metricBlock("average", speed((item.generation?.model?.latest ?? item.averageRate)?.value),
-            item.generation?.model?.latest ?? item.averageRate),
+          metricBlock("rate", speed(item.rate), item.rate),
+          metricBlock("average", speed(average), average),
           metricBlock("ttft", item.ttft ? `${number(item.ttft.value)} ms` : t("missing"), item.ttft),
           metricBlock("context", contextText, item.context),
         );
