@@ -84,6 +84,8 @@ async function runAgentTurn({
   signal,
   onDelta,
   onReasoning,
+  onToolCallDelta,
+  onRoundStart,
   onStep,
   requestConfirmation,
   streamReplyFn = defaultStreamReply,
@@ -115,6 +117,7 @@ async function runAgentTurn({
     if (signal?.aborted) {
       throw new ChatError("Generation stopped.", { code: "ABORTED" });
     }
+    try { onRoundStart?.({ loop, afterTools: loop > 0 }); } catch {}
 
     let turnText = "";
     const handleDelta = (delta) => {
@@ -135,6 +138,7 @@ async function runAgentTurn({
         signal,
         onDelta: handleDelta,
         onReasoning,
+        onToolCallDelta,
         telemetry,
       });
     } catch (error) {

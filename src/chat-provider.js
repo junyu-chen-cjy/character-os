@@ -134,7 +134,7 @@ async function streamReply(options) {
   }
 }
 
-async function requestReply({ endpoint, model, reasoningEffort, apiKey, messages, tools, toolChoice, signal, onDelta, onReasoning }, telemetry, { withUsage, deepseek }) {
+async function requestReply({ endpoint, model, reasoningEffort, apiKey, messages, tools, toolChoice, signal, onDelta, onReasoning, onToolCallDelta }, telemetry, { withUsage, deepseek }) {
   const hasTools = Array.isArray(tools) && tools.length > 0;
   const payload = {
     model,
@@ -180,6 +180,7 @@ async function requestReply({ endpoint, model, reasoningEffort, apiKey, messages
   let finishReason = null;
   let reasoningContent = "";
   let reportedReasoning = false;
+  let reportedToolCallDelta = false;
   const toolCallsByIndex = new Map();
 
   function append(content, streaming) {
@@ -285,6 +286,10 @@ async function requestReply({ endpoint, model, reasoningEffort, apiKey, messages
       if (Array.isArray(choice?.delta?.tool_calls)) {
         if (choice.delta.tool_calls.some(tc => tc?.function?.name || tc?.function?.arguments)) {
           publishTelemetry(telemetry, "output", { tool: true, streaming: true });
+          if (!reportedToolCallDelta) {
+            reportedToolCallDelta = true;
+            try { onToolCallDelta?.(); } catch {}
+          }
         }
         for (const tc of choice.delta.tool_calls) mergeToolCallDelta(tc);
       }

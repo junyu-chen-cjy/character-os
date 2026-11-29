@@ -17,7 +17,9 @@ const STRINGS = {
     unconfiguredNotice: "No model connected.",
     keyNeedsReentryNotice: "Cannot read the saved API key. Check any Keychain prompt or open Model Settings.",
     awaitingReply: "Waiting for first output…",
+    waitingNextReply: "Waiting for model reply…",
     reasoningReply: "Model is reasoning…",
+    toolCallingReply: "Preparing tool call…",
     configureButton: "Configure model",
     reenterKeyButton: "Re-enter key",
     placeholder: "Ask anything or give a command…",
@@ -99,7 +101,9 @@ const STRINGS = {
     unconfiguredNotice: "尚未配置模型接口。",
     keyNeedsReentryNotice: "暂时无法读取已保存的 API Key。请检查钥匙串提示或打开模型设置。",
     awaitingReply: "等待首个输出…",
+    waitingNextReply: "等待模型继续输出…",
     reasoningReply: "模型正在推理…",
+    toolCallingReply: "正在准备工具调用…",
     configureButton: "配置模型",
     reenterKeyButton: "重新输入密钥",
     placeholder: "输入问题或指令…",
@@ -181,7 +185,9 @@ const STRINGS = {
     unconfiguredNotice: "尚未設定模型介面。",
     keyNeedsReentryNotice: "暫時無法讀取已儲存的 API 金鑰。請檢查鑰匙圈提示或開啟模型設定。",
     awaitingReply: "等待第一個輸出…",
+    waitingNextReply: "等待模型繼續輸出…",
     reasoningReply: "模型正在推理…",
+    toolCallingReply: "正在準備工具呼叫…",
     configureButton: "設定模型",
     reenterKeyButton: "重新輸入金鑰",
     placeholder: "輸入問題或指令…",
@@ -266,6 +272,7 @@ const BOTTOM_THRESHOLD_PX = 36;
 
 let state;
 let currentLang = "en";
+let appliedLocale = "";
 let settingsRequested = false;
 let pending = false;
 let sidebarKey = "";
@@ -288,6 +295,8 @@ function t(key) {
 }
 
 function applyLocaleChrome() {
+  if (appliedLocale === currentLang) return;
+  appliedLocale = currentLang;
   document.documentElement.lang = currentLang;
   document.title = t("windowTitle");
   moreBtn.title = t("moreTitle");
@@ -691,8 +700,16 @@ function renderStepsBlock(steps) {
 
 function syncStreamingNote(row, message) {
   let note = row.querySelector(".streaming-note");
-  const label = message.phase === "reasoning" ? "reasoningReply"
-    : !message.html && message.phase === "waiting" ? "awaitingReply" : "";
+  let label = "";
+  if (message.phase === "reasoning") {
+    label = "reasoningReply";
+  } else if (message.phase === "tool-calling") {
+    label = "toolCallingReply";
+  } else if (message.phase === "waiting") {
+    label = !message.html && !(Array.isArray(message.steps) && message.steps.length)
+      ? "awaitingReply"
+      : "waitingNextReply";
+  }
   if (!label) {
     note?.remove();
     return;
@@ -753,6 +770,24 @@ function buildMessageElement(message, isLast) {
 
 let renderedTailMessage;
 let transcriptPatchPending = false;
+let pendingStreamPatch = null;
+const streamPaintStats = { sessionId: "", patchCount: 0, firstPaintAt: null, samples: [] };
+window.__chatStreamStats = streamPaintStats;
+
+function recordStreamPaint(sessionId, htmlLength, phase, sentAt) {
+  const now = Date.now();
+  if (streamPaintStats.sessionId !== sessionId) {
+    streamPaintStats.sessionId = sessionId;
+    streamPaintStats.patchCount = 0;
+    streamPaintStats.firstPaintAt = null;
+    streamPaintStats.samples = [];
+  }
+  streamPaintStats.patchCount += 1;
+  if (streamPaintStats.firstPaintAt == null && htmlLength > 0) streamPaintStats.firstPaintAt = now;
+  if (streamPaintStats.samples.length < 40) {
+    streamPaintStats.samples.push({ at: now, sentAt: sentAt || null, ipcLagMs: sentAt ? now - sentAt : null, htmlLength, phase });
+  }
+}
 
 function selectionIntersectsTail(start) {
   const selection = window.getSelection?.();
@@ -762,6 +797,26 @@ function selectionIntersectsTail(start) {
     if (range.intersectsNode(transcript.children[index])) return true;
   }
   return false;
+}
+
+function syncStreamingTailInPlace(row, nextTail, prevTail) {
+  const stepsChanged = JSON.stringify(nextTail.steps || null) !== JSON.stringify(prevTail?.steps || null);
+  if (stepsChanged) {
+    const existingSteps = row.querySelector(".steps");
+    const hasSteps = Array.isArray(nextTail.steps) && nextTail.steps.length > 0;
+    if (hasSteps) {
+      const nextStepsEl = renderStepsBlock(nextTail.steps);
+      if (existingSteps) existingSteps.replaceWith(nextStepsEl);
+      else row.prepend(nextStepsEl);
+    } else if (existingSteps) {
+      existingSteps.remove();
+    }
+  }
+  if (nextTail.html !== prevTail?.html) {
+    const body = row.querySelector(".markdown");
+    if (body) body.innerHTML = nextTail.html;
+  }
+  syncStreamingNote(row, nextTail);
 }
 
 function patchTranscriptMessages(nextSessionId, nextMessages) {
@@ -782,15 +837,20 @@ function patchTranscriptMessages(nextSessionId, nextMessages) {
     return false;
   }
   transcriptPatchPending = false;
+  pendingStreamPatch = null;
   const nextTail = nextMessages.at(-1);
+  const hasConfirmCard = Boolean(renderedTailMessage?.steps?.some(s => s?.status === "confirming"))
+    || Boolean(nextTail?.steps?.some(s => s?.status === "confirming"));
   const updateStreamingTail = !sessionSwitched && serialized.length === renderedMessages.length
     && firstDiff === serialized.length - 1 && nextTail?.status === "streaming"
     && renderedTailMessage?.status === "streaming"
-    && JSON.stringify(nextTail.steps) === JSON.stringify(renderedTailMessage.steps);
+    && (!hasConfirmCard || JSON.stringify(nextTail.steps) === JSON.stringify(renderedTailMessage.steps));
   if (updateStreamingTail) {
     const row = transcript.lastElementChild;
-    if (nextTail.html !== renderedTailMessage.html) row.querySelector(".markdown").innerHTML = nextTail.html;
-    syncStreamingNote(row, nextTail);
+    if (row) {
+      syncStreamingTailInPlace(row, nextTail, renderedTailMessage);
+      recordStreamPaint(nextSessionId, (nextTail.html || "").length, nextTail.phase, null);
+    }
   } else if (sessionSwitched || shrunk || firstDiff === 0) {
     transcript.replaceChildren(...nextMessages.map((message, index) => buildMessageElement(message, index === nextMessages.length - 1)));
   } else {
@@ -809,11 +869,57 @@ function patchTranscriptMessages(nextSessionId, nextMessages) {
   return true;
 }
 
+function applyStreamPatch(patch) {
+  if (!patch || !state || !state.generating) return;
+  if (patch.sessionId !== state.selectedId || patch.revision <= state.revision) return;
+  const lastIndex = state.messages.length - 1;
+  if (lastIndex < 0) return;
+  const tail = state.messages[lastIndex];
+  if (!tail || tail.status !== "streaming") return;
+  state.revision = patch.revision;
+  const nextTail = { ...tail, html: patch.html, phase: patch.phase };
+  state.messages[lastIndex] = nextTail;
+  if (selectionIntersectsTail(lastIndex)) {
+    pendingStreamPatch = patch;
+    transcriptPatchPending = true;
+    return;
+  }
+  const row = transcript.lastElementChild;
+  if (!row || renderedSessionId !== state.selectedId || renderedMessages.length !== state.messages.length) {
+    patchTranscriptMessages(state.selectedId || "", state.messages);
+  } else {
+    if (nextTail.html !== renderedTailMessage?.html) {
+      const body = row.querySelector(".markdown");
+      if (body) body.innerHTML = nextTail.html;
+    }
+    syncStreamingNote(row, nextTail);
+    renderedMessages[lastIndex] = JSON.stringify([nextTail, true]);
+    renderedTailMessage = nextTail;
+    recordStreamPaint(state.selectedId, (nextTail.html || "").length, nextTail.phase, patch.sentAt);
+  }
+  if (autoFollow) scheduleScrollToBottom();
+  else updateScrollBottomButton();
+}
+
 document.addEventListener("selectionchange", () => {
-  if (transcriptPatchPending && state
-      && patchTranscriptMessages(state.selectedId || "", state.messages || [])) {
-    if (autoFollow) scheduleScrollToBottom();
-    else updateScrollBottomButton();
+  if (transcriptPatchPending && state) {
+    const patch = pendingStreamPatch;
+    if (patch) {
+      pendingStreamPatch = null;
+      if (!selectionIntersectsTail(Math.max(0, state.messages.length - 1))) {
+        transcriptPatchPending = false;
+        patchTranscriptMessages(state.selectedId || "", state.messages || []);
+        if (autoFollow) scheduleScrollToBottom();
+        else updateScrollBottomButton();
+        return;
+      }
+      pendingStreamPatch = patch;
+      return;
+    }
+    if (patchTranscriptMessages(state.selectedId || "", state.messages || [])) {
+      if (autoFollow) scheduleScrollToBottom();
+      else updateScrollBottomButton();
+    }
   }
 });
 
@@ -1357,6 +1463,12 @@ window.addEventListener("focus", () => {
 });
 
 window.chat.onChanged(render);
+if (typeof window.chat.onStream === "function") {
+  window.chat.onStream(applyStreamPatch);
+}
+if (typeof window.chat.streamReady === "function") {
+  window.chat.streamReady();
+}
 window.chat.onOpenModelSettings(() => showSettings());
 if (typeof window.chat.onFocusInput === "function") {
   window.chat.onFocusInput(() => {

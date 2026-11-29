@@ -248,3 +248,95 @@ test("DeepSeek reasoning stays outside visible deltas and is replayed only to th
   assert.doesNotMatch(JSON.stringify(result), /opaque provider field/);
   assert.ok(bodies.every(body => body.stream_options === undefined));
 });
+
+test("multi-tool agent turn streams incremental patches and distinct phases via chat:stream", { timeout: 3000 }, async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "character-chat-multitool-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const handlers = new Map();
+  const listeners = new Map();
+  const frame = { parent: null, url: pathToFileURL(path.resolve(__dirname, "../src/chat.html")).href };
+  const changed = [];
+  const patches = [];
+  let win;
+
+  class BrowserWindow extends EventEmitter {
+    constructor() {
+      super();
+      win = this;
+      this.webContents = new EventEmitter();
+      this.webContents.setWindowOpenHandler = () => {};
+      this.webContents.send = (channel, payload) => {
+        if (channel === "chat:changed") changed.push(payload);
+        else if (channel === "chat:stream") patches.push(payload);
+      };
+    }
+    loadFile() { return Promise.resolve(); }
+    isDestroyed() { return false; }
+  }
+
+  let round = 0;
+  let ctrl1;
+  let ctrl2;
+  t.mock.method(globalThis, "fetch", async () => {
+    round += 1;
+    return new Response(new ReadableStream({
+      start(controller) {
+        if (round === 1) ctrl1 = controller;
+        else ctrl2 = controller;
+      },
+    }), { headers: { "content-type": "text/event-stream" } });
+  });
+
+  const chat = createChatWindow({
+    app: { getPath: () => directory },
+    BrowserWindow,
+    ipcMain: {
+      handle: (channel, fn) => handlers.set(channel, fn),
+      on: (channel, fn) => listeners.set(channel, fn),
+    },
+    nativeTheme: {},
+    safeStorage: { isEncryptionAvailable: () => false },
+    toolsRegistry: {
+      get_quota: { name: "get_quota", description: "Read quota", parameters: { type: "object" }, execute: async () => ({ services: [] }) },
+      list_agent_sessions: { name: "list_agent_sessions", description: "List sessions", parameters: { type: "object" }, execute: async () => ({ liveCount: 1, recentCount: 1, clients: [] }) },
+    },
+  });
+  chat.open();
+  listeners.get("chat:stream-ready")({ sender: win.webContents });
+  const invoke = (name, value) => handlers.get(`chat:${name}`)({ sender: win.webContents, senderFrame: frame }, value);
+  invoke("save-model", { baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat", systemPrompt: "", apiKey: "", clearKey: false });
+  invoke("send", "Check quota and sessions");
+
+  await new Promise(r => setTimeout(r, 20));
+  ctrl1.enqueue(Buffer.from(sseFrame({ choices: [{ delta: { content: "Checking now." } }] })));
+  await new Promise(r => setTimeout(r, 20));
+  assert.ok(changed.some(s => s.messages.at(-1)?.html?.includes("Checking now.")), "first visible delta must flush immediately");
+
+  ctrl1.enqueue(Buffer.from(sseFrame({
+    choices: [{ delta: { tool_calls: [
+      { index: 0, id: "c1", function: { name: "get_quota", arguments: "{}" } },
+      { index: 1, id: "c2", function: { name: "list_agent_sessions", arguments: "{}" } },
+    ] }, finish_reason: "tool_calls" }],
+  })));
+  ctrl1.enqueue(Buffer.from("data: [DONE]\n\n"));
+  ctrl1.close();
+
+  await new Promise(r => setTimeout(r, 80));
+  assert.ok(patches.some(p => p.phase === "tool-calling"), "tool call streaming must emit tool-calling phase");
+  assert.ok(patches.some(p => p.phase === "waiting"), "post-tool round start must emit waiting phase");
+
+  ctrl2.enqueue(Buffer.from(sseFrame({ choices: [{ delta: { content: "Part A " } }] })));
+  await new Promise(r => setTimeout(r, 50));
+  ctrl2.enqueue(Buffer.from(sseFrame({ choices: [{ delta: { content: "Part B" } }] })));
+  await new Promise(r => setTimeout(r, 50));
+  ctrl2.enqueue(Buffer.from(sseFrame({ choices: [{ delta: {}, finish_reason: "stop" }] })));
+  ctrl2.enqueue(Buffer.from("data: [DONE]\n\n"));
+  ctrl2.close();
+
+  await new Promise(r => setTimeout(r, 60));
+  assert.ok(patches.some(p => p.html.includes("Part A") && !p.html.includes("Part B")), "must stream incremental visible deltas before completion");
+  const finalState = invoke("get").state;
+  assert.equal(finalState.generating, false);
+  assert.equal(finalState.messages.at(-1).text, "Checking now.\nPart A Part B");
+  assert.equal(finalState.messages.at(-1).steps.length, 2);
+});

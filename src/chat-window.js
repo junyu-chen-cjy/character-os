@@ -146,6 +146,8 @@ function createChatWindow({
   const pendingConfirmations = new Map();
   let notice = "";
   let revision = 0;
+  let streamPatchSupported = false;
+  let lastStreamMetrics = null;
   let modelSettingsRequested = false;
   let panelMode = "collapsed"; // "collapsed" | "compact" | "expanded"
   let hasUnreadReply = false;
@@ -291,7 +293,38 @@ function createChatWindow({
   }
 
   function publish() {
-    if (win && !win.isDestroyed() && history && settings) win.webContents.send("chat:changed", snapshot());
+    if (active?.timer) {
+      clearTimeout(active.timer);
+      active.timer = null;
+    }
+    if (win && !win.isDestroyed() && history && settings) {
+      win.webContents.send("chat:changed", snapshot());
+    }
+  }
+
+  function publishStreamPatch(request) {
+    if (!request || active !== request) return;
+    if (!win || win.isDestroyed() || !history || !settings) return;
+    if (history.selectedId !== request.sessionId) return;
+    if (!streamPatchSupported) {
+      publish();
+      return;
+    }
+    const now = Date.now();
+    const nextRev = ++revision;
+    request.metrics.ipcPushCount += 1;
+    if (request.metrics.firstIpcAt == null) request.metrics.firstIpcAt = now;
+    if (request.metrics.ipcSamples.length < 40) {
+      request.metrics.ipcSamples.push({ at: now, chars: request.text.length, phase: request.phase });
+    }
+    win.webContents.send("chat:stream", {
+      sessionId: request.sessionId,
+      revision: nextRev,
+      html: markdown.render(request.text),
+      phase: request.phase,
+      generating: true,
+      sentAt: now,
+    });
   }
 
   function newSession() {
@@ -531,27 +564,67 @@ function createChatWindow({
     notice = "";
 
     const messages = context.filter(item => item.text).map(item => ({ role: item.role, content: item.text }));
-    const request = { sessionId: session.id, controller: new AbortController(), text: "", phase: "waiting", steps: [], timer: null };
+    const startedAt = Date.now();
+    const request = {
+      sessionId: session.id,
+      controller: new AbortController(),
+      text: "",
+      phase: "waiting",
+      steps: [],
+      timer: null,
+      sentInitialVisible: false,
+      metrics: {
+        startedAt,
+        firstDeltaAt: null,
+        firstIpcAt: null,
+        deltaCount: 0,
+        ipcPushCount: 0,
+        deltaSamples: [],
+        ipcSamples: [],
+        rounds: 0,
+      },
+    };
     active = request;
+    lastStreamMetrics = request.metrics;
     if (!regenerate && panelMode === "compact" && isAutoExpandEnabled()) {
       setPanelMode("expanded", { focus: true });
     }
     const timeout = AbortSignal.timeout(5 * 60 * 1000);
     const combinedSignal = AbortSignal.any([request.controller.signal, timeout]);
-    const schedulePublish = () => {
+    const STREAM_FLUSH_MS = 32;
+    const scheduleStreamPatch = () => {
       request.timer ??= setTimeout(() => {
         request.timer = null;
-        if (active === request) publish();
-      }, 80);
+        if (active === request) publishStreamPatch(request);
+      }, STREAM_FLUSH_MS);
     };
-    const onReasoning = () => {
+    const setPhase = (nextPhase, { immediate = true } = {}) => {
+      if (active !== request || request.phase === nextPhase) return;
+      request.phase = nextPhase;
+      if (immediate) {
+        if (streamPatchSupported && request.sentInitialVisible) publishStreamPatch(request);
+        else publish();
+      } else {
+        scheduleStreamPatch();
+      }
+    };
+    const onReasoning = () => setPhase("reasoning", { immediate: true });
+    const onToolCallDelta = () => setPhase("tool-calling", { immediate: true });
+    const onRoundStart = ({ loop }) => {
       if (active !== request) return;
-      request.phase = "reasoning";
-      schedulePublish();
+      request.metrics.rounds = loop + 1;
+      if (loop > 0) setPhase("waiting", { immediate: true });
     };
     const onDelta = (delta) => {
       if (active !== request) return;
+      const now = Date.now();
       const isFirstDelta = !request.text;
+      const prevPhase = request.phase;
+      request.metrics.deltaCount += 1;
+      if (request.metrics.firstDeltaAt == null) request.metrics.firstDeltaAt = now;
+      if (request.metrics.deltaSamples.length < 40) {
+        request.metrics.deltaSamples.push({ at: now, len: delta.length, total: request.text.length + delta.length });
+      }
       request.phase = "answering";
       request.text += delta;
       if (isFirstDelta && panelMode === "compact") {
@@ -561,7 +634,22 @@ function createChatWindow({
           hasUnreadReply = true;
         }
       }
-      schedulePublish();
+      if (!request.sentInitialVisible) {
+        request.sentInitialVisible = true;
+        request.metrics.ipcPushCount += 1;
+        if (request.metrics.firstIpcAt == null) request.metrics.firstIpcAt = now;
+        if (request.metrics.ipcSamples.length < 40) {
+          request.metrics.ipcSamples.push({ at: now, chars: request.text.length, phase: request.phase });
+        }
+        publish();
+        return;
+      }
+      if (prevPhase !== "answering") {
+        if (request.timer) { clearTimeout(request.timer); request.timer = null; }
+        publishStreamPatch(request);
+        return;
+      }
+      scheduleStreamPatch();
     };
 
     const requestObserver = telemetry && createCharacterObserver(telemetry, {
@@ -579,11 +667,16 @@ function createChatWindow({
         signal: combinedSignal,
         onDelta,
         onReasoning,
+        onToolCallDelta,
+        onRoundStart,
         telemetry: requestObserver,
         onStep(nextSteps) {
           if (active !== request) return;
           request.steps = nextSteps.map(summarizeStepForUi).filter(Boolean);
           const needsConfirm = request.steps.some(s => s && s.status === "confirming");
+          const hasRunning = request.steps.some(s => s && s.status === "running");
+          if (needsConfirm) request.phase = "confirming";
+          else if (hasRunning) request.phase = "tool-running";
           if (needsConfirm && panelMode !== "expanded") {
             setPanelMode("expanded", { focus: false });
           } else if (panelMode === "compact" && request.steps.length) {
@@ -617,14 +710,23 @@ function createChatWindow({
           signal: combinedSignal,
           onDelta,
           onReasoning,
+          onToolCallDelta,
           telemetry: requestObserver,
         });
       })();
 
     void runPromise.then(
-      () => finish(request, "done"),
-      error => finish(request, "error", error instanceof ChatError ? error.message
-        : timeout.aborted ? "The model request timed out." : "Could not reach the model endpoint."),
+      () => {
+        request.metrics.completedAt = Date.now();
+        chatDebug("stream-finished", request.metrics);
+        finish(request, "done");
+      },
+      error => {
+        request.metrics.completedAt = Date.now();
+        chatDebug("stream-error", { ...request.metrics, error: error?.message || "" });
+        finish(request, "error", error instanceof ChatError ? error.message
+          : timeout.aborted ? "The model request timed out." : "Could not reach the model endpoint.");
+      },
     );
   }
 
@@ -916,6 +1018,7 @@ function createChatWindow({
     ipcMain.on("chat:drag-end", (event) => { if (fromWindow(event)) endDrag(); });
     ipcMain.on("chat:snap-to-pet", (event) => { if (fromWindow(event)) snapToPet(); });
     ipcMain.on("chat:dismiss", (event) => { if (fromWindow(event)) hide(); });
+    ipcMain.on("chat:stream-ready", (event) => { if (fromWindow(event)) streamPatchSupported = true; });
     ipcMain.on("chat:debug-log", (event, payload) => {
       if (fromWindow(event)) chatDebug("renderer", payload && typeof payload === "object" ? payload : { payload });
     });
@@ -1038,6 +1141,7 @@ function createChatWindow({
       if (saveSizeTimer) { clearTimeout(saveSizeTimer); saveSizeTimer = null; }
       endDrag();
       win = null;
+      streamPatchSupported = false;
       panelMode = "collapsed";
       if (typeof onCompanionCollapsed === "function") {
         try { onCompanionCollapsed(); } catch {}
@@ -1164,6 +1268,7 @@ function createChatWindow({
     stop,
     syncLang,
     getLastExternalFrontApp,
+    getLastStreamMetrics: () => lastStreamMetrics,
   };
 }
 

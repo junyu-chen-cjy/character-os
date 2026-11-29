@@ -30,7 +30,9 @@ contextBridge.exposeInMainWorld("chat", {
   snapToPet: () => ipcRenderer.send("chat:snap-to-pet"),
   dismiss: () => ipcRenderer.send("chat:dismiss"),
   debugLog: payload => ipcRenderer.send("chat:debug-log", payload),
+  streamReady: () => ipcRenderer.send("chat:stream-ready"),
   onChanged: listener => ipcRenderer.on("chat:changed", (_event, state) => listener(state)),
+  onStream: listener => ipcRenderer.on("chat:stream", (_event, patch) => listener(patch)),
   onOpenModelSettings: listener => ipcRenderer.on("chat:open-model-settings", () => listener()),
   onFocusInput: listener => ipcRenderer.on("chat:focus-input", () => listener()),
 });
