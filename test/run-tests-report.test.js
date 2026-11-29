@@ -197,3 +197,14 @@ test("CI test report: startup script writes no report when the override is unset
     "no report may be created without the override",
   );
 });
+
+test("macOS native fixtures require a GUI lane locally and run serially there", () => {
+  const { shouldSkipMacGuiFixture } = require("./helpers/mac-gui-fixture");
+  assert.equal(shouldSkipMacGuiFixture("darwin", {}), true);
+  assert.equal(shouldSkipMacGuiFixture("darwin", { CLAWD_TEST_MAC_GUI: "1" }), false);
+  assert.equal(shouldSkipMacGuiFixture("darwin", { CI: "true" }), false);
+  assert.equal(shouldSkipMacGuiFixture("linux", {}), false);
+  const args = resolveTestRunnerInvocation({}, { macGui: true }).args;
+  assert.ok(args.includes("--test-concurrency=1"));
+  assert.equal(args.at(-1), "test/*-electron.test.js");
+});

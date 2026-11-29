@@ -48,7 +48,7 @@ function resolveReporterArgs(env = process.env) {
   ];
 }
 
-function resolveTestRunnerInvocation(env = process.env) {
+function resolveTestRunnerInvocation(env = process.env, { macGui = false } = {}) {
   // Node expands this single glob itself (Node 24 is pinned in .nvmrc).
   // Passing every absolute filename exceeded Windows' command-line limit once
   // the suite grew past 500 files and failed with ENAMETOOLONG before a single
@@ -58,9 +58,9 @@ function resolveTestRunnerInvocation(env = process.env) {
     args: [
       "--test",
       ...resolveTimeoutArgs(env),
-      ...resolveConcurrencyArgs(env),
+      ...(macGui ? ["--test-concurrency=1"] : resolveConcurrencyArgs(env)),
       ...resolveReporterArgs(env),
-      "test/*.test.js",
+      macGui ? "test/*-electron.test.js" : "test/*.test.js",
     ],
     cwd: path.join(__dirname, ".."),
   };
@@ -107,13 +107,19 @@ if (files.length === 0) {
 // locally and as a stalled job in CI. A generous ceiling turns that into a
 // normal red. Raise it with CLAWD_TEST_TIMEOUT_MS if a legitimately slow test
 // ever needs more; 0 disables it.
-const invocation = resolveTestRunnerInvocation();
+const macGui = process.argv.includes("--mac-gui");
+if (macGui && process.platform !== "darwin") {
+  console.error("test:mac-gui requires a macOS desktop session.");
+  process.exit(1);
+}
+const invocation = resolveTestRunnerInvocation(process.env, { macGui });
 const reportFilePath = resolveReportFilePath();
 if (reportFilePath !== null) {
   mkdirSync(path.dirname(reportFilePath), { recursive: true });
 }
 const result = spawnSync(process.execPath, invocation.args, {
   cwd: invocation.cwd,
+  env: macGui ? { ...process.env, CLAWD_TEST_MAC_GUI: "1" } : process.env,
   stdio: "inherit",
 });
 

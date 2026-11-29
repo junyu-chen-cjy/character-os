@@ -7,7 +7,10 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
+const { shouldSkipMacGuiFixture } = require("./helpers/mac-gui-fixture");
+
 test("browser permission POST has no approval UI; native A/B decisions stay separate", { timeout: 35000 }, (t) => {
+  if (shouldSkipMacGuiFixture()) return t.skip("macOS GUI fixture requires npm run test:mac-gui from a desktop terminal");
   if (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
     return t.skip("Electron permission smoke needs an X11/Wayland display");
   }

@@ -81,9 +81,11 @@ function findRunningCharacterOsPids({
 
   const pids = new Set();
   for (const pat of [
-    `${escapeRe(installedExec)}$`,
-    `${escapeRe(devElectronExec)}`,
-    `node .*${escapeRe(devLaunch)}`,
+    `^${escapeRe(installedExec)}( |$)`,
+    // launch.js invokes Electron with "." as its entry. GUI audit fixtures
+    // use absolute JS entry points and must not be stopped during deploy.
+    `^${escapeRe(devElectronExec)} \\.( |$)`,
+    `(^|/)node ${escapeRe(devLaunch)}( |$)`,
   ]) {
     for (const pid of pgrepFn(pat)) pids.add(pid);
   }

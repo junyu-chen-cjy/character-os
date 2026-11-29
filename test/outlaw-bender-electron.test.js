@@ -16,7 +16,10 @@ function electronExecutable() {
   }
 }
 
+const { shouldSkipMacGuiFixture } = require("./helpers/mac-gui-fixture");
+
 test("outlaw bender completes and restarts in Electron's production object SVG channel", { timeout: 30_000 }, (t) => {
+  if (shouldSkipMacGuiFixture()) return t.skip("macOS GUI fixture requires npm run test:mac-gui from a desktop terminal");
   const executable = electronExecutable();
   if (!executable) return t.skip("Electron executable is not installed");
   if (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {

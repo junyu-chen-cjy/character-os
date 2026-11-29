@@ -16,7 +16,10 @@ function electronExecutable() {
   }
 }
 
+const { shouldSkipMacGuiFixture } = require("./helpers/mac-gui-fixture");
+
 test("real SVG getCTM motion stays inside the declared accessory envelope", { timeout: 90_000 }, (t) => {
+  if (shouldSkipMacGuiFixture()) return t.skip("macOS GUI fixture requires npm run test:mac-gui from a desktop terminal");
   const executable = electronExecutable();
   if (!executable) return t.skip("Electron executable is not installed");
   if (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {

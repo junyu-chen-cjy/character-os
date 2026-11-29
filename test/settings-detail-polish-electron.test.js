@@ -7,7 +7,10 @@ const fs = require("node:fs");
 const os = require("node:os");
 const { spawnSync } = require("node:child_process");
 
+const { shouldSkipMacGuiFixture } = require("./helpers/mac-gui-fixture");
+
 test("detail polish stays centred and unbroken under real Settings layout", { timeout: 45_000 }, (t) => {
+  if (shouldSkipMacGuiFixture()) return t.skip("macOS GUI fixture requires npm run test:mac-gui from a desktop terminal");
   let executable;
   try { executable = require("electron"); } catch { /* Optional local dependency. */ }
   if (typeof executable !== "string" || !executable) return t.skip("Electron executable is not installed");

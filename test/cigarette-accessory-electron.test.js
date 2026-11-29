@@ -16,7 +16,10 @@ function electronExecutable() {
   }
 }
 
+const { shouldSkipMacGuiFixture } = require("./helpers/mac-gui-fixture");
+
 test("cigarette SMIL and object geometry survive 1x and fractional display scales", { timeout: 90_000 }, (t) => {
+  if (shouldSkipMacGuiFixture()) return t.skip("macOS GUI fixture requires npm run test:mac-gui from a desktop terminal");
   const source = fs.readFileSync(path.join(__dirname, "..", "src", "index.html"), "utf8");
   assert.match(source, /<object id="clawd-mouth-accessory"[^>]*type="image\/svg\+xml"/);
 

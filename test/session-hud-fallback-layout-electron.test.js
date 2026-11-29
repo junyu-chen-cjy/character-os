@@ -7,7 +7,10 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
+const { shouldSkipMacGuiFixture } = require("./helpers/mac-gui-fixture");
+
 test("untitled HUD tags remain contained at large text sizes with long elapsed labels", { timeout: 60_000 }, (t) => {
+  if (shouldSkipMacGuiFixture()) return t.skip("macOS GUI fixture requires npm run test:mac-gui from a desktop terminal");
   let executable;
   try { executable = require("electron"); } catch { /* Optional local dependency. */ }
   if (typeof executable !== "string" || !executable) return t.skip("Electron executable is not installed");
