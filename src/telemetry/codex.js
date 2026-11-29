@@ -5,6 +5,7 @@ const path = require("node:path");
 const { isCodexDesktopOriginator } = require("../../hooks/codex-originator");
 const { HISTORY_DAYS, ACTIVE_MS, RECENT_STEP_ACTIVE_MS, count, estimateVisibleTokens, stamp, fingerprint, label, projectFromPath, sourceMetric, tokenCounts } = require("./core");
 const { directories } = require("./jsonl-reader");
+const { mergeWindows } = require("./generation");
 
 const ROLLOUT = /^rollout-.*-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl$/i;
 const MAX_AGE = HISTORY_DAYS * 86_400_000 + 2 * 86_400_000;
@@ -17,14 +18,10 @@ const GENERATION_SOURCE = "codex-item-timing";
 const TOOL_ITEMS = new Set(["function_call", "custom_tool_call", "web_search_call", "local_shell_call",
   "image_generation_call", "computer_call", "mcp_call", "mcp_approval_request"]);
 
-function windowMs(items) {
-  let end = 0;
-  let total = 0;
-  for (const item of [...items].sort((a, b) => a.start - b.start)) {
-    total += Math.max(0, item.end - Math.max(end, item.start));
-    end = Math.max(end, item.end);
-  }
-  return total;
+function timedMetric(items, tokens, accuracy) {
+  const windows = mergeWindows(items.map(item => [item.start, item.end]));
+  return { tokens, durationMs: windows.reduce((sum, [start, end]) => sum + end - start, 0),
+    accuracy, windows };
 }
 
 function codexGeneration(telemetry, meta, state, event, at, replay) {
@@ -32,8 +29,8 @@ function codexGeneration(telemetry, meta, state, event, at, replay) {
   const kind = payload.type;
   const previous = state.generation;
   const turn = payload.turn_id ? fingerprint(meta.sessionId, payload.turn_id) : null;
-  const phase = value => {
-    if (!replay) telemetry.session(meta, at, { generationPhase: value });
+  const phase = (value, generationActivity = null) => {
+    if (!replay) telemetry.session(meta, at, { generationPhase: value, generationActivity });
   };
   if (event.type === "event_msg" && kind === "task_started") {
     phase("waiting");
@@ -52,7 +49,14 @@ function codexGeneration(telemetry, meta, state, event, at, replay) {
   }
   const itemKind = payload.item?.type;
   if (event.type === "event_msg" && ["Reasoning", "AgentMessage"].includes(itemKind)) {
-    if (kind === "item_started") phase("generating");
+    if (kind === "item_started") {
+      const key = payload.item.id ? fingerprint(payload.item.id) : null;
+      if (!key || previous.startedItem === key || previous.items.some(item => item.key === key)) return previous;
+      const start = count(payload.started_at_ms);
+      const startAt = start !== null && start >= previous.boundary && start <= at ? start : at;
+      phase("generating", { startAt, types: ["model", itemKind === "Reasoning" ? "reasoning" : "visible"] });
+      return { ...previous, startedItem: key };
+    }
     if (kind !== "item_completed") return previous;
     phase(null);
     const start = count(payload.started_at_ms);
@@ -76,20 +80,20 @@ function codexGeneration(telemetry, meta, state, event, at, replay) {
     const reasoning = items.filter(item => item.type === "Reasoning");
     const visible = items.filter(item => item.type === "AgentMessage");
     const metrics = {};
-    if (!previous.missingVisible && visible.length && visible.every(item => item.tokens !== null)) metrics.visible = {
-      tokens: visible.reduce((sum, item) => sum + item.tokens, 0), durationMs: windowMs(visible),
-      accuracy: visible.every(item => item.native) ? "tokenizer" : "estimated",
-    };
+    if (!previous.missingVisible && visible.length && visible.every(item => item.tokens !== null)) {
+      metrics.visible = timedMetric(visible, visible.reduce((sum, item) => sum + item.tokens, 0),
+        visible.every(item => item.native) ? "tokenizer" : "estimated");
+    }
     const output = count(payload.usage?.output_tokens);
     const thinking = count(payload.usage?.reasoning_output_tokens);
     // A tool-call payload may be generated outside the timed items. Native
     // total output belongs on the union only when we have the output windows.
     if (!tool && !previous.missingVisible && !previous.missingReasoning
         && visible.length && thinking !== null && (thinking === 0 || reasoning.length)) {
-      metrics.model = { tokens: output, durationMs: windowMs(items), accuracy: "native" };
+      metrics.model = timedMetric(items, output, "native");
     }
     if (!previous.missingReasoning && reasoning.length && thinking !== null && output !== null && thinking <= output) {
-      metrics.reasoning = { tokens: thinking, durationMs: windowMs(reasoning), accuracy: "native" };
+      metrics.reasoning = timedMetric(reasoning, thinking, "native");
     }
     telemetry.record({ ...meta, kind: "generation", id: fingerprint(meta.sessionId, "generation", payload.response_id),
       source: GENERATION_SOURCE, at, metrics });
@@ -268,6 +272,7 @@ function codexSources(profiles, telemetry, now = Date.now) {
     return {
       root,
       replayTail: 8 * 1024 * 1024,
+      replayVersion: 2,
       replaySeed: ({ client, model, effort, project, projectId }) => ({ client, model, effort, project, projectId }),
       finishReplay: (state, replayState) => ({ ...state, generation: replayState.generation }),
       async discover() {

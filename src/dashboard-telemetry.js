@@ -20,17 +20,19 @@
       speed60: "Last 60 seconds", speedHour: "Last hour",
       modelWindow: "Model output · active item windows",
       visibleWindow: "Visible text · message windows", reasoningWindow: "Reasoning · item windows",
-      requestWindow: "Model output · request start to finish",
       decodeWindow: "Model output · native streaming phase",
       visibleStream: "Visible output · SSE text", visibleRequest: "Visible text · first to last chunk",
       speedBasis: "Throughput measurement", lastMeasured: "Latest measured request", sessionAvg: "Session average",
+      requestAverage: "Completed request average", inferredSpeed: "In-flight estimate", sseObserved: "Observed SSE text",
+      requestWindowTime: "Generation interval", speedReferences: "Matching recent samples",
+      endToEndAverage: "Latest request average incl. TTFT", speedLegend: "Generation throughput legend",
       sessionPeak: "Session peak", sampleCount: "Output tokens", sampleDuration: "Measured window",
       speedNoSample: "No measurable samples in this window", speedIdle: "Idle", speedUnknown: "Generation state unavailable",
       speedWaiting: "Waiting for first output", speedGenerating: "Generating", speedTools: "Tool execution",
       liveSpeedEmpty: "No visible SSE text in the last 60 seconds",
       liveSpeedSource: "Streaming text observed locally · estimated tokens",
       codexSpeedSource: "Completed rollout items · tool execution excluded · total model output includes reasoning",
-      antigravitySpeedSource: "Completed SQLite requests · model output includes reasoning and generated tool arguments",
+      antigravitySpeedSource: "Completed SQLite requests · streaming phase excludes TTFT · output includes reasoning and generated tool arguments",
       estimatedRequestSource: "Completed SSE requests · estimated text tokens",
       responseTokens: "Non-thinking output", generationReasoning: "Thinking output",
       "visible-3s": "last 3 seconds", "turn-ttft": "turn", "request-ttft": "request",
@@ -69,7 +71,6 @@
       tooltipNoBucketData: "No recorded token usage in this bucket",
       tooltipCumulativePrefix: "Cumulative through {time}",
       tooltipSubsetNote: "Cached is part of input; reasoning is part of output.",
-      tooltipLiveSpeed: "Visible output",
       hit: "Cache hit rate", usage: "Latest usage", run: "Active",
       measured: "Measured", official: "Native count", composition: "Token breakdown",
       subset: "Cached tokens are part of input. Reasoning tokens are part of output.",
@@ -91,17 +92,19 @@
       speed60: "最近 60 秒", speedHour: "最近一小时",
       modelWindow: "模型总输出 · 模型活动窗口",
       visibleWindow: "可见正文 · 消息时间窗", reasoningWindow: "推理输出 · 推理时间窗",
-      requestWindow: "模型总输出 · 请求起止",
       decodeWindow: "模型总输出 · 原生流式阶段",
       visibleStream: "可见输出 · SSE 文本", visibleRequest: "可见正文 · 首末文本增量",
       speedBasis: "吞吐采样口径", lastMeasured: "最近一次可测请求", sessionAvg: "会话均速",
+      requestAverage: "已完成请求均速", inferredSpeed: "生成中估算", sseObserved: "SSE 流式观测",
+      requestWindowTime: "生成区间", speedReferences: "同模型、同档位近期样本",
+      endToEndAverage: "最近请求均速（含 TTFT）", speedLegend: "生成吞吐图例",
       sessionPeak: "会话峰值", sampleCount: "输出 Token", sampleDuration: "实测时间窗",
       speedNoSample: "当前时段没有可测样本", speedIdle: "空闲", speedUnknown: "生成状态不可用",
       speedWaiting: "等待首个输出", speedGenerating: "正在生成", speedTools: "工具执行",
       liveSpeedEmpty: "最近 60 秒没有可见 SSE 文本",
       liveSpeedSource: "本机观测流式文本 · Token 数为估算",
       codexSpeedSource: "请求完成后的会话日志采样 · 排除工具执行 · 模型总输出包含推理",
-      antigravitySpeedSource: "请求完成后的 SQLite 采样 · 模型总输出包含推理及生成的工具参数",
+      antigravitySpeedSource: "请求完成后的 SQLite 采样 · 流式阶段排除首字等待 · 输出包含推理及生成的工具参数",
       estimatedRequestSource: "SSE 请求完成后采样 · 正文 Token 数为估算",
       responseTokens: "非推理输出", generationReasoning: "推理输出",
       "visible-3s": "最近 3 秒", "turn-ttft": "回合", "request-ttft": "请求",
@@ -140,7 +143,6 @@
       tooltipNoBucketData: "该时间桶内暂无消耗记录",
       tooltipCumulativePrefix: "截至 {time} 累计",
       tooltipSubsetNote: "缓存输入计入输入，推理 Token 计入输出，不重复计算。",
-      tooltipLiveSpeed: "实时可见速度",
       hit: "缓存命中率", usage: "最新消耗", run: "活跃",
       measured: "本地测量", official: "原生计数", composition: "Token 构成",
       subset: "缓存输入计入输入，推理 Token 计入输出。",
@@ -159,10 +161,11 @@
   let range = "1h";
   let chartMode = "interval"; // "interval" | "cumulative"
   let speedRange = "1m";
+  let speedAgent = "";
   const speedCards = new Map();
+  const chartPointers = new WeakMap();
   const speedChoices = {
     codex: { model: "modelWindow", visible: "visibleWindow", reasoning: "reasoningWindow" },
-    antigravity: { model: "requestWindow", decode: "decodeWindow" },
   };
   let enabled = false;
   let timer;
@@ -233,6 +236,10 @@
 
   function clockTime(at) {
     return time(at, { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+  }
+
+  function preciseClockTime(at) {
+    return time(at, { hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3, hour12: false });
   }
 
   function shortHourMin(at) {
@@ -421,10 +428,12 @@
       .filter(Boolean).join(" · ")));
     const grid = element("div", "telemetry-tooltip-grid");
     grid.append(
-      element("span", "telemetry-tooltip-k", point.type ? t("lastMeasured") : t("tooltipLiveSpeed")),
+      element("span", "telemetry-tooltip-k", t(point.inFlight ? "inferredSpeed" : point.type ? "requestAverage" : "sseObserved")),
       element("span", "telemetry-tooltip-v is-total", point.value == null ? t("missing") : `${number(point.value, 1)} tok/s · ${t(point.accuracy || "estimated")}`),
     );
     const rows = [
+      ["requestWindowTime", point.windowEnd == null ? null : `${preciseClockTime(point.windowStart)} – ${preciseClockTime(point.windowEnd)}`],
+      ["speedReferences", point.referenceCount == null ? null : number(point.referenceCount)],
       ["sampleCount", point.outputTokens == null ? null : number(point.outputTokens)],
       ["sampleDuration", point.durationMs == null ? null : `${number(point.durationMs / 1000, 2)} s`],
       ["ttft", point.ttftMs == null ? null : `${number(point.ttftMs)} ms`],
@@ -448,7 +457,7 @@
     tip.style.left = `${left}px`;
   }
 
-  function renderSvgChart(host, { points, activeRange, mode, emptyText, ariaLabel, liveMode = false, discrete = null }) {
+  function renderSvgChart(host, { points, activeRange, mode, emptyText, ariaLabel, liveMode = false, timeWindow = null }) {
     const getVal = p => (mode === "cumulative" ? p.cumulative : p.value);
     const values = points.map(getVal).filter(v => v != null && Number.isFinite(v));
     if (!values.length) {
@@ -475,8 +484,8 @@
     const defs = svgEl("defs");
     const grad = svgEl("linearGradient", { id: gradId, x1: "0", y1: "0", x2: "0", y2: "1" });
     grad.append(
-      svgEl("stop", { offset: "0%", "stop-color": "var(--accent)", "stop-opacity": "0.28" }),
-      svgEl("stop", { offset: "100%", "stop-color": "var(--accent)", "stop-opacity": "0.02" }),
+      svgEl("stop", { offset: "0%", "stop-color": "var(--throughput, var(--accent))", "stop-opacity": "0.28" }),
+      svgEl("stop", { offset: "100%", "stop-color": "var(--throughput, var(--accent))", "stop-opacity": "0.02" }),
     );
     defs.append(grad);
     svg.append(defs);
@@ -495,9 +504,9 @@
     }
 
     const n = points.length;
-    const xAtTime = at => pad.left + (at - discrete.startAt) / (discrete.endAt - discrete.startAt) * plotW;
+    const xAtTime = at => pad.left + (at - timeWindow.startAt) / (timeWindow.endAt - timeWindow.startAt) * plotW;
     const xAtIndex = (index) => {
-      if (discrete) return xAtTime(points[index].at);
+      if (timeWindow) return xAtTime((points[index].start + points[index].end) / 2);
       if (mode === "interval" && !liveMode) {
         return pad.left + (index + 0.5) * (plotW / n);
       }
@@ -507,9 +516,9 @@
 
     // X-axis ticks (dynamic density, zero overlap)
     const tickCount = plotW >= 460 ? 5 : 3;
-    const xTicks = discrete
+    const xTicks = timeWindow
       ? Array.from({ length: tickCount }, (_, i) => {
-        const at = discrete.startAt + (discrete.endAt - discrete.startAt) * i / (tickCount - 1);
+        const at = timeWindow.startAt + (timeWindow.endAt - timeWindow.startAt) * i / (tickCount - 1);
         return { at, x: xAtTime(at), edge: i === 0 ? "start" : i === tickCount - 1 ? "end" : "middle" };
       })
       : selectXTicks(points, activeRange, plotW).map(idx => ({ at: points[idx].at, x: xAtIndex(idx),
@@ -558,9 +567,16 @@
           barRefs.push(null);
         }
       }
-    } else if (discrete) {
-      for (let i = 0; i < n; i++) {
-        svg.append(svgEl("circle", { class: "telemetry-dot", cx: xAtIndex(i), cy: yAtValue(points[i].value), r: 3 }));
+    } else if (timeWindow) {
+      for (const point of points) {
+        const x = xAtTime(point.start);
+        const end = xAtTime(point.end);
+        const y = yAtValue(point.value);
+        if (!point.inFlight) {
+          svg.append(svgEl("rect", { class: "telemetry-window-area", x, y, width: end - x, height: pad.top + plotH - y }));
+        }
+        svg.append(svgEl("line", { class: `telemetry-window-line${point.inFlight ? " is-estimate" : ""}`,
+          x1: x, x2: end, y1: y, y2: y }));
       }
     } else {
       // Cumulative or Live: area + crisp polyline + subtle dots + hover crosshair
@@ -645,16 +661,23 @@
       positionTooltip(tooltip, width, cx);
     }
 
-    hitRect.addEventListener("pointermove", (ev) => {
+    function hoverAt({ clientX, clientY }) {
       const rect = svg.getBoundingClientRect();
       if (!rect.width) return;
-      const svgX = ((ev.clientX - rect.left) / rect.width) * width;
-      if (discrete) {
-        const svgY = ((ev.clientY - rect.top) / rect.height) * height;
+      const svgX = ((clientX - rect.left) / rect.width) * width;
+      const svgY = ((clientY - rect.top) / rect.height) * height;
+      if (svgX < pad.left || svgX > pad.left + plotW || svgY < pad.top || svgY > pad.top + plotH) {
+        setHoverIndex(-1);
+        return;
+      }
+      if (timeWindow) {
         let nearest = -1;
-        let distance = 13;
+        let distance = Infinity;
         for (let i = 0; i < n; i++) {
-          const delta = Math.hypot(svgX - xAtIndex(i), svgY - yAtValue(points[i].value));
+          const point = points[i];
+          if (svgX < xAtTime(point.start) || svgX > xAtTime(point.end)) continue;
+          const delta = Math.abs(svgY - yAtValue(point.value));
+          if (point.inFlight && delta > 12) continue;
           if (delta < distance) {
             distance = delta;
             nearest = i;
@@ -668,10 +691,19 @@
         ? Math.min(n - 1, Math.floor(rel * n))
         : Math.round(rel * (n - 1));
       setHoverIndex(idx);
+    }
+    hitRect.addEventListener("pointermove", ({ clientX, clientY }) => {
+      if (liveMode) chartPointers.set(host, { clientX, clientY });
+      hoverAt({ clientX, clientY });
     });
-    hitRect.addEventListener("pointerleave", () => setHoverIndex(-1));
+    hitRect.addEventListener("pointerleave", () => {
+      if (liveMode && hitRect.isConnected) chartPointers.delete(host);
+      setHoverIndex(-1);
+    });
 
     host.replaceChildren(svg, tooltip);
+    const pointer = chartPointers.get(host);
+    if (liveMode && pointer) hoverAt(pointer);
     return { yMax: yAxis.max, peak: rawMax };
   }
 
@@ -769,6 +801,7 @@
   function generationCard(agent, name) {
     if (speedCards.has(agent)) return speedCards.get(agent);
     const card = element("section", "telemetry-card");
+    card.dataset.speedAgent = agent;
     const head = element("div", "telemetry-card-head telemetry-head-wrap");
     const badge = element("span", "telemetry-live-rate-badge");
     const controls = element("div", "telemetry-controls");
@@ -791,24 +824,51 @@
     const chart = element("div", "telemetry-chart-host");
     card.append(head, details, chart, basis);
     targets.generationCharts.append(card);
-    const result = { select, badge, details, basis, chart };
+    const result = { card, select, badge, details, basis, chart };
     speedCards.set(agent, result);
     return result;
   }
 
+  const speedLegend = targets.speedLegend;
+  const speedButtons = new Map();
+  const seriesKeys = element("div", "telemetry-speed-series-keys");
+  const choices = element("div", "telemetry-period");
+  for (const [agent, name] of Object.entries({ "": "", ...agents })) {
+    const button = element("button", "ui-btn telemetry-speed-filter", name);
+    button.type = "button";
+    if (agent) button.dataset.speedAgent = agent;
+    button.addEventListener("click", () => {
+      speedAgent = agent;
+      if (last) renderLiveSection(last.live);
+    });
+    choices.append(button);
+    speedButtons.set(agent, button);
+  }
+  const speedKeyLabels = ["requestAverage", "inferredSpeed", "sseObserved"];
+  const speedKeys = speedKeyLabels.map(key => element("span", `telemetry-speed-key is-${key}`));
+  seriesKeys.append(...speedKeys);
+  speedLegend.append(choices, seriesKeys);
+
   function renderLiveSection(live) {
     const at = live.at;
     const startAt = at - (speedRange === "1m" ? 60_000 : 3_600_000);
+    speedLegend.setAttribute("aria-label", t("speedLegend"));
+    speedButtons.get("").textContent = t("any");
+    for (const [agent, button] of speedButtons) button.setAttribute("aria-pressed", String(agent === speedAgent));
+    for (const [index, key] of speedKeyLabels.entries()) speedKeys[index].textContent = t(key);
     for (const button of targets.speedRanges.querySelectorAll("[data-speed-range]")) {
       button.setAttribute("aria-pressed", String(button.dataset.speedRange === speedRange));
     }
     for (const [agent, name] of Object.entries(agents)) {
-      const { select, badge, details, basis, chart } = generationCard(agent, name);
+      const { card, select, badge, details, basis, chart } = generationCard(agent, name);
+      card.hidden = Boolean(speedAgent && speedAgent !== agent);
+      if (card.hidden) continue;
       const sse = agent === "character" && speedRange === "1m";
-      const type = select?.value || "visible";
+      const type = select?.value || (agent === "antigravity" ? "decode" : "visible");
       const sourceLabel = agent === "codex" ? "codexSpeedSource"
         : agent === "antigravity" ? "antigravitySpeedSource" : sse ? "liveSpeedSource" : "estimatedRequestSource";
-      const methodLabel = select ? speedChoices[agent][type] : sse ? "visibleStream" : "visibleRequest";
+      const methodLabel = select ? speedChoices[agent][type]
+        : agent === "antigravity" ? "decodeWindow" : sse ? "visibleStream" : "visibleRequest";
       if (select) {
         select.setAttribute("aria-label", `${name} · ${t("speedBasis")}`);
         for (const option of select.options) option.textContent = t(speedChoices[agent][option.value]);
@@ -833,8 +893,20 @@
         stat("sessionPeak", summary?.peak),
         metricBlock("ttft", ttft ? `${number(ttft.value)} ms` : t("missing"), ttft),
       );
+      if (agent === "antigravity") {
+        const endToEnd = items.map(item => item.generation?.model?.latest).filter(Boolean)
+          .sort((a, b) => b.sampledAt - a.sampledAt)[0];
+        details.append(stat("endToEndAverage", endToEnd));
+      }
       const requests = (live.generationPoints?.[agent] || [])
-        .filter(point => point.type === type && point.at >= startAt);
+        .filter(point => point.type === type)
+        .flatMap(point => (point.windows || []).flatMap(([windowStart, windowEnd]) => {
+          const start = Math.max(windowStart, startAt);
+          const end = Math.min(windowEnd, at);
+          return end > start ? [{ ...point, start, end, windowStart, windowEnd }] : [];
+        }));
+      const estimate = requests.find(point => point.inFlight && point.sessionId === active?.sessionId);
+      if (estimate) badge.textContent = `${speed(estimate)} · ${t("speedGenerating")}`;
       renderSvgChart(chart, {
         points: sse ? live.series : requests,
         activeRange: sse ? "live" : speedRange,
@@ -842,7 +914,7 @@
         emptyText: t(sse ? "liveSpeedEmpty" : "speedNoSample"),
         ariaLabel: `${name} · ${t(methodLabel)} · tok/s`,
         liveMode: true,
-        discrete: sse ? null : { startAt, endAt: at },
+        timeWindow: sse ? null : { startAt, endAt: at },
       });
       basis.textContent = `${t(methodLabel)} (tok/s) · ${t(sourceLabel)}`;
     }

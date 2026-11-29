@@ -28,6 +28,8 @@ function createCharacterObserver(telemetry, { sessionId, model, effort, retry: u
       let firstOutputAt = null;
       let firstVisibleAt = null;
       let lastVisibleAt = null;
+      const visibleWindows = [];
+      let visibleWindow = null;
       let visibleTokens = 0;
       let tokens = null;
       let resolvedMeta = meta;
@@ -41,9 +43,15 @@ function createCharacterObserver(telemetry, { sessionId, model, effort, retry: u
           telemetry.session(resolvedMeta, at, { ttft: sourceMetric(at - startedAt, "character-stream", at,
             streaming ? "first-model-output" : "first-response-output") });
         }
+        if (tool && !text) visibleWindow = null;
         if (streaming && text) {
           const estimated = estimateVisibleTokens(text);
           firstVisibleAt ??= at;
+          if (visibleWindow && at - lastVisibleAt <= 1_000) visibleWindow[1] = at;
+          else {
+            visibleWindow = visibleWindows.length < 64 ? [at, at] : null;
+            if (visibleWindow) visibleWindows.push(visibleWindow);
+          }
           lastVisibleAt = at;
           visibleTokens += estimated;
           telemetry.session(resolvedMeta, at, { generationPhase: "generating", silent: true });
@@ -69,7 +77,8 @@ function createCharacterObserver(telemetry, { sessionId, model, effort, retry: u
           if (outcome === "completed" && visibleTokens > 0 && lastVisibleAt > firstVisibleAt) {
             telemetry.record({ ...resolvedMeta, id, kind: "generation", at: endedAt,
               source: "character-visible-stream", ttftMs,
-              metrics: { visible: { tokens: visibleTokens, durationMs: lastVisibleAt - firstVisibleAt, accuracy: "estimated" } } });
+              metrics: { visible: { tokens: visibleTokens, durationMs: lastVisibleAt - firstVisibleAt,
+                accuracy: "estimated", windows: visibleWindows.filter(([start, end]) => end > start) } } });
           }
         },
       };

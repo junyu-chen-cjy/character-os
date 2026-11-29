@@ -110,7 +110,8 @@ function makeAntigravitySample(blob, readStep, meta) {
   if (first && first >= created && request.streamMs >= 150 && ttftMs
       && Math.abs((finished - first) - request.streamMs) <= Math.max(25, request.streamMs * 0.05)
       && Math.abs((first - created) - ttftMs) <= Math.max(25, ttftMs * 0.05)) {
-    metrics.decode = { tokens: request.output, durationMs: request.streamMs, accuracy: "native" };
+    metrics.decode = { tokens: request.output, durationMs: request.streamMs, accuracy: "native",
+      windows: [[Math.round(first), Math.round(finished)]] };
   }
   const nativeKey = stepUsage[11];
   const id = ArrayBuffer.isView(nativeKey) && nativeKey.length > 0 && nativeKey.length <= 160
@@ -145,7 +146,8 @@ function antigravityGenerationSources(telemetry, home = os.homedir(), now = Date
         if (wal && (!wal.isFile() || !(await lstat(`${file}-shm`))?.isFile())) return null;
         const identity = [stat.dev, stat.ino, stat.birthtimeMs].join(":");
         const revision = [stat.mtimeMs, stat.size, wal?.mtimeMs, wal?.size].join(":");
-        if (last?.identity === identity && last.revision === revision && !last.more) return null;
+        const sameDatabase = last?.windowVersion === 1 && last.identity === identity;
+        if (sameDatabase && last.revision === revision && !last.more) return null;
         const uri = pathToFileURL(file);
         if (!wal) uri.searchParams.set("immutable", "1");
         const { DatabaseSync } = require("node:sqlite");
@@ -154,7 +156,7 @@ function antigravityGenerationSources(telemetry, home = os.homedir(), now = Date
           const meta = { sessionId: fingerprint("antigravity", path.basename(file, ".db").toLowerCase()),
             agent: "antigravity", client };
           const head = db.prepare("SELECT max(idx) AS idx FROM gen_metadata").get().idx;
-          const follow = last?.identity === identity && last.idx <= head;
+          const follow = sameDatabase && last.idx <= head;
           const idx = follow ? last.idx - (last.more ? 0 : 3) : (head ?? 0) - REPLAY_ROWS;
           const data = db.prepare(`SELECT idx, CASE WHEN length(data) <= ${MAX_BLOB} THEN data END AS blob
             FROM gen_metadata WHERE idx > ? ORDER BY idx LIMIT ${BATCH}`);
@@ -182,7 +184,7 @@ function antigravityGenerationSources(telemetry, home = os.homedir(), now = Date
             if (at) telemetry.session(meta, at, { generationPhase: phase });
           }
           const more = head !== null && end < head;
-          return { cursor: { identity, revision, idx: end, at: now(), more }, more };
+          return { cursor: { identity, revision, idx: end, at: now(), more, windowVersion: 1 }, more };
         } finally {
           db.close();
         }

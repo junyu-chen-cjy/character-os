@@ -23,6 +23,8 @@
       hAgo: "{n}h ago",
       teleLast: "Last",
       teleLastAverage: "Last avg",
+      teleVisibleAverage: "Text avg",
+      teleReasoningAverage: "Thinking avg",
       teleToday: "Today",
       teleClientToday: "Client today",
       teleAllToday: "All-platform today",
@@ -49,6 +51,8 @@
       hAgo: "{n}小时前",
       teleLast: "最近",
       teleLastAverage: "请求均速",
+      teleVisibleAverage: "正文均速",
+      teleReasoningAverage: "推理均速",
       teleToday: "今日",
       teleClientToday: "本端今日",
       teleAllToday: "全平台今日累计",
@@ -75,6 +79,8 @@
       hAgo: "{n}小時前",
       teleLast: "最近",
       teleLastAverage: "請求均速",
+      teleVisibleAverage: "正文均速",
+      teleReasoningAverage: "推理均速",
       teleToday: "今日",
       teleClientToday: "本端今日",
       teleAllToday: "全平台今日累計",
@@ -101,6 +107,8 @@
       hAgo: "{n}時間前",
       teleLast: "直近",
       teleLastAverage: "直近平均",
+      teleVisibleAverage: "本文平均",
+      teleReasoningAverage: "推論平均",
       teleToday: "今日",
       teleClientToday: "本日",
       teleAllToday: "全クライアント本日計",
@@ -127,6 +135,8 @@
       hAgo: "{n}시간 전",
       teleLast: "최근",
       teleLastAverage: "최근 평균",
+      teleVisibleAverage: "본문 평균",
+      teleReasoningAverage: "추론 평균",
       teleToday: "오늘",
       teleClientToday: "오늘",
       teleAllToday: "전체 오늘 누적",
@@ -410,8 +420,11 @@
       const stampText = formatShortUpdatedTime(c.updatedAt);
       if (stampText) line1.append(el("span", "ht-time", stampText));
       if (c.completedRate) {
-        const speed = number.format(c.completedRate.value);
-        const label = el("span", "ht-time", `${t("teleLastAverage")} ${speed} tok/s`);
+        const { value, scope, accuracy, sampledAt } = c.completedRate;
+        const key = scope === "reasoning" ? "teleReasoningAverage" : scope === "visible" ? "teleVisibleAverage" : "teleLastAverage";
+        const speed = `${accuracy === "estimated" ? "≈" : ""}${number.format(value)}`;
+        const label = el("span", "ht-rate", `${t(key)} ${speed} tok/s`);
+        label.title = [t(key), formatShortUpdatedTime(sampledAt)].filter(Boolean).join(" · ");
         line1.append(label);
       }
       block.append(line1);

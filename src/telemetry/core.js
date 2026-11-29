@@ -214,7 +214,12 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
       }
       if (fields.active !== undefined) current.active = fields.active;
       if (Number.isFinite(fields.recentActiveUntil)) current.recentActiveUntil = fields.recentActiveUntil;
-      if (fields.generationPhase !== undefined) current.generationPhaseAt = at;
+      if (fields.generationPhase !== undefined) {
+        current.generationPhaseAt = at;
+        current.generationActivity = fields.generationActivity && {
+          ...fields.generationActivity, agent: meta.agent, sessionId: meta.sessionId, model: meta.model, effort: meta.effort,
+        };
+      }
       for (const key of ["usage", "context", "ttft", "completedAverage", "generationPhase"]) {
         if (fields[key] !== undefined) current[key] = fields[key];
       }
@@ -247,12 +252,14 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
     // on the live curve instead of waiting a full second after completion.
     const series = Array.from({ length: 60 }, (_, index) => ({ at: (end - 59 + index) * 1000, value: null }));
     const items = [];
+    const activities = [];
     for (const [id, item] of sessions) {
       if (item.at < at - ACTIVE_MS) {
         sessions.delete(id);
         continue;
       }
       const isActive = Boolean(item.active || (item.recentActiveUntil > at));
+      if (item.generationActivity) activities.push(item.generationActivity);
       let recentCompleted = 0;
       let currentSecTokens = 0;
       for (const [second, value] of item.buckets) {
@@ -292,7 +299,7 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
         model: row.model, effort: row.effort, at: row.at, active: false, usage });
     }
     const rates = items.flatMap(item => item.rate ? [item.rate.value] : []);
-    const generationPoints = generation.snapshot(at);
+    const generationPoints = generation.snapshot(at, activities);
     for (const agent of Object.keys(generationPoints)) {
       const lastPoint = generationPoints[agent].reduce((latest, point) => !latest || point.at > latest.at ? point : latest, null);
       if (lastPoint && !items.some(item => item.sessionId === lastPoint.sessionId)) {

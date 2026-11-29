@@ -73,11 +73,13 @@ function createJsonlReader({
       } else if (fromDisk) {
         source.restore?.(file, cursor.state);
       }
-      if (source.replayTail && !cursor.generationReplayed) {
-        cursor.generationReplayed = true;
-        if (cursor.offset > 0 && stat.mtimeMs >= now() - 48 * 3_600_000) {
-          const start = Math.max(0, cursor.offset - source.replayTail);
-          cursor.replay = { end: cursor.offset, state: source.replaySeed?.(cursor.state) ?? {} };
+      const replayVersion = source.replayVersion ?? 1;
+      if (source.replayTail && (Number(cursor.generationReplayed) || 0) < replayVersion) {
+        cursor.generationReplayed = replayVersion;
+        const end = cursor.replay?.end ?? cursor.offset;
+        if (end > 0 && stat.mtimeMs >= now() - 48 * 3_600_000) {
+          const start = Math.max(0, end - source.replayTail);
+          cursor.replay = { end, state: source.replaySeed?.(cursor.state) ?? {} };
           cursor.offset = start;
           cursor.discard = start > 0;
           cursor.boundary = null;

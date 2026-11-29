@@ -3,9 +3,21 @@
 const LIMIT = 20_000;
 const HOUR_MS = 3_600_000;
 const TYPES = ["model", "decode", "visible", "reasoning"];
+const REFERENCE_AGE_MS = 15 * 60_000;
+const OBSERVED_START_LEASE_MS = 12_000;
+
+function mergeWindows(windows) {
+  const merged = [];
+  for (const [start, end] of [...windows].sort((a, b) => a[0] - b[0])) {
+    const last = merged.at(-1);
+    if (last && start <= last[1]) last[1] = Math.max(last[1], end);
+    else merged.push([start, end]);
+  }
+  return merged;
+}
 
 function normalizeGeneration(row) {
-  const { id, sessionId, agent, client, model, source, at } = row;
+  const { id, sessionId, agent, client, model, effort = null, source, at } = row;
   if (!/^[a-f0-9]{32}$/.test(id) || !/^[a-f0-9]{32}$/.test(sessionId)
       || !["codex", "antigravity", "character"].includes(agent) || !Number.isSafeInteger(at)
       || !["codex-item-timing", "antigravity-native-timing", "character-visible-stream"].includes(source)) return null;
@@ -16,6 +28,12 @@ function normalizeGeneration(row) {
         || !Number.isFinite(metric.durationMs) || metric.durationMs <= 0 || metric.durationMs > HOUR_MS) continue;
     if (!["native", "estimated", "tokenizer"].includes(metric.accuracy)) continue;
     metrics[key] = { tokens: metric.tokens, durationMs: metric.durationMs, accuracy: metric.accuracy };
+    if (Array.isArray(metric.windows) && metric.windows.length <= 64 && metric.windows.every(window =>
+      Array.isArray(window) && window.length === 2 && window.every(Number.isFinite)
+        && window[0] >= at - HOUR_MS && window[1] > window[0] && window[1] <= at)) {
+      const windows = mergeWindows(metric.windows);
+      if (windows.length) metrics[key].windows = windows;
+    }
   }
   const ttftMs = Number.isFinite(row.ttftMs) && row.ttftMs > 0 && row.ttftMs <= HOUR_MS ? row.ttftMs : null;
   if (!Object.keys(metrics).length && ttftMs === null) return null;
@@ -25,7 +43,7 @@ function normalizeGeneration(row) {
     const part = value => Number.isSafeInteger(value) && value >= 0 && value <= output ? value : null;
     breakdown = { output, response: part(response), reasoning: part(reasoning) };
   }
-  return { kind: "generation", id, sessionId, agent, client, model, source, at, metrics, ttftMs, breakdown };
+  return { kind: "generation", id, sessionId, agent, client, model, effort, source, at, metrics, ttftMs, breakdown };
 }
 
 function metric(value, row, scope, accuracy = "measured") {
@@ -63,11 +81,18 @@ function createGenerationHistory({ now, cutoff, onRecord, onChange }) {
       // A mirrored or retried read may fill an absent metric.
       row.sessionId = old.sessionId;
       row.model ??= old.model;
+      row.effort ??= old.effort;
       if (row.agent === "antigravity") {
         const order = ["antigravity-cli", "antigravity-ide", "antigravity-desktop"];
         if (order.indexOf(old.client) > order.indexOf(row.client)) row.client = old.client;
       }
-      row.metrics = { ...old.metrics, ...row.metrics };
+      for (const [type, previous] of Object.entries(old.metrics)) {
+        const sample = row.metrics[type];
+        if (!sample) row.metrics[type] = previous;
+        else if (!sample.windows && previous.tokens === sample.tokens && previous.durationMs === sample.durationMs) {
+          if (previous.windows) sample.windows = previous.windows;
+        }
+      }
       row.ttftMs ??= old.ttftMs;
       row.breakdown ??= old.breakdown;
       if (JSON.stringify(old) === JSON.stringify(row)) return false;
@@ -122,19 +147,33 @@ function createGenerationHistory({ now, cutoff, onRecord, onChange }) {
     return value;
   }
 
-  function snapshot(at) {
+  function snapshot(at, activities = []) {
     const result = { codex: [], antigravity: [], character: [] };
     for (const [id, row] of recent) {
       if (row.at < at - HOUR_MS) { recent.delete(id); continue; }
       if (row.at > at) continue;
       for (const [type, sample] of Object.entries(row.metrics)) {
-        result[row.agent].push({ at: row.at, sessionId: row.sessionId, client: row.client, model: row.model, type,
+        result[row.agent].push({ at: row.at, sessionId: row.sessionId, client: row.client, model: row.model, effort: row.effort, type,
           value: 1000 * sample.tokens / sample.durationMs, accuracy: sample.accuracy,
-          durationMs: sample.durationMs, outputTokens: sample.tokens, ttftMs: row.ttftMs, breakdown: row.breakdown });
+          durationMs: sample.durationMs, outputTokens: sample.tokens, ttftMs: row.ttftMs,
+          breakdown: row.breakdown, windows: sample.windows });
       }
     }
     for (const agent of Object.keys(result)) {
       result[agent].sort((a, b) => a.at - b.at);
+      for (const { sessionId, startAt, model, effort, types } of activities.filter(activity => activity.agent === agent)) {
+        if (!model || !effort || startAt >= at || at - startAt > OBSERVED_START_LEASE_MS) continue;
+        for (const type of types) {
+          const samples = result[agent].filter(point => point.type === type && point.model === model && point.effort === effort
+            && point.accuracy !== "estimated" && point.windows?.length
+            && point.at <= startAt && point.at >= startAt - REFERENCE_AGE_MS).slice(-8);
+          if (samples.length < 2) continue;
+          const tokens = samples.reduce((sum, point) => sum + point.outputTokens, 0);
+          const duration = samples.reduce((sum, point) => sum + point.durationMs, 0);
+          result[agent].push({ at, sessionId, model, effort, type, windows: [[startAt, at]],
+            value: 1000 * tokens / duration, accuracy: "estimated", inFlight: true, referenceCount: samples.length });
+        }
+      }
       // Bound the IPC payload independently for each series.
       result[agent] = TYPES.flatMap(type => result[agent].filter(point => point.type === type).slice(-180));
     }
@@ -144,4 +183,4 @@ function createGenerationHistory({ now, cutoff, onRecord, onChange }) {
   return { record, summary, snapshot, prune };
 }
 
-module.exports = { GENERATION_LIMIT: LIMIT, createGenerationHistory };
+module.exports = { GENERATION_LIMIT: LIMIT, createGenerationHistory, mergeWindows };

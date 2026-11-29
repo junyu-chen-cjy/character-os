@@ -82,8 +82,9 @@ test("Codex generation uses disjoint model windows, keeps visible tokens separat
   event("event_msg", { type: "task_started" }, 0);
   item("Reasoning", 500, 1500);
   item("AgentMessage", 1250, 2500, 24);
-  event("token_usage_record", { response_id: "a", usage }, 2600);
-  event("response_item", { type: "function_call" }, 3000);
+  item("Reasoning", 2700, 2900);
+  event("token_usage_record", { response_id: "a", usage }, 3000);
+  event("response_item", { type: "function_call" }, 3200);
   item("Reasoning", 3800, 4800);
   event("token_usage_record", { response_id: "b", usage }, 5000);
   event("response_item", { type: "function_call_output" }, 21000);
@@ -96,14 +97,66 @@ test("Codex generation uses disjoint model windows, keeps visible tokens separat
   assert.equal(rate, null);
   assert.equal(ttft.value, 500);
   assert.equal(generation.model.latest.value, 70);
-  assert.equal(generation.model.average.value, 140 / 3);
+  assert.equal(generation.model.average.value, 140 / 3.2);
   assert.equal(generation.visible.average.value, 54 / 2.25);
   assert.equal(generation.visible.latest.accuracy, "tokenizer");
   assert.equal(generation.reasoning.peak.value, 40);
   const points = snapshot.generationPoints.codex;
   assert.equal(points.filter(point => point.type === "model").length, 2);
   assert.equal(points.filter(point => point.type === "visible").length, 2);
+  assert.deepEqual(points.find(point => point.type === "model").windows,
+    [[base + 500, base + 2500], [base + 2700, base + 2900]]);
   assert.equal(telemetry.history().tokens.total, 240);
+});
+
+test("in-flight throughput needs an observed item start and a recent exact model and effort match", () => {
+  let now = Date.now();
+  const telemetry = createTelemetry({ now: () => now });
+  const turnStarted = now - 1000;
+  const sessionId = fingerprint("codex", RAW);
+  let state = { model: "gpt", effort: "high" };
+  function event(type, payload, timestamp = now) {
+    state = ingestCodex(telemetry, RAW, state, { type, payload: { turn_id: "test-turn", ...payload }, timestamp });
+  }
+  function sample(id, { model = "gpt", effort = "high", age = 20_000, accuracy = "native", withWindow = true } = {}) {
+    const at = now - age;
+    telemetry.record({ kind: "generation", id: fingerprint(id), at, model, effort,
+      agent: "codex", sessionId, source: "codex-item-timing",
+      metrics: { model: { tokens: 30, durationMs: 1000, accuracy,
+        windows: withWindow ? [[at - 1000, at]] : undefined } } });
+  }
+  event("event_msg", { type: "task_started" }, turnStarted);
+  const estimates = () => telemetry.live().generationPoints.codex.filter(point => point.inFlight);
+  sample("old-missing-window", { withWindow: false });
+  sample("old-same-mode", { age: 20 * 60_000 });
+  sample("other-effort", { effort: "medium" });
+  sample("other-model", { model: "gpt-mini" });
+  sample("len-estimate", { accuracy: "estimated" });
+  sample("reliable-one");
+  const started = now;
+  event("event_msg", { type: "item_started", item: { id: "answer", type: "AgentMessage" } });
+  now += 500;
+  assert.deepEqual(estimates(), []);
+  sample("reliable-two");
+  assert.deepEqual(estimates().map(point => [point.value, point.windows, point.referenceCount]),
+    [[30, [[started, now]], 2]]);
+  event("response_item", { type: "function_call" });
+  assert.deepEqual(estimates(), []);
+
+  const next = now;
+  event("event_msg", { type: "item_started", item: { id: "next", type: "AgentMessage" } });
+  now += 1500;
+  assert.equal(estimates().length, 1);
+  now += 12_000;
+  assert.deepEqual(estimates(), []);
+  event("event_msg", { type: "item_completed", item: { id: "next", type: "AgentMessage" }, content_token_count: 75,
+    started_at_ms: next, completed_at_ms: now });
+  assert.deepEqual(estimates(), []);
+  event("token_usage_record", { response_id: "completed", usage: {
+    input_tokens: 10, output_tokens: 75, reasoning_output_tokens: 0, total_tokens: 85,
+  } });
+  assert.deepEqual(telemetry.live().generationPoints.codex.filter(point => point.type === "visible").at(-1).windows,
+    [[next, now]]);
 });
 
 test("Antigravity reads incremental SQLite WAL timing without changing usage or duplicating mirrors", async t => {
@@ -159,6 +212,9 @@ test("Antigravity reads incremental SQLite WAL timing without changing usage or 
   const snapshot = telemetry.live();
   assert.equal(snapshot.generationPoints.antigravity.filter(point => point.type === "model").length, 2);
   assert.equal(snapshot.generationPoints.antigravity.filter(point => point.type === "decode").length, 1);
+  const decode = snapshot.generationPoints.antigravity.find(point => point.type === "decode");
+  assert.deepEqual(decode.windows, [[now - 3500, now - 3000]]);
+  assert.ok(snapshot.generationPoints.antigravity.filter(point => point.type === "model").every(point => !point.windows));
   assert.equal(snapshot.items[0].generation.decode.latest.value, 240);
   assert.equal(snapshot.items[0].generation.ttft.value, 500);
   assert.deepEqual(snapshot.items[0].generation.breakdown.value, { output: 120, response: 100, reasoning: 20 });
@@ -278,10 +334,12 @@ test("generation replay merges timing state at the old checkpoint without replay
   const file = path.join(root, "events.jsonl");
   fs.writeFileSync(file, "first\nsecond\nthird\n");
   const stat = fs.statSync(file);
-  let cursor = { identity: [stat.dev, stat.ino, stat.birthtimeMs].join(":"), offset: 13, state: { counted: 2 } };
+  let cursor = { identity: [stat.dev, stat.ino, stat.birthtimeMs].join(":"), offset: 13,
+    generationReplayed: true, state: { counted: 2 } };
   const seen = [];
   const reader = createJsonlReader({ sources: [{
     root, matches: () => true, discover: async () => [file], key: () => "file", replayTail: 64,
+    replayVersion: 2,
     finishReplay: (state, replay) => ({ ...state, generation: replay.generation }),
     onLine(_file, state, line, options) {
       const replay = options?.replay === true;
