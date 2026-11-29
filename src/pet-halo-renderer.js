@@ -21,6 +21,9 @@
       justNow: "just now",
       mAgo: "{n}m ago",
       hAgo: "{n}h ago",
+      teleLast: "Last",
+      teleToday: "Today",
+      teleIdle: "Recent",
     },
     zh: {
       workspace: "工作台",
@@ -41,6 +44,9 @@
       justNow: "刚刚",
       mAgo: "{n}分钟前",
       hAgo: "{n}小时前",
+      teleLast: "最近",
+      teleToday: "今日",
+      teleIdle: "最近使用",
     },
     "zh-TW": {
       workspace: "工作台",
@@ -61,6 +67,9 @@
       justNow: "剛剛",
       mAgo: "{n}分鐘前",
       hAgo: "{n}小時前",
+      teleLast: "最近",
+      teleToday: "今日",
+      teleIdle: "最近使用",
     },
     ja: {
       workspace: "ワークスペース",
@@ -81,6 +90,9 @@
       justNow: "たった今",
       mAgo: "{n}分前",
       hAgo: "{n}時間前",
+      teleLast: "直近",
+      teleToday: "今日",
+      teleIdle: "最近",
     },
     ko: {
       workspace: "워크스페이스",
@@ -101,6 +113,9 @@
       justNow: "방금",
       mAgo: "{n}분 전",
       hAgo: "{n}시간 전",
+      teleLast: "최근",
+      teleToday: "오늘",
+      teleIdle: "최근",
     },
   };
 
@@ -312,27 +327,93 @@
   const telemetryEl = document.getElementById("haloTelemetry");
   let telemetryTimer;
   let telemetryGeneration = 0;
+  let lastTelemetrySignature = "";
+
+  function formatCompactTokens(value) {
+    if (value == null || !Number.isFinite(value)) return "";
+    if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M`;
+    if (value >= 10_000) return `${(value / 1_000).toFixed(1)}k`;
+    return new Intl.NumberFormat(state.lang, { maximumFractionDigits: 0 }).format(value);
+  }
+
+  function renderTelemetrySummary(summary) {
+    if (!summary || (!summary.primary && summary.todayTotal == null)) {
+      if (lastTelemetrySignature !== "") {
+        lastTelemetrySignature = "";
+        telemetryEl.replaceChildren();
+        telemetryEl.hidden = true;
+        reportHeightSoon();
+      }
+      return;
+    }
+    const sig = JSON.stringify([state.lang, summary]);
+    if (sig === lastTelemetrySignature) return;
+    lastTelemetrySignature = sig;
+
+    const agentNames = { codex: "Codex", antigravity: "Antigravity", character: "Character OS" };
+    const number = new Intl.NumberFormat(state.lang, { maximumFractionDigits: 1 });
+    const nodes = [];
+
+    if (summary.primary) {
+      const p = summary.primary;
+      const line1 = el("div", "ht-line");
+      const wrap = el("span", "ht-agent-wrap");
+      wrap.append(
+        el("i", `ht-dot${p.active ? " is-active" : ""}`),
+        el("span", "ht-agent", agentNames[p.agent] || p.agent),
+      );
+      if (p.model) wrap.append(el("span", "ht-model", p.model));
+      const extraActive = Array.isArray(summary.activeAgents) ? Math.max(0, summary.activeAgents.length - 1) : 0;
+      if (extraActive > 0) wrap.append(el("span", "ht-model", `+${extraActive}`));
+      line1.append(wrap);
+      if (p.rate != null) {
+        line1.append(el("span", "ht-rate", `≈${number.format(p.rate)} tok/s`));
+      }
+      nodes.push(line1);
+    }
+
+    const statsLine = el("div", "ht-stats");
+    if (summary.primary?.lastTotal != null) {
+      const lastStat = el("span", "ht-stat");
+      lastStat.append(
+        el("span", "k", t("teleLast")),
+        el("span", "v", `${formatCompactTokens(summary.primary.lastTotal)} tok`),
+      );
+      statsLine.append(lastStat);
+    }
+    if (summary.todayTotal != null) {
+      const todayStat = el("span", "ht-stat");
+      todayStat.append(
+        el("span", "k", t("teleToday")),
+        el("span", "v", `${formatCompactTokens(summary.todayTotal)} tok`),
+      );
+      statsLine.append(todayStat);
+    }
+    if (statsLine.childElementCount > 0) nodes.push(statsLine);
+
+    telemetryEl.replaceChildren(...nodes);
+    telemetryEl.hidden = nodes.length === 0;
+    reportHeightSoon();
+  }
+
   function scheduleTelemetry(delay) {
     clearTimeout(telemetryTimer);
     const generation = ++telemetryGeneration;
     telemetryTimer = setTimeout(async () => {
       if (!shellEl.classList.contains("is-visible")) return;
-      const rows = await window.petHaloAPI.getTelemetry().catch(() => []);
+      const summary = await window.petHaloAPI.getTelemetry().catch(() => null);
       if (generation !== telemetryGeneration || !shellEl.classList.contains("is-visible")) return;
-      const number = new Intl.NumberFormat(state.lang, { maximumFractionDigits: 1 });
-      const clients = { codex: "Codex", antigravity: "Antigravity", character: "Character OS" };
-      const text = rows.map(row => row.rate != null
-        ? `${clients[row.agent]} ≈${number.format(row.rate)} tok/s`
-        : `${clients[row.agent]} · ${number.format(row.total)} tok`).join("  ·  ");
-      if (telemetryEl.textContent !== text) {
-        telemetryEl.textContent = text;
-        telemetryEl.hidden = !text;
-        reportHeightSoon();
-      }
-      scheduleTelemetry(rows.length ? 1800 : 4000);
+      renderTelemetrySummary(summary);
+      const isActive = Boolean(summary?.primary?.active || summary?.primary?.rate != null);
+      scheduleTelemetry(isActive ? 1200 : 4000);
     }, delay);
   }
   telemetryEl.addEventListener("click", () => window.petHaloAPI.openWorkspace("telemetry"));
+  if (typeof window.petHaloAPI.onTelemetryUpdated === "function") {
+    window.petHaloAPI.onTelemetryUpdated(() => {
+      if (shellEl.classList.contains("is-visible")) scheduleTelemetry(60);
+    });
+  }
 
   document.addEventListener("pointerenter", () => window.petHaloAPI.setHovering(true));
   document.addEventListener("pointerleave", () => window.petHaloAPI.setHovering(false));

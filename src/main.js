@@ -3164,8 +3164,14 @@ const _petHalo = initPetHalo({
   getMiniTransitioning: () => _mini.getMiniTransitioning(),
   getSessionSnapshot: () => _state.buildSessionSnapshot(),
   getPendingPermissions: () => pendingPermissions,
-  getTelemetry: () => _settingsController.get("showPetTelemetry")
-    ? hoverSnapshot(liveSnapshot(telemetry, _state.getLastSessionSnapshot().sessions)) : [],
+  getTelemetry: () => {
+    if (!_settingsController.get("showPetTelemetry")) return null;
+    telemetryReader.nudge({ discover: true });
+    return hoverSnapshot(
+      liveSnapshot(telemetry, _state.getLastSessionSnapshot().sessions),
+      telemetry.history(1),
+    );
+  },
   getAgentIconUrl: (agentId) => getAgentIconUrl(agentId),
   getLang: () => lang,
   t: (key) => translate(key),
@@ -5100,6 +5106,9 @@ const SETTINGS_MIRROR_SETTERS = {
     if (typeof chatWindow !== "undefined" && chatWindow?.syncAutoExpand) {
       chatWindow.syncAutoExpand(Boolean(v));
     }
+  },
+  showPetTelemetry: () => {
+    try { _petHalo?.notifyTelemetryUpdated?.(); } catch {}
   },
   // #1275: Mac needs a restart: once delegated into the private Space, the
   // pet cannot return to all ordinary Spaces. Other platforms apply now.

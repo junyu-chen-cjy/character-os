@@ -30,16 +30,56 @@ function liveSnapshot(telemetry, hookSessions) {
     rate: displayedRate.length ? displayedRate.reduce((a, b) => a + b, 0) : null };
 }
 
-function hoverSnapshot(live) {
-  const seen = new Set();
-  const result = [];
+function hoverSnapshot(live, today = null) {
+  if (!live || !Array.isArray(live.items)) return null;
+  const activeAgents = [];
+  const seenActive = new Set();
   for (const item of live.items) {
-    const total = item.usage?.value.total;
-    if (!item.active || seen.has(item.agent) || (!item.rate && total == null)) continue;
-    seen.add(item.agent);
-    result.push({ agent: item.agent, rate: item.rate?.value ?? null, total: total ?? null });
+    if (!item || !item.active || seenActive.has(item.agent)) continue;
+    seenActive.add(item.agent);
+    activeAgents.push({
+      agent: item.agent,
+      client: item.client || item.agent,
+      model: item.model || null,
+      active: true,
+      rate: item.rate?.value ?? null,
+      lastTotal: item.usage?.value?.total ?? null,
+      at: item.at ?? null,
+    });
   }
-  return result;
+
+  // Prefer active agent with live visible rate, then active agent with usage/model,
+  // then most recent agent with native usage even when idle (so token stats stay
+  // visible without requiring live TPS).
+  const pickPrimary = () => {
+    const streaming = activeAgents.find(a => a.rate != null);
+    if (streaming) return streaming;
+    const activeWithUsage = activeAgents.find(a => a.lastTotal != null || a.model);
+    if (activeWithUsage) return activeWithUsage;
+    if (activeAgents.length) return activeAgents[0];
+    const recent = live.items.find(item => item && (item.usage?.value?.total != null || item.model));
+    if (!recent) return null;
+    return {
+      agent: recent.agent,
+      client: recent.client || recent.agent,
+      model: recent.model || null,
+      active: Boolean(recent.active),
+      rate: recent.rate?.value ?? null,
+      lastTotal: recent.usage?.value?.total ?? null,
+      at: recent.at ?? null,
+    };
+  };
+
+  const primary = pickPrimary();
+  const todayTotal = today?.tokens?.total ?? null;
+  if (!primary && todayTotal == null) return null;
+
+  return {
+    primary,
+    activeAgents: activeAgents.slice(0, 3),
+    todayTotal,
+    updatedAt: live.at ?? Date.now(),
+  };
 }
 
 module.exports = { liveSnapshot, hoverSnapshot };

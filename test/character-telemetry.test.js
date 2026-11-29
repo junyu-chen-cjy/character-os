@@ -7,6 +7,7 @@ const path = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { test } = require("node:test");
 const { createTelemetry, fingerprint } = require("../src/telemetry/core");
+const { hoverSnapshot, liveSnapshot } = require("../src/telemetry/surfaces");
 const { ingestCodex } = require("../src/telemetry/codex");
 const { ingestAntigravity } = require("../src/telemetry/antigravity");
 const { createTelemetryStore } = require("../src/telemetry/store");
@@ -221,4 +222,34 @@ test("consumption trend supports 1m/1h/1d/7d/30d, cumulative curve, session filt
   now += 3 * 60_000;
   assert.equal(telemetry.live().active, 0);
   unsub();
+});
+
+test("hoverSnapshot reports active agent, model, latest tokens, and today total even when live TPS is unavailable", () => {
+  let now = new Date(2026, 10, 29, 16, 15, 0).getTime();
+  const telemetry = createTelemetry({ now: () => now });
+  assert.equal(hoverSnapshot(liveSnapshot(telemetry, []), telemetry.history(1)), null);
+
+  ingestAntigravity(telemetry, RAW, "antigravity-desktop", {
+    type: "PLANNER_RESPONSE", source: "MODEL", status: "DONE", step_index: 5,
+    created_at: now - 5_000, model: "gemini-4-neon-xhigh",
+    input_tokens: 10000, cache_read_tokens: 40000, output_tokens: 500,
+  });
+
+  const activeHover = hoverSnapshot(liveSnapshot(telemetry, []), telemetry.history(1));
+  assert.ok(activeHover);
+  assert.equal(activeHover.primary.agent, "antigravity");
+  assert.equal(activeHover.primary.model, "gemini-4-neon-xhigh");
+  assert.equal(activeHover.primary.active, true);
+  assert.equal(activeHover.primary.rate, null);
+  assert.equal(activeHover.primary.lastTotal, 50500);
+  assert.equal(activeHover.todayTotal, 50500);
+
+  // Even after becoming idle, hover summary still shows recent agent/model + today cumulative tokens
+  now += 5 * 60_000;
+  const idleHover = hoverSnapshot(liveSnapshot(telemetry, []), telemetry.history(1));
+  assert.ok(idleHover);
+  assert.equal(idleHover.primary.active, false);
+  assert.equal(idleHover.primary.model, "gemini-4-neon-xhigh");
+  assert.equal(idleHover.primary.lastTotal, 50500);
+  assert.equal(idleHover.todayTotal, 50500);
 });

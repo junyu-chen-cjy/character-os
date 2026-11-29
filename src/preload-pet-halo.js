@@ -4,6 +4,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 const stateListeners = new Set();
 const visibilityListeners = new Set();
+const telemetryListeners = new Set();
 
 ipcRenderer.on("pet-halo:state", (_event, payload) => {
   for (const cb of stateListeners) {
@@ -14,6 +15,12 @@ ipcRenderer.on("pet-halo:state", (_event, payload) => {
 ipcRenderer.on("pet-halo:visibility", (_event, payload) => {
   for (const cb of visibilityListeners) {
     try { cb(payload); } catch {}
+  }
+});
+
+ipcRenderer.on("pet-halo:telemetry-updated", () => {
+  for (const cb of telemetryListeners) {
+    try { cb(); } catch {}
   }
 });
 
@@ -34,5 +41,10 @@ contextBridge.exposeInMainWorld("petHaloAPI", {
     if (typeof cb !== "function") return () => {};
     visibilityListeners.add(cb);
     return () => visibilityListeners.delete(cb);
+  },
+  onTelemetryUpdated: (cb) => {
+    if (typeof cb !== "function") return () => {};
+    telemetryListeners.add(cb);
+    return () => telemetryListeners.delete(cb);
   },
 });

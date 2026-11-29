@@ -13,7 +13,7 @@ const isWin = process.platform === "win32";
 const HALO_WIDTH = 304;
 const HALO_DEFAULT_HEIGHT = 186;
 const HALO_MIN_HEIGHT = 96;
-const HALO_MAX_HEIGHT = 270;
+const HALO_MAX_HEIGHT = 340;
 const HALO_PET_GAP = 1;
 const EDGE_MARGIN = 8;
 const BUBBLE_GAP = 6;
@@ -619,7 +619,7 @@ function initPetHalo(ctx) {
 
     if (typeof ctx.getTelemetry === "function") {
       handle("pet-halo:get-telemetry", (event) => isHaloSender(event)
-        && event.senderFrame === haloWindow.webContents.mainFrame && haloVisibleLogical ? ctx.getTelemetry() : []);
+        && event.senderFrame === haloWindow.webContents.mainFrame && haloVisibleLogical ? ctx.getTelemetry() : null);
     }
 
     on("pet-halo:hover-surface", (_event, payload) => {
@@ -688,11 +688,18 @@ function initPetHalo(ctx) {
 
   if (ctx.ipcMain) registerIpc(ctx.ipcMain);
 
+  function notifyTelemetryUpdated() {
+    if (!haloWindow || haloWindow.isDestroyed() || !haloLoaded || !haloVisibleLogical) return;
+    if (!haloWindow.webContents || haloWindow.webContents.isDestroyed()) return;
+    haloWindow.webContents.send("pet-halo:telemetry-updated");
+  }
+
   return {
     syncSessionHud: () => syncSurfaces({ sendSnapshot: true }),
     broadcastSessionSnapshot,
     repositionSessionHud,
     sendI18n,
+    notifyTelemetryUpdated,
     getHudReservedOffset: readReservedOffset,
     getWindow: () => haloWindow,
     handleHoverSignal,
