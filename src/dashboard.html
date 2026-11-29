@@ -30,6 +30,10 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
           <span data-ws-nav-label="quotas">Quotas</span>
         </button>
+        <button type="button" class="nav-btn" data-ws-view="telemetry">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-6 4 12 3-6h4"/></svg>
+          <span data-ws-nav-label="telemetry">Telemetry</span>
+        </button>
       </nav>
 
       <div class="side-foot">
@@ -59,6 +63,39 @@
       <div id="quickBanner" class="quick-banner" role="status" aria-live="polite" hidden></div>
       <div class="scroll">
         <main id="content" class="content" aria-live="polite" data-language-picker-boundary></main>
+
+        <section id="wsTelemetryPanel" class="telemetry-page" hidden>
+          <p data-telemetry="status" class="note" role="status"></p>
+          <section class="telemetry-section">
+            <h2 class="block-title" data-telemetry-label="live"></h2>
+            <dl data-telemetry="summary" class="telemetry-metrics telemetry-summary"></dl>
+            <div class="telemetry-card">
+              <h3 data-telemetry-label="trace"></h3>
+              <div data-telemetry="liveChart"></div>
+            </div>
+          </section>
+          <section class="telemetry-section">
+            <h2 class="block-title" data-telemetry-label="details"></h2>
+            <div class="telemetry-agents" data-telemetry="agents"></div>
+          </section>
+          <section class="telemetry-section">
+            <div class="block-head">
+              <h2 class="block-title" data-telemetry-label="history"></h2>
+              <div class="telemetry-period" data-telemetry="days"></div>
+            </div>
+            <div class="telemetry-filters" data-telemetry="filters"></div>
+            <div class="telemetry-card">
+              <h3 data-telemetry-label="trend"></h3>
+              <div data-telemetry="historyChart"></div>
+            </div>
+            <div class="telemetry-card">
+              <h3 data-telemetry-label="composition"></h3>
+              <dl data-telemetry="composition" class="telemetry-metrics telemetry-small-metrics"></dl>
+              <p class="note" data-telemetry-label="subset"></p>
+              <p class="note" data-telemetry="historySources"></p>
+            </div>
+          </section>
+        </section>
 
         <section id="wsQuotasPanel" class="quotas-panel" hidden>
           <div class="qp-col">
@@ -91,6 +128,7 @@
   <script src="./language-picker.js"></script>
   <script src="./quota-balance.js"></script>
   <script src="./quota-view-model.js"></script>
+  <script src="./dashboard-telemetry.js"></script>
   <script src="./dashboard-renderer.js"></script>
 </body>
 </html>

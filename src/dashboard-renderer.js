@@ -122,6 +122,7 @@ const WS_STRINGS = {
     navSessions: "Sessions",
     navProjects: "Projects",
     navQuotas: "Quotas",
+    navTelemetry: "Telemetry",
     cmdButton: "Command",
     settingsButton: "Settings",
     quotasTitle: "AI Service Quotas",
@@ -241,6 +242,7 @@ const WS_STRINGS = {
     navSessions: "会话",
     navProjects: "项目",
     navQuotas: "额度",
+    navTelemetry: "遥测",
     cmdButton: "指令",
     settingsButton: "设置",
     quotasTitle: "AI 服务额度",
@@ -3479,7 +3481,7 @@ function renderWorkspaceChrome(sessions) {
 
   // Header: the view's own name, then one honest line about what is happening.
   if (titleEl) {
-    const viewLabel = { overview: "navOverview", sessions: "navSessions", projects: "navProjects", quotas: "navQuotas" }[workspaceView];
+    const viewLabel = { overview: "navOverview", sessions: "navSessions", projects: "navProjects", quotas: "navQuotas", telemetry: "navTelemetry" }[workspaceView];
     titleEl.textContent = viewLabel ? wt(viewLabel) : wt("workspaceTitle");
   }
   if (wsStatusDotEl) wsStatusDotEl.hidden = true;
@@ -3537,6 +3539,7 @@ function renderWorkspaceChrome(sessions) {
       sessions: wt("navSessions"),
       projects: wt("navProjects"),
       quotas: wt("navQuotas"),
+      telemetry: wt("navTelemetry"),
     };
     for (const btn of wsNavEl.querySelectorAll("[data-ws-view]")) {
       const view = btn.getAttribute("data-ws-view");
@@ -3549,7 +3552,9 @@ function renderWorkspaceChrome(sessions) {
   if (wsLblSettingsEl) wsLblSettingsEl.textContent = wt("settingsButton");
 
   const showQuotasDetail = workspaceView === "quotas";
-  if (contentEl) contentEl.hidden = showQuotasDetail;
+  const showTelemetry = workspaceView === "telemetry" && !quick.active;
+  if (contentEl) contentEl.hidden = showQuotasDetail || showTelemetry;
+  window.workspaceTelemetry?.show(showTelemetry, i18nPayload?.lang || "en");
   if (wsQuotasPanelEl) wsQuotasPanelEl.hidden = !showQuotasDetail;
 
   if (wsQuotaTitleEl) wsQuotaTitleEl.textContent = wt("quotasTitle");
@@ -3825,7 +3830,7 @@ function render(options = {}) {
 
   renderQuickBanner();
 
-  if (isWsDom && workspaceView === "quotas") {
+  if (isWsDom && (workspaceView === "quotas" || (workspaceView === "telemetry" && !quick.active))) {
     return;
   }
 
@@ -3913,7 +3918,7 @@ async function init() {
   });
   if (typeof window.dashboardAPI.onSelectView === "function") {
     window.dashboardAPI.onSelectView((view) => {
-      if (view === "overview" || view === "sessions" || view === "projects" || view === "quotas") {
+      if (view === "overview" || view === "sessions" || view === "projects" || view === "quotas" || view === "telemetry") {
         workspaceView = view;
         render({ force: true });
       }

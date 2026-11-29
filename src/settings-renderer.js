@@ -168,6 +168,7 @@ core.tabs.general = { render(parent) {
     switchRow("chatAutoExpandOnSend", "rowChatAutoExpandOnSend", {
       descriptionKey: "rowChatAutoExpandOnSendDesc",
     }),
+    switchRow("showPetTelemetry", "rowShowPetTelemetry"),
     buildThemeRow(),
   ]);
   section(parent, "sidebarNotifications", [

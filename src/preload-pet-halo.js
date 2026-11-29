@@ -18,6 +18,7 @@ ipcRenderer.on("pet-halo:visibility", (_event, payload) => {
 });
 
 contextBridge.exposeInMainWorld("petHaloAPI", {
+  getTelemetry: () => ipcRenderer.invoke("pet-halo:get-telemetry"),
   getState: () => ipcRenderer.invoke("pet-halo:get-state"),
   setHovering: (hovering) => ipcRenderer.send("pet-halo:hover", !!hovering),
   reportLayout: (metrics) => ipcRenderer.send("pet-halo:layout", metrics),

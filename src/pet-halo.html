@@ -25,6 +25,8 @@ body { padding: 2px 6px 8px; font-size: var(--fs-sm); }
 .halo-shell.is-visible { opacity: 1; transform: none; }
 
 /* ── compact 5-row unified quotas ── */
+.halo-telemetry { display: flex; flex-wrap: wrap; gap: 4px 9px; padding: 5px 6px 3px; color: var(--text-2); font-size: 10px; text-align: left; }
+.halo-telemetry[hidden] { display: none; }
 .quotas { display: flex; flex-direction: column; padding: 3px 0; cursor: pointer; }
 .q-row {
   display: grid;
@@ -112,6 +114,7 @@ body { padding: 2px 6px 8px; font-size: var(--fs-sm); }
 <body>
   <div id="haloShell" class="halo-shell" role="region" aria-label="Character OS">
     <div id="quotaPanel" class="quotas"></div>
+    <button id="haloTelemetry" class="halo-telemetry" type="button" hidden></button>
     <div class="dock" role="toolbar">
       <button id="btnCodex" class="dock-btn" type="button">
         <img id="icoCodex" alt="" hidden>

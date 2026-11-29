@@ -309,6 +309,31 @@
     reportHeightSoon();
   }
 
+  const telemetryEl = document.getElementById("haloTelemetry");
+  let telemetryTimer;
+  let telemetryGeneration = 0;
+  function scheduleTelemetry(delay) {
+    clearTimeout(telemetryTimer);
+    const generation = ++telemetryGeneration;
+    telemetryTimer = setTimeout(async () => {
+      if (!shellEl.classList.contains("is-visible")) return;
+      const rows = await window.petHaloAPI.getTelemetry().catch(() => []);
+      if (generation !== telemetryGeneration || !shellEl.classList.contains("is-visible")) return;
+      const number = new Intl.NumberFormat(state.lang, { maximumFractionDigits: 1 });
+      const clients = { codex: "Codex", antigravity: "Antigravity", character: "Character OS" };
+      const text = rows.map(row => row.rate != null
+        ? `${clients[row.agent]} ≈${number.format(row.rate)} tok/s`
+        : `${clients[row.agent]} · ${number.format(row.total)} tok`).join("  ·  ");
+      if (telemetryEl.textContent !== text) {
+        telemetryEl.textContent = text;
+        telemetryEl.hidden = !text;
+        reportHeightSoon();
+      }
+      scheduleTelemetry(rows.length ? 1800 : 4000);
+    }, delay);
+  }
+  telemetryEl.addEventListener("click", () => window.petHaloAPI.openWorkspace("telemetry"));
+
   document.addEventListener("pointerenter", () => window.petHaloAPI.setHovering(true));
   document.addEventListener("pointerleave", () => window.petHaloAPI.setHovering(false));
 
@@ -331,8 +356,13 @@
     requestAnimationFrame(() => {
       shellEl.classList.toggle("is-visible", visible);
       if (visible) {
+        if (!telemetryTimer) scheduleTelemetry(0);
         renderQuotaSection();
         reportHeightSoon();
+      } else {
+        clearTimeout(telemetryTimer);
+        telemetryTimer = undefined;
+        telemetryGeneration++;
       }
     });
   });

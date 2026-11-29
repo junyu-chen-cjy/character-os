@@ -618,6 +618,7 @@ const updateRegistry = {
   },
   fullscreenOverlay: requireBoolean("fullscreenOverlay"),
   fullscreenAutoHide: requireBoolean("fullscreenAutoHide"),
+  showPetTelemetry: requireBoolean("showPetTelemetry"),
   chatAutoExpandOnSend: requireBoolean("chatAutoExpandOnSend"),
   petAlwaysOnTop: requireBoolean("petAlwaysOnTop"),
   disableHardwareAcceleration: requireBoolean("disableHardwareAcceleration"),

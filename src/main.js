@@ -2504,6 +2504,7 @@ const { createTelemetry } = require("./telemetry/core");
 const { codexSources } = require("./telemetry/codex");
 const { antigravitySources } = require("./telemetry/antigravity");
 const { createJsonlReader } = require("./telemetry/jsonl-reader");
+const { hoverSnapshot, liveSnapshot } = require("./telemetry/surfaces");
 const telemetry = createTelemetry();
 const telemetryReader = createJsonlReader({
   sources: [...codexSources(codexProfiles, telemetry), ...antigravitySources(telemetry)],
@@ -3129,6 +3130,8 @@ const _petHalo = initPetHalo({
   getMiniTransitioning: () => _mini.getMiniTransitioning(),
   getSessionSnapshot: () => _state.buildSessionSnapshot(),
   getPendingPermissions: () => pendingPermissions,
+  getTelemetry: () => _settingsController.get("showPetTelemetry")
+    ? hoverSnapshot(liveSnapshot(telemetry, _state.getLastSessionSnapshot().sessions)) : [],
   getAgentIconUrl: (agentId) => getAgentIconUrl(agentId),
   getLang: () => lang,
   t: (key) => translate(key),
@@ -5502,6 +5505,13 @@ app.on("before-quit", () => {
 
 async function runWorkspaceActionFromDashboard(payload) {
   const type = typeof payload.type === "string" ? payload.type : "";
+  if (type === "get-telemetry") {
+    return {
+      live: liveSnapshot(telemetry, _state.getLastSessionSnapshot().sessions),
+      today: telemetry.history(1),
+      history: telemetry.history(payload.days, payload.filters),
+    };
+  }
   if (type === "refresh-all-quotas" || type === "read-gemini-antigravity-quota") {
     const out = await quotaRefreshManager.refreshAll({ reason: "manual" });
     // Opportunistically check an open Gemini Usage tab on macOS without faking success.

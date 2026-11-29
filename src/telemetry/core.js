@@ -123,6 +123,7 @@ function summarize(records) {
 function createTelemetry({ now = Date.now, onRecord = () => {} } = {}) {
   const records = new Map();
   const sessions = new Map();
+  const latest = new Map();
   const historyCache = new Map();
 
   function setRecord(data, { restore = false } = {}) {
@@ -141,6 +142,9 @@ function createTelemetry({ now = Date.now, onRecord = () => {} } = {}) {
       if (JSON.stringify(existing) === JSON.stringify(row)) return false;
     }
     records.set(row.id, row);
+    if (INPUTS.some(key => row.tokens[key] !== null) && row.at >= (latest.get(row.agent)?.at ?? 0)) {
+      latest.set(row.agent, row);
+    }
     historyCache.clear();
     if (!restore) onRecord(row);
     if (records.size > MAX_RECORDS + 1_000) prune();
@@ -232,6 +236,14 @@ function createTelemetry({ now = Date.now, onRecord = () => {} } = {}) {
           item.streamSource, item.lastOutputAt, "visible-first-to-last"),
       });
     }
+    for (const row of latest.values()) {
+      if (row.at < localDay(at, -HISTORY_DAYS + 1) || items.some(item => item.agent === row.agent && item.usage)) continue;
+      const usage = sourceMetric(row.tokens, row.source, row.at, row.scope);
+      const match = items.find(item => item.sessionId === row.sessionId);
+      if (match) match.usage = usage;
+      else items.push({ sessionId: row.sessionId, agent: row.agent, client: row.client, project: row.project,
+        model: row.model, effort: row.effort, at: row.at, active: false, usage });
+    }
     const rates = items.flatMap(item => item.rate ? [item.rate.value] : []);
     return {
       at, series, items: items.sort((a, b) => Number(b.active) - Number(a.active) || b.at - a.at),
@@ -249,6 +261,10 @@ function createTelemetry({ now = Date.now, onRecord = () => {} } = {}) {
     const starts = Array.from({ length: days + 1 }, (_, i) => localDay(now(), i - days + 1));
     const buckets = starts.slice(0, -1).map(() => []);
     const rows = [];
+    const hours = days === 1 ? Array.from(
+      { length: (starts[1] - starts[0]) / 3_600_000 },
+      (_, i) => ({ at: starts[0] + i * 3_600_000, value: null }),
+    ) : null;
     const options = { client: new Map(), model: new Map(), effort: new Map(), projectId: new Map() };
     for (const row of records.values()) {
       if (row.at < starts[0] || row.at >= starts[days]) continue;
@@ -257,9 +273,13 @@ function createTelemetry({ now = Date.now, onRecord = () => {} } = {}) {
       }
       if (!dimensions.every((key, i) => !selected[i] || row[key] === selected[i])) continue;
       rows.push(row);
+      if (hours && row.tokens.total !== null) {
+        const point = hours[Math.floor((row.at - starts[0]) / 3_600_000)];
+        if (point) point.value = (point.value ?? 0) + row.tokens.total;
+      }
       buckets[starts.findLastIndex(start => row.at >= start)].push(row);
     }
-    const result = { ...summarize(rows),
+    const result = { ...summarize(rows), hours,
       options: Object.fromEntries(Object.entries(options).map(([key, values]) => [key, [...values]])),
       daily: buckets.map((entries, index) => ({ at: starts[index], ...summarize(entries) })) };
     if (historyCache.size >= 12) historyCache.delete(historyCache.keys().next().value);

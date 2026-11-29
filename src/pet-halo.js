@@ -617,6 +617,11 @@ function initPetHalo(ctx) {
       return buildHaloStatePayload(latestSnapshot);
     });
 
+    if (typeof ctx.getTelemetry === "function") {
+      handle("pet-halo:get-telemetry", (event) => isHaloSender(event)
+        && event.senderFrame === haloWindow.webContents.mainFrame && haloVisibleLogical ? ctx.getTelemetry() : []);
+    }
+
     on("pet-halo:hover-surface", (_event, payload) => {
       if (!payload || typeof payload !== "object") return;
       handleHoverSignal(payload.surface, !!payload.hovered);
