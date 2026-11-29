@@ -27,7 +27,7 @@ ipcRenderer.on("pet-halo:telemetry-updated", () => {
 contextBridge.exposeInMainWorld("petHaloAPI", {
   getTelemetry: () => ipcRenderer.invoke("pet-halo:get-telemetry"),
   getState: () => ipcRenderer.invoke("pet-halo:get-state"),
-  setHovering: (hovering) => ipcRenderer.send("pet-halo:hover", !!hovering),
+  setHovering: (hovering) => ipcRenderer.send("pet-halo:hover-surface", { surface: "halo", hovered: !!hovering }),
   reportLayout: (metrics) => ipcRenderer.send("pet-halo:layout", metrics),
   openCommand: () => ipcRenderer.invoke("pet-halo:action", { type: "open-command" }),
   openWorkspace: (view) => ipcRenderer.invoke("pet-halo:action", { type: "open-workspace", view }),

@@ -96,7 +96,7 @@ function verifyAppBundle(appPath, { requireCertificate = false } = {}) {
     throw new Error(`Unexpected CFBundleName "${bundleName}" (expected "${APP_NAME}")`);
   }
   execFileSync("/usr/bin/codesign", ["--verify", "--verbose=1", appPath], { stdio: "pipe" });
-  const detail = spawnSync("/usr/bin/codesign", ["-dv", "--verbose=2", appPath], { encoding: "utf8" });
+  const detail = spawnSync("/usr/bin/codesign", ["-dv", "--verbose=4", appPath], { encoding: "utf8" });
   if (detail.status !== 0) throw new Error("Could not inspect the macOS app signing identity.");
   const authorities = [...detail.stderr.matchAll(/^Authority=(.+)$/gm)].map((m) => m[1].trim());
   const cdhash = (/^CDHash=(.+)$/m.exec(detail.stderr)?.[1] || "").trim();

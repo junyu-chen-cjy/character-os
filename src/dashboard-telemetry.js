@@ -443,7 +443,8 @@
         nudge,
       }).catch(() => null);
       if (request !== generation) return;
-      if (!result?.live || document.hidden) {
+      if (document.hidden) return;
+      if (!result?.live) {
         targets.status.hidden = false;
         targets.status.textContent = t("unavailable");
         schedule(9000, { nudge: false });
