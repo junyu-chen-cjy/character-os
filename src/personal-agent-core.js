@@ -86,6 +86,7 @@ async function runAgentTurn({
   onStep,
   requestConfirmation,
   streamReplyFn = defaultStreamReply,
+  telemetry,
 }) {
   const toolSchemas = buildToolSchemas(registry);
   const systemParts = [];
@@ -132,6 +133,7 @@ async function runAgentTurn({
         tools: toolsEnabled ? toolSchemas : undefined,
         signal,
         onDelta: handleDelta,
+        telemetry,
       });
     } catch (error) {
       if (toolsEnabled && error instanceof ChatError && error.code === "TOOLS_UNSUPPORTED" && loop === 0) {
@@ -151,6 +153,8 @@ async function runAgentTurn({
           messages: loopMessages,
           signal,
           onDelta: handleDelta,
+          telemetry,
+          telemetryRetry: true,
         });
       } else {
         throw error;

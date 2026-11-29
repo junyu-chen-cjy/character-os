@@ -4814,6 +4814,7 @@ const chatWindow = require("./chat-window").createChatWindow({
   getLang: () => lang,
   isAppQuitting: () => isQuitting,
   toolsRegistry: personalAgentTools,
+  telemetry,
   getAutoExpandOnSend: () => _settingsController.get("chatAutoExpandOnSend") !== false,
   setAutoExpandOnSend: (enabled) => {
     void _settingsController.applyUpdate("chatAutoExpandOnSend", Boolean(enabled));

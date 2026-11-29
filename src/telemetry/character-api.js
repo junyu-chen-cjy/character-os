@@ -1,0 +1,67 @@
+"use strict";
+
+const { randomUUID } = require("node:crypto");
+const { count, fingerprint, label, tokenCounts, estimateVisibleTokens, sourceMetric } = require("./core");
+
+function chatUsage(usage) {
+  if (!usage || typeof usage !== "object") return null;
+  const tokens = tokenCounts({
+    input: usage.prompt_tokens,
+    cached: usage.prompt_tokens_details?.cached_tokens ?? usage.prompt_cache_hit_tokens,
+    output: usage.completion_tokens,
+    reasoning: usage.completion_tokens_details?.reasoning_tokens,
+    total: usage.total_tokens,
+  });
+  return Object.values(tokens).some(value => value !== null) ? tokens : null;
+}
+
+function createCharacterObserver(telemetry, { sessionId, model, effort, retry: userRetry = false }) {
+  const meta = { sessionId: fingerprint("character", sessionId), model, effort,
+    agent: "character", client: "character-os" };
+
+  return {
+    start({ retry = false } = {}) {
+      const id = fingerprint("character-request", randomUUID());
+      const startedAt = Date.now();
+      const clockStart = performance.now();
+      const currentTime = () => startedAt + Math.round(performance.now() - clockStart);
+      let firstOutputAt = null;
+      let tokens = null;
+      let resolvedMeta = meta;
+      telemetry.session(meta, startedAt, { active: true, resetStream: true });
+
+      function output({ text, streaming, tool } = {}) {
+        if (!text && !tool) return;
+        const at = currentTime();
+        if (firstOutputAt === null) {
+          firstOutputAt = at;
+          telemetry.session(resolvedMeta, at, { ttft: sourceMetric(at - startedAt, "character-stream", at,
+            streaming ? "first-model-output" : "first-response-output") });
+        }
+        if (streaming && text) {
+          telemetry.visible(resolvedMeta, at, estimateVisibleTokens(text), "character-visible-stream");
+        }
+      }
+
+      return {
+        output,
+        usage(usage, reportedModel) {
+          const actualModel = label(reportedModel);
+          if (actualModel) resolvedMeta = { ...meta, model: actualModel };
+          tokens = chatUsage(usage) ?? tokens;
+        },
+        finish(outcome) {
+          const endedAt = currentTime();
+          const ttftMs = firstOutputAt === null ? null : count(firstOutputAt - startedAt);
+          telemetry.session(resolvedMeta, endedAt, { active: false,
+            ...(tokens ? { usage: sourceMetric(tokens, "character-api", endedAt, "request") } : {}) });
+          telemetry.record({ ...resolvedMeta, id, at: endedAt, tokens: tokens ?? undefined, startedAt,
+            endedAt, firstOutputAt, ttftMs, outcome, retry: retry || userRetry,
+            source: tokens ? "character-api" : "character-stream", scope: "request" });
+        },
+      };
+    },
+  };
+}
+
+module.exports = { chatUsage, createCharacterObserver };

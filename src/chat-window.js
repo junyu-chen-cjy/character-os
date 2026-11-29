@@ -9,6 +9,7 @@ const { atomicWriteJson } = require("./quota-credential-store");
 const { ChatError, parseEndpoint, streamReply } = require("./chat-provider");
 const { DEFAULT_PROFILE, loadProfiles, publicProfile, validateModelProfile, discoverCompatibleModels, testCompatibleConnection } = require("./chat-model-profiles");
 const { runAgentTurn } = require("./personal-agent-core");
+const { createCharacterObserver } = require("./telemetry/character-api");
 const {
   applyCompanionPanelBehavior,
   getFrontmostMacApp,
@@ -125,6 +126,7 @@ function createChatWindow({
   screen,
   isAppQuitting,
   toolsRegistry,
+  telemetry,
   onBeforeOpen,
   getAnchorContext,
   onLayoutChanged,
@@ -561,6 +563,9 @@ function createChatWindow({
       schedulePublish();
     };
 
+    const requestObserver = telemetry && createCharacterObserver(telemetry, {
+      sessionId: session.id, model: profile.model, effort: profile.effort, retry: regenerate,
+    });
     const runPromise = hasToolsRegistry && !regenerate
       ? runAgentTurn({
         endpoint,
@@ -572,6 +577,7 @@ function createChatWindow({
         registry: toolsRegistry,
         signal: combinedSignal,
         onDelta,
+        telemetry: requestObserver,
         onStep(nextSteps) {
           if (active !== request) return;
           request.steps = nextSteps.map(summarizeStepForUi).filter(Boolean);
@@ -608,6 +614,7 @@ function createChatWindow({
           messages: plainMessages,
           signal: combinedSignal,
           onDelta,
+          telemetry: requestObserver,
         });
       })();
 

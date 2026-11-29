@@ -78,12 +78,33 @@ function finalizeToolCalls(byIndex) {
     .filter((item) => item.function.name);
 }
 
-async function streamReply({ endpoint, model, reasoningEffort, apiKey, messages, tools, toolChoice, signal, onDelta }) {
+function publishTelemetry(observer, method, ...args) {
+  try { return observer?.[method]?.(...args); } catch { return undefined; }
+}
+
+async function streamReply(options) {
+  const request = publishTelemetry(options.telemetry, "start", { retry: options.telemetryRetry });
+  try {
+    const result = await requestReply(options, request);
+    publishTelemetry(request, "finish", "completed");
+    return result;
+  } catch (error) {
+    const cancelled = options.signal?.aborted && options.signal.reason?.name !== "TimeoutError";
+    publishTelemetry(request, "finish", cancelled ? "cancelled" : "failed");
+    throw error;
+  }
+}
+
+async function requestReply({ endpoint, model, reasoningEffort, apiKey, messages, tools, toolChoice, signal, onDelta }, telemetry) {
   const hasTools = Array.isArray(tools) && tools.length > 0;
   const payload = {
     model,
     messages,
     stream: true,
+    // Only send the optional parameter to a known implementation. Other
+    // gateways can still report usage without accepting this extension.
+    ...(telemetry && new URL(endpoint).hostname === "api.openai.com"
+      ? { stream_options: { include_usage: true } } : {}),
     ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
     ...(hasTools ? { tools, tool_choice: toolChoice || "auto" } : {}),
   };
@@ -117,11 +138,12 @@ async function streamReply({ endpoint, model, reasoningEffort, apiKey, messages,
   let finishReason = null;
   const toolCallsByIndex = new Map();
 
-  function append(value) {
+  function append(value, streaming) {
     if (typeof value !== "string" || !value) return;
     replyLength += value.length;
     if (replyLength > MAX_REPLY_LENGTH) throw new ChatError("The reply exceeded the chat length limit.");
     replyText += value;
+    publishTelemetry(telemetry, "output", { text: value, streaming });
     if (typeof onDelta === "function") onDelta(value);
   }
 
@@ -159,8 +181,12 @@ async function streamReply({ endpoint, model, reasoningEffort, apiKey, messages,
     }
     const choice = result?.choices?.[0];
     finishReason = choice?.finish_reason ?? null;
-    append(choice?.message?.content);
+    publishTelemetry(telemetry, "usage", result?.usage, result?.model);
+    append(choice?.message?.content, false);
     if (Array.isArray(choice?.message?.tool_calls)) {
+      if (choice.message.tool_calls.some(tc => tc?.function?.name)) {
+        publishTelemetry(telemetry, "output", { tool: true, streaming: false });
+      }
       choice.message.tool_calls.forEach((tc, idx) => mergeToolCallDelta({ ...tc, index: idx }));
     }
   } else {
@@ -181,8 +207,12 @@ async function streamReply({ endpoint, model, reasoningEffort, apiKey, messages,
         throw new ChatError("The model reported a generation error.");
       }
       const choice = event?.choices?.[0];
-      append(choice?.delta?.content);
+      publishTelemetry(telemetry, "usage", event?.usage, event?.model);
+      append(choice?.delta?.content, true);
       if (Array.isArray(choice?.delta?.tool_calls)) {
+        if (choice.delta.tool_calls.some(tc => tc?.function?.name || tc?.function?.arguments)) {
+          publishTelemetry(telemetry, "output", { tool: true, streaming: true });
+        }
         for (const tc of choice.delta.tool_calls) mergeToolCallDelta(tc);
       }
       if (choice?.finish_reason != null) {
