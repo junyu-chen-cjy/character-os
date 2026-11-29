@@ -15,7 +15,9 @@ const STRINGS = {
     connectModel: "Connect model",
     editModelTitle: "Model settings",
     unconfiguredNotice: "No model connected.",
-    keyNeedsReentryNotice: "Profile migrated — re-enter API key once for Character OS Keychain.",
+    keyNeedsReentryNotice: "Cannot read the saved API key. Check any Keychain prompt or open Model Settings.",
+    awaitingReply: "Waiting for first output…",
+    reasoningReply: "Model is reasoning…",
     configureButton: "Configure model",
     reenterKeyButton: "Re-enter key",
     placeholder: "Ask anything or give a command…",
@@ -95,7 +97,9 @@ const STRINGS = {
     connectModel: "未配置模型",
     editModelTitle: "模型配置",
     unconfiguredNotice: "尚未配置模型接口。",
-    keyNeedsReentryNotice: "模型配置已迁移 — 因正式版使用独立系统钥匙串身份，请重新输入一次 API Key。",
+    keyNeedsReentryNotice: "暂时无法读取已保存的 API Key。请检查钥匙串提示或打开模型设置。",
+    awaitingReply: "等待首个输出…",
+    reasoningReply: "模型正在推理…",
     configureButton: "配置模型",
     reenterKeyButton: "重新输入密钥",
     placeholder: "输入问题或指令…",
@@ -175,7 +179,9 @@ const STRINGS = {
     connectModel: "未設定模型",
     editModelTitle: "模型設定",
     unconfiguredNotice: "尚未設定模型介面。",
-    keyNeedsReentryNotice: "模型設定已遷移 — 因正式版使用獨立系統鑰匙圈身分，請重新輸入一次 API 金鑰。",
+    keyNeedsReentryNotice: "暫時無法讀取已儲存的 API 金鑰。請檢查鑰匙圈提示或開啟模型設定。",
+    awaitingReply: "等待第一個輸出…",
+    reasoningReply: "模型正在推理…",
     configureButton: "設定模型",
     reenterKeyButton: "重新輸入金鑰",
     placeholder: "輸入問題或指令…",
@@ -683,6 +689,22 @@ function renderStepsBlock(steps) {
   return wrap;
 }
 
+function syncStreamingNote(row, message) {
+  let note = row.querySelector(".streaming-note");
+  const label = message.phase === "reasoning" ? "reasoningReply"
+    : !message.html && message.phase === "waiting" ? "awaitingReply" : "";
+  if (!label) {
+    note?.remove();
+    return;
+  }
+  if (!note) {
+    note = document.createElement("p");
+    note.className = "reply-detail streaming-note";
+    row.append(note);
+  }
+  note.textContent = t(label);
+}
+
 function buildMessageElement(message, isLast) {
   const row = document.createElement("article");
   row.className = message.role === "assistant" ? "message assistant" : "message user";
@@ -698,6 +720,7 @@ function buildMessageElement(message, isLast) {
   body.className = "markdown";
   body.innerHTML = message.html;
   row.append(body);
+  if (message.status === "streaming") syncStreamingNote(row, message);
   if (message.detail) {
     const detail = document.createElement("p");
     detail.className = message.status === "error" ? "reply-detail error" : "reply-detail";
@@ -728,6 +751,19 @@ function buildMessageElement(message, isLast) {
   return row;
 }
 
+let renderedTailMessage;
+let transcriptPatchPending = false;
+
+function selectionIntersectsTail(start) {
+  const selection = window.getSelection?.();
+  if (!selection || selection.isCollapsed || !selection.rangeCount) return false;
+  const range = selection.getRangeAt(0);
+  for (let index = start; index < transcript.children.length; index++) {
+    if (range.intersectsNode(transcript.children[index])) return true;
+  }
+  return false;
+}
+
 function patchTranscriptMessages(nextSessionId, nextMessages) {
   const serialized = nextMessages.map((m, i) => JSON.stringify([m, i === nextMessages.length - 1]));
   const sessionSwitched = nextSessionId !== renderedSessionId;
@@ -741,7 +777,21 @@ function patchTranscriptMessages(nextSessionId, nextMessages) {
     if (firstDiff === serialized.length) return false;
   }
 
-  if (sessionSwitched || shrunk || firstDiff === 0) {
+  if (!sessionSwitched && selectionIntersectsTail(firstDiff)) {
+    transcriptPatchPending = true;
+    return false;
+  }
+  transcriptPatchPending = false;
+  const nextTail = nextMessages.at(-1);
+  const updateStreamingTail = !sessionSwitched && serialized.length === renderedMessages.length
+    && firstDiff === serialized.length - 1 && nextTail?.status === "streaming"
+    && renderedTailMessage?.status === "streaming"
+    && JSON.stringify(nextTail.steps) === JSON.stringify(renderedTailMessage.steps);
+  if (updateStreamingTail) {
+    const row = transcript.lastElementChild;
+    if (nextTail.html !== renderedTailMessage.html) row.querySelector(".markdown").innerHTML = nextTail.html;
+    syncStreamingNote(row, nextTail);
+  } else if (sessionSwitched || shrunk || firstDiff === 0) {
     transcript.replaceChildren(...nextMessages.map((message, index) => buildMessageElement(message, index === nextMessages.length - 1)));
   } else {
     // Preserve untouched earlier message DOM nodes so selecting/copying text in
@@ -755,8 +805,17 @@ function patchTranscriptMessages(nextSessionId, nextMessages) {
   }
   renderedSessionId = nextSessionId;
   renderedMessages = serialized;
+  renderedTailMessage = nextTail;
   return true;
 }
+
+document.addEventListener("selectionchange", () => {
+  if (transcriptPatchPending && state
+      && patchTranscriptMessages(state.selectedId || "", state.messages || [])) {
+    if (autoFollow) scheduleScrollToBottom();
+    else updateScrollBottomButton();
+  }
+});
 
 const unsentBySession = new Map();
 

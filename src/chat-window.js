@@ -154,6 +154,7 @@ function createChatWindow({
   let programmaticResizeDepth = 0;
   let saveSizeTimer = null;
   const rendered = new WeakMap();
+  const unreadableKeys = new WeakSet();
   const isCaseInsensitiveFs = process.platform === "darwin" || process.platform === "win32";
   const PAGE_URL_LOWER = PAGE_URL.toLowerCase();
 
@@ -238,24 +239,9 @@ function createChatWindow({
     history = next;
   }
 
-  function canDecryptProfileKey(profile) {
-    if (!profile?.encryptedKey) return true;
-    try {
-      if (!safeStorage.isEncryptionAvailable()
-          || ["basic_text", "plaintext"].includes(safeStorage.getSelectedStorageBackend?.())) {
-        return false;
-      }
-      safeStorage.decryptString(Buffer.from(profile.encryptedKey, "base64"));
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
   function publicProfileWithKeyStatus(profile) {
     const pub = publicProfile(profile);
-    const keyNeedsReentry = Boolean(profile?.encryptedKey && !canDecryptProfileKey(profile));
-    return keyNeedsReentry ? { ...pub, keyNeedsReentry: true } : pub;
+    return unreadableKeys.has(profile) ? { ...pub, keyNeedsReentry: true } : pub;
   }
 
   function snapshot() {
@@ -277,6 +263,7 @@ function createChatWindow({
         role: "assistant",
         html: markdown.render(active.text),
         status: "streaming",
+        phase: active.phase,
         ...(Array.isArray(active.steps) && active.steps.length ? { steps: active.steps } : {}),
       });
     }
@@ -398,11 +385,17 @@ function createChatWindow({
   function decryptKey(profile) {
     if (!profile.encryptedKey) return "";
     requireSecureStorage();
-    try { return safeStorage.decryptString(Buffer.from(profile.encryptedKey, "base64")); } catch {
+    try {
+      const key = safeStorage.decryptString(Buffer.from(profile.encryptedKey, "base64"));
+      unreadableKeys.delete(profile);
+      return key;
+    } catch {
+      unreadableKeys.add(profile);
+      publish();
       throw new ChatError(
         resolveLang().startsWith("zh")
-          ? "已保留模型配置，但当前正式版应用使用独立的系统钥匙串身份，无法解密旧开发版的 API Key。请打开模型配置重新输入一次 API Key。"
-          : "Model profile migrated, but this packaged app uses an independent macOS Keychain identity and cannot decrypt keys saved by the dev Electron app. Re-enter your API key once in Model Settings."
+          ? "暂时无法读取已保存的 API Key。请处理 macOS 钥匙串提示后重试。如果密钥由另一版应用保存，可在模型配置中重新输入。"
+          : "Could not read the saved API key. Respond to any macOS Keychain prompt and retry. If the key was saved by another app, re-enter it in Model Settings."
       );
     }
   }
@@ -536,7 +529,7 @@ function createChatWindow({
     notice = "";
 
     const messages = context.filter(item => item.text).map(item => ({ role: item.role, content: item.text }));
-    const request = { sessionId: session.id, controller: new AbortController(), text: "", steps: [], timer: null };
+    const request = { sessionId: session.id, controller: new AbortController(), text: "", phase: "waiting", steps: [], timer: null };
     active = request;
     if (!regenerate && panelMode === "compact" && isAutoExpandEnabled()) {
       setPanelMode("expanded", { focus: true });
@@ -549,9 +542,15 @@ function createChatWindow({
         if (active === request) publish();
       }, 80);
     };
+    const onReasoning = () => {
+      if (active !== request) return;
+      request.phase = "reasoning";
+      schedulePublish();
+    };
     const onDelta = (delta) => {
       if (active !== request) return;
       const isFirstDelta = !request.text;
+      request.phase = "answering";
       request.text += delta;
       if (isFirstDelta && panelMode === "compact") {
         if (isAutoExpandEnabled()) {
@@ -577,6 +576,7 @@ function createChatWindow({
         registry: toolsRegistry,
         signal: combinedSignal,
         onDelta,
+        onReasoning,
         telemetry: requestObserver,
         onStep(nextSteps) {
           if (active !== request) return;
@@ -614,6 +614,7 @@ function createChatWindow({
           messages: plainMessages,
           signal: combinedSignal,
           onDelta,
+          onReasoning,
           telemetry: requestObserver,
         });
       })();

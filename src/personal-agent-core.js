@@ -83,6 +83,7 @@ async function runAgentTurn({
   toolTimeoutMs = DEFAULT_TOOL_TIMEOUT_MS,
   signal,
   onDelta,
+  onReasoning,
   onStep,
   requestConfirmation,
   streamReplyFn = defaultStreamReply,
@@ -133,6 +134,7 @@ async function runAgentTurn({
         tools: toolsEnabled ? toolSchemas : undefined,
         signal,
         onDelta: handleDelta,
+        onReasoning,
         telemetry,
       });
     } catch (error) {
@@ -153,6 +155,7 @@ async function runAgentTurn({
           messages: loopMessages,
           signal,
           onDelta: handleDelta,
+          onReasoning,
           telemetry,
           telemetryRetry: true,
         });
@@ -174,6 +177,7 @@ async function runAgentTurn({
     loopMessages.push({
       role: "assistant",
       content: result.content || null,
+      ...(result.reasoningContent ? { reasoning_content: result.reasoningContent } : {}),
       tool_calls: toolCalls,
     });
 

@@ -55,7 +55,7 @@ test("reports an interrupted stream and keeps the received text", async t => {
   assert.deepEqual(deltas, ["partial"]);
 });
 
-function openFixture(directory) {
+function openFixture(directory, { onDecrypt = () => {} } = {}) {
   const handlers = new Map();
   const frame = { parent: null, url: pathToFileURL(path.resolve(__dirname, "../src/chat.html")).href };
   const updates = new EventEmitter();
@@ -81,7 +81,10 @@ function openFixture(directory) {
     safeStorage: {
       isEncryptionAvailable: () => true,
       encryptString: value => Buffer.from(value.split("").reverse().join("")),
-      decryptString: value => value.toString().split("").reverse().join(""),
+      decryptString: value => {
+        onDecrypt();
+        return value.toString().split("").reverse().join("");
+      },
     },
   });
   chat.open();
@@ -109,13 +112,16 @@ function openFixture(directory) {
 test("stops generation, restores chat history, and never returns the saved key", { timeout: 2000 }, async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "character-chat-test-"));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-  const chat = openFixture(directory);
+  let keyReads = 0;
+  const chat = openFixture(directory, { onDecrypt: () => { keyReads++; } });
   const preferences = { baseUrl: "https://example.test/v1", model: "fixture", systemPrompt: "Be brief." };
   const saved = chat.invoke("save-model", { ...preferences, apiKey: "fixture-key", clearKey: false });
   assert.equal(saved.state.model.hasKey, true);
   assert.equal(JSON.stringify(saved).includes("fixture-key"), false);
   assert.equal(fs.readFileSync(path.join(directory, "chat/model.json"), "utf8").includes("fixture-key"), false);
   assert.ok(chat.foreignSnapshot().error);
+  chat.invoke("get");
+  assert.equal(keyReads, 0, "view snapshots must not touch Keychain");
 
   let signal;
   t.mock.method(globalThis, "fetch", async (_url, request) => {
@@ -137,6 +143,7 @@ test("stops generation, restores chat history, and never returns the saved key",
   const { messages } = await streaming;
   assert.match(messages[1].html, /<strong>partial<\/strong>/);
   assert.doesNotMatch(messages[1].html, /<script|<img/);
+  assert.equal(keyReads, 1, "progress IPC must not decrypt the key again");
 
   assert.equal(chat.invoke("stop").state.generating, false);
   assert.equal(signal.aborted, true);
@@ -149,7 +156,95 @@ test("stops generation, restores chat history, and never returns the saved key",
   assert.equal(restored.invoke("select", state.selectedId).state.messages.length, 2);
 
   const newEndpoint = restored.invoke("save-model", {
-    ...preferences, baseUrl: "https://other.example/v1", apiKey: "", clearKey: false,
+    ...preferences, id: state.model.id, baseUrl: "https://other.example/v1", apiKey: "", clearKey: false,
   });
   assert.equal(newEndpoint.state.model.hasKey, false);
+});
+
+const sseFrame = data => `data: ${JSON.stringify(data)}\n\n`;
+
+test("chat continues to receive separated stream phases while hidden or switched away", { timeout: 3000 }, async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "character-chat-progress-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const chat = openFixture(directory);
+  chat.invoke("save-model", { baseUrl: "https://api.deepseek.com", model: "fixture", systemPrompt: "", apiKey: "", clearKey: false });
+  let upstream;
+  t.mock.method(globalThis, "fetch", async () => new Response(new ReadableStream({
+    start(controller) { upstream = controller; },
+  }), { headers: { "content-type": "text/event-stream" } }));
+  const push = event => upstream.enqueue(Buffer.from(sseFrame(event)));
+
+  const start = chat.invoke("send", "Stream progress").state;
+  assert.equal(start.messages.at(-1).phase, "waiting");
+  const firstPhase = chat.waitForState(state => state.messages.at(-1)?.phase === "reasoning");
+  push({ choices: [{ delta: { reasoning_content: "provider only" } }] });
+  const reasoning = await firstPhase;
+  assert.doesNotMatch(JSON.stringify(reasoning), /provider only/);
+
+  const firstText = chat.waitForState(state => state.messages.at(-1)?.html.includes("first"));
+  push({ choices: [], usage: null });
+  push({ choices: [{ delta: { content: [{ type: "text", text: "first" }] } }] });
+  assert.equal((await firstText).generating, true);
+
+  chat.invoke("set-panel-mode", "collapsed");
+  assert.notEqual(chat.invoke("create").state.selectedId, start.selectedId);
+  push({ choices: [{ delta: { content: " and second" } }] });
+  const end = chat.waitForState(state => !state.generating);
+  push({ choices: [{ delta: {}, finish_reason: "stop" }] });
+  push({ choices: [], usage: { total_tokens: 17 } });
+  upstream.enqueue(Buffer.from("data: [DONE]\n\n"));
+  upstream.close();
+  assert.equal((await end).panelMode, "collapsed");
+  const restored = chat.invoke("select", start.selectedId).state;
+  assert.equal(restored.messages.at(-1).text, "first and second");
+  assert.equal(restored.messages.at(-1).status, "done");
+  assert.doesNotMatch(fs.readFileSync(path.join(directory, "chat/history.json"), "utf8"), /provider only/);
+});
+
+test("explicit pre-stream usage-option rejection retries without it and leaves normal SSE delivery intact", async t => {
+  const bodies = [];
+  const statuses = [];
+  const telemetry = { start(options) { return { finish(status) { statuses.push([options.retry === true, status]); } }; } };
+  t.mock.method(globalThis, "fetch", async (_url, { body }) => {
+    bodies.push(JSON.parse(body));
+    if (bodies.length === 1) return Response.json({ error: { param: "stream_options.include_usage" } }, { status: 400 });
+    return new Response(streamOf(event("visible") + "data: [DONE]\n\n"));
+  });
+  const deltas = [];
+  await streamReply({ endpoint: "https://api.openai.com/v1/chat/completions", telemetry,
+    onDelta: value => deltas.push(value) });
+  assert.deepEqual(bodies.map(body => body.stream_options), [{ include_usage: true }, undefined]);
+  assert.deepEqual(statuses, [[false, "failed"], [true, "completed"]]);
+  assert.deepEqual(deltas, ["visible"]);
+});
+
+test("DeepSeek reasoning stays outside visible deltas and is replayed only to the next tool request", async t => {
+  const { runAgentTurn } = require("../src/personal-agent-core");
+  const bodies = [];
+  const phases = [];
+  t.mock.method(globalThis, "fetch", async (_url, { body }) => {
+    bodies.push(JSON.parse(body));
+    const input = bodies.length === 1 ? [
+      { choices: [{ delta: { reasoning_content: "opaque provider field" } }] },
+      { choices: [{ delta: { content: "Before" } }] },
+      { choices: [{ delta: { tool_calls: [{ index: 0, id: "call", function: { name: "read_fixture", arguments: "{}" } }] },
+        finish_reason: "tool_calls" }] },
+    ] : [
+      { choices: [{ delta: { content: "After" }, finish_reason: "stop" }] },
+    ];
+    return new Response(streamOf(input.map(sseFrame).join("") + "data: [DONE]\n\n"));
+  });
+  const result = await runAgentTurn({
+    endpoint: "https://api.deepseek.com/chat/completions", model: "fixture",
+    messages: [{ role: "user", content: "Run the tool" }],
+    registry: { read_fixture: { description: "Return fixture data", parameters: { type: "object" },
+      execute: async () => ({ status: "ok" }) } },
+    onReasoning: () => phases.push("reasoning"),
+    onDelta: text => phases.push(text),
+  });
+  assert.deepEqual(phases, ["reasoning", "Before", "\n", "After"]);
+  assert.equal(result.text, "Before\nAfter");
+  assert.equal(bodies[1].messages.find(message => message.role === "assistant").reasoning_content, "opaque provider field");
+  assert.doesNotMatch(JSON.stringify(result), /opaque provider field/);
+  assert.ok(bodies.every(body => body.stream_options === undefined));
 });

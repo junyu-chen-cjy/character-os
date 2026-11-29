@@ -3,6 +3,7 @@
 const MAX_REPLY_LENGTH = 256 * 1024;
 const MAX_EVENT_LENGTH = 2 * 1024 * 1024;
 const MAX_TOOL_ARGS_LENGTH = 64 * 1024;
+const MAX_REASONING_LENGTH = 1024 * 1024;
 
 class ChatError extends Error {
   constructor(message, options = {}) {
@@ -82,29 +83,64 @@ function publishTelemetry(observer, method, ...args) {
   try { return observer?.[method]?.(...args); } catch { return undefined; }
 }
 
-async function streamReply(options) {
-  const request = publishTelemetry(options.telemetry, "start", { retry: options.telemetryRetry });
+function visibleText(content) {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .filter(part => (part?.type === "text" || part?.type === "output_text") && typeof part.text === "string")
+    .map(part => part.text).join("");
+}
+
+async function rejectsUsageOption(response) {
+  if (!response.body) return false;
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
   try {
-    const result = await requestReply(options, request);
-    publishTelemetry(request, "finish", "completed");
-    return result;
+    while (text.length <= 16_384) {
+      const { done, value } = await reader.read();
+      if (done) {
+        const { error } = JSON.parse(text + decoder.decode());
+        return /^(stream_options(?:\.include_usage)?|include_usage)$/.test(error?.param || "");
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+  } catch {} finally {
+    await reader.cancel().catch(() => {});
+  }
+  return false;
+}
+
+async function streamReply(options) {
+  const host = typeof options.endpoint === "string" ? new URL(options.endpoint, "https://unknown.invalid").hostname : "";
+  const includeUsage = Boolean(options.telemetry && host === "api.openai.com");
+  async function attempt(withUsage, retry) {
+    const observer = publishTelemetry(options.telemetry, "start", { retry });
+    try {
+      const result = await requestReply(options, observer, { withUsage, deepseek: host === "api.deepseek.com" });
+      publishTelemetry(observer, "finish", "completed");
+      return result;
+    } catch (error) {
+      const cancelled = options.signal?.aborted && options.signal.reason?.name !== "TimeoutError";
+      publishTelemetry(observer, "finish", cancelled ? "cancelled" : "failed");
+      throw error;
+    }
+  }
+  try {
+    return await attempt(includeUsage, options.telemetryRetry);
   } catch (error) {
-    const cancelled = options.signal?.aborted && options.signal.reason?.name !== "TimeoutError";
-    publishTelemetry(request, "finish", cancelled ? "cancelled" : "failed");
-    throw error;
+    if (!includeUsage || error.code !== "USAGE_OPTION_UNSUPPORTED" || options.signal?.aborted) throw error;
+    return attempt(false, true);
   }
 }
 
-async function requestReply({ endpoint, model, reasoningEffort, apiKey, messages, tools, toolChoice, signal, onDelta }, telemetry) {
+async function requestReply({ endpoint, model, reasoningEffort, apiKey, messages, tools, toolChoice, signal, onDelta, onReasoning }, telemetry, { withUsage, deepseek }) {
   const hasTools = Array.isArray(tools) && tools.length > 0;
   const payload = {
     model,
     messages,
     stream: true,
-    // Only send the optional parameter to a known implementation. Other
-    // gateways can still report usage without accepting this extension.
-    ...(telemetry && new URL(endpoint).hostname === "api.openai.com"
-      ? { stream_options: { include_usage: true } } : {}),
+    ...(withUsage ? { stream_options: { include_usage: true } } : {}),
     ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
     ...(hasTools ? { tools, tool_choice: toolChoice || "auto" } : {}),
   };
@@ -120,8 +156,14 @@ async function requestReply({ endpoint, model, reasoningEffort, apiKey, messages
     body: JSON.stringify(payload),
   });
   if (!response.ok) {
-    // Do not log or expose upstream bodies, which may echo input or secrets.
-    await response.body?.cancel();
+    // Only retry a pre-stream rejection that explicitly names the optional field.
+    if (withUsage && (response.status === 400 || response.status === 422)) {
+      if (await rejectsUsageOption(response)) {
+        throw new ChatError("The endpoint rejected streaming usage.", { code: "USAGE_OPTION_UNSUPPORTED" });
+      }
+    } else {
+      await response.body?.cancel();
+    }
     if (hasTools && (response.status === 400 || response.status === 422 || response.status === 501)) {
       throw new ChatError(
         `The model endpoint returned HTTP ${response.status} when tool calling was enabled.`,
@@ -136,15 +178,33 @@ async function requestReply({ endpoint, model, reasoningEffort, apiKey, messages
   let replyText = "";
   let replyLength = 0;
   let finishReason = null;
+  let reasoningContent = "";
+  let reportedReasoning = false;
   const toolCallsByIndex = new Map();
 
-  function append(value, streaming) {
-    if (typeof value !== "string" || !value) return;
+  function append(content, streaming) {
+    const value = visibleText(content);
+    if (!value) return;
     replyLength += value.length;
     if (replyLength > MAX_REPLY_LENGTH) throw new ChatError("The reply exceeded the chat length limit.");
     replyText += value;
-    publishTelemetry(telemetry, "output", { text: value, streaming });
     if (typeof onDelta === "function") onDelta(value);
+    publishTelemetry(telemetry, "output", { text: value, streaming });
+  }
+
+  function handleReasoning(part) {
+    if (typeof part !== "string" || !part) return;
+    if (!reportedReasoning) {
+      reportedReasoning = true;
+      onReasoning?.();
+    }
+    // DeepSeek requires its own reasoning field back for additional requests
+    // in a tool turn. Keep it here only, away from UI, history and telemetry.
+    if (!deepseek || !hasTools) return;
+    if (reasoningContent.length + part.length > MAX_REASONING_LENGTH) {
+      throw new ChatError("The model returned oversized reasoning for a tool round.");
+    }
+    reasoningContent += part;
   }
 
   function mergeToolCallDelta(delta) {
@@ -182,6 +242,7 @@ async function requestReply({ endpoint, model, reasoningEffort, apiKey, messages
     const choice = result?.choices?.[0];
     finishReason = choice?.finish_reason ?? null;
     publishTelemetry(telemetry, "usage", result?.usage, result?.model);
+    handleReasoning(choice?.message?.reasoning_content);
     append(choice?.message?.content, false);
     if (Array.isArray(choice?.message?.tool_calls)) {
       if (choice.message.tool_calls.some(tc => tc?.function?.name)) {
@@ -192,7 +253,7 @@ async function requestReply({ endpoint, model, reasoningEffort, apiKey, messages
   } else {
     let completed = false;
     for await (const data of readEvents(response.body)) {
-      if (data === "[DONE]") {
+      if (data.trim() === "[DONE]") {
         completed = true;
         break;
       }
@@ -201,14 +262,26 @@ async function requestReply({ endpoint, model, reasoningEffort, apiKey, messages
         throw new ChatError("The model returned an invalid stream event.");
       }
       if (event?.error) {
-        if (hasTools && /tool|function/i.test(String(event.error?.message || event.error || ""))) {
+        if (hasTools && !replyLength && !toolCallsByIndex.size
+          && /tool|function/i.test(String(event.error?.message || event.error || ""))) {
           throw new ChatError("This model does not support tool calling.", { code: "TOOLS_UNSUPPORTED" });
         }
         throw new ChatError("The model reported a generation error.");
       }
-      const choice = event?.choices?.[0];
-      publishTelemetry(telemetry, "usage", event?.usage, event?.model);
-      append(choice?.delta?.content, true);
+      const choices = event?.choices;
+      const choice = Array.isArray(choices) ? choices.find(item => item?.index === 0) || choices[0] : null;
+      if (event?.usage || event?.model) publishTelemetry(telemetry, "usage", event.usage, event.model);
+      handleReasoning(choice?.delta?.reasoning_content ?? choice?.delta?.reasoning);
+      append(choice?.delta?.content ?? choice?.text, true);
+      // A compatible server can send the complete message in the final SSE
+      // frame. This is a visible reply but supplies no streaming rate samples.
+      if (!replyLength && choice?.message) {
+        if (!reportedReasoning) handleReasoning(choice.message.reasoning_content);
+        append(choice.message.content, false);
+        if (!toolCallsByIndex.size && Array.isArray(choice.message.tool_calls)) {
+          choice.message.tool_calls.forEach((call, index) => mergeToolCallDelta({ ...call, index }));
+        }
+      }
       if (Array.isArray(choice?.delta?.tool_calls)) {
         if (choice.delta.tool_calls.some(tc => tc?.function?.name || tc?.function?.arguments)) {
           publishTelemetry(telemetry, "output", { tool: true, streaming: true });
@@ -225,7 +298,8 @@ async function requestReply({ endpoint, model, reasoningEffort, apiKey, messages
 
   const toolCalls = finalizeToolCalls(toolCallsByIndex);
   if (!replyLength && !toolCalls.length) throw new ChatError("The model returned no text.");
-  return { content: replyText, toolCalls, finishReason };
+  return { content: replyText, toolCalls, finishReason,
+    ...(toolCalls.length && reasoningContent ? { reasoningContent } : {}) };
 }
 
 module.exports = { ChatError, parseEndpoint, streamReply };
