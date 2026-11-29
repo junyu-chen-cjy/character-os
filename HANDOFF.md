@@ -1,5 +1,41 @@
 # Character OS · Telemetry v1 最终验收与 macOS 稳定性
 
+## 最新轮次（2026-11-29 晚 · Antigravity 接手收口）
+
+分支 `feature/character-telemetry-v1`，起点 `5bb29ea3`（保留 Codex 全部既有提交与用户数据），本轮完成 6 个功能 checkpoint（`746358db` → `409db03f`）并连续部署两次真实签名版 `/Applications/Character OS.app`。
+
+### 1. 真实实机通过（正式签名 `/Applications/Character OS.app`）
+
+| 验收项 | 实机证据 |
+| --- | --- |
+| **P0-1 伴随式聊天面板跨 Space 悬浮** | `type: "panel"`（`ElectronNSPanel`）+ 伴随态临时降级 `activationPolicy="accessory"` + 1s 第三方全屏 Space 跟踪，与 Workspace/Settings 普通窗口严格解耦。实机在 Workspace 保持开启状态下进入真实 TextEdit 全屏 Space（`id=379, type=4`），点击桌宠唤起聊天停留在全屏 Space 内未跳回桌面，输入框获得 key 焦点并正常输入中文（`全屏悬浮输入测试`），失焦保持可见，重新聚焦仍在全屏 Space；Workspace 全程保持标准 macOS 原生窗口 |
+| **P0-2 本地稳定签名与连续双次部署** | 复用本机既有证书 `Character OS Local Development`（`6CD2596CC0D6A6989A634057A007F427EED6FE60`），持久化配置写入仓库外 `~/.config/character-os/local-signing.json`（不入 Git）。<br>- **Build #1**（显式传 `CHARACTER_OS_SIGN_IDENTITY`）：`CDHash=c980bd28792bf93293310be2af5fe3e4ee9a1fc2`，`Timestamp=17:42:55`，4 个 Helper 全部校验通过；用户在系统设置移除旧 Ad-hoc 条目并重新添加 `/Applications/Character OS.app` 一次后，独立 LaunchServices 进程（`ppid=1, coalition=21886`）确认 `Accessibility: authorized`，Codex（8 会话）/ Antigravity（9 会话）AX 正常。<br>- **Build #2**（**不传环境变量**直接 `npm run deploy:mac`，含 `409db03f` 修复）：自动读取本地配置完成签名，`CDHash=c5b073db22d324cbf1c436b9b1d02be4d2b4758d`，`Timestamp=19:09:18`，4 个 Helper 校验通过；**两次构建 Bundle ID 与 Designated Requirement 完全一致**（`designated => identifier "ai.junyuchen.characteros" and certificate leaf = H"6cd2596cc0d6a6989a634057a007f427eed6fe60"`）。在用户**未重新授权**前提下，独立 LaunchServices 进程（`ppid=1, coalition=21989`）`Accessibility` 保持 `authorized / trusted: true / disagreement: false`，Codex 与 Antigravity AX 立即可用 |
+| **P0-3 聊天全链路流式输出** | 新增 `chat:stream` 增量补丁通道（首字/状态切换 0ms 立即推送，后续 32ms 合并）与 `backgroundThrottling: false`，区分 `waiting` / `reasoning` / `tool-calling` / `tool-running` / `answering`。实机完成 3 项验证：<br>1. **16.0s 长文本回复**（4,184 字）：SSE 首字 `654ms` → IPC 首推 `0ms` 延迟，2,222 条 SSE delta → 354 次 IPC 推送 → 353 次增量渲染（IPC→Renderer 延迟 `0–1ms`）；<br>2. **多工具只读对话**：依次执行 `get_quota` 与 `list_agent_sessions`，完整展示「等待首个输出 → 前置正文 → 正在准备工具调用 → 工具完成 → 等待模型继续输出 → 增量流式总结（875 字 / 57 次 patch）」；<br>3. **生成中切换 Finder 再返回**：失焦期间（`hasFocus: false`）正文从 214 字持续推进到 958 字（22 → 90 次 patch），返回后无卡顿衔接完成 |
+| **P0-4 Workspace 动态遥测与 Token 消耗趋势** | 新增 `1m / 1h / 1d / 7d / 30d` 消耗趋势、`分时段消耗 / 累计消耗` 切换、会话筛选、`tok/min` 已完成请求聚合速率与 `tok/s` 实时可见流严格区分、事件驱动推送（450ms 合并）+ 活跃 1s / 空闲 10s 自适应刷新。实机确认：DeepSeek 流式期间 60 秒实时曲线连续攀升（`132.4 → 197.3 tok/s`，15 个非零秒桶连续推进）；空闲/非流式明确标示 Codex / Antigravity 实时 `tok/s` 不可用；Build #2 修复切走窗口时误显「遥测暂不可用。」（`statusHidden: true`） |
+| **P0-5 桌宠悬停遥测摘要** | 保留原有 4 类额度（未恢复额度环），下方展示紧凑遥测摘要（即使无实时 TPS 也显示最近请求与今日累计）。实机确认：窗口尺寸无裁剪，Antigravity 活跃时显示 `Antigravity · gemini-4-neon-xhigh · 最近 96.9k tok · 今日 212.72M tok`；Character OS 流式时优先切换显示 `Character OS · deepseek-chat · +1 · ≈132.4 tok/s · 最近 9,465 tok · 今日 213.95M tok`。Build #2 修复悬停面板 `pet-halo:hover-surface` IPC 通道 |
+| **P1 Antigravity 实时增量采集** | 以本轮真实 Antigravity Desktop 会话（`af946aa7-0a48-45fd-b507-9e9d797b5c98`）实机验证：SQLite 记录从 3,040 增量增长至 3,198（`antigravity-desktop` 从 1,107 增至 1,181，当前会话增量入库 163 步、43.98M tok、最新步骤 19:13:16 秒级可见），模型 `gemini-4-neon-xhigh` 与档位 `xhigh` 识别准确，全库 `total=3198 / uniq=3198` 零跨客户端镜像重复（未见 `antigravity-ide` 重复记录；`~/.gemini/antigravity-cli/brain` 当前为空目录） |
+
+### 2. 仅通过自动化测试
+
+- 9 组定向测试共 92 项全部通过（`mac-dock-visibility`、`phase-a-window-quota`、`settings-window`、`mac-window`、`character-chat`、`personal-agent-core`、`chat-model-profiles`、`character-telemetry`、`macos-alpha-packaging`），覆盖伴随态策略切换、多轮工具流式补丁、无数据与真实零消耗区分、本地签名配置持久化及原子回滚。
+- 依据执行原则，未在沙箱内运行全量 Electron GUI 测试套件以避免重复触发 macOS `HIServices` 崩溃弹窗。
+
+### 3. 尚未验收
+
+- 未在另一台独立 Mac 上执行跨设备迁移或 Gatekeeper 验证。
+- Antigravity CLI（`~/.gemini/antigravity-cli/brain`）在本机暂无真实生成会话日志，未单独对 CLI 生成日志做增量实测。
+- 未用鼠标长距离物理拖拽桌宠并在多显示器/中文输入法候选框弹出状态下做逐帧视觉录屏验收（全屏 Space 下输入框中文写入已实测）。
+
+### 4. 客观平台限制
+
+- **Codex / Antigravity 实时可见输出 `tok/s`**：两客户端当前均不暴露无侵入实时可见输出流，页面与悬停摘要严格标示不可用，仅展示基于已完成请求原生计数的消费趋势与速率（`tok/min`）。
+- **Keychain 跨版本读取**：从 Ad-hoc 切到 `Character OS Local Development` 后首次读取需批准系统钥匙串提示；Build #2 换版后首次 `listModels` 解密耗时 `17.4s`（用户放行系统钥匙串访问提示后解密成功，无需重新输入 API Key）。在非 Apple Developer ID 的自签名证书场景下，macOS 传统登录钥匙串对新 CDHash 仍可能弹一次访问确认，属系统安全策略限制。
+- **签名与公证范围**：`Character OS Local Development` 仅适用于本机个人开发与权限保留，未经 Apple Developer ID 签名与公证，不可用于公开发行；内置桌宠角色素材仍受 `assets/LICENSE` 限制。
+
+---
+
+## 前一轮（2026-11-29 下午 · Codex 阶段）
+
 分支 `feature/character-telemetry-v1`，本轮起点 `496c5e45`。本轮保留现有聊天、委托、额度和遥测数据，部署仍使用 `npm run deploy:mac`。
 
 ## 修复与实机结果

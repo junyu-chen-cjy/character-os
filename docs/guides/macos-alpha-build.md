@@ -88,7 +88,7 @@ npm run generate:icon
 
 1. 在「钥匙串访问 → 证书助理 → 创建证书」中创建 `Character OS Local Development`。身份类型选「自签名根证书」，证书类型选「代码签名」，保存到「登录」钥匙串。使用自定义有效期时可选 1825 天并保留代码签名用途。
 2. 运行 `security find-identity -v -p codesigning`。身份出现后即可签名。如果需要设置信任，由用户只在该证书的「代码签名」策略下设置，其他用途留在默认值。私钥留在本机钥匙串。
-3. 在本地终端使用 `CHARACTER_OS_SIGN_IDENTITY='Character OS Local Development' npm run deploy:mac`。如环境已经设置 `CSC_NAME`，它优先。用户在钥匙串提示中核对证书和请求程序后亲自决定是否放行。
+3. 首次在本地终端使用 `CHARACTER_OS_SIGN_IDENTITY='Character OS Local Development' npm run deploy:mac` 完成验证部署后，脚本会将证书名称持久化到仓库外的 `~/.config/character-os/local-signing.json`（权限 `0600`，不提交 Git）。此后直接运行 `npm run deploy:mac` 即可自动复用该稳定签名身份（优先级：`CSC_NAME` > `CHARACTER_OS_SIGN_IDENTITY` > 本地配置文件 > 默认 Ad-hoc；如需临时切回 Ad-hoc，可使用 `CHARACTER_OS_SIGN_IDENTITY=-`）。用户在钥匙串提示中核对证书和请求程序后亲自决定是否放行。
 4. 第一版部署后，在系统设置为 `/Applications/Character OS.app` 授权一次。打开工作台，在「额度 → 连接」确认「辅助功能」显示「已授权」。记录 `codesign -d -r- '/Applications/Character OS.app'`、CDHash 和应用版本。
 5. 用同一证书部署一个内容或版本不同的应用。重新读取 designated requirement，并在执行任何授权操作前检查正式版的辅助功能状态。版本和 CDHash 应不同，Bundle ID 与 designated requirement 应相同。授权仍为「已授权」才算通过这台 Mac 的验证。
 6. 若证书流程卡住，使用普通的 `npm run deploy:mac` 保留默认 Ad-hoc 路径。签名身份切换或重建 Ad-hoc 产物后，macOS 可能要求重新授权。证书到期、遗失或替换也应重新验证。
