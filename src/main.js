@@ -2500,6 +2500,12 @@ function deliverRendererThemeConfig() {
 }
 
 const codexProfiles = loadCodexProfiles({ logWarn: console.warn });
+const { createTelemetry } = require("./telemetry/core");
+const { codexSources } = require("./telemetry/codex");
+const { createJsonlReader } = require("./telemetry/jsonl-reader");
+const telemetry = createTelemetry();
+const telemetryReader = createJsonlReader({ sources: codexSources(codexProfiles, telemetry) });
+app.on("will-quit", () => telemetryReader.stop());
 let quotaRefreshManager;
 const _stateCtx = {
   get theme() { return getActiveTheme(); },
@@ -6453,6 +6459,7 @@ if (!gotTheLock) {
     });
     createWindow();
     quotaRefreshManager?.start();
+    telemetryReader.start();
     void agentRegistry.refresh({ force: true }).catch(() => {});
     // nativeTheme reads are only used to pick an appearance, so subscribing
     // after the pet window exists keeps startup free of extra reloads. The
