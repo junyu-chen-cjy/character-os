@@ -5,6 +5,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 const snapshotListeners = new Set();
 const langListeners = new Set();
 const selectViewListeners = new Set();
+const telemetryUpdatedListeners = new Set();
 const quickIntentListeners = new Set();
 const quickEntriesListeners = new Set();
 const quickDismissedListeners = new Set();
@@ -44,6 +45,10 @@ ipcRenderer.on("dashboard:select-view", (_event, view) => {
   for (const cb of selectViewListeners) {
     try { cb(view); } catch (err) { console.warn("dashboard select-view listener threw:", err); }
   }
+});
+
+ipcRenderer.on("dashboard:telemetry-updated", (_event, payload) => {
+  notify(telemetryUpdatedListeners, payload, "telemetry updated");
 });
 
 // Dashboard keyboard mode. Narrow surface: learn about a round, refresh the
@@ -98,6 +103,7 @@ contextBridge.exposeInMainWorld("dashboardAPI", {
     langListeners.add(cb);
     return () => langListeners.delete(cb);
   },
+  onTelemetryUpdated: subscribe(telemetryUpdatedListeners),
   onSelectView: (cb) => {
     if (typeof cb !== "function") return () => {};
     selectViewListeners.add(cb);

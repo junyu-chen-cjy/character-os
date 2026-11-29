@@ -5,7 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { fileURLToPath } = require("node:url");
 const { CODEX_THREAD_ID_RE } = require("../codex-thread-id");
-const { HISTORY_DAYS, count, stamp, label, fingerprint, projectFromPath, tokenCounts, sourceMetric } = require("./core");
+const { HISTORY_DAYS, RECENT_STEP_ACTIVE_MS, count, stamp, label, fingerprint, projectFromPath, tokenCounts, sourceMetric } = require("./core");
 const { directories } = require("./jsonl-reader");
 
 const SOURCE = "antigravity-transcript";
@@ -36,8 +36,11 @@ function ingestAntigravity(telemetry, rawId, client, step) {
   const meta = { sessionId, agent: "antigravity", client, model, ...project,
     effort: label(step.reasoning_effort) || model?.match(/-(minimal|low|medium|high|xhigh|max|ultra)$/i)?.[1] };
   telemetry.record({ ...meta, id: fingerprint(sessionId, index, at), at, tokens, source: SOURCE, scope: "step" });
-  telemetry.session(meta, at, { usage: sourceMetric(tokens, SOURCE, at, "step"),
-    context: sourceMetric(input === null ? null : { used: input, window: null, fraction: null }, SOURCE, at, "step-input") });
+  telemetry.session(meta, at, {
+    usage: sourceMetric(tokens, SOURCE, at, "step"),
+    context: sourceMetric(input === null ? null : { used: input, window: null, fraction: null }, SOURCE, at, "step-input"),
+    recentActiveUntil: at + RECENT_STEP_ACTIVE_MS,
+  });
 }
 
 function antigravitySources(telemetry, home = os.homedir(), now = Date.now) {

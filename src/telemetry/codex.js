@@ -3,7 +3,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { isCodexDesktopOriginator } = require("../../hooks/codex-originator");
-const { HISTORY_DAYS, ACTIVE_MS, count, estimateVisibleTokens, stamp, fingerprint, label, projectFromPath, sourceMetric, tokenCounts } = require("./core");
+const { HISTORY_DAYS, ACTIVE_MS, RECENT_STEP_ACTIVE_MS, count, estimateVisibleTokens, stamp, fingerprint, label, projectFromPath, sourceMetric, tokenCounts } = require("./core");
 const { directories } = require("./jsonl-reader");
 
 const ROLLOUT = /^rollout-.*-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl$/i;
@@ -77,7 +77,7 @@ function ingestCodex(telemetry, rawId, state, event) {
   if (kind === "task_complete" || kind === "turn_aborted") {
     const ttftMs = count(payload.time_to_first_token_ms);
     const ttft = sourceMetric(ttftMs, "codex-turn-event", at, "turn");
-    telemetry.session(meta, at, { active: false, ttft });
+    telemetry.session(meta, at, { active: false, recentActiveUntil: 0, ttft });
     if (payload.turn_id && ttftMs !== null) {
       telemetry.record({ ...meta, id: fingerprint(sessionId, "turn", payload.turn_id), at, scope: "turn",
         source: "codex-turn-event", ttftMs, endedAt: at });
@@ -101,7 +101,11 @@ function ingestCodex(telemetry, rawId, state, event) {
     if (tokens.total !== null) telemetry.record({ ...meta,
       id: fingerprint(sessionId, "response", payload.response_id), at, tokens, source: USAGE_SOURCE, scope: "request" });
     const usage = sourceMetric(tokens, USAGE_SOURCE, at, "request");
-    telemetry.session(meta, at, { active: state.active, usage });
+    telemetry.session(meta, at, {
+      active: state.active,
+      recentActiveUntil: state.active === false ? 0 : at + RECENT_STEP_ACTIVE_MS,
+      usage,
+    });
     return { ...state, latestAt: at, usage, cumulative: total.total === null ? state.cumulative : total,
       nativeTotal: total.total };
   }
@@ -123,7 +127,12 @@ function ingestCodex(telemetry, rawId, state, event) {
     : null;
   const usage = delta ? sourceMetric(delta, USAGE_SOURCE, at, "counter-delta") : state.usage;
   const sampledContext = sourceMetric(context, USAGE_SOURCE, at, "last-request-context");
-  telemetry.session(meta, at, { active: state.active, usage, context: sampledContext });
+  telemetry.session(meta, at, {
+    active: state.active,
+    ...(delta ? { recentActiveUntil: state.active === false ? 0 : at + RECENT_STEP_ACTIVE_MS } : {}),
+    usage,
+    context: sampledContext,
+  });
   return { ...state, limit: window, latestAt: at, usage, context: sampledContext,
     cumulative: total.total === null ? state.cumulative : total };
 }

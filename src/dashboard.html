@@ -65,10 +65,41 @@
         <main id="content" class="content" aria-live="polite" data-language-picker-boundary></main>
 
         <section id="wsTelemetryPanel" class="telemetry-page" hidden>
-          <p data-telemetry="status" class="note" role="status"></p>
+          <div class="telemetry-topbar">
+            <p data-telemetry="status" class="note" role="status"></p>
+            <div class="telemetry-live-meta" data-telemetry="liveMeta"></div>
+          </div>
           <section class="telemetry-section">
             <h2 class="block-title" data-telemetry-label="live"></h2>
             <dl data-telemetry="summary" class="telemetry-metrics telemetry-summary"></dl>
+          </section>
+          <section class="telemetry-section">
+            <div class="block-head telemetry-head-wrap">
+              <h2 class="block-title" data-telemetry-label="consumptionSection"></h2>
+              <div class="telemetry-controls">
+                <div class="telemetry-period" data-telemetry="ranges"></div>
+                <div class="telemetry-period" data-telemetry="chartModes"></div>
+              </div>
+            </div>
+            <div class="telemetry-filters" data-telemetry="filters"></div>
+            <div class="telemetry-card">
+              <div class="telemetry-card-head">
+                <h3 data-telemetry="consumptionTitle"></h3>
+                <span class="note" data-telemetry="consumptionRate"></span>
+              </div>
+              <div data-telemetry="consumptionChart"></div>
+              <p class="note" data-telemetry-label="rateDistinction"></p>
+              <p class="note" data-telemetry="latestRequest"></p>
+            </div>
+            <div class="telemetry-card">
+              <h3 data-telemetry-label="composition"></h3>
+              <dl data-telemetry="composition" class="telemetry-metrics telemetry-small-metrics"></dl>
+              <p class="note" data-telemetry-label="subset"></p>
+              <p class="note" data-telemetry="historySources"></p>
+            </div>
+          </section>
+          <section class="telemetry-section">
+            <h2 class="block-title" data-telemetry-label="liveStreamSection"></h2>
             <div class="telemetry-card">
               <h3 data-telemetry-label="trace"></h3>
               <div data-telemetry="liveChart"></div>
@@ -77,23 +108,6 @@
           <section class="telemetry-section">
             <h2 class="block-title" data-telemetry-label="details"></h2>
             <div class="telemetry-agents" data-telemetry="agents"></div>
-          </section>
-          <section class="telemetry-section">
-            <div class="block-head">
-              <h2 class="block-title" data-telemetry-label="history"></h2>
-              <div class="telemetry-period" data-telemetry="days"></div>
-            </div>
-            <div class="telemetry-filters" data-telemetry="filters"></div>
-            <div class="telemetry-card">
-              <h3 data-telemetry-label="trend"></h3>
-              <div data-telemetry="historyChart"></div>
-            </div>
-            <div class="telemetry-card">
-              <h3 data-telemetry-label="composition"></h3>
-              <dl data-telemetry="composition" class="telemetry-metrics telemetry-small-metrics"></dl>
-              <p class="note" data-telemetry-label="subset"></p>
-              <p class="note" data-telemetry="historySources"></p>
-            </div>
           </section>
         </section>
 

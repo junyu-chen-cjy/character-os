@@ -893,6 +893,11 @@ module.exports = function initDashboard(ctx) {
       quickMode.broadcastSessionSnapshot(snapshot);
     },
     sendI18n,
+    notifyTelemetryUpdated(payload) {
+      if (!dashboardWindow || dashboardWindow.isDestroyed()) return;
+      if (typeof dashboardWindow.isVisible === "function" && !dashboardWindow.isVisible()) return;
+      sendToPage("dashboard:telemetry-updated", payload);
+    },
     getWindow: () => dashboardWindow,
     getWebContents,
     // The window that currently owns the page — the modal parent and the

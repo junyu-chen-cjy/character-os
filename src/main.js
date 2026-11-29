@@ -2526,7 +2526,21 @@ const telemetryReader = createJsonlReader({
   loadCursor: telemetryStore.loadCursor,
   saveCursor: telemetryStore.saveCursor,
 });
+let telemetryPushTimer = null;
+let latestTelemetryEvent = null;
+telemetry.subscribe((event) => {
+  latestTelemetryEvent = event;
+  if (telemetryPushTimer) return;
+  telemetryPushTimer = setTimeout(() => {
+    telemetryPushTimer = null;
+    const payload = latestTelemetryEvent;
+    try { _dashboard?.notifyTelemetryUpdated?.(payload); } catch {}
+    try { _petHalo?.notifyTelemetryUpdated?.(payload); } catch {}
+  }, 450);
+  if (typeof telemetryPushTimer.unref === "function") telemetryPushTimer.unref();
+});
 app.on("will-quit", () => {
+  if (telemetryPushTimer) { clearTimeout(telemetryPushTimer); telemetryPushTimer = null; }
   telemetryReader.stop();
   telemetryStore.close();
 });
@@ -5528,10 +5542,16 @@ app.on("before-quit", () => {
 async function runWorkspaceActionFromDashboard(payload) {
   const type = typeof payload.type === "string" ? payload.type : "";
   if (type === "get-telemetry") {
+    if (payload.nudge !== false) telemetryReader.nudge({ discover: true });
+    const range = typeof payload.range === "string" ? payload.range
+      : (payload.days === 30 ? "30d" : payload.days === 7 ? "7d" : payload.days === 1 ? "1d" : "1h");
+    const days = range === "30d" ? 30 : range === "7d" ? 7 : 1;
     return {
       live: liveSnapshot(telemetry, _state.getLastSessionSnapshot().sessions),
       today: telemetry.history(1),
-      history: telemetry.history(payload.days, payload.filters),
+      consumption: telemetry.consumption(range, payload.filters),
+      history: telemetry.history(days, payload.filters),
+      updatedAt: Date.now(),
     };
   }
   if (type === "refresh-all-quotas" || type === "read-gemini-antigravity-quota") {

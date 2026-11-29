@@ -175,7 +175,16 @@ function createJsonlReader({
     queue.clear();
   }
 
-  return { start, stop };
+  function nudge({ discover = true } = {}) {
+    if (stopped) return;
+    if (discover && now() - lastDiscovery >= 2500) {
+      lastDiscovery = -Infinity;
+    }
+    if (running) wakePending = true;
+    else schedule(50);
+  }
+
+  return { start, stop, nudge };
 }
 
 module.exports = { createJsonlReader, directories };

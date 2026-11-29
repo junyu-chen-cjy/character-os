@@ -167,3 +167,58 @@ test("reader checkpoints only complete lines and recognizes same-size rewrites",
   await until(() => loaded.length > 3);
   assert.deepEqual(loaded, [1, 2, 3, 4]);
 });
+
+test("consumption trend supports 1m/1h/1d/7d/30d, cumulative curve, session filter, change subscription, and no-data vs zero", () => {
+  let now = new Date(2026, 10, 29, 16, 10, 30).getTime();
+  const events = [];
+  const telemetry = createTelemetry({ now: () => now });
+  const unsub = telemetry.subscribe(ev => events.push(ev.kind));
+
+  // No data in 1h range yet
+  const empty = telemetry.consumption("1h");
+  assert.equal(empty.hasData, false);
+  assert.equal(empty.tokens.total, null);
+  assert.equal(empty.perMinuteRate, null);
+  assert.equal(empty.latestRequest, null);
+  assert.equal(empty.points.length, 60);
+  assert.ok(empty.points.every(p => p.value === null && p.cumulative === null));
+
+  // Ingest recent Antigravity step -> marks active while fresh, fires change notification
+  const agStep = {
+    type: "PLANNER_RESPONSE", source: "MODEL", status: "DONE", step_index: 1,
+    created_at: now - 10_000, model: "gemini-4-neon-xhigh",
+    input_tokens: 1000, cache_read_tokens: 2000, output_tokens: 300,
+  };
+  ingestAntigravity(telemetry, RAW, "antigravity-desktop", agStep);
+  assert.ok(events.includes("record"));
+  assert.equal(telemetry.live().active, 1);
+
+  // Add a second session with explicit 0-token record to confirm 0 vs no-data distinction
+  const zeroSession = fingerprint("codex", "11111111-1111-1111-1111-111111111111");
+  telemetry.record({
+    id: fingerprint("zero-rec"), sessionId: zeroSession, agent: "codex", client: "codex-desktop",
+    model: "gpt-5", source: "codex-rollout", scope: "request", at: now - 5_000,
+    tokens: { input: 0, cached: 0, output: 0, reasoning: 0, total: 0 },
+  });
+
+  const hour = telemetry.consumption("1h");
+  assert.equal(hour.hasData, true);
+  assert.equal(hour.tokens.total, 3300);
+  assert.equal(hour.latestRequest.client, "codex-desktop");
+  assert.equal(hour.options.sessionId.length, 2);
+  const lastPoint = hour.points.at(-1);
+  assert.equal(lastPoint.value, 3300);
+  assert.equal(lastPoint.cumulative, 3300);
+
+  // Filter strictly to zero-token session -> hasData=true, total=0 (NOT null!)
+  const zeroFiltered = telemetry.consumption("1m", { sessionId: zeroSession });
+  assert.equal(zeroFiltered.hasData, true);
+  assert.equal(zeroFiltered.tokens.total, 0);
+  assert.equal(zeroFiltered.points.length, 12);
+  assert.ok(zeroFiltered.points.some(p => p.hasData && p.value === 0));
+
+  // Advance 3 minutes -> Antigravity recent activity automatically expires
+  now += 3 * 60_000;
+  assert.equal(telemetry.live().active, 0);
+  unsub();
+});

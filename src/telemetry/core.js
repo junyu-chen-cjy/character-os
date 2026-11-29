@@ -7,6 +7,7 @@ const HISTORY_DAYS = 30;
 const MAX_RECORDS = 100_000;
 const MAX_SESSIONS = 512;
 const ACTIVE_MS = 15 * 60_000;
+const RECENT_STEP_ACTIVE_MS = 2 * 60_000;
 const INPUTS = ["input", "cached", "uncached", "output", "reasoning", "total"];
 const SOURCES = Object.freeze({
   "codex-rollout": "official",
@@ -119,11 +120,28 @@ function summarize(records) {
     sources: [...sources], requests };
 }
 
-function createTelemetry({ now = Date.now, onRecord = () => {} } = {}) {
+function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null } = {}) {
   const records = new Map();
   const sessions = new Map();
   const latest = new Map();
   const historyCache = new Map();
+  const listeners = new Set();
+  if (typeof onChange === "function") listeners.add(onChange);
+  let version = 0;
+
+  function notifyChange(kind) {
+    version += 1;
+    const event = { version, kind, at: now() };
+    for (const listener of listeners) {
+      try { listener(event); } catch {}
+    }
+  }
+
+  function subscribe(listener) {
+    if (typeof listener !== "function") return () => {};
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }
 
   function setRecord(data, { restore = false } = {}) {
     const row = normalizeRecord(data);
@@ -145,7 +163,10 @@ function createTelemetry({ now = Date.now, onRecord = () => {} } = {}) {
       latest.set(row.agent, row);
     }
     historyCache.clear();
-    if (!restore) onRecord(row);
+    if (!restore) {
+      onRecord(row);
+      notifyChange("record");
+    }
     if (records.size > MAX_RECORDS + 1_000) prune();
     return true;
   }
@@ -170,7 +191,7 @@ function createTelemetry({ now = Date.now, onRecord = () => {} } = {}) {
     if (!meta?.sessionId || !Number.isFinite(at) || at < now() - ACTIVE_MS || at > now() + 60_000) return null;
     let current = sessions.get(meta.sessionId);
     if (!current) {
-      current = { ...meta, at, active: false, buckets: new Map(), firstOutputAt: null,
+      current = { ...meta, at, active: false, recentActiveUntil: 0, buckets: new Map(), firstOutputAt: null,
         lastOutputAt: null, estimatedTokens: 0, streamSource: null };
       sessions.set(meta.sessionId, current);
       if (sessions.size > MAX_SESSIONS) sessions.delete(sessions.keys().next().value);
@@ -187,17 +208,19 @@ function createTelemetry({ now = Date.now, onRecord = () => {} } = {}) {
         current.completedAverage = null;
       }
       if (fields.active !== undefined) current.active = fields.active;
+      if (Number.isFinite(fields.recentActiveUntil)) current.recentActiveUntil = fields.recentActiveUntil;
       for (const key of ["usage", "context", "ttft", "completedAverage"]) {
         if (fields[key] !== undefined) current[key] = fields[key];
       }
       current.at = at;
+      if (!fields.silent) notifyChange("session");
     }
     return current;
   }
 
   function visible(meta, at, estimatedTokens, source) {
     if (!(estimatedTokens > 0)) return;
-    const current = session(meta, at);
+    const current = session(meta, at, { silent: true });
     if (!current) return;
     current.streamSource = source;
     current.firstOutputAt ??= at;
@@ -208,30 +231,46 @@ function createTelemetry({ now = Date.now, onRecord = () => {} } = {}) {
     for (const key of current.buckets.keys()) {
       if (key < second - 64) current.buckets.delete(key);
     }
+    notifyChange("visible");
   }
 
   function live() {
     const at = now();
     const end = Math.floor(at / 1000);
-    const series = Array.from({ length: 60 }, (_, index) => ({ at: (end - 60 + index) * 1000, value: null }));
+    // Cover [end - 59, end] so the active streaming second appears immediately
+    // on the live curve instead of waiting a full second after completion.
+    const series = Array.from({ length: 60 }, (_, index) => ({ at: (end - 59 + index) * 1000, value: null }));
     const items = [];
     for (const [id, item] of sessions) {
       if (item.at < at - ACTIVE_MS) {
         sessions.delete(id);
         continue;
       }
-      let recent = 0;
+      const isActive = Boolean(item.active || (item.recentActiveUntil > at));
+      let recentCompleted = 0;
+      let currentSecTokens = 0;
       for (const [second, value] of item.buckets) {
-        const point = series[second - (end - 60)];
+        const point = series[second - (end - 59)];
         if (point) point.value = (point.value ?? 0) + value;
-        if (second >= end - 3 && second < end) recent += value;
+        if (second >= end - 3 && second < end) recentCompleted += value;
+        else if (second === end) currentSecTokens += value;
       }
-      const duration = (item.lastOutputAt - item.firstOutputAt) / 1000;
+      let liveRate = null;
+      if (item.active) {
+        if (recentCompleted > 0) {
+          liveRate = recentCompleted / 3;
+        } else if (currentSecTokens > 0 && item.firstOutputAt != null) {
+          const elapsedSec = Math.max(0.25, Math.min(1, (at - item.firstOutputAt) / 1000));
+          liveRate = currentSecTokens / elapsedSec;
+        }
+      }
+      const duration = item.firstOutputAt != null && item.lastOutputAt != null
+        ? (item.lastOutputAt - item.firstOutputAt) / 1000 : 0;
       items.push({
         sessionId: item.sessionId, agent: item.agent, client: item.client, project: item.project ?? null,
-        model: item.model ?? null, effort: item.effort ?? null, at: item.at, active: item.active,
+        model: item.model ?? null, effort: item.effort ?? null, at: item.at, active: isActive,
         usage: item.usage ?? null, context: item.context ?? null, ttft: item.ttft ?? null,
-        rate: sourceMetric(item.active && recent > 0 ? recent / 3 : null, item.streamSource, item.lastOutputAt, "visible-3s"),
+        rate: sourceMetric(liveRate, item.streamSource, item.lastOutputAt, "visible-3s"),
         averageRate: sourceMetric(duration > 0 ? item.estimatedTokens / duration : null,
           item.streamSource, item.lastOutputAt, "visible-first-to-last") ?? item.completedAverage ?? null,
       });
@@ -246,7 +285,7 @@ function createTelemetry({ now = Date.now, onRecord = () => {} } = {}) {
     }
     const rates = items.flatMap(item => item.rate ? [item.rate.value] : []);
     return {
-      at, series, items: items.sort((a, b) => Number(b.active) - Number(a.active) || b.at - a.at),
+      at, version, series, items: items.sort((a, b) => Number(b.active) - Number(a.active) || b.at - a.at),
       active: items.filter(item => item.active).length,
       rate: rates.length ? rates.reduce((a, b) => a + b, 0) : null,
     };
@@ -287,7 +326,136 @@ function createTelemetry({ now = Date.now, onRecord = () => {} } = {}) {
     return result;
   }
 
-  return { record: setRecord, session, visible, live, history, prune };
+  function consumption(range = "1h", filters = {}) {
+    const validRanges = ["1m", "1h", "1d", "7d", "30d"];
+    const activeRange = validRanges.includes(range) ? range : "1h";
+    const currentNow = now();
+    const dimensions = ["client", "model", "effort", "projectId", "sessionId", "id"];
+    const selected = dimensions.map(key => label(filters?.[key]));
+
+    let starts;
+    let bucketMs = 60_000;
+    let spanMinutes = 60;
+    if (activeRange === "1m") {
+      // 12 x 5-second buckets covering the last 60 seconds
+      bucketMs = 5_000;
+      const endBucket = Math.floor(currentNow / bucketMs) * bucketMs + bucketMs;
+      starts = Array.from({ length: 13 }, (_, i) => endBucket - (12 - i) * bucketMs);
+      spanMinutes = 1;
+    } else if (activeRange === "1h") {
+      // 60 x 1-minute buckets covering the last 60 minutes (per-minute token spend)
+      bucketMs = 60_000;
+      const endBucket = Math.floor(currentNow / bucketMs) * bucketMs + bucketMs;
+      starts = Array.from({ length: 61 }, (_, i) => endBucket - (60 - i) * bucketMs);
+      spanMinutes = 60;
+    } else {
+      const days = activeRange === "30d" ? 30 : activeRange === "7d" ? 7 : 1;
+      const dayStarts = Array.from({ length: days + 1 }, (_, i) => localDay(currentNow, i - days + 1));
+      if (days === 1) {
+        bucketMs = 3_600_000;
+        const hourCount = Math.max(1, Math.round((dayStarts[1] - dayStarts[0]) / bucketMs));
+        starts = Array.from({ length: hourCount + 1 }, (_, i) => dayStarts[0] + i * bucketMs);
+        spanMinutes = Math.max(1, (Math.min(currentNow, dayStarts[1]) - dayStarts[0]) / 60_000);
+      } else {
+        bucketMs = 86_400_000;
+        starts = dayStarts;
+        spanMinutes = Math.max(1, (Math.min(currentNow, dayStarts[days]) - dayStarts[0]) / 60_000);
+      }
+    }
+
+    const startAt = starts[0];
+    const endAt = starts[starts.length - 1];
+    const bucketRows = Array.from({ length: starts.length - 1 }, () => []);
+    const options = { client: new Map(), model: new Map(), effort: new Map(), projectId: new Map(), sessionId: new Map() };
+    const matchedRows = [];
+    let latestRequest = null;
+
+    for (const row of records.values()) {
+      if (row.at < startAt || row.at >= endAt) continue;
+      for (const key of ["client", "model", "effort", "projectId"]) {
+        if (row[key]) options[key].set(row[key], key === "projectId" ? row.project : row[key]);
+      }
+      if (row.sessionId) {
+        const prev = options.sessionId.get(row.sessionId);
+        const sessionLabel = [row.client, row.model, row.project, `#${row.sessionId.slice(0, 6)}`].filter(Boolean).join(" · ");
+        if (!prev || row.at > prev.at) options.sessionId.set(row.sessionId, { at: row.at, label: sessionLabel });
+      }
+      if (!dimensions.every((key, i) => !selected[i] || row[key] === selected[i])) continue;
+      matchedRows.push(row);
+      if (INPUTS.some(k => row.tokens[k] !== null) && (!latestRequest || row.at >= latestRequest.at)) {
+        latestRequest = row;
+      }
+      const idx = starts.findLastIndex(start => row.at >= start);
+      if (idx >= 0 && idx < bucketRows.length) bucketRows[idx].push(row);
+    }
+
+    const summary = summarize(matchedRows);
+    let runningTotal = 0;
+    let hasSeenTokenValue = false;
+    const points = bucketRows.map((entries, index) => {
+      const stats = summarize(entries);
+      const tokenRecords = entries.filter(r => INPUTS.some(k => r.tokens[k] !== null));
+      const hasData = tokenRecords.length > 0 && stats.tokens.total !== null;
+      if (hasData) {
+        runningTotal += stats.tokens.total;
+        hasSeenTokenValue = true;
+      }
+      return {
+        at: starts[index],
+        endAt: starts[index + 1],
+        hasData,
+        requests: tokenRecords.length,
+        value: hasData ? stats.tokens.total : null,
+        cumulative: hasSeenTokenValue ? runningTotal : null,
+        tokens: stats.tokens,
+      };
+    });
+
+    const tokenRecordCount = matchedRows.filter(r => INPUTS.some(k => r.tokens[k] !== null)).length;
+    // Aggregated completed-request consumption rate (tok/min), explicitly distinct from live streaming tok/s.
+    const perMinuteRate = summary.tokens.total !== null && spanMinutes > 0
+      ? summary.tokens.total / spanMinutes
+      : null;
+
+    const sessionOptions = [...options.sessionId.entries()]
+      .sort((a, b) => b[1].at - a[1].at)
+      .slice(0, 40)
+      .map(([id, meta]) => [id, meta.label]);
+
+    return {
+      range: activeRange,
+      startAt,
+      endAt,
+      bucketMs,
+      ...summary,
+      hasData: tokenRecordCount > 0,
+      recordCount: tokenRecordCount,
+      perMinuteRate,
+      latestRequest: latestRequest ? {
+        id: latestRequest.id,
+        sessionId: latestRequest.sessionId,
+        agent: latestRequest.agent,
+        client: latestRequest.client,
+        model: latestRequest.model,
+        effort: latestRequest.effort,
+        project: latestRequest.project,
+        at: latestRequest.at,
+        source: latestRequest.source,
+        scope: latestRequest.scope,
+        tokens: latestRequest.tokens,
+      } : null,
+      points,
+      options: {
+        client: [...options.client],
+        model: [...options.model],
+        effort: [...options.effort],
+        projectId: [...options.projectId],
+        sessionId: sessionOptions,
+      },
+    };
+  }
+
+  return { record: setRecord, session, visible, live, history, consumption, prune, subscribe, version: () => version };
 }
 
 // A lightweight text-size estimate, applied only to observable streaming text.
@@ -302,6 +470,6 @@ function estimateVisibleTokens(text) {
 }
 
 module.exports = {
-  HISTORY_DAYS, MAX_RECORDS, ACTIVE_MS, INPUTS, SOURCES, createTelemetry, tokenCounts,
+  HISTORY_DAYS, MAX_RECORDS, ACTIVE_MS, RECENT_STEP_ACTIVE_MS, INPUTS, SOURCES, createTelemetry, tokenCounts,
   count, stamp, fingerprint, label, localDay, projectFromPath, sourceMetric, estimateVisibleTokens,
 };
