@@ -40,11 +40,16 @@ test("persists and restores Workspace view, scrollByView, telemetry range, chart
       projectId: "proj1",
     });
 
+    for (const range of ["5m", "6h"]) {
+      reopened.update({ telemetry: { range } }, { immediate: true });
+      assert.equal(createWorkspaceUiState({ filePath, debounceMs: 0 }).get().telemetry.range, range);
+    }
+
     // Invalid view or corrupted fields fall back safely without wiping valid persisted data
     reopened.update({ view: "nonexistent-tab", scrollByView: { telemetry: -50 }, telemetry: { range: "99y", chartMode: "pie" } }, { immediate: true });
     assert.equal(reopened.get().view, "telemetry");
     assert.equal(reopened.get().scrollByView.telemetry, 0);
-    assert.equal(reopened.get().telemetry.range, "7d");
+    assert.equal(reopened.get().telemetry.range, "6h");
     assert.equal(reopened.get().telemetry.chartMode, "cumulative");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

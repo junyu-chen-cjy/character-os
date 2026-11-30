@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const VALID_VIEWS = new Set(["overview", "sessions", "projects", "quotas", "telemetry"]);
-const VALID_RANGES = new Set(["1m", "1h", "1d", "7d", "30d"]);
+const VALID_RANGES = new Set(["1m", "5m", "1h", "6h", "1d", "7d", "30d"]);
 const VALID_CHART_MODES = new Set(["interval", "cumulative"]);
 const FILTER_KEYS = ["client", "model", "effort", "sessionId", "projectId"];
 

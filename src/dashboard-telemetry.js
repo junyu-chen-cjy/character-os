@@ -2,19 +2,28 @@
 
 (() => {
   const panel = document.getElementById("wsTelemetryPanel");
-  if (!panel) return;
-  const targets = Object.fromEntries([...panel.querySelectorAll("[data-telemetry]")]
+  const overview = document.getElementById("wsTelemetryOverview");
+  if (!panel || !overview) return;
+  const targets = Object.fromEntries([...panel.querySelectorAll("[data-telemetry]"), ...overview.querySelectorAll("[data-telemetry]")]
     .map(element => [element.dataset.telemetry, element]));
   const agents = { codex: "Codex", antigravity: "Antigravity", character: "Character OS" };
   const SVG_NS = "http://www.w3.org/2000/svg";
-  const VALID_RANGES = new Set(["1m", "1h", "1d", "7d", "30d"]);
+  const VALID_RANGES = new Set(["1m", "5m", "1h", "6h", "1d", "7d", "30d"]);
   const VALID_MODES = new Set(["interval", "cumulative"]);
 
   const labels = {
     en: {
-      live: "Overview", details: "Agents", consumptionSection: "Token consumption trend",
+      live: "Telemetry", details: "Agents", consumptionSection: "Token consumption trend",
       liveStreamSection: "Generation throughput",
-      daily: "Tokens today", latestSpend: "Latest request", avgSpendRate: "Range avg spend rate", active: "Active sessions",
+      rangeTotal: "Range total · {total} tok",
+      liveChartTitle: "Live generation · last 60 seconds", previewConsumption: "Token consumption · last hour",
+      openTelemetry: "Open telemetry", advanced: "Advanced details", consumptionDetails: "Consumption details",
+      recentAverage: "Latest request average", overviewCodex: "Codex · latest request", overviewAntigravity: "Antigravity · latest request",
+      estimatedDashed: "Dashed: estimate", filteredConsumption: "Filtered by {filters}",
+      activityRequest: "Request average", activityEstimate: "Estimate", activityStream: "Observed stream · estimated tokens",
+      perFifteenSecLabel: "Token per 15 seconds", perTenMinLabel: "Token per 10 minutes",
+      yUnit5m: "Tokens / 15s", yUnit6h: "Tokens / 10 min",
+      daily: "Tokens today",
       rate: "Live visible speed", average: "Avg. generation output",
       estimated: "Est.", tokenizer: "Local tokenizer", native: "Native counts & timing",
       speed60: "Last 60 seconds", speedFive: "Last 5 minutes", speedFifteen: "Last 15 minutes",
@@ -53,12 +62,11 @@
       "visible-3s": "last 3 seconds", "turn-ttft": "turn", "request-ttft": "request",
       "codex-item-timing": "Codex rollout timings", "antigravity-native-timing": "Antigravity SQLite timings",
       waiting: "Waiting for telemetry…", missing: "Unavailable", noHistory: "No recorded token usage in this range",
-      zeroHistory: "Recorded 0 tokens in this range",
       input: "Input", uncached: "Uncached input", cached: "Cached input",
       output: "Output", reasoning: "Reasoning", total: "Total tokens", cumulativeTotal: "Cumulative total",
       context: "Context", ttft: "First output",
       model: "Model", effort: "Effort", client: "Client", projectId: "Project", sessionId: "Session", any: "All",
-      range1m: "1 min", range1h: "1 hour", range1d: "Today", range7d: "7 days", range30d: "30 days",
+      range1m: "1 min", range5m: "5 min", range1h: "1 hour", range6h: "6 hours", range1d: "24 hours", range7d: "7 days", range30d: "30 days",
       modeInterval: "Per bucket", modeCumulative: "Cumulative",
       perMinuteLabel: "Per-minute token consumption", perFiveSecLabel: "Per-5s token consumption",
       perHourLabel: "Per-hour token consumption", perDayLabel: "Daily token consumption",
@@ -70,7 +78,6 @@
       metaYMax: "Y-axis ceiling",
       partialCoverageTag: "Partial coverage (records start {since})",
       aggRate: "Range avg spend rate: {rate} tok/min",
-      aggRateSub: "Range: {range}",
       rateInfoTitle: "Range average consumption rate (tok/min)",
       rateFormulaLine: "Formula: {total} tok ÷ {minutes} min = {rate} tok/min",
       rateFormulaEmpty: "Formula: recorded tokens in selected range ÷ actual elapsed minutes",
@@ -82,10 +89,8 @@
       rateDistinction: "Per-bucket mode shows the sum of recorded tokens inside each time bucket (not an average). Cumulative mode sums from the range start.",
       latestRequestText: "Latest request: {client} · {model} · {total} tok (in {input} / cached {cached} / out {output}) · {time} · {source}",
       latestRequestNone: "Latest request: no matching token records in this range",
-      tooltipRequests: "Requests", tooltipCurrentBucket: "In progress",
+      tooltipCurrentBucket: "In progress",
       tooltipNoBucketData: "No recorded token usage in this bucket",
-      tooltipCumulativePrefix: "Cumulative through {time}",
-      tooltipSubsetNote: "Cached is part of input; reasoning is part of output.",
       hit: "Cache hit rate", usage: "Latest usage", run: "Active",
       measured: "Measured", official: "Native count", composition: "Token breakdown",
       subset: "Cached tokens are part of input. Reasoning tokens are part of output.",
@@ -99,9 +104,17 @@
       "antigravity-desktop": "Antigravity Desktop", "antigravity-ide": "Antigravity IDE", "antigravity-cli": "Antigravity CLI",
     },
     zh: {
-      live: "遥测概览", details: "Agent 明细", consumptionSection: "Token 消耗趋势",
+      live: "遥测", details: "Agent 明细", consumptionSection: "Token 消耗趋势",
       liveStreamSection: "生成吞吐",
-      daily: "今日累计 Token", latestSpend: "最近一次请求", avgSpendRate: "区间平均消耗速率", active: "活跃会话",
+      rangeTotal: "区间总计 · {total} tok",
+      liveChartTitle: "实时生成 · 最近 60 秒", previewConsumption: "Token 消耗 · 最近 1 小时",
+      openTelemetry: "查看遥测", advanced: "高级详情", consumptionDetails: "消耗明细",
+      recentAverage: "最近请求均速", overviewCodex: "Codex 最近生成均速", overviewAntigravity: "Antigravity 最近生成均速",
+      estimatedDashed: "虚线为估算", filteredConsumption: "筛选条件 · {filters}",
+      activityRequest: "请求均速", activityEstimate: "生成中估算", activityStream: "流式观测 · Token 估算",
+      perFifteenSecLabel: "每 15 秒 Token 消耗", perTenMinLabel: "每 10 分钟 Token 消耗",
+      yUnit5m: "Token / 15 秒", yUnit6h: "Token / 10 分钟",
+      daily: "今日 Token",
       rate: "实时可见输出速度", average: "单次生成平均输出速度",
       estimated: "估算", tokenizer: "本地分词器", native: "原生计数与计时",
       speed60: "最近 60 秒", speedFive: "最近 5 分钟", speedFifteen: "最近 15 分钟",
@@ -140,12 +153,11 @@
       "visible-3s": "最近 3 秒", "turn-ttft": "回合", "request-ttft": "请求",
       "codex-item-timing": "Codex 会话计时", "antigravity-native-timing": "Antigravity SQLite 计时",
       waiting: "正在读取遥测…", missing: "不可用", noHistory: "此时间范围内暂无真实消耗记录",
-      zeroHistory: "此时间范围内记录为 0 Token",
       input: "输入", uncached: "非缓存输入", cached: "缓存输入",
       output: "输出", reasoning: "推理 Token", total: "总 Token", cumulativeTotal: "累计总 Token",
       context: "上下文", ttft: "首个输出",
       model: "模型", effort: "推理档位", client: "客户端", projectId: "项目", sessionId: "会话", any: "全部",
-      range1m: "最近 1 分钟", range1h: "最近 1 小时", range1d: "今日", range7d: "最近 7 天", range30d: "最近 30 天",
+      range1m: "最近 1 分钟", range5m: "最近 5 分钟", range1h: "最近 1 小时", range6h: "最近 6 小时", range1d: "最近 24 小时", range7d: "最近 7 天", range30d: "最近 30 天",
       modeInterval: "分时段消耗", modeCumulative: "累计消耗",
       perMinuteLabel: "每分钟 Token 消耗", perFiveSecLabel: "每 5 秒 Token 消耗",
       perHourLabel: "每小时 Token 消耗", perDayLabel: "每日 Token 消耗",
@@ -157,7 +169,6 @@
       metaYMax: "纵轴上界",
       partialCoverageTag: "数据覆盖不完整（本机记录始于 {since}）",
       aggRate: "区间平均消耗速率：{rate} tok/min",
-      aggRateSub: "当前区间：{range}",
       rateInfoTitle: "区间平均消耗速率（tok/min）口径说明",
       rateFormulaLine: "计算公式：{total} tok ÷ {minutes} 分钟 = {rate} tok/min",
       rateFormulaEmpty: "计算公式：选定区间已记录总 Token ÷ 实际统计时长（分钟）",
@@ -169,10 +180,8 @@
       rateDistinction: "分时段模式表示每个时间桶内的 Token 用量总和（非平均值）；累计模式表示自选定区间起点起的累计用量。",
       latestRequestText: "最近一次请求：{client} · {model} · {total} tok（输入 {input} / 缓存 {cached} / 输出 {output}）· {time} · {source}",
       latestRequestNone: "最近一次请求：当前筛选范围内暂无记录",
-      tooltipRequests: "请求数", tooltipCurrentBucket: "当前时段",
+      tooltipCurrentBucket: "当前时段",
       tooltipNoBucketData: "该时间桶内暂无消耗记录",
-      tooltipCumulativePrefix: "截至 {time} 累计",
-      tooltipSubsetNote: "缓存输入计入输入，推理 Token 计入输出，不重复计算。",
       hit: "缓存命中率", usage: "最新消耗", run: "活跃",
       measured: "本地测量", official: "原生计数", composition: "Token 构成",
       subset: "缓存输入计入输入，推理 Token 计入输出。",
@@ -204,11 +213,10 @@
     visible: ["visibleSpeedChoice", "visibleWindow", "codexVisibleSource"],
     reasoning: ["reasoningSpeedChoice", "reasoningWindow", "codexReasoningSource"],
   };
-  let enabled = false;
+  let view = null;
   let timer;
   let generation = 0;
   let last;
-  let lastUpdatedAt = 0;
   let lastFullRefresh = 0;
   let firstRendered = false;
   let persistenceHooks = null;
@@ -335,7 +343,7 @@
   function selectXTicks(points, activeRange, plotWidth) {
     const n = points.length;
     if (!n) return [];
-    const minSpacing = (activeRange === "live" || activeRange === "1m") ? 86 : 68;
+    const minSpacing = ["live", "1m", "5m"].includes(activeRange) ? 69 : 53;
     const maxLabels = Math.max(2, Math.floor(plotWidth / minSpacing));
     let candidateIndices = [];
     if (activeRange === "7d" && n <= maxLabels) {
@@ -372,11 +380,12 @@
     return chosen;
   }
 
-  function formatBucketInterval(point, activeRange) {
-    if (activeRange === "1m") return `${clockTime(point.at)} – ${clockTime(point.endAt)}`;
-    if (activeRange === "1h") return `${shortHourMin(point.at)} – ${shortHourMin(point.endAt)}`;
-    if (activeRange === "1d") return `${shortDate(point.at)} ${shortHourMin(point.at)} – ${shortHourMin(point.endAt)}`;
-    return time(point.at, { month: "short", day: "numeric", weekday: "short" });
+  function formatConsumptionInterval(startAt, endAt, activeRange) {
+    const formatTime = ["1m", "5m"].includes(activeRange) ? clockTime : shortHourMin;
+    if (["7d", "30d", "1d"].includes(activeRange) || shortDate(startAt) !== shortDate(endAt)) {
+      return `${shortDate(startAt)} ${formatTime(startAt)} – ${shortDate(endAt)} ${formatTime(endAt)}`;
+    }
+    return `${formatTime(startAt)} – ${formatTime(endAt)}`;
   }
 
   function buildRateInfoPopover(consumption, { alignLeft = false } = {}) {
@@ -427,42 +436,32 @@
     return tip;
   }
 
-  function populateConsumptionTooltip(tip, point, activeRange, mode) {
+  function populateConsumptionTooltip(tip, point, activeRange, mode, consumption) {
+    const cumulative = mode === "cumulative";
+    const start = cumulative ? consumption.startAt : point.at;
+    const end = Math.min(consumption.effectiveEndAt, point.endAt);
     const header = element("div", "telemetry-tooltip-title");
-    const titleText = mode === "cumulative"
-      ? t("tooltipCumulativePrefix", { time: activeRange === "7d" || activeRange === "30d" ? shortDate(point.at) : shortHourMin(point.isCurrent ? Math.min(Date.now(), point.endAt) : point.endAt) })
-      : formatBucketInterval(point, activeRange);
-    header.append(element("span", "", titleText));
-    if (point.isCurrent) {
-      header.append(element("span", "telemetry-tooltip-tag", t("tooltipCurrentBucket")));
-    }
-    const tokens = mode === "cumulative" ? point.cumulativeTokens : point.tokens;
-    const total = mode === "cumulative" ? point.cumulative : point.value;
-    const reqs = mode === "cumulative" ? point.cumulativeRequests : point.requests;
-    if (total == null || !tokens) {
+    header.append(element("span", "", formatConsumptionInterval(start, Math.max(start, end), activeRange)));
+    if (point.isCurrent) header.append(element("span", "telemetry-tooltip-tag", t("tooltipCurrentBucket")));
+    const total = cumulative ? point.cumulative : point.value;
+    if (total == null) {
       tip.replaceChildren(header, element("div", "telemetry-tooltip-k", t("tooltipNoBucketData")));
       return;
     }
     const grid = element("div", "telemetry-tooltip-grid");
-    const addRow = (keyLabel, valText, isTotal = false) => {
-      grid.append(
-        element("span", "telemetry-tooltip-k", keyLabel),
-        element("span", `telemetry-tooltip-v${isTotal ? " is-total" : ""}`, valText),
-      );
+    const addRow = (label, value, total = false) => {
+      grid.append(element("span", "telemetry-tooltip-k", label),
+        element("span", `telemetry-tooltip-v${total ? " is-total" : ""}`, `${number(value)} tok`));
     };
-    addRow(t(mode === "cumulative" ? "cumulativeTotal" : "total"), `${number(total)} tok`, true);
-    if (tokens.uncached != null) addRow(t("uncached"), `${number(tokens.uncached)} tok`);
-    if (tokens.cached != null) addRow(t("cached"), `${number(tokens.cached)} tok`);
-    if (tokens.output != null) addRow(t("output"), `${number(tokens.output)} tok`);
-    if (tokens.reasoning != null) addRow(t("reasoning"), `${number(tokens.reasoning)} tok`);
-    addRow(t("tooltipRequests"), number(reqs));
-    const note = element("div", "telemetry-tooltip-note", t("tooltipSubsetNote"));
-    tip.replaceChildren(header, grid, note);
+    addRow(t(cumulative ? "cumulativeTotal" : "total"), total, true);
+    const clients = cumulative ? point.cumulativeClients : point.clients;
+    for (const [client, tokens] of [...clients].sort((a, b) => b[1] - a[1])) addRow(t(client), tokens);
+    tip.replaceChildren(header, grid);
   }
 
   function populateLiveTooltip(tip, point) {
     const header = element("div", "telemetry-tooltip-title");
-    header.append(element("span", "", [clockTime(point.at), point.model, point.sessionId && `#${point.sessionId.slice(0, 6)}`]
+    header.append(element("span", "", [agents[point.agent], clockTime(point.at), point.model, point.sessionId && `#${point.sessionId.slice(0, 6)}`]
       .filter(Boolean).join(" · ")));
     const grid = element("div", "telemetry-tooltip-grid");
     grid.append(
@@ -524,9 +523,12 @@
     tip.style.left = `${left}px`;
   }
 
-  function renderSvgChart(host, { points, activeRange, mode, emptyText, ariaLabel, liveMode = false, timeWindow = null, plot = null }) {
+  function renderSvgChart(host, {
+    points, activeRange, mode, emptyText, ariaLabel, liveMode = false, timeWindow = null, plot = null,
+    consumption = null, compact = false, stream = [],
+  }) {
     const getVal = p => (mode === "cumulative" ? p.cumulative : p.value);
-    const values = points.map(getVal).filter(v => v != null && Number.isFinite(v));
+    const values = [...points, ...stream].map(getVal).filter(v => v != null && Number.isFinite(v));
     if (!values.length && !plot) {
       host.replaceChildren(element("p", "telemetry-no-chart", emptyText));
       return { yMax: null, peak: null };
@@ -534,9 +536,9 @@
 
     const rawMax = values.length ? Math.max(...values) : 0;
     const yAxis = computeNiceYAxis(rawMax, 5);
-    const width = Math.max(360, Math.round(host.clientWidth || 720));
-    const height = 204;
-    const pad = { left: 56, right: 16, top: 14, bottom: 26 };
+    const width = Math.max(compact ? 175 : 320, Math.round(host.clientWidth || 720));
+    const height = compact ? 96 : 204;
+    const pad = { left: compact ? 39 : 56, right: compact ? 8 : 16, top: compact ? 8 : 14, bottom: compact ? 18 : 26 };
     const plotW = Math.max(120, width - pad.left - pad.right);
     const plotH = height - pad.top - pad.bottom;
 
@@ -549,7 +551,7 @@
 
     const gradId = host.closest(".telemetry-card[data-speed-agent]")
       ? `telemetrySpeedGrad-${host.closest(".telemetry-card[data-speed-agent]").dataset.speedAgent}`
-      : "telemetryConsumptionAreaGrad";
+      : `telemetryArea-${host.dataset.telemetry}`;
     const defs = svgEl("defs");
     const grad = svgEl("linearGradient", { id: gradId, x1: "0", y1: "0", x2: "0", y2: "1" });
     grad.append(
@@ -560,7 +562,7 @@
     svg.append(defs);
 
     // Y-axis ticks & horizontal gridlines
-    for (const tickVal of yAxis.ticks) {
+    for (const tickVal of (compact ? [0, yAxis.max] : yAxis.ticks)) {
       const y = pad.top + plotH - (tickVal / yAxis.max) * plotH;
       svg.append(svgEl("line", {
         class: tickVal === 0 ? "telemetry-axis-line" : "telemetry-grid-line",
@@ -584,7 +586,7 @@
     const yAtValue = (val) => pad.top + plotH - Math.max(0, Math.min(1, val / yAxis.max)) * plotH;
 
     // X-axis ticks (dynamic density, zero overlap)
-    const tickCount = plotW >= 460 ? 5 : 3;
+    const tickCount = compact ? (plotW >= 207 ? 3 : 2) : plotW >= 340 ? 5 : 3;
     const xTicks = timeWindow
       ? Array.from({ length: tickCount }, (_, i) => {
         const at = timeWindow.startAt + (timeWindow.endAt - timeWindow.startAt) * i / (tickCount - 1);
@@ -638,16 +640,28 @@
           barRefs.push(null);
         }
       }
-    } else if (plot === "windows") {
+    } else if (plot === "windows" || plot === "activity") {
       for (const point of points) {
         const x = xAtTime(point.start);
         const end = xAtTime(point.end);
         const y = yAtValue(point.value);
         if (!point.inFlight) {
-          svg.append(svgEl("rect", { class: "telemetry-window-area", x, y, width: end - x, height: pad.top + plotH - y }));
+          svg.append(svgEl("rect", { class: "telemetry-window-area", "data-speed-agent": point.agent,
+            x, y, width: end - x, height: pad.top + plotH - y }));
         }
         svg.append(svgEl("line", { class: `telemetry-window-line${point.inFlight ? " is-estimate" : ""}`,
-          x1: x, x2: end, y1: y, y2: y }));
+          "data-speed-agent": point.agent, x1: x, x2: end, y1: y, y2: y }));
+      }
+      let previous = null;
+      for (const point of stream) {
+        const x = xAtTime(point.at);
+        const y = yAtValue(point.value);
+        if (previous && point.at - previous.at === 1000) {
+          svg.append(svgEl("line", { class: "telemetry-line", "data-speed-agent": "character",
+            x1: xAtTime(previous.at), y1: yAtValue(previous.value), x2: x, y2: y }));
+        }
+        svg.append(svgEl("circle", { class: "telemetry-dot", "data-speed-agent": "character", cx: x, cy: y, r: compact ? 1.6 : 2.1 }));
+        previous = point;
       }
     } else {
       // Cumulative or Live: area + crisp polyline + subtle dots + hover crosshair
@@ -692,6 +706,7 @@
     });
     svg.append(hitRect);
 
+    const hoverPoints = [...points, ...stream];
     function setHoverIndex(idx) {
       if (idx === activeIdx) return;
       if (activeIdx >= 0) {
@@ -699,14 +714,14 @@
         if (barRefs[activeIdx]) barRefs[activeIdx].classList.remove("is-active");
       }
       activeIdx = idx;
-      if (idx < 0 || idx >= n) {
+      if (idx < 0 || idx >= hoverPoints.length) {
         tooltip.hidden = true;
         if (crosshair) crosshair.setAttribute("visibility", "hidden");
         if (activeDot) activeDot.setAttribute("visibility", "hidden");
         return;
       }
-      const pt = points[idx];
-      const cx = xAtIndex(idx);
+      const pt = hoverPoints[idx];
+      const cx = idx < n ? xAtIndex(idx) : xAtTime(pt.at);
       if (bars) {
         if (bgRefs[idx]) bgRefs[idx].classList.add("is-active");
         if (barRefs[idx]) barRefs[idx].classList.add("is-active");
@@ -729,7 +744,7 @@
       }
       if (plot === "rolling" || plot === "buckets") populateSpeedHistoryTooltip(tooltip, pt, plot);
       else if (liveMode) populateLiveTooltip(tooltip, pt);
-      else populateConsumptionTooltip(tooltip, pt, activeRange, mode);
+      else populateConsumptionTooltip(tooltip, pt, activeRange, mode, consumption);
       positionTooltip(tooltip, width, cx);
     }
 
@@ -742,14 +757,16 @@
         setHoverIndex(-1);
         return;
       }
-      if (plot === "windows") {
+      if (plot === "windows" || plot === "activity") {
         let nearest = -1;
         let distance = Infinity;
-        for (let i = 0; i < n; i++) {
-          const point = points[i];
-          if (svgX < xAtTime(point.start) || svgX > xAtTime(point.end)) continue;
+        for (let i = 0; i < hoverPoints.length; i++) {
+          const point = hoverPoints[i];
+          if (i < n) {
+            if (svgX < xAtTime(point.start) || svgX > xAtTime(point.end)) continue;
+          } else if (Math.abs(svgX - xAtTime(point.at)) > Math.max(5, plotW / 120)) continue;
           const delta = Math.abs(svgY - yAtValue(point.value));
-          if (point.inFlight && delta > 12) continue;
+          if ((point.inFlight || i >= n) && delta > 12) continue;
           if (delta < distance) {
             distance = delta;
             nearest = i;
@@ -769,25 +786,27 @@
       setHoverIndex(idx);
     }
     hitRect.addEventListener("pointermove", ({ clientX, clientY }) => {
-      if (liveMode) chartPointers.set(host, { clientX, clientY });
+      chartPointers.set(host, { clientX, clientY });
       hoverAt({ clientX, clientY });
     });
     hitRect.addEventListener("pointerleave", () => {
-      if (liveMode && hitRect.isConnected) chartPointers.delete(host);
+      if (hitRect.isConnected) chartPointers.delete(host);
       setHoverIndex(-1);
     });
 
     host.replaceChildren(svg, tooltip);
     if (!values.length && plot) host.append(element("p", "telemetry-speed-empty", emptyText));
     const pointer = chartPointers.get(host);
-    if (liveMode && pointer) hoverAt(pointer);
+    if (pointer) hoverAt(pointer);
     return { yMax: yAxis.max, peak: rawMax };
   }
 
   function chartHeadingFor(activeRange, mode) {
     if (mode === "cumulative") return t("cumulativeLabel");
     if (activeRange === "1m") return t("perFiveSecLabel");
+    if (activeRange === "5m") return t("perFifteenSecLabel");
     if (activeRange === "1h") return t("perMinuteLabel");
+    if (activeRange === "6h") return t("perTenMinLabel");
     if (activeRange === "1d") return t("perHourLabel");
     return t("perDayLabel");
   }
@@ -795,33 +814,46 @@
   function yUnitLabelFor(activeRange, mode) {
     if (mode === "cumulative") return t("yUnitCum");
     if (activeRange === "1m") return t("yUnit1m");
+    if (activeRange === "5m") return t("yUnit5m");
     if (activeRange === "1h") return t("yUnit1h");
+    if (activeRange === "6h") return t("yUnit6h");
     if (activeRange === "1d") return t("yUnit1d");
     return t("yUnitDay");
   }
 
+  function drawConsumption(host, data, mode, compact = false) {
+    return renderSvgChart(host, {
+      points: data.points || [],
+      activeRange: data.range,
+      mode,
+      compact,
+      consumption: data,
+      emptyText: t("noHistory"),
+      ariaLabel: `${chartHeadingFor(data.range, mode)} · ${yUnitLabelFor(data.range, mode)}`,
+    });
+  }
+
   function renderConsumption(data) {
     if (!data) return;
-    const title = chartHeadingFor(data.range, chartMode);
-    targets.consumptionTitle.textContent = title;
+    targets.consumptionTitle.textContent = chartHeadingFor(data.range, chartMode);
+    targets.consumptionTotal.textContent = data.tokens.total == null ? "" : t("rangeTotal", { total: number(data.tokens.total) });
+    const scoped = Object.entries(filters).filter(([, value]) => value).map(([key, value]) => {
+      const label = data.options?.[key]?.find(([id]) => id === value)?.[1] || value;
+      return key === "client" ? t(label) : label;
+    });
+    targets.consumptionScope.hidden = !scoped.length;
+    targets.consumptionScope.textContent = scoped.length ? t("filteredConsumption", { filters: scoped.join(" · ") }) : "";
+    const stats = drawConsumption(targets.consumptionChart, data, chartMode);
+    if (!targets.advanced.open) return;
 
     if (data.perMinuteRate != null) {
       targets.consumptionRate.replaceChildren(
         element("span", "", t("aggRate", { rate: number(data.perMinuteRate, 1) })),
-        buildRateInfoPopover(data),
+        buildRateInfoPopover(data, { alignLeft: true }),
       );
     } else {
-      targets.consumptionRate.replaceChildren(buildRateInfoPopover(data));
+      targets.consumptionRate.replaceChildren(buildRateInfoPopover(data, { alignLeft: true }));
     }
-
-    const emptyText = data.hasData && data.tokens.total === 0 ? t("zeroHistory") : t("noHistory");
-    const stats = renderSvgChart(targets.consumptionChart, {
-      points: data.points || [],
-      activeRange: data.range,
-      mode: chartMode,
-      emptyText,
-      ariaLabel: `${title} · ${yUnitLabelFor(data.range, chartMode)}`,
-    });
 
     const metaNodes = [];
     const addMeta = (labelKey, valText, warn = false) => {
@@ -1096,7 +1128,9 @@
   }
 
   const rangeControl = targets.ranges;
-  const rangeLabelKey = { "1m": "range1m", "1h": "range1h", "1d": "range1d", "7d": "range7d", "30d": "range30d" };
+  const rangeLabelKey = {
+    "1m": "range1m", "5m": "range5m", "1h": "range1h", "6h": "range6h", "1d": "range1d", "7d": "range7d", "30d": "range30d",
+  };
   for (const [id, key] of Object.entries(rangeLabelKey)) {
     const button = element("button", "ui-btn quiet");
     button.type = "button";
@@ -1144,7 +1178,18 @@
   }));
 
   function updateControls() {
-    for (const label of panel.querySelectorAll("[data-telemetry-label]")) label.textContent = t(label.dataset.telemetryLabel);
+    for (const root of [panel, overview]) {
+      for (const label of root.querySelectorAll("[data-telemetry-label]")) label.textContent = t(label.dataset.telemetryLabel);
+    }
+    targets.activityKey.replaceChildren(
+      ...[["requestAverage", "activityRequest"], ["inferredSpeed", "activityEstimate"], ["sseObserved", "activityStream"]]
+        .map(([style, label]) => element("span", `telemetry-speed-key is-${style}`, t(label))),
+    );
+    targets.overviewKey.replaceChildren(...Object.entries(agents).map(([agent, name]) => {
+      const marker = element("span", "telemetry-preview-client", name);
+      marker.dataset.speedAgent = agent;
+      return marker;
+    }), element("span", "", t("estimatedDashed")));
     for (const button of rangeControl.children) {
       button.textContent = t(button.dataset.labelKey);
       button.setAttribute("aria-pressed", String(button.dataset.range === range));
@@ -1184,32 +1229,88 @@
     targets.liveMeta.replaceChildren(pill, stampNode);
   }
 
-  function render(result) {
-    const { live, throughput, today, consumption, updatedAt } = result;
-    lastUpdatedAt = updatedAt || Date.now();
+  function latestRate(items, type, card) {
+    let latest = card?.latest ?? null;
+    for (const item of items) {
+      const sample = item.generation?.[type]?.latest;
+      if (sample && (!latest || sample.sampledAt > latest.sampledAt)) latest = sample;
+    }
+    return latest;
+  }
+
+  function renderActivity(live, report) {
+    if (!report) return;
+    const { cards, startAt, endAt } = report;
+    const points = Object.entries(cards).flatMap(([agent, data]) => agent === "character" ? []
+      : data.points.map(point => ({ ...point, agent })));
+    const stream = (cards.character?.stream?.series ?? []).filter(point => point.value != null)
+      .map(point => ({ ...point, agent: "character" }));
+    const isOverview = view === "overview";
+    renderSvgChart(isOverview ? targets.overviewActivity : targets.activityChart, {
+      points, stream, activeRange: "live", mode: "interval", liveMode: true, plot: "activity",
+      compact: isOverview, timeWindow: { startAt, endAt },
+      ariaLabel: `${t("liveChartTitle")} · tok/s`,
+      emptyText: t("speedNoSample"),
+    });
+    if (isOverview) return;
+
+    const states = { idle: "speedIdle", waiting: "speedWaiting", generating: "speedGenerating", tools: "speedTools" };
+    const entries = Object.entries(agents).map(([agent, name]) => {
+      const card = cards[agent];
+      const items = live.items.filter(item => item.agent === agent);
+      const active = items.filter(item => item.active || item.generationPhase === "generating");
+      const phase = ["generating", "waiting", "tools"].find(phase => active.some(item => item.generationPhase === phase))
+        ?? (!active.length && items.length ? "idle" : null);
+      const streamRate = card?.stream?.rate;
+      const summary = element("div", "telemetry-activity-agent");
+      summary.dataset.speedAgent = agent;
+      const heading = element("strong", "telemetry-activity-name", name);
+      const state = element("span", "telemetry-activity-state", streamRate != null
+        ? speed({ value: streamRate, accuracy: "estimated" }) : t(states[phase] || "speedUnknown"));
+      summary.append(heading, state);
+      const metric = latestRate(items, report.types[agent], card);
+      if (metric) {
+        const value = element("span", "telemetry-activity-stat", `${t("recentAverage")} ${speed(metric)}`);
+        value.title = `${t(agent === "codex" ? "modelWindow" : agent === "antigravity" ? "decodeWindow" : "visibleRequest")} · ${time(metric.sampledAt)}`;
+        summary.append(value);
+      }
+      const ttft = card?.ttft;
+      if (ttft) {
+        const value = element("span", "telemetry-activity-stat", `TTFT ${number(ttft.value)} ms`);
+        value.title = `${t(ttft.scope)} · ${time(ttft.sampledAt)}`;
+        summary.append(value);
+      }
+      return summary;
+    });
+    targets.activityAgents.replaceChildren(...entries);
+  }
+
+  function renderOverview({ live, throughput, today, consumption }) {
+    const recentSpeed = (agent, type) => latestRate(live.items.filter(item => item.agent === agent), type, throughput.cards[agent]);
+    const daily = metricBlock("daily", number(today.tokens.total));
+    const cache = today.cacheRate == null ? [] : [metricBlock("hit", percent(today.cacheRate))];
+    const codex = recentSpeed("codex", "model");
+    const antigravity = recentSpeed("antigravity", "decode");
+    targets.overviewSummary.replaceChildren(daily, ...cache,
+      metricBlock("overviewCodex", speed(codex), codex), metricBlock("overviewAntigravity", speed(antigravity), antigravity));
+    drawConsumption(targets.overviewConsumption, consumption, "interval", true);
+  }
+
+  function render(result, throughputOnly = false) {
+    const { live, throughput, detailThroughput, consumption, updatedAt } = result;
+    renderActivity(live, throughput);
+    if (view === "overview") {
+      if (!throughputOnly && result.today && consumption) renderOverview(result);
+      return;
+    }
     targets.status.hidden = true;
-    renderMeta(live, lastUpdatedAt);
-
-    const latestItem = live.items.find(item => item.usage?.value?.total != null);
-    const latestTotal = latestItem ? number(latestItem.usage.value.total) : t("missing");
-    const latestSub = latestItem
-      ? [t(latestItem.client || latestItem.agent), latestItem.model, clockTime(latestItem.usage.sampledAt || latestItem.at)].filter(Boolean).join(" · ")
-      : "";
-    const todaySub = today.cacheRate != null ? `${t("hit")} ${percent(today.cacheRate)}` : "";
-    const avgRateText = consumption?.perMinuteRate != null ? `${number(consumption.perMinuteRate, 1)} tok/min` : t("missing");
-    const avgRateSub = t("aggRateSub", { range: t(rangeLabelKey[consumption?.range || range] || "range1h") });
-    const activeClients = [...new Set((live.items || []).filter(i => i.active).map(i => t(i.client || i.agent)))];
-    const activeSub = activeClients.length ? activeClients.join(" · ") : "";
-
-    targets.summary.replaceChildren(
-      metricBlock("daily", number(today.tokens.total), null, todaySub),
-      metricBlock("latestSpend", latestTotal, latestItem?.usage, latestSub),
-      metricBlock("avgSpendRate", avgRateText, null, avgRateSub, buildRateInfoPopover(consumption, { alignLeft: true })),
-      metricBlock("active", number(live.active), null, activeSub),
-    );
+    if (targets.advanced.open) renderLiveSection(live, detailThroughput);
+    if (throughputOnly) return;
     renderConsumption(consumption);
-    renderLiveSection(live, throughput);
-    renderAgents(live.items);
+    if (targets.advanced.open) {
+      renderMeta(live, updatedAt);
+      renderAgents(live.items);
+    }
     if (!firstRendered) {
       firstRendered = true;
       if (persistenceHooks && typeof persistenceHooks.onFirstRender === "function") {
@@ -1218,64 +1319,72 @@
     }
   }
 
-  // Re-adapt X-axis tick density whenever the chart width changes.
-  if (typeof ResizeObserver === "function" && targets.consumptionChart) {
-    let lastObservedW = 0;
-    const ro = new ResizeObserver(() => {
-      if (!enabled || !last) return;
-      const w = Math.round(targets.consumptionChart.clientWidth || 0);
-      if (w > 0 && Math.abs(w - lastObservedW) >= 24) {
-        lastObservedW = w;
-        renderConsumption(last.consumption);
-        renderLiveSection(last.live, last.throughput);
+  if (typeof ResizeObserver === "function") {
+    const widths = new WeakMap();
+    const observer = new ResizeObserver(entries => {
+      let redraw = false;
+      for (const { target, contentRect } of entries) {
+        const width = Math.round(contentRect.width);
+        if (width > 0 && Math.abs(width - (widths.get(target) ?? 0)) >= 16) {
+          widths.set(target, width);
+          redraw = true;
+        }
       }
+      if (redraw && view && last) render(last);
     });
-    ro.observe(targets.consumptionChart);
+    for (const host of [targets.activityChart, targets.consumptionChart, targets.overviewActivity, targets.overviewConsumption]) {
+      observer.observe(host);
+    }
   }
 
   function schedule(delay, { nudge = false, throughputOnly = false } = {}) {
     clearTimeout(timer);
     const request = ++generation;
-    if (!enabled || document.hidden) return;
+    if (!view || document.hidden) return;
     timer = setTimeout(async () => {
+      const overview = view === "overview";
       const result = await window.dashboardAPI.workspaceAction({
         type: "get-telemetry",
-        range,
-        filters,
+        range: overview ? "1h" : range,
+        filters: overview ? {} : { ...filters },
         nudge,
-        throughput: { range: speedRange, agent: speedAgent, model: speedModel, sessionId: speedSession, codexType: codexSpeedType },
+        ...(overview || !targets.advanced.open ? {} : {
+          detailThroughput: { range: speedRange, agent: speedAgent, model: speedModel, sessionId: speedSession, codexType: codexSpeedType },
+        }),
         throughputOnly,
       }).catch(() => null);
-      if (request !== generation) return;
-      if (document.hidden) return;
+      if (request !== generation || document.hidden) return;
       if (!result?.live) {
         targets.status.hidden = false;
         targets.status.textContent = t("unavailable");
-        schedule(9000, { nudge: false });
+        if (overview && !last) targets.overviewSummary.replaceChildren(element("div", "note", t("unavailable")));
+        schedule(9000);
         return;
       }
       last = { ...last, ...result };
-      if (throughputOnly) renderLiveSection(last.live, last.throughput);
-      else {
-        lastFullRefresh = Date.now();
-        render(last);
-      }
+      if (!throughputOnly) lastFullRefresh = Date.now();
+      render(last, throughputOnly);
       const active = result.live.active > 0 || result.live.rate != null;
-      const animate = speedRange === "1m";
-      const speedOnly = animate && !active && Date.now() - lastFullRefresh < 9000;
-      schedule(active || animate ? 1000 : 10_000, { nudge: !speedOnly, throughputOnly: speedOnly });
+      const refreshAfter = active ? 1000 : 2500;
+      const speedOnly = Date.now() + refreshAfter - lastFullRefresh < (active ? 4000 : 10_000);
+      schedule(refreshAfter, { nudge: !speedOnly, throughputOnly: speedOnly });
     }, delay);
   }
 
+  targets.advanced.addEventListener("toggle", () => {
+    if (view === "telemetry" && targets.advanced.open) schedule(0);
+  });
+
   if (typeof window.dashboardAPI?.onTelemetryUpdated === "function") {
-    window.dashboardAPI.onTelemetryUpdated(() => {
-      if (!enabled || document.hidden) return;
-      schedule(80, { nudge: false });
+    window.dashboardAPI.onTelemetryUpdated(event => {
+      if (!view || document.hidden) return;
+      const speedOnly = event?.kind !== "record" && Date.now() - lastFullRefresh < 4000;
+      schedule(80, { throughputOnly: speedOnly });
     });
   }
 
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden && enabled) schedule(0, { nudge: true });
+    if (!document.hidden && view) schedule(0, { nudge: true });
   });
 
   window.workspaceTelemetry = {
@@ -1294,16 +1403,25 @@
       persistenceHooks = hooks && typeof hooks === "object" ? hooks : null;
     },
     getUiState: currentUiState,
-    show(visible, locale = "en") {
-      if (lang !== locale || !last) {
+    show(nextView, locale = "en") {
+      const changedLocale = lang !== locale;
+      if (changedLocale || view !== nextView || !last) {
         lang = locale;
         updateControls();
-        if (last && visible) render(last);
       }
-      if (enabled === visible) return;
-      enabled = visible;
-      panel.hidden = !visible;
-      if (visible && !last) targets.status.textContent = t("waiting");
+      if (view === nextView) {
+        if (changedLocale && last) render(last);
+        return;
+      }
+      view = nextView;
+      last = null;
+      lastFullRefresh = 0;
+      panel.hidden = view !== "telemetry";
+      overview.hidden = view !== "overview";
+      if (view === "telemetry") {
+        targets.status.hidden = false;
+        targets.status.textContent = t("waiting");
+      }
       schedule(0, { nudge: true });
     },
   };

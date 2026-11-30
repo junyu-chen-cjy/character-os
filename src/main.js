@@ -5557,13 +5557,15 @@ async function runWorkspaceActionFromDashboard(payload) {
     const days = range === "30d" ? 30 : range === "7d" ? 7 : 1;
     const live = liveSnapshot(telemetry, _state.getLastSessionSnapshot().sessions);
     const throughput = telemetry.throughput(payload.throughput, live);
-    if (payload.throughputOnly === true) return { live, throughput };
+    const detailThroughput = payload.detailThroughput ? telemetry.throughput(payload.detailThroughput, live) : null;
+    if (payload.throughputOnly === true) return { live, throughput, detailThroughput };
     return {
       live,
       throughput,
       today: telemetry.history(1),
       consumption: telemetry.consumption(range, payload.filters),
       history: telemetry.history(days, payload.filters),
+      detailThroughput,
       updatedAt: Date.now(),
     };
   }

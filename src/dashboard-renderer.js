@@ -3576,7 +3576,8 @@ function renderWorkspaceChrome(sessions) {
   const showQuotasDetail = workspaceView === "quotas";
   const showTelemetry = workspaceView === "telemetry" && !quick.active;
   if (contentEl) contentEl.hidden = showQuotasDetail || showTelemetry;
-  window.workspaceTelemetry?.show(showTelemetry, i18nPayload?.lang || "en");
+  const showTelemetryOverview = workspaceView === "overview" && !quick.active;
+  window.workspaceTelemetry?.show(showTelemetry ? "telemetry" : showTelemetryOverview ? "overview" : null, i18nPayload?.lang || "en");
   if (wsQuotasPanelEl) wsQuotasPanelEl.hidden = !showQuotasDetail;
 
   if (wsQuotaTitleEl) wsQuotaTitleEl.textContent = wt("quotasTitle");
@@ -3822,6 +3823,9 @@ function initWorkspaceControls() {
   });
   if (!hasWorkspaceDom()) return;
 
+  document.getElementById("wsOpenTelemetry")?.addEventListener("click", () => {
+    switchWorkspaceView("telemetry", { explicit: true });
+  });
   if (wsNavEl) {
     wsNavEl.addEventListener("click", (event) => {
       const btn = event.target.closest("[data-ws-view]");

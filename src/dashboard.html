@@ -62,69 +62,103 @@
       </header>
       <div id="quickBanner" class="quick-banner" role="status" aria-live="polite" hidden></div>
       <div class="scroll">
+        <section id="wsTelemetryOverview" class="telemetry-overview" hidden>
+          <div class="telemetry-card">
+            <div class="telemetry-card-head">
+              <h2 class="block-title" data-telemetry-label="live"></h2>
+              <button type="button" id="wsOpenTelemetry" class="ui-btn quiet" data-telemetry-label="openTelemetry"></button>
+            </div>
+            <dl data-telemetry="overviewSummary" class="telemetry-metrics"></dl>
+            <div class="telemetry-preview-grid">
+              <section>
+                <h3 data-telemetry-label="liveChartTitle"></h3>
+                <div class="telemetry-chart-host" data-telemetry="overviewActivity"></div>
+                <div class="telemetry-preview-key" data-telemetry="overviewKey"></div>
+              </section>
+              <section>
+                <h3 data-telemetry-label="previewConsumption"></h3>
+                <div class="telemetry-chart-host" data-telemetry="overviewConsumption"></div>
+              </section>
+            </div>
+          </div>
+        </section>
         <main id="content" class="content" aria-live="polite" data-language-picker-boundary></main>
 
         <section id="wsTelemetryPanel" class="telemetry-page" hidden>
-          <div class="telemetry-topbar">
-            <p data-telemetry="status" class="note" role="status"></p>
-            <div class="telemetry-live-meta" data-telemetry="liveMeta"></div>
-          </div>
+          <p data-telemetry="status" class="note" role="status" hidden></p>
           <section class="telemetry-section">
-            <h2 class="block-title" data-telemetry-label="live"></h2>
-            <dl data-telemetry="summary" class="telemetry-metrics telemetry-summary"></dl>
+            <h2 class="block-title" data-telemetry-label="liveStreamSection"></h2>
+            <div class="telemetry-card">
+              <div class="telemetry-card-head">
+                <h3 data-telemetry-label="liveChartTitle"></h3>
+                <span class="telemetry-chart-unit">tok/s</span>
+              </div>
+              <div class="telemetry-activity-agents" data-telemetry="activityAgents"></div>
+              <div class="telemetry-chart-host" data-telemetry="activityChart"></div>
+              <div class="telemetry-speed-series-keys" data-telemetry="activityKey"></div>
+            </div>
           </section>
           <section class="telemetry-section">
             <div class="block-head telemetry-head-wrap">
               <h2 class="block-title" data-telemetry-label="consumptionSection"></h2>
-              <div class="telemetry-controls">
-                <div class="telemetry-period" data-telemetry="ranges"></div>
-                <div class="telemetry-period" data-telemetry="chartModes"></div>
-              </div>
+              <div class="telemetry-period" data-telemetry="chartModes"></div>
             </div>
-            <div class="telemetry-filters" data-telemetry="filters"></div>
             <div class="telemetry-card">
+              <div class="telemetry-period" data-telemetry="ranges"></div>
               <div class="telemetry-card-head">
                 <h3 data-telemetry="consumptionTitle"></h3>
-                <div class="telemetry-rate-wrap" data-telemetry="consumptionRate"></div>
+                <span class="telemetry-chart-unit" data-telemetry="consumptionTotal"></span>
               </div>
-              <div class="telemetry-chart-meta" data-telemetry="consumptionMeta"></div>
+              <p class="note" data-telemetry="consumptionScope" hidden></p>
               <div class="telemetry-chart-host" data-telemetry="consumptionChart"></div>
-              <p class="note" data-telemetry-label="rateDistinction"></p>
-              <p class="note" data-telemetry="latestRequest"></p>
-            </div>
-            <div class="telemetry-card">
-              <h3 data-telemetry-label="composition"></h3>
-              <dl data-telemetry="composition" class="telemetry-metrics telemetry-small-metrics"></dl>
-              <p class="note" data-telemetry-label="subset"></p>
-              <p class="note" data-telemetry="historySources"></p>
             </div>
           </section>
-          <section class="telemetry-section">
-            <div class="telemetry-card-head telemetry-head-wrap">
-              <h2 class="block-title" data-telemetry-label="liveStreamSection"></h2>
-              <div class="telemetry-period" data-telemetry="speedModes">
-                <button type="button" class="ui-btn" data-speed-mode="live" data-telemetry-label="speedLiveMode"></button>
-                <button type="button" class="ui-btn" data-speed-mode="history" data-telemetry-label="speedHistoryMode"></button>
+          <details class="telemetry-advanced" data-telemetry="advanced">
+            <summary data-telemetry-label="advanced"></summary>
+            <div class="telemetry-topbar">
+              <div class="telemetry-live-meta" data-telemetry="liveMeta"></div>
+            </div>
+            <section class="telemetry-section">
+              <h2 class="block-title" data-telemetry-label="consumptionDetails"></h2>
+              <div class="telemetry-filters" data-telemetry="filters"></div>
+              <div class="telemetry-card">
+                <div class="telemetry-rate-wrap" data-telemetry="consumptionRate"></div>
+                <div class="telemetry-chart-meta" data-telemetry="consumptionMeta"></div>
+                <p class="note" data-telemetry-label="rateDistinction"></p>
+                <p class="note" data-telemetry="latestRequest"></p>
+                <h3 data-telemetry-label="composition"></h3>
+                <dl data-telemetry="composition" class="telemetry-metrics telemetry-small-metrics"></dl>
+                <p class="note" data-telemetry-label="subset"></p>
+                <p class="note" data-telemetry="historySources"></p>
               </div>
-              <div class="telemetry-period" data-telemetry="speedRanges">
-                <button type="button" class="ui-btn" data-speed-range="1m" data-telemetry-label="speed60"></button>
-                <button type="button" class="ui-btn" data-speed-range="5m" data-telemetry-label="speedFive"></button>
-                <button type="button" class="ui-btn" data-speed-range="15m" data-telemetry-label="speedFifteen"></button>
-                <button type="button" class="ui-btn" data-speed-range="1h" data-telemetry-label="speedHour"></button>
-                <button type="button" class="ui-btn" data-speed-range="6h" data-telemetry-label="speedSixHours"></button>
+            </section>
+            <section class="telemetry-section">
+              <div class="telemetry-card-head telemetry-head-wrap">
+                <h2 class="block-title" data-telemetry-label="speedHistoryMode"></h2>
+                <div class="telemetry-period" data-telemetry="speedModes">
+                  <button type="button" class="ui-btn" data-speed-mode="live" data-telemetry-label="speedLiveMode"></button>
+                  <button type="button" class="ui-btn" data-speed-mode="history" data-telemetry-label="speedHistoryMode"></button>
+                </div>
+                <div class="telemetry-period" data-telemetry="speedRanges">
+                  <button type="button" class="ui-btn" data-speed-range="1m" data-telemetry-label="speed60"></button>
+                  <button type="button" class="ui-btn" data-speed-range="5m" data-telemetry-label="speedFive"></button>
+                  <button type="button" class="ui-btn" data-speed-range="15m" data-telemetry-label="speedFifteen"></button>
+                  <button type="button" class="ui-btn" data-speed-range="1h" data-telemetry-label="speedHour"></button>
+                  <button type="button" class="ui-btn" data-speed-range="6h" data-telemetry-label="speedSixHours"></button>
+                </div>
               </div>
-            </div>
-            <div class="telemetry-speed-legend" data-telemetry="speedLegend"></div>
-            <div class="telemetry-filters telemetry-speed-scopes">
-              <label class="telemetry-filter"><span data-telemetry-label="speedModel"></span><select class="ui-btn quiet" data-telemetry="speedModel"></select></label>
-              <label class="telemetry-filter"><span data-telemetry-label="speedSession"></span><select class="ui-btn quiet" data-telemetry="speedSession"></select></label>
-            </div>
-            <div class="telemetry-generation-charts" data-telemetry="generationCharts"></div>
-          </section>
-          <section class="telemetry-section">
-            <h2 class="block-title" data-telemetry-label="details"></h2>
-            <div class="telemetry-agents" data-telemetry="agents"></div>
-          </section>
+              <div class="telemetry-speed-legend" data-telemetry="speedLegend"></div>
+              <div class="telemetry-filters telemetry-speed-scopes">
+                <label class="telemetry-filter"><span data-telemetry-label="speedModel"></span><select class="ui-btn quiet" data-telemetry="speedModel"></select></label>
+                <label class="telemetry-filter"><span data-telemetry-label="speedSession"></span><select class="ui-btn quiet" data-telemetry="speedSession"></select></label>
+              </div>
+              <div class="telemetry-generation-charts" data-telemetry="generationCharts"></div>
+            </section>
+            <section class="telemetry-section">
+              <h2 class="block-title" data-telemetry-label="details"></h2>
+              <div class="telemetry-agents" data-telemetry="agents"></div>
+            </section>
+          </details>
         </section>
 
         <section id="wsQuotasPanel" class="quotas-panel" hidden>

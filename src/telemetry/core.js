@@ -387,35 +387,25 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
   }
 
   function consumption(range = "1h", filters = {}) {
-    const validRanges = ["1m", "1h", "1d", "7d", "30d"];
-    const activeRange = validRanges.includes(range) ? range : "1h";
+    const rolling = {
+      "1m": [5_000, 12], "5m": [15_000, 20], "1h": [60_000, 60],
+      "6h": [600_000, 36], "1d": [3_600_000, 24],
+    };
+    const activeRange = Object.hasOwn(rolling, range) || range === "7d" || range === "30d" ? range : "1h";
     const currentNow = now();
     const dimensions = ["client", "model", "effort", "projectId", "sessionId", "id"];
     const selected = dimensions.map(key => label(filters?.[key]));
 
     let starts;
-    let bucketMs = 60_000;
-    if (activeRange === "1m") {
-      // 12 x 5-second buckets covering the last 60 seconds
-      bucketMs = 5_000;
+    let bucketMs = 86_400_000;
+    if (Object.hasOwn(rolling, activeRange)) {
+      const [size, count] = rolling[activeRange];
+      bucketMs = size;
       const endBucket = Math.floor(currentNow / bucketMs) * bucketMs + bucketMs;
-      starts = Array.from({ length: 13 }, (_, i) => endBucket - (12 - i) * bucketMs);
-    } else if (activeRange === "1h") {
-      // 60 x 1-minute buckets covering the last 60 minutes (per-minute token spend)
-      bucketMs = 60_000;
-      const endBucket = Math.floor(currentNow / bucketMs) * bucketMs + bucketMs;
-      starts = Array.from({ length: 61 }, (_, i) => endBucket - (60 - i) * bucketMs);
+      starts = Array.from({ length: count + 1 }, (_, i) => endBucket - (count - i) * bucketMs);
     } else {
-      const days = activeRange === "30d" ? 30 : activeRange === "7d" ? 7 : 1;
-      const dayStarts = Array.from({ length: days + 1 }, (_, i) => localDay(currentNow, i - days + 1));
-      if (days === 1) {
-        bucketMs = 3_600_000;
-        const hourCount = Math.max(1, Math.round((dayStarts[1] - dayStarts[0]) / bucketMs));
-        starts = Array.from({ length: hourCount + 1 }, (_, i) => dayStarts[0] + i * bucketMs);
-      } else {
-        bucketMs = 86_400_000;
-        starts = dayStarts;
-      }
+      const days = activeRange === "30d" ? 30 : 7;
+      starts = Array.from({ length: days + 1 }, (_, i) => localDay(currentNow, i - days + 1));
     }
 
     const startAt = starts[0];
@@ -458,6 +448,7 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
     let runningTotal = 0;
     let runningRequests = 0;
     let hasSeenTokenValue = false;
+    const runningClients = new Map();
     const runningParts = { input: null, uncached: null, cached: null, output: null, reasoning: null };
     const addPart = (key, val) => {
       if (val == null) return;
@@ -470,6 +461,12 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
       const isCurrent = bucketStart <= currentNow && currentNow < bucketEnd;
       const stats = summarize(entries);
       const tokenRecords = entries.filter(r => INPUTS.some(k => r.tokens[k] !== null));
+      const clients = new Map();
+      for (const row of tokenRecords) {
+        if (row.tokens.total === null) continue;
+        clients.set(row.client, (clients.get(row.client) ?? 0) + row.tokens.total);
+        runningClients.set(row.client, (runningClients.get(row.client) ?? 0) + row.tokens.total);
+      }
       const hasData = tokenRecords.length > 0 && stats.tokens.total !== null;
       if (hasData) {
         runningTotal += stats.tokens.total;
@@ -489,6 +486,8 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
         cumulative: cumulativeReady ? runningTotal : null,
         cumulativeRequests: isFuture ? 0 : runningRequests,
         cumulativeTokens: cumulativeReady ? { ...runningParts, total: runningTotal } : null,
+        clients: [...clients],
+        cumulativeClients: cumulativeReady ? [...runningClients] : [],
         tokens: stats.tokens,
       };
     });

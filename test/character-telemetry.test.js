@@ -441,7 +441,7 @@ test("generation replay merges timing state at the old checkpoint without replay
   assert.deepEqual(cursor.state, { counted: 3, generation: 3 });
 });
 
-test("consumption trend supports 1m/1h/1d/7d/30d, cumulative curve, session filter, change subscription, and no-data vs zero", () => {
+test("consumption trend keeps exact per-client totals and missing-vs-zero semantics across all ranges", () => {
   let now = new Date(2026, 10, 29, 16, 10, 30).getTime();
   const events = [];
   const telemetry = createTelemetry({ now: () => now });
@@ -482,6 +482,22 @@ test("consumption trend supports 1m/1h/1d/7d/30d, cumulative curve, session filt
   const lastPoint = hour.points.at(-1);
   assert.equal(lastPoint.value, 3300);
   assert.equal(lastPoint.cumulative, 3300);
+  const expectedClients = { "antigravity-desktop": 3300, "codex-desktop": 0 };
+  assert.deepEqual(Object.fromEntries(lastPoint.clients), expectedClients);
+  assert.deepEqual(Object.fromEntries(lastPoint.cumulativeClients), expectedClients);
+
+  const ranges = { "1m": 12, "5m": 20, "1h": 60, "6h": 36, "1d": 24, "7d": 7, "30d": 30 };
+  for (const [range, count] of Object.entries(ranges)) {
+    const data = telemetry.consumption(range);
+    assert.equal(data.range, range);
+    assert.equal(data.points.length, count);
+    assert.equal(data.points.at(-1).cumulative, 3300);
+    assert.deepEqual(Object.fromEntries(data.points.at(-1).cumulativeClients), expectedClients);
+    assert.deepEqual(data.points[0].clients, []);
+    assert.equal(data.points[0].value, null);
+  }
+  const onlyAntigravity = telemetry.consumption("5m", { client: "antigravity-desktop" });
+  assert.deepEqual(Object.fromEntries(onlyAntigravity.points.at(-1).cumulativeClients), { "antigravity-desktop": 3300 });
 
   // Filter strictly to zero-token session -> hasData=true, total=0 (NOT null!)
   const zeroFiltered = telemetry.consumption("1m", { sessionId: zeroSession });
