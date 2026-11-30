@@ -190,7 +190,7 @@ describe("macOS Dock visibility coordinator", () => {
     ]);
   });
 
-  it("drops to accessory for companion chat over another Space even when Workspace is open, and restores regular on focus/collapse", async () => {
+  it("keeps registered ordinary windows regular while moving between desktop and fullscreen Spaces", async () => {
     const calls = [];
     const workspace = new EventEmitter();
     workspace._focused = false;
@@ -208,35 +208,20 @@ describe("macOS Dock visibility coordinator", () => {
     coordinator.registerStandardWindow(workspace);
     assert.strictEqual(coordinator.isRegularActive(), true);
 
-    // User switches to a fullscreen Space or another app (Workspace unfocused) and clicks pet to open chat
-    coordinator.enterCompanionOverlay();
+    const afterRegister = calls.length;
+    workspace.emit("blur");
+    coordinator.setThirdPartyFullscreenSpace(true);
+    await coordinator.apply(false);
+    assert.strictEqual(coordinator.isRegularActive(), true);
+    assert.strictEqual(calls.length, afterRegister);
+
+    workspace.emit("focus");
+    assert.strictEqual(coordinator.prepareStandardWindow().transitioned, false);
+    assert.strictEqual(calls.length, afterRegister);
+
+    workspace.emit("closed");
+    await new Promise((r) => setImmediate(r));
     assert.strictEqual(coordinator.isRegularActive(), false);
     assert.deepStrictEqual(calls.slice(-2), [["policy", "accessory"], ["reapply"]]);
-
-    // User clicks Workspace again -> immediately restores regular
-    workspace._focused = true;
-    workspace.emit("focus");
-    assert.strictEqual(coordinator.isRegularActive(), true);
-
-    // Background fullscreen-space polling must NOT drop standard windows out of regular policy
-    workspace._focused = false;
-    coordinator.setThirdPartyFullscreenSpace(true);
-    assert.strictEqual(coordinator.isRegularActive(), true);
-
-    // Entering companion overlay while Workspace is NOT focused drops to accessory;
-    // re-opening standard window returns { transitioned: true, settleMs > 0 }
-    coordinator.enterCompanionOverlay();
-    assert.strictEqual(coordinator.isRegularActive(), false);
-    const prepared = coordinator.prepareStandardWindow();
-    assert.strictEqual(prepared.transitioned, true);
-    assert.ok(prepared.settleMs > 0);
-    assert.strictEqual(coordinator.isRegularActive(), true);
-
-    // Entering companion overlay while Workspace is NOT focused drops to accessory; collapsing restores regular
-    coordinator.enterCompanionOverlay();
-    assert.strictEqual(coordinator.isRegularActive(), false);
-    coordinator.leaveCompanionOverlay();
-    await new Promise((r) => setImmediate(r));
-    assert.strictEqual(coordinator.isRegularActive(), true);
   });
 });

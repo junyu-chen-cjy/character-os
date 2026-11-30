@@ -35,6 +35,7 @@ let selSetMovable = null;
 let selSetIgnoresMouseEvents = null;
 let selIgnoresMouseEvents = null;
 let selMakeKeyAndOrderFront = null;
+let selMakeMainWindow = null;
 let selActivateIgnoringOtherApps = null;
 let selLevel = null;
 let selSetLevel = null;
@@ -76,6 +77,8 @@ function initObjc() {
     msgLong: libobjc.func("objc_msgSend", "long", ["void *", "void *"]),
     msgPtrInt: libobjc.func("objc_msgSend", "void *", ["void *", "void *", "int"]),
     msgPtrPtr: libobjc.func("objc_msgSend", "void *", ["void *", "void *", "void *"]),
+    msgVoid: libobjc.func("objc_msgSend", "void", ["void *", "void *"]),
+    msgVoidPtr: libobjc.func("objc_msgSend", "void", ["void *", "void *", "void *"]),
     msgVoidULong: libobjc.func("objc_msgSend", "void", ["void *", "void *", "ulong"]),
     msgVoidLong: libobjc.func("objc_msgSend", "void", ["void *", "void *", "long"]),
     msgVoidBool: libobjc.func("objc_msgSend", "void", ["void *", "void *", "bool"]),
@@ -91,6 +94,7 @@ function initObjc() {
   selSetIgnoresMouseEvents = sel_registerName("setIgnoresMouseEvents:");
   selIgnoresMouseEvents = sel_registerName("ignoresMouseEvents");
   selMakeKeyAndOrderFront = sel_registerName("makeKeyAndOrderFront:");
+  selMakeMainWindow = sel_registerName("makeMainWindow");
   selActivateIgnoringOtherApps = sel_registerName("activateIgnoringOtherApps:");
   selLevel = sel_registerName("level");
   selSetLevel = sel_registerName("setLevel:");
@@ -722,12 +726,43 @@ function applyOrdinaryMacWindowBehavior(browserWindow) {
   }
 }
 
+function orderOrdinaryWindow(win) {
+  if (!isMac || typeof win.getNativeWindowHandle !== "function") return false;
+  try {
+    const { msgPtr, msgVoid, msgVoidPtr } = initObjc();
+    const view = nativeHandleToPointer(win.getNativeWindowHandle());
+    const window = view && msgPtr(view, selWindow);
+    if (!window) return false;
+    msgVoid(window, selMakeMainWindow);
+    msgVoidPtr(window, selMakeKeyAndOrderFront, null);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Existing windows can be visible in Electron while on a different Space.
+// Choose the ordinary target before asking macOS to activate the application.
+function revealOrdinaryMacWindow(win, app, { orderWindow = orderOrdinaryWindow, isAppActive = isMacAppActive } = {}) {
+  if (win.isMinimized?.()) win.restore?.();
+  if (!win.isVisible?.()) {
+    // Electron's first show also sets its native visibility intent.
+    win.show();
+    return;
+  }
+  if (!orderWindow(win)) win.focus?.();
+  if ((!isAppActive() || !win.isFocused?.()) && typeof app?.focus === "function") {
+    try { app.focus({ steal: true }); } catch {}
+  }
+}
+
 module.exports = {
   applyStationaryCollectionBehavior,
   deDelegateWindowFromStationarySpace,
   applyActiveSpaceWindowBehavior,
   applyCompanionPanelBehavior,
   applyOrdinaryMacWindowBehavior,
+  revealOrdinaryMacWindow,
   ensureNormalMacWindowLevel,
   getNativeWindowLevel,
   isNativeKeyWindow,

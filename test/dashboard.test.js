@@ -278,7 +278,8 @@ describe("dashboard window", () => {
     dashboard.showDashboard({ source: "settings" });
     assert.deepStrictEqual(win.setBoundsCalls, []);
     assert.deepStrictEqual(ordinaryOpens, [win, win]);
-    assert.strictEqual(win.focusCount, 0);
+    assert.strictEqual(win.focusCount, 1, "an existing window receives explicit focus when no native handle is available");
+    assert.strictEqual(win.shownCount, 1, "an ordinary reopen keeps the same visible host");
     win.emit("close", { preventDefault() { assert.fail("native close must proceed"); } });
   });
 

@@ -4875,8 +4875,6 @@ const chatWindow = require("./chat-window").createChatWindow({
     void _settingsController.applyUpdate("chatAutoExpandOnSend", Boolean(enabled));
   },
   onBeforeOpen: () => { try { _petHalo?.notifyImmediateSuppression?.(); } catch {} },
-  onBeforeCompanionFocus: () => { if (isMac) _menu.enterCompanionOverlay(); },
-  onCompanionCollapsed: () => { if (isMac) _menu.leaveCompanionOverlay(); },
   onLayoutChanged: () => { try { topmostRuntime?.syncImeEditingPetDodge?.(); } catch {} },
   getAnchorContext: () => {
     try {

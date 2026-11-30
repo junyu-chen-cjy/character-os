@@ -11,7 +11,7 @@ const {
 } = require("./text-scale");
 const { createDashboardHost } = require("./dashboard-host");
 const { createDashboardQuickMode } = require("./dashboard-quick-mode");
-const { applyOrdinaryMacWindowBehavior } = require("./mac-window");
+const { applyOrdinaryMacWindowBehavior, revealOrdinaryMacWindow } = require("./mac-window");
 
 const DEFAULT_WIDTH = 480;
 const DEFAULT_HEIGHT = 600;
@@ -133,10 +133,7 @@ module.exports = function initDashboard(ctx) {
     const runShow = () => {
       if (win !== dashboardWindow || (typeof win.isDestroyed === "function" && win.isDestroyed())) return;
       applyOrdinaryMacWindowBehavior(win);
-      if (ctx.app && typeof ctx.app.focus === "function") {
-        try { ctx.app.focus({ steal: true }); } catch {}
-      }
-      win.show();
+      revealOrdinaryMacWindow(win, ctx.app);
       if (typeof afterShow === "function") afterShow();
     };
     if (settleMs > 0) {
@@ -756,7 +753,7 @@ module.exports = function initDashboard(ctx) {
     // the user never focuses a blank parked host.
     quickMode.endForOrdinaryOpen();
     if (dashboardWindow && !dashboardWindow.isDestroyed()) {
-      if (typeof dashboardWindow.isMinimized === "function" && dashboardWindow.isMinimized()
+      if (platform !== "darwin" && typeof dashboardWindow.isMinimized === "function" && dashboardWindow.isMinimized()
           && typeof dashboardWindow.restore === "function") {
         dashboardWindow.restore();
       }

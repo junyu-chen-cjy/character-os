@@ -300,18 +300,20 @@ describe("Phase A: halo proximity and macOS window lifecycle", () => {
     let petHitRect = { left: 1200, top: 650, right: 1340, bottom: 810 };
     const posLog = [];
     const boundsLog = [];
-    const companionEvents = [];
+    const calls = [];
+    let createdCount = 0;
     let resizableLog = [];
     class FakeWin extends EventEmitter {
       constructor(opts) {
         super();
         this.opts = opts;
         createdWin = this;
+        createdCount++;
         this._visible = false;
         this._focused = false;
         this._bounds = { x: opts.x || 0, y: opts.y || 0, width: opts.width || 368, height: opts.height || 50 };
         this.webContents = new EventEmitter();
-        this.webContents.send = () => {};
+        this.webContents.send = (name) => { if (name === "chat:focus-input") calls.push(name); };
         this.webContents.focus = () => {};
         this.webContents.isDestroyed = () => false;
         this.webContents.setWindowOpenHandler = () => {};
@@ -327,11 +329,11 @@ describe("Phase A: halo proximity and macOS window lifecycle", () => {
       setMinimumSize() {}
       setMaximumSize() {}
       setBackgroundColor() {}
-      setVisibleOnAllWorkspaces() {}
-      show() { this._visible = true; this._focused = true; }
-      showInactive() { this._visible = true; }
+      setVisibleOnAllWorkspaces() { calls.push("workspace-policy"); }
+      show() { calls.push("show"); this._visible = true; this._focused = true; }
+      showInactive() { calls.push("showInactive"); this._visible = true; }
       hide() { this._visible = false; this._focused = false; }
-      focus() { this._focused = true; }
+      focus() { calls.push("focus"); this._focused = true; }
       setTitle() {}
       setAlwaysOnTop() {}
       getPosition() { return [this._bounds.x, this._bounds.y]; }
@@ -341,7 +343,7 @@ describe("Phase A: halo proximity and macOS window lifecycle", () => {
       loadFile() { return Promise.resolve(); }
     }
     const cmd = createChatWindow({
-      app: { getPath: () => tmp, focus: () => {} },
+      app: { getPath: () => tmp, focus: () => assert.fail("panel must not activate the app") },
       BrowserWindow: FakeWin,
       ipcMain: { handle: (c, fn) => handlers.set(c, fn), on: (c, fn) => listeners.set(c, fn) },
       screen: {
@@ -353,8 +355,6 @@ describe("Phase A: halo proximity and macOS window lifecycle", () => {
       shell: { openExternal: () => Promise.resolve() },
       getLang: () => "zh",
       isAppQuitting: () => false,
-      onBeforeCompanionFocus: () => { companionEvents.push("enter"); },
-      onCompanionCollapsed: () => { companionEvents.push("leave"); },
       getAnchorContext: () => ({ petHitRect, workArea: { x: 0, y: 25, width: 1440, height: 875 }, haloBounds: null }),
     });
 
@@ -367,7 +367,6 @@ describe("Phase A: halo proximity and macOS window lifecycle", () => {
       assert.equal(createdWin.opts.type, "panel", "macOS companion panel must use non-activating panel window type");
     }
     assert.equal(createdWin.opts.webPreferences?.backgroundThrottling, false);
-    assert.ok(companionEvents.includes("enter"), "opening companion chat must notify before focusing");
     createdWin.emit("ready-to-show");
     assert.equal(createdWin.isVisible(), true);
 
@@ -379,8 +378,17 @@ describe("Phase A: halo proximity and macOS window lifecycle", () => {
     assert.equal(cmd.getPanelMode(), "compact");
 
     // Expand to full chat mode -> resizable becomes true, size expands cleanly
+    calls.length = 0;
     cmd.setPanelMode("expanded");
     assert.equal(cmd.getPanelMode(), "expanded");
+    assert.deepEqual(calls, ["focus", "chat:focus-input"], "retrieve native panel key only if it lost focus");
+    calls.length = 0;
+    cmd.setPanelMode("compact");
+    assert.deepEqual(calls, ["chat:focus-input"], "visible panel resize must not show, focus or change Space membership");
+    calls.length = 0;
+    cmd.setPanelMode("expanded");
+    assert.equal(createdCount, 1);
+    assert.deepEqual(calls, ["chat:focus-input"]);
     assert.equal(resizableLog.at(-1), true);
     assert.ok(boundsLog.at(-1).height >= 320);
 
@@ -396,7 +404,6 @@ describe("Phase A: halo proximity and macOS window lifecycle", () => {
     cmd.setPanelMode("collapsed");
     assert.equal(cmd.getPanelMode(), "collapsed");
     assert.equal(createdWin.isVisible(), false);
-    assert.equal(companionEvents.at(-1), "leave");
 
     // Pet left-click toggle: collapsed -> compact, compact -> collapsed, expanded -> collapsed
     assert.equal(cmd.toggleFromPet(), "compact");

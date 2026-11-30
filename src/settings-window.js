@@ -9,7 +9,7 @@ const {
   getSettingsWindowTaskbarDetails,
 } = require("./settings-window-icon");
 const { clampTextScale, scaleWidth, scaleHeight, applyZoomToWindow } = require("./text-scale");
-const { applyOrdinaryMacWindowBehavior } = require("./mac-window");
+const { applyOrdinaryMacWindowBehavior, revealOrdinaryMacWindow } = require("./mac-window");
 
 const DEFAULT_WIDTH = 800;
 const DEFAULT_HEIGHT = 660;
@@ -404,7 +404,7 @@ function createSettingsWindowRuntime(options = {}) {
     if (!isLiveWindow(win)) return false;
     if (typeof options.onBeforeShow === "function") options.onBeforeShow();
     if (
-      showOptions.restoreMinimized
+      !isMac && showOptions.restoreMinimized
       && typeof win.isMinimized === "function"
       && win.isMinimized()
       && typeof win.restore === "function"
@@ -422,10 +422,7 @@ function createSettingsWindowRuntime(options = {}) {
       const runShow = () => {
         if (win !== settingsWindow || !isLiveWindow(win)) return;
         applyOrdinaryMacWindowBehavior(win);
-        if (app && typeof app.focus === "function") {
-          try { app.focus({ steal: true }); } catch {}
-        }
-        win.show();
+        revealOrdinaryMacWindow(win, app);
       };
       if (settleMs > 0) {
         pendingOrdinaryShowTimer = scheduleTimer(() => {

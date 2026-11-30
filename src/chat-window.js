@@ -128,8 +128,6 @@ function createChatWindow({
   toolsRegistry,
   telemetry,
   onBeforeOpen,
-  onBeforeCompanionFocus,
-  onCompanionCollapsed,
   getAnchorContext,
   onLayoutChanged,
   getAutoExpandOnSend,
@@ -992,18 +990,15 @@ function createChatWindow({
     }
   }
 
-  function focusPanelOnce(targetWin) {
+  function focusPanelInput(targetWin, { acquireKey = false } = {}) {
     if (!targetWin || targetWin.isDestroyed()) return;
     if (typeof targetWin.isVisible === "function" && !targetWin.isVisible()) return;
     try {
-      if (typeof targetWin.setIgnoreMouseEvents === "function") targetWin.setIgnoreMouseEvents(false);
-      if (typeof targetWin.setFocusable === "function") targetWin.setFocusable(true);
-      if (typeof targetWin.focus === "function") targetWin.focus();
-      if (targetWin.webContents && !targetWin.webContents.isDestroyed()) {
-        if (typeof targetWin.webContents.focus === "function") targetWin.webContents.focus();
-        if (typeof targetWin.webContents.send === "function") targetWin.webContents.send("chat:focus-input");
-      }
-      chatDebug("focus-once");
+      // The native nonactivating panel can take a key window without changing
+      // the active application. A resize of an already key panel needs only DOM focus.
+      if (acquireKey && !targetWin.isFocused?.()) targetWin.focus?.();
+      const contents = targetWin.webContents;
+      if (contents && !contents.isDestroyed()) contents.send("chat:focus-input");
     } catch {}
   }
 
@@ -1082,14 +1077,11 @@ function createChatWindow({
     window.webContents.on("will-navigate", event => event.preventDefault());
     window.once("ready-to-show", () => {
       if (win !== window || window.isDestroyed() || panelMode === "collapsed") return;
-      if (focus && typeof onBeforeCompanionFocus === "function") {
-        try { onBeforeCompanionFocus(); } catch {}
-      }
       applyCrossSpaceBehavior(window);
       applyAnchorBounds(window, panelMode);
       if (focus) {
         if (typeof window.show === "function") window.show();
-        focusPanelOnce(window);
+        focusPanelInput(window);
       } else if (typeof window.showInactive === "function") {
         window.showInactive();
       } else if (typeof window.show === "function") {
@@ -1101,7 +1093,7 @@ function createChatWindow({
       publish();
       showRequestedModelSettings();
       if (focus && win === window && !window.isDestroyed() && panelMode !== "collapsed" && (typeof window.isVisible !== "function" || window.isVisible())) {
-        focusPanelOnce(window);
+        focusPanelInput(window);
       }
     });
     window.on("resize", () => {
@@ -1143,9 +1135,6 @@ function createChatWindow({
       win = null;
       streamPatchSupported = false;
       panelMode = "collapsed";
-      if (typeof onCompanionCollapsed === "function") {
-        try { onCompanionCollapsed(); } catch {}
-      }
       stop();
     });
     void window.loadFile(PAGE).catch(() => { if (!window.isDestroyed()) window.close(); });
@@ -1159,9 +1148,6 @@ function createChatWindow({
       panelMode = "collapsed";
       if (win && !win.isDestroyed() && (typeof win.isVisible !== "function" || win.isVisible())) {
         try { win.hide(); } catch {}
-      }
-      if (typeof onCompanionCollapsed === "function") {
-        try { onCompanionCollapsed(); } catch {}
       }
       chatDebug("collapsed");
       if (typeof onLayoutChanged === "function") {
@@ -1180,28 +1166,19 @@ function createChatWindow({
     if (typeof onBeforeOpen === "function") {
       try { onBeforeOpen(); } catch {}
     }
-    if (focus && typeof onBeforeCompanionFocus === "function") {
-      try { onBeforeCompanionFocus(); } catch {}
-    }
-
     const hadWindow = Boolean(win && !win.isDestroyed());
     const targetWin = ensureWindow(mode, { focus });
     if (hadWindow && targetWin && !targetWin.isDestroyed()) {
-      if (wasCollapsed || (typeof targetWin.isVisible === "function" && !targetWin.isVisible())) {
-        applyCrossSpaceBehavior(targetWin);
-      }
+      if (targetWin.isMinimized?.()) targetWin.restore?.();
+      const needsShow = wasCollapsed || !targetWin.isVisible?.();
+      if (needsShow) applyCrossSpaceBehavior(targetWin);
       applyAnchorBounds(targetWin, mode);
       if (typeof targetWin.setTitle === "function") targetWin.setTitle(resolveWindowTitle());
-      if (typeof targetWin.setIgnoreMouseEvents === "function") targetWin.setIgnoreMouseEvents(false);
-      if (typeof targetWin.setFocusable === "function") targetWin.setFocusable(true);
-      if (typeof targetWin.isMinimized === "function" && targetWin.isMinimized()) targetWin.restore();
-      if (focus) {
-        if (typeof targetWin.show === "function") targetWin.show();
-        focusPanelOnce(targetWin);
-      } else if (typeof targetWin.isVisible !== "function" || !targetWin.isVisible()) {
-        if (typeof targetWin.showInactive === "function") targetWin.showInactive();
-        else if (typeof targetWin.show === "function") targetWin.show();
+      if (needsShow) {
+        if (!focus && typeof targetWin.showInactive === "function") targetWin.showInactive();
+        else targetWin.show?.();
       }
+      if (focus) focusPanelInput(targetWin, { acquireKey: !needsShow });
     }
     publish();
   }

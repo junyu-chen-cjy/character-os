@@ -16,26 +16,11 @@ function createMacDockVisibilityCoordinator(options = {}) {
   let lastApplied = null;
   let lastPromotedRegularAt = 0;
   const standardWindows = new Set();
-  let companionOverlayActive = false;
   let needsDrain = false;
   let activeRun = null;
   let disposed = false;
 
-  function isWindowLive(win) {
-    return !!(win && (typeof win.isDestroyed !== "function" || !win.isDestroyed()));
-  }
-
-  function hasFocusedStandardWindow() {
-    for (const win of standardWindows) {
-      if (!isWindowLive(win)) continue;
-      if (typeof win.isFocused === "function" && win.isFocused()) return true;
-    }
-    return false;
-  }
-
   function computeEffectiveRegular() {
-    if (hasFocusedStandardWindow()) return true;
-    if (companionOverlayActive) return false;
     return desiredVisible === true || standardWindows.size > 0;
   }
 
@@ -136,7 +121,6 @@ function createMacDockVisibilityCoordinator(options = {}) {
   }
 
   function promoteForStandardWindow(force = false) {
-    companionOverlayActive = false;
     let transitioned = false;
     try { transitioned = applyNativeVisibility(true, { force }); }
     catch (err) { warn("Clawd: macOS Dock transition failed:", err); }
@@ -183,25 +167,6 @@ function createMacDockVisibilityCoordinator(options = {}) {
     return promoteForStandardWindow(isNew && standardWindows.size === 1);
   }
 
-  // Temporarily drop NSApplication to accessory before showing/focusing the
-  // pet-anchored Companion Chat Panel so activating it over another app or a
-  // third-party macOS Fullscreen Space never triggers a Space jump back to
-  // Desktop Space 1 (where Workspace/Settings may be open).
-  function enterCompanionOverlay() {
-    if (disposed) return;
-    companionOverlayActive = true;
-    if (hasFocusedStandardWindow()) return;
-    try { applyNativeVisibility(false); }
-    catch (err) { warn("Clawd: macOS Dock transition failed:", err); }
-  }
-
-  function leaveCompanionOverlay() {
-    if (disposed || !companionOverlayActive) return;
-    companionOverlayActive = false;
-    needsDrain = true;
-    void scheduleDrain();
-  }
-
   // Kept as a no-op for compatibility: standard desktop windows (Workspace &
   // Settings) must keep regular activation, Dock, and Mission Control presence
   // without background polling flipping activationPolicy while in other Spaces.
@@ -216,8 +181,6 @@ function createMacDockVisibilityCoordinator(options = {}) {
     apply,
     prepareStandardWindow,
     registerStandardWindow,
-    enterCompanionOverlay,
-    leaveCompanionOverlay,
     setThirdPartyFullscreenSpace,
     hasStandardWindows: () => standardWindows.size > 0,
     isRegularActive: () => lastApplied === true,

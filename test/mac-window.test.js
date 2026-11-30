@@ -3,7 +3,7 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert");
 
-const { __test } = require("../src/mac-window");
+const { __test, revealOrdinaryMacWindow } = require("../src/mac-window");
 
 function makeTransaction(overrides = {}) {
   const calls = [];
@@ -89,5 +89,37 @@ describe("macOS stationary Space de-delegation transaction", () => {
 
     assert.strictEqual(__test.runDeDelegateTransaction(transaction), false);
     assert.deepStrictEqual(calls, ["restore-stationary", "level:1500", "failure"]);
+  });
+});
+
+describe("ordinary macOS window reveal", () => {
+  it("orders the existing target before one app activation without showing it again", () => {
+    const calls = [];
+    const win = { isVisible: () => true, isFocused: () => false, show: () => assert.fail("already visible") };
+    const app = { focus: options => calls.push(["activate", options]) };
+    revealOrdinaryMacWindow(win, app, {
+      orderWindow: target => { calls.push(["order", target]); return true; },
+      isAppActive: () => false,
+    });
+    assert.deepEqual(calls, [["order", win], ["activate", { steal: true }]]);
+  });
+
+  it("restores a miniaturized window and skips activation when already key", () => {
+    const calls = [];
+    const win = { isMinimized: () => true, restore: () => calls.push("restore"),
+      isVisible: () => true, isFocused: () => true };
+    revealOrdinaryMacWindow(win, { focus: () => assert.fail("already active") }, {
+      orderWindow: () => { calls.push("order"); return true; },
+      isAppActive: () => true,
+    });
+    assert.deepEqual(calls, ["restore", "order"]);
+  });
+
+  it("lets Electron activate the window once for a first show", () => {
+    let shown = 0;
+    revealOrdinaryMacWindow({ isVisible: () => false, show: () => shown++ }, { focus: () => assert.fail("duplicate activation") }, {
+      orderWindow: () => assert.fail("cold window must be shown first"),
+    });
+    assert.equal(shown, 1);
   });
 });
