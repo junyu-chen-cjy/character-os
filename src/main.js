@@ -4832,6 +4832,19 @@ function scheduleTaskObservation() {
 app.once("before-quit", () => { taskPollActive = false; clearTimeout(taskPollTimer); });
 app.whenReady().then(scheduleTaskObservation).catch(() => {});
 
+const localAgentTools = createAgentTools({
+  agentRegistry,
+  getSessionSnapshot: () => _state.buildSessionSnapshot(),
+  getPendingPermissions: () => pendingPermissions,
+  listResumableSessions: () => (
+    typeof sessionHistoryRuntime !== "undefined" && sessionHistoryRuntime
+      ? sessionHistoryRuntime.getHistory()
+      : { sessions: [] }
+  ),
+  focusSession: (sessionId, options) => focusDashboardSession(sessionId, options),
+  isAccessibilityTrusted: () => (isMac ? systemPreferences.isTrustedAccessibilityClient(false) : false),
+});
+
 const personalAgentTools = {
   ...require("./orchestrator-tools").createOrchestratorTools({
     registry: agentRegistry, platform: platformAdapter, adapters: { codex: codexAdapter, antigravity: antigravityAdapter },
@@ -4841,17 +4854,13 @@ const personalAgentTools = {
     openPathFn: (targetPath) => shell.openPath(targetPath),
     showItemInFolderFn: (targetPath) => shell.showItemInFolder(targetPath),
   }),
-  ...createAgentTools({
-    agentRegistry,
-    getSessionSnapshot: () => _state.buildSessionSnapshot(),
-    getPendingPermissions: () => pendingPermissions,
-    listResumableSessions: () => (
-      typeof sessionHistoryRuntime !== "undefined" && sessionHistoryRuntime
-        ? sessionHistoryRuntime.getHistory()
-        : { sessions: [] }
-    ),
-    focusSession: (sessionId, options) => focusDashboardSession(sessionId, options),
-    isAccessibilityTrusted: () => (isMac ? systemPreferences.isTrustedAccessibilityClient(false) : false),
+  ...localAgentTools,
+  ...require("./telemetry-tools").createTelemetryTools({
+    telemetry,
+    getLive: () => liveSnapshot(telemetry, _state.getLastSessionSnapshot().sessions),
+    getRegistrySnapshot: () => agentRegistry.refresh(),
+    taskStore,
+    getQuota: localAgentTools.get_quota.execute,
   }),
 };
 

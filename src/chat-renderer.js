@@ -60,7 +60,7 @@ const STRINGS = {
     stepSwitchingModel: "Switching client model & effort…",
     stepConfirmTitle: "Confirm Agent delegation",
     stepConfirmSend: "Send",
-    confirmCreate: "Create folder", shareExcerpt: "Share this excerpt with the configured model", chooseTarget: "Choose project and conversation",
+    confirmCreate: "Create folder", shareExcerpt: "Share this excerpt with the configured model", shareProjectNames: "Share these project names with the configured model", chooseTarget: "Choose project and conversation",
     stepTaskSent: "Submitted (awaiting Agent start)",
     stepTaskQueued: "Codex queued in background (0 switches)",
     stepUnconfirmed: "Submission unconfirmed (inspect client before retrying)",
@@ -144,7 +144,7 @@ const STRINGS = {
     stepSwitchingModel: "正在切换客户端模型与档位…",
     stepConfirmTitle: "等待确认 · 发送任务",
     stepConfirmSend: "确认发送",
-    confirmCreate: "创建文件夹", shareExcerpt: "向当前模型提供以下摘录", chooseTarget: "选择项目和会话",
+    confirmCreate: "创建文件夹", shareExcerpt: "向当前模型提供以下摘录", shareProjectNames: "向当前模型提供以下项目名称", chooseTarget: "选择项目和会话",
     stepTaskSent: "已提交任务（等待 Agent 开始执行）",
     stepTaskQueued: "Codex 已后台入队（不切前台）",
     stepUnconfirmed: "提交状态未确认（请先检查客户端，勿自动重试）",
@@ -228,7 +228,7 @@ const STRINGS = {
     stepSwitchingModel: "正在切換用戶端模型與等級…",
     stepConfirmTitle: "等待確認 · 傳送任務",
     stepConfirmSend: "確認傳送",
-    confirmCreate: "建立資料夾", shareExcerpt: "向目前模型提供以下摘錄", chooseTarget: "選擇專案及對話",
+    confirmCreate: "建立資料夾", shareExcerpt: "向目前模型提供以下摘錄", shareProjectNames: "向目前模型提供以下專案名稱", chooseTarget: "選擇專案及對話",
     stepTaskSent: "已提交任務（等待 Agent 開始執行）",
     stepTaskQueued: "Codex 已背景加入佇列（不切前景）",
     stepUnconfirmed: "提交狀態未確認（請先檢查用戶端，勿自動重試）",
@@ -491,6 +491,7 @@ function stepHeadline(step) {
     if (step.confirmation?.action === "interrupt") return t("stop");
     if (step.confirmation?.action === "create_project") return t("confirmCreate");
     if (step.confirmation?.action === "share_excerpt") return t("shareExcerpt");
+    if (step.confirmation?.action === "share_telemetry_project_names") return t("shareProjectNames");
     return t("stepConfirmTitle");
   }
   if (step.status === "cancelled") return t("stepCancelled");
@@ -673,7 +674,8 @@ function renderStepsBlock(steps) {
       const okBtn = document.createElement("button");
       okBtn.type = "button";
       okBtn.className = "ui-btn primary";
-      okBtn.textContent = t(editable ? "stepConfirmSend" : c.action === "create_project" ? "confirmCreate" : c.action === "interrupt" ? "stop" : "shareExcerpt");
+      okBtn.textContent = t(editable ? "stepConfirmSend" : c.action === "create_project" ? "confirmCreate" : c.action === "interrupt" ? "stop"
+        : c.action === "share_telemetry_project_names" ? "shareProjectNames" : "shareExcerpt");
       const validate = () => {
         okBtn.disabled = (editable && !preview.value.trim()) || Boolean(c.choices?.length && !selector.value);
         const target = c.choices?.find(item => item.sessionKey === selector.value) || c;

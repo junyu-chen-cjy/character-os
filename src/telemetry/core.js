@@ -4,6 +4,7 @@ const { createHash } = require("node:crypto");
 const path = require("node:path");
 const { createGenerationHistory } = require("./generation");
 const { matchesGenerationScope } = require("./generation-trend");
+const { createTelemetryQueries } = require("./query");
 
 const HISTORY_DAYS = 30;
 const MAX_RECORDS = 100_000;
@@ -98,6 +99,7 @@ function summarize(records) {
   const tokens = Object.fromEntries(INPUTS.map(key => [key, null]));
   let matchedInput = 0;
   let matchedCached = 0;
+  let matchedRequests = 0;
   let latest = null;
   const sources = new Set();
   const requests = { completed: null, failed: null, cancelled: null, retries: null };
@@ -110,6 +112,7 @@ function summarize(records) {
     if (row.tokens.input !== null && row.tokens.cached !== null) {
       matchedInput += row.tokens.input;
       matchedCached += row.tokens.cached;
+      matchedRequests++;
     }
     if (row.outcome && row.scope === "request") {
       for (const key of ["completed", "failed", "cancelled"]) requests[key] ??= 0;
@@ -118,7 +121,10 @@ function summarize(records) {
       if (row.retry) requests.retries++;
     }
   }
-  return { tokens, cacheRate: matchedInput > 0 ? matchedCached / matchedInput : null, sampledAt: latest,
+  return { tokens, cacheRate: matchedInput > 0 ? matchedCached / matchedInput : null,
+    cacheCoverage: { pairedInputTokens: matchedRequests ? matchedInput : null,
+      pairedCachedInputTokens: matchedRequests ? matchedCached : null, pairedUsageRecords: matchedRequests },
+    sampledAt: latest,
     sources: [...sources], requests };
 }
 
@@ -281,7 +287,7 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
       const duration = item.firstOutputAt != null && item.lastOutputAt != null
         ? (item.lastOutputAt - item.firstOutputAt) / 1000 : 0;
       items.push({
-        sessionId: item.sessionId, agent: item.agent, client: item.client, project: item.project ?? null,
+        sessionId: item.sessionId, agent: item.agent, client: item.client, project: item.project ?? null, projectId: item.projectId ?? null,
         model: item.model ?? null, effort: item.effort ?? null, at: item.at, active: isActive,
         usage: item.usage ?? null, context: item.context ?? null, ttft: item.ttft ?? null,
         generationPhase: item.generationPhase && (item.generationPhase === "idle" || at - item.generationPhaseAt < 30_000)
@@ -544,7 +550,10 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
     };
   }
 
-  return { record: setRecord, session, visible, live, throughput, history, consumption, prune, subscribe, version: () => version };
+  const query = createTelemetryQueries({
+    usage: () => records.values(), generation: generation.records, summarize, live, now, localDay, retentionDays: HISTORY_DAYS, accuracy: SOURCES,
+  });
+  return { record: setRecord, session, visible, live, throughput, history, consumption, query, prune, subscribe, version: () => version };
 }
 
 // A lightweight text-size estimate, applied only to observable streaming text.

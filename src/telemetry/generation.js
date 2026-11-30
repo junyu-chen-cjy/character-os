@@ -19,7 +19,7 @@ function mergeWindows(windows) {
 }
 
 function normalizeGeneration(row) {
-  const { id, sessionId, agent, client, model, effort = null, source, at } = row;
+  const { id, sessionId, agent, client, model, effort = null, project = null, projectId = null, source, at } = row;
   if (!/^[a-f0-9]{32}$/.test(id) || !/^[a-f0-9]{32}$/.test(sessionId)
       || !["codex", "antigravity", "character"].includes(agent) || !Number.isSafeInteger(at)
       || !["codex-item-timing", "antigravity-native-timing", "character-visible-stream"].includes(source)) return null;
@@ -45,7 +45,9 @@ function normalizeGeneration(row) {
     const part = value => Number.isSafeInteger(value) && value >= 0 && value <= output ? value : null;
     breakdown = { output, response: part(response), reasoning: part(reasoning) };
   }
-  return { kind: "generation", id, sessionId, agent, client, model, effort, source, at, metrics, ttftMs, breakdown };
+  return { kind: "generation", id, sessionId, agent, client, model, effort,
+    project: typeof project === "string" ? project.slice(0, 100) : null,
+    projectId: /^[a-f0-9]{32}$/.test(projectId) ? projectId : null, source, at, metrics, ttftMs, breakdown };
 }
 
 function metric(value, row, scope, accuracy = "measured") {
@@ -84,6 +86,8 @@ function createGenerationHistory({ now, cutoff, onRecord, onChange }) {
       row.sessionId = old.sessionId;
       row.model ??= old.model;
       row.effort ??= old.effort;
+      row.project ??= old.project;
+      row.projectId ??= old.projectId;
       if (row.agent === "antigravity") {
         const order = ["antigravity-cli", "antigravity-ide", "antigravity-desktop"];
         if (order.indexOf(old.client) > order.indexOf(row.client)) row.client = old.client;
@@ -182,7 +186,7 @@ function createGenerationHistory({ now, cutoff, onRecord, onChange }) {
     return result;
   }
 
-  return { record, summary, snapshot, prune,
+  return { record, summary, snapshot, prune, records: () => rows.values(),
     trend: (query, live) => buildGenerationTrend(rows.values(), generationScope(query, live.at), live) };
 }
 

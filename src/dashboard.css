@@ -489,7 +489,8 @@ html[data-platform="mac"] .top, html[data-platform="mac"] .side-drag { -webkit-a
 /* Telemetry in the overview and Workspace. */
 .telemetry-overview { max-width: 1180px; padding: 6px 28px 18px; }
 .telemetry-overview[hidden] { display: none; }
-.telemetry-overview .telemetry-metrics { column-gap: 16px; }
+.telemetry-overview .telemetry-metrics, .telemetry-page [data-telemetry="pageSummary"] { column-gap: 16px; }
+.telemetry-page [data-telemetry="pageSummary"][hidden] { display: none; }
 .telemetry-overview .telemetry-metric dd { font-size: var(--fs-md); }
 .telemetry-preview-grid, .telemetry-activity-agents {
   display: grid;

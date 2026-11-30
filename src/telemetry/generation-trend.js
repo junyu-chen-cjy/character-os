@@ -124,4 +124,4 @@ function buildGenerationTrend(rows, scope, live) {
   return { ...scope, cards, options: { models: [...models].sort(), sessions: byRecent.slice(0, 80) } };
 }
 
-module.exports = { generationScope, matchesGenerationScope, buildGenerationTrend };
+module.exports = { generationScope, matchesGenerationScope, buildGenerationTrend, sampleFor, summarize };

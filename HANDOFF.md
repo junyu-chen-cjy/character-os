@@ -1,5 +1,28 @@
 # Character OS · Telemetry 交接
 
+## 2026-11-30 · Telemetry Query Tools
+
+分支 `feature/character-telemetry-v1`，起点 `731be24b`。Workspace 总览和遥测页共用四项指标组件，显示今日 Token、缓存命中率、Codex 最近生成均速和 Antigravity 最近生成均速。遥测页保留 60 秒曲线、Token 消耗趋势及默认折叠的高级详情。
+
+| 工具 | 可查询范围与口径 |
+| --- | --- |
+| `get_telemetry_summary` | 本地用量、缓存命中率及配对分子/分母、各来源记录口径、已埋点请求结果、最新用量、生成统计、TTFT 和当前活跃会话。 |
+| `query_telemetry_history` | 今日、昨日、最近 1 分钟至最近 30 天和保留期内的自定义区间。支持分时段、累计、按 Agent 家族/客户端/模型/档位/项目/会话分组排名，以及用量记录分页。记录保留请求、步骤和累计计数增量的原有口径。 |
+| `query_generation_metrics` | 支持按指标、模型及推理档位分组，并可分页看请求级有效时长和输出量。均速用可归属输出除以有效生成总时长，最高值取单次请求均速。不同来源、计时范围及准确性各自统计。当前 SSE 观测和生成中估算独立返回。Codex TTFT 按回合，Antigravity 和 Character OS 按请求。 |
+| `get_work_summary` | 汇总实际活动、Agent Registry、委托台账、项目、会话、Token 消耗和当前额度。台账按派发时间筛选，并独立列出当前未结事项。任务完成依台账证据。可读任务结果和会话摘录沿用 `get_task_result` 与 `read_session_history` 的确认流程。 |
+
+查询从现有 Core 的标准化记录读取。历史上限为最近 30 个本地日，并受用量 100,000 条、生成 20,000 条的保留上限约束。最近 7 天和 30 天以本地日历日为单位，最近 24 小时为滚动范围。自定义区间左闭右开，超出保留期的部分明确标记。生成项目归属优先使用记录字段，旧记录仅在同一会话能唯一匹配到项目时回填。空值表示未知，零表示有观测的零。不同时间覆盖、Token 子集、采集来源、计时及置信度保留在结果中。
+
+筛选和聚合在本机执行。项目分组默认返回散列 ID，提供项目名称需要主界面明确确认。工具默认返回有界的统计、分页元数据与已观测状态。模型只在相关问题里调用，无自动数据库注入或任意 SQL 接口。任务正文和会话摘录使用单独确认。
+
+### 正式版验收
+
+- 已配置的 DeepSeek 通过正式聊天端完成用量和综合工作两轮自然语言验收。用量轮的步骤记录依次为 `get_telemetry_summary`、两次 `query_telemetry_history`，返回当日已记录 Token、七日 Codex 和 Antigravity 分组及最高消耗模型。该轮记录的七日数值分别为 630,337,792 和 226,644,518 Token，最高消耗模型为 `gpt-6.2-sol`。
+- 工作轮实际完成 `query_generation_metrics`、`get_work_summary`，并调用既有的 Agent 状态、额度和模型目录工具。答复区分了 Codex 活动窗口、Antigravity 原生流式阶段和含 TTFT 的请求时间，再结合额度与模型可用性给出建议。项目名称或私有正文共享没有在实机请求中启用。
+- 缓存和总量口径经追加复验。最终版的工具步骤中再次完成 `get_telemetry_summary`、`query_telemetry_history` 和两次 `query_generation_metrics`。模型报告了 +49,658 Token 的报告总量差额和正确的缓存配对分母。Codex 模型总输出 51.98 tok/s（224 个样本）与 Antigravity 流式阶段 130.17 tok/s（640 个样本）的主体说明正确区分计时。模型答复另有一句附注混用了 Antigravity 两种 TTFT 口径，结构化工具结果仍独立给出含 TTFT 的端到端指标和不含 TTFT 的流式阶段指标。
+- 正式版遥测页已见四项指标、60 秒实时图、Token 趋势和收起的高级详情。部署前 8,384 条用量和 3,086 条生成记录逐 ID 核对全部保留。最终构建 `CDHash=984efdc7b0125bedf47a35f9c64a3c5d00789239`，签名及四个 Helper 校验通过，designated requirement 一致，本地健康检查 HTTP 200。本机部署沿用已验 SHA-256 的 Electron 缓存和 `Character OS Local Development` 证书，本次使用无远程时间戳的构建参数。
+- 37 项定向测试通过，覆盖自定义区间、分组与分页、零值、请求口径、加权速度和不同 TTFT 范围、缓存配对分母、任务证据、项目名称批准与取消，以及现有聊天和遥测测试。未运行 Electron GUI 全量套件。
+
 ## 2026-11-29 · Telemetry v1.1 生成吞吐
 
 功能分支 `feature/character-telemetry-v1` 基于 `59455828`。Codex 采集 checkpoint 为 `44a09404`，Antigravity 采集为 `666f570e`，Workspace 和桌宠摘要为 `2766622c`，准确性显示修正为 `e4fba42d`。

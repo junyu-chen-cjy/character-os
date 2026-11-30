@@ -1285,27 +1285,31 @@
     targets.activityAgents.replaceChildren(...entries);
   }
 
-  function renderOverview({ live, throughput, today, consumption }) {
+  function renderSummary(host, { live, throughput, today }) {
     const recentSpeed = (agent, type) => latestRate(live.items.filter(item => item.agent === agent), type, throughput.cards[agent]);
     const daily = metricBlock("daily", number(today.tokens.total));
-    const cache = today.cacheRate == null ? [] : [metricBlock("hit", percent(today.cacheRate))];
+    const cache = metricBlock("hit", percent(today.cacheRate));
     const codex = recentSpeed("codex", "model");
     const antigravity = recentSpeed("antigravity", "decode");
-    targets.overviewSummary.replaceChildren(daily, ...cache,
+    host.replaceChildren(daily, cache,
       metricBlock("overviewCodex", speed(codex), codex), metricBlock("overviewAntigravity", speed(antigravity), antigravity));
-    drawConsumption(targets.overviewConsumption, consumption, "interval", true);
+    host.hidden = false;
   }
 
   function render(result, throughputOnly = false) {
     const { live, throughput, detailThroughput, consumption, updatedAt } = result;
     renderActivity(live, throughput);
     if (view === "overview") {
-      if (!throughputOnly && result.today && consumption) renderOverview(result);
+      if (!throughputOnly && result.today && consumption) {
+        renderSummary(targets.overviewSummary, result);
+        drawConsumption(targets.overviewConsumption, consumption, "interval", true);
+      }
       return;
     }
     targets.status.hidden = true;
     if (targets.advanced.open) renderLiveSection(live, detailThroughput);
     if (throughputOnly) return;
+    if (result.today) renderSummary(targets.pageSummary, result);
     renderConsumption(consumption);
     if (targets.advanced.open) {
       renderMeta(live, updatedAt);
