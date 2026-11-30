@@ -1,5 +1,20 @@
 # Character OS · Telemetry 交接
 
+## 2026-11-30 · macOS 窗口唤起与聊天面板
+
+代码 checkpoint `47de9085`，基线 `d6f898ce`。Workspace 与 Settings 的复用路径先恢复最小化窗口，再通过 AppKit 选定实际目标为 main/key，最后按需激活应用。旧代码先激活整个应用，再调用目标的 `show()`，该顺序会让系统先面对已有的 main/key 窗口。首次显示使用 Electron 原有的窗口激活。工作台的 BrowserWindow/BaseWindow 宿主、WebContents、页面和滚动状态保持原路径。普通窗口维持 level 0 和所在 Space 的归属。
+
+聊天尺寸切换沿用同一 `type: "panel"`。旧路径在有普通窗口的情况下仍可能切换全应用 `regular/accessory`，并对已显示窗口重复发出 `show()` 和 `focus()`。Electron 41 的原生 NSPanel 已支持不激活应用的键盘焦点。本轮移除了聊天与策略切换的耦合，尺寸操作仅调整原窗口布局，缺少键盘焦点时请求该面板的焦点。已有跨 Space 配置和 IME 窗口级别继续使用。[Electron 41.10.4 原生窗口源码](https://github.com/electron/electron/blob/v41.10.4/shell/browser/native_window_mac.mm#L440-L478)
+
+### 定向测试与实机记录
+
+- 78 项窗口、Dock、Settings、聊天及原生调用顺序定向测试通过。额外运行 Dashboard 测试为 66 通过、2 失败。额度 Spark 源码断言及 Codex profile 标题的两项失败与修改前基线一致。未运行完整 Electron GUI 测试。
+- 正式版复用 `Character OS Local Development`，CDHash `56d472aa234a97c1d6466cc9cbff72438765507f`。四个 Helper 校验通过，designated requirement 一致，应用健康检查 HTTP 200。部署沿用已校验的本机 Electron 缓存，本次省去远程时间戳。正式版「服务与连接」显示 macOS 辅助功能「已授权」。
+- **普通桌面 1**：通过桌宠首次创建 Workspace，窗口 `83808`，level 0，仅归属 Space 1。观测到最小化后不可见，通过系统 Raise 恢复同一窗口并在 Workspace 中读取辅助功能状态。Settings 以独立 level 0 窗口 `84093` 打开，具有关闭、最小化和全屏按钮。
+- **Chrome 全屏 516 和 ChatGPT 全屏 495**：窗口 `84158` 从 Chrome 的紧凑面板起，经过 ChatGPT 仍可见，返回 Chrome 后从 368×50 原地变为 360×800，展开前后 Space 均为 516，前台均为 Chrome。Chrome 中也观测到同一 ID 缩回紧凑状态，Space 仍为 516。两处全屏和普通桌面均记录了真实 Space ID 和前台应用。
+- **普通桌面 1 再复验**：同一面板 ID `84158` 连续展开、缩小、再展开和收起。展开及缩小后输入框取得焦点，期间 Space 1 保持一致。中文文本通过正式聊天发送，真实模型回复「收到」。用的是中文粘贴，系统输入法候选窗未单独实测。收起后从桌宠重新打开 Workspace，创建普通窗口 `84352`。
+- 自动化的跨应用连接发生超时。仍需在旧 Workspace 保持打开时，逐项复验桌宠入口从两个全屏 Space 的精确前后台切换、带着 Workspace 重复展开面板，以及 Settings 同类跨 Space 唤起。现有记录验证了聊天与窗口的实际行为，但没有单独复现旧版的偶发跳转，因此上文的调用顺序和策略切换是已确认的源代码路径。
+
 ## 2026-11-30 · Telemetry Query Tools
 
 分支 `feature/character-telemetry-v1`，起点 `731be24b`。Workspace 总览和遥测页共用四项指标组件，显示今日 Token、缓存命中率、Codex 最近生成均速和 Antigravity 最近生成均速。遥测页保留 60 秒曲线、Token 消耗趋势及默认折叠的高级详情。
