@@ -1,5 +1,20 @@
 # Character OS · Telemetry 交接
 
+## 2026-12-01 · macOS 原生焦点、输入法与悬浮
+
+代码 checkpoint `7d6e2d84`、`b7a46bc1`，基线 `fa76fa2c`。
+
+- **普通窗口**：正式 App 的 `Character OS-2026-12-01-174052.ips` 报告主线程 `EXC_BREAKPOINT/SIGTRAP`。调用栈从 Koffi `ForwardCallGG` 进入 `makeKeyAndOrderFront:`，AppKit 的键窗口通知又同步进入 Electron/Node/V8。Workspace 与 Settings 改由 Electron 排序、显示和激活。AppKit 原生 `isVisible` 仅用于辨别已排序但被其他 Space 遮住的窗口。桌宠的命中窗口从创建起即无键盘焦点，右键菜单宿主使用 `showInactive()`。浮层的 Electron 兼容路径统一跳过进程策略变更，Dock 协调器负责 `regular/accessory`。
+- **中文输入法**：隔离的 Electron 41.10.4 探针观察到，后台伴随窗口有时已经是 `keyWindow`，Chromium 响应者仍然没有当前输入法上下文。手动编辑时可取得由 `RenderWidgetHostViewCocoa` 持有的上下文，并收到简体拼音组合开始和结束。对照的常规 `NSWindow` 加公开跨应用全屏标志后仍只归属普通桌面 1。正式聊天保留 `type: "panel"`。原生键窗口确认后才交接编辑焦点，移动或调整尺寸时只让当前文本客户端刷新候选位置。AppKit 持有输入法生命周期。[Electron 键窗口实现](https://github.com/electron/electron/blob/v41.10.4/shell/browser/native_window_mac.mm#L440-L521) · [AppKit 文本输入上下文](https://developer.apple.com/documentation/appkit/nstextinputcontext)
+- **悬浮**：正式版 WindowServer 记录中，桌宠本体为 level 1500，Chrome `516` → ChatGPT `495` 切换时屏幕坐标保持 `(1521, 874)`。聊天面板为 level 3，归属 `[1, 495, 516]`，动画中随 Space 横移，切换后回到锚点。继续由 macOS 管理聊天的用户 Space 成员关系，保留系统输入法和鼠标路径。私有 SkyLight Space 继续用于桌宠与非输入浮层。最后的独立修复让 hitWin 创建后立即与桌宠本体同步，不依赖首次打开普通窗口才恢复固定层级。
+
+### 验收
+
+- 78 项窗口、Dock、Settings 和聊天定向测试通过。外围检查发现的 Dock 图标、旧 Agent 菜单预期及 Windows 屏幕捕获测试失败与基线一致。隔离探针开发中产生过一次开发 Electron 崩溃，正式 App 崩溃报告早于本轮探针。未运行完整 Electron GUI 测试。
+- 首次签名部署后，Chrome 全屏 `516` 可从桌宠打开紧凑聊天并原地展开，窗口 `86604` 从 368×50 变为 360×800，Chrome 继续在前台。实际切换到 ChatGPT 全屏 `495` 后仍显示同一面板。通过桌宠入口从 Chrome 全屏创建原生 Workspace `86656`，桌面 `1` 落地，Character OS 在前台。一次点击切换至总览。原生最小化按钮使该窗口不可见，系统 Raise 请求复用原 ID。Workspace 的「服务与连接」显示辅助功能「已授权」。
+- 最终构建用 `npm run deploy:mac` 部署，签名 `Character OS Local Development`，CDHash `494f8e00498953fd9d0addfd4d3c315561c065e7`，四个 Helper 校验通过，designated requirement 保持一致，本地健康端点 HTTP 200。部署使用已校验的 Electron 本机缓存并省去远程时间戳。应用刚启动、工作台尚未打开时，桌宠与 hitWin 均已处于 level 1500。Chrome 全屏中的系统右键菜单窗口实际出现，Chrome 仍在前台、Space 保持 `516`。
+- 正式 App 候选框贴近光标、三 Space 中分别使用数字键/方向键/空格完成选词，以及长时间交替点击中红黄绿按钮是否复现异常，留给用户用物理键盘和触控板确认。隔离探针的拼音组合记录和正式版的输入焦点检查不替代该验收。
+
 ## 2026-11-30 · macOS 窗口唤起与聊天面板
 
 代码 checkpoint `47de9085`，基线 `d6f898ce`。Workspace 与 Settings 的复用路径先恢复最小化窗口，再通过 AppKit 选定实际目标为 main/key，最后按需激活应用。旧代码先激活整个应用，再调用目标的 `show()`，该顺序会让系统先面对已有的 main/key 窗口。首次显示使用 Electron 原有的窗口激活。工作台的 BrowserWindow/BaseWindow 宿主、WebContents、页面和滚动状态保持原路径。普通窗口维持 level 0 和所在 Space 的归属。
