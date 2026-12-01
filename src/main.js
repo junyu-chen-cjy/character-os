@@ -2512,11 +2512,19 @@ const telemetryStore = createTelemetryStore({
   onError: () => console.warn("Character OS: telemetry history storage unavailable."),
 });
 const { createMemoryCore } = require("./memory/core");
+const { createMemoryExtractor } = require("./memory/extractor");
+const { createMemoryConsolidator } = require("./memory/consolidator");
 const memoryCore = createMemoryCore({
   directory: path.join(app.getPath("userData"), "memory-v1"),
   onError: () => console.warn("Character OS: memory storage unavailable."),
 });
 memoryCore.open();
+const memoryExtractor = createMemoryExtractor({ memoryCore, telemetry });
+const memoryConsolidator = createMemoryConsolidator({ memoryCore, telemetry });
+let memoryConsolidateTimer = setTimeout(() => {
+  void memoryConsolidator.maybeAutoConsolidate().catch(() => {});
+}, 90_000);
+if (typeof memoryConsolidateTimer.unref === "function") memoryConsolidateTimer.unref();
 const telemetry = createTelemetry({ onRecord: telemetryStore.record });
 const telemetryReader = createJsonlReader({
   sources: [...codexSources(codexProfiles, telemetry), ...antigravitySources(telemetry), ...antigravityGenerationSources(telemetry)],
@@ -2538,6 +2546,7 @@ telemetry.subscribe((event) => {
 });
 app.on("will-quit", () => {
   if (telemetryPushTimer) { clearTimeout(telemetryPushTimer); telemetryPushTimer = null; }
+  if (memoryConsolidateTimer) { clearTimeout(memoryConsolidateTimer); memoryConsolidateTimer = null; }
   telemetryReader.stop();
   telemetryStore.close();
   try { memoryCore.close(); } catch {}
@@ -4898,6 +4907,7 @@ const chatWindow = require("./chat-window").createChatWindow({
   toolsRegistry: personalAgentTools,
   telemetry,
   memoryCore,
+  memoryExtractor,
   getWorkingContext: buildMemoryWorkingContext,
   getAutoExpandOnSend: () => _settingsController.get("chatAutoExpandOnSend") !== false,
   setAutoExpandOnSend: (enabled) => {

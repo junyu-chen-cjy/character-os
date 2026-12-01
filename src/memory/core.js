@@ -44,7 +44,7 @@ const PROMOTE_MIN_IMPORTANCE = 0.65;
 
 // Infer a stable topic key when caller didn't pass an explicit subjectKey,
 // enabling conflict detection & fact updates for common preference/project updates.
-function inferSubjectKey({ content, category, projectName, entities }) {
+function inferSubjectKey({ content, category, entities }) {
   const lower = String(content || "").toLowerCase();
   if (category === "preference" || category === "habit") {
     if (/(额度|配额|重置|quota|reset|模型.*优先|优先.*模型|model.*priority)/.test(lower)) {
@@ -59,10 +59,6 @@ function inferSubjectKey({ content, category, projectName, entities }) {
     if (/(时区|timezone|作息|工作时间|schedule|working hours)/.test(lower)) {
       return "pref:work_schedule";
     }
-  }
-  if ((category === "plan" || category === "project" || category === "decision") && projectName) {
-    const slug = normalizeSubjectKey(projectName);
-    if (slug) return `${category}:${slug}`;
   }
   if (category === "preference" && Array.isArray(entities) && entities.length === 1) {
     const slug = normalizeSubjectKey(entities[0]);

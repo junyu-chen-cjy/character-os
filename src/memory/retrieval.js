@@ -98,10 +98,19 @@ function buildMemoryHaystack(memory) {
   ].join(" ").toLowerCase();
 }
 
+function matchesTerm(haystackLower, term) {
+  if (!term) return false;
+  if (/^[a-z0-9][a-z0-9 _-]*$/i.test(term)) {
+    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:[^a-z0-9]|$)`, "i").test(haystackLower);
+  }
+  return haystackLower.includes(term);
+}
+
 function detectTriggeredClusters(queryLower) {
   const matched = [];
   for (const cluster of CONCEPT_CLUSTERS) {
-    if (cluster.triggers.some((trigger) => queryLower.includes(trigger))) {
+    if (cluster.triggers.some((trigger) => matchesTerm(queryLower, trigger))) {
       matched.push(cluster);
     }
   }
@@ -155,7 +164,7 @@ function scoreMemoryRelevance({
   // 3. Concept cluster bridge (when query asks about models/quotas/projects/memory)
   let clusterScore = 0;
   for (const cluster of triggeredClusters) {
-    const termHit = cluster.memoryTerms.some((term) => haystack.includes(term));
+    const termHit = cluster.memoryTerms.some((term) => matchesTerm(haystack, term));
     const catHit = cluster.categories.has(memory.category);
     if (cluster.id === "memory_meta") {
       if (catHit) clusterScore = Math.max(clusterScore, 0.45);

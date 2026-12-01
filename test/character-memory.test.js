@@ -7,6 +7,10 @@ const os = require("node:os");
 const path = require("node:path");
 const { createMemoryCore } = require("../src/memory/core");
 const { createMemoryTools } = require("../src/memory/tools");
+const { createMemoryExtractor } = require("../src/memory/extractor");
+const { createMemoryConsolidator } = require("../src/memory/consolidator");
+const { computeFreshness } = require("../src/memory/retrieval");
+const { createTelemetry } = require("../src/telemetry/core");
 const { runAgentTurn } = require("../src/personal-agent-core");
 
 function makeTempDir(t) {
@@ -156,7 +160,6 @@ test("P0: rejects secrets, credentials, raw logs, code dumps, chitchat, and prom
   }
   assert.equal(core.listMemories().total, 0);
 });
-
 test("P0: hybrid retrieval matches Chinese/English queries, gates unrelated queries, and never inflates confidence on retrieval", (t) => {
   const dir = makeTempDir(t);
   let clock = 1_700_000_000_000;
@@ -398,3 +401,304 @@ test("P0: Memory Tools execute through runAgentTurn with confirmation gates and 
   });
   assert.equal(core.listMemories().total, 0);
 });
+
+test("P1: auto-extraction captures durable preferences and shallow plans via rules, stops when disabled, and skips explicit tool turns", async (t) => {
+  const dir = makeTempDir(t);
+  let clock = 1_700_000_000_000;
+  const core = createMemoryCore({ directory: dir, now: () => (clock += 1000) });
+  core.open();
+  t.after(() => core.close());
+
+  const extractor = createMemoryExtractor({ memoryCore: core, now: () => (clock += 1000) });
+
+  // 1. Durable preference + short-term plan extracted cleanly without LLM call.
+  const res1 = await extractor.onTurnCompleted({
+    sessionId: "chat-auto-1",
+    userText: "我平时习惯先看结论再看细节。本周计划完成 Character OS 的本地记忆系统。",
+    assistantText: "好的，了解。",
+    workingContext: { projects: ["character-os"] },
+  });
+  assert.equal(res1.status, "ok");
+  assert.equal(res1.usedLlm, false);
+  assert.equal(res1.created, 2);
+  const all = core.listMemories().items;
+  assert.ok(all.some((m) => m.layer === "deep" && m.category === "preference"));
+  assert.ok(all.some((m) => m.layer === "shallow" && m.category === "plan"));
+
+  // 2. Pure questions and secrets are ignored.
+  const resQ = await extractor.onTurnCompleted({
+    sessionId: "chat-auto-1",
+    userText: "请问今天天气怎么样？我的 key 是 sk-proj-abcdefghijklmnopqrstuvwxyz123456",
+    assistantText: "无法查询天气。",
+  });
+  assert.equal(resQ.created, 0);
+
+  // 3. Explicit memory tool in the turn skips auto-extraction.
+  const resSkip = await extractor.onTurnCompleted({
+    sessionId: "chat-auto-1",
+    userText: "我习惯使用 Vim 键位",
+    assistantText: "已记住。",
+    steps: [{ tool: "remember", status: "done" }],
+  });
+  assert.equal(resSkip.status, "skipped");
+  assert.equal(resSkip.reason, "explicit_memory_tool_used");
+
+  // 4. Turning off autoExtractEnabled stops all extraction immediately.
+  core.updateSettings({ autoExtractEnabled: false });
+  const resOff = await extractor.onTurnCompleted({
+    sessionId: "chat-auto-2",
+    userText: "我通常在晚上九点后整理代码并写日报。",
+    assistantText: "好的。",
+  });
+  assert.equal(resOff.status, "skipped");
+  assert.equal(resOff.reason, "auto_extract_disabled");
+  assert.equal(core.listMemories().total, 2);
+});
+
+test("P1: batched LLM extraction respects rate limits, records telemetry, respects suppression, and cannot overwrite explicit facts", async (t) => {
+  const dir = makeTempDir(t);
+  let clock = 1_700_000_000_000;
+  const core = createMemoryCore({ directory: dir, now: () => (clock += 5000) });
+  core.open();
+  t.after(() => core.close());
+
+  const telemetry = createTelemetry({ now: () => clock });
+  const telemetryRecords = [];
+  const originalRecord = telemetry.record;
+  telemetry.record = (row) => {
+    telemetryRecords.push(row);
+    return originalRecord(row);
+  };
+
+  // Seed an explicit user preference and a deleted (suppressed) topic.
+  const explicitPref = core.remember({
+    content: "回答风格必须简短且先给结论",
+    category: "preference",
+    subjectKey: "pref:response_style",
+    userExplicit: true,
+    sourceType: "user_explicit",
+  });
+  const toDelete = core.remember({
+    content: "测试抑制记忆：旧的每周三例会安排",
+    category: "event",
+    userExplicit: true,
+  });
+  core.forgetMemory({ id: toDelete.memory.id, reason: "user_deleted" });
+
+  let llmCalls = 0;
+  const extractor = createMemoryExtractor({
+    memoryCore: core,
+    telemetry,
+    now: () => (clock += 60_000),
+    batchTurnThreshold: 2,
+    streamReplyFn: async ({ telemetry: obs }) => {
+      llmCalls += 1;
+      const runObs = obs?.start?.();
+      runObs?.usage?.({ prompt_tokens: 120, completion_tokens: 45, total_tokens: 165 }, "deepseek-chat");
+      runObs?.finish?.("completed");
+      return {
+        content: JSON.stringify([
+          // Should be blocked because it tries to overwrite explicit user preference.
+          { content: "回答风格倾向于非常冗长详细", layer: "deep", category: "preference", subject_key: "pref:response_style" },
+          // Should be suppressed because user deleted this memory.
+          { content: "测试抑制记忆：旧的每周三例会安排", layer: "shallow", category: "event" },
+          // Legitimate new observation.
+          { content: "在 macOS 上通过 Character OS 协同管理 Codex 与 Antigravity", layer: "deep", category: "fact", entities: ["macOS", "Codex", "Antigravity"] },
+        ]),
+        toolCalls: [],
+      };
+    },
+  });
+
+  const modelConfig = { endpoint: "https://api.deepseek.com/v1/chat/completions", model: "deepseek-chat", apiKey: "test" };
+
+  // First turn buffers without firing LLM.
+  const t1 = await extractor.onTurnCompleted({
+    sessionId: "batch-s1",
+    userText: "最近一直在用这套工作流处理多个本地仓库的异步开发和验证。",
+    assistantText: "听起来效率很高。",
+    modelConfig,
+  });
+  assert.equal(llmCalls, 0);
+  assert.equal(t1.usedLlm, false);
+
+  // Second turn hits batch threshold -> fires 1 LLM call, records telemetry, filters blocked/suppressed.
+  const t2 = await extractor.onTurnCompleted({
+    sessionId: "batch-s1",
+    userText: "每天都会同时开着 Codex 和 Antigravity 配合 Character OS 做代码开发。",
+    assistantText: "收到。",
+    modelConfig,
+  });
+  assert.equal(llmCalls, 1);
+  assert.equal(t2.usedLlm, true);
+  assert.equal(t2.created, 1);
+
+  // Telemetry recorded the extraction API call.
+  assert.ok(telemetryRecords.some((r) => r.agent === "character" && r.tokens?.total === 165));
+  // Explicit preference remained untouched.
+  assert.equal(core.getMemory(explicitPref.memory.id).memory.content, "回答风格必须简短且先给结论");
+  // Suppressed deleted memory was NOT revived.
+  assert.equal(core.searchMemoriesSync({ query: "每周三例会" }).items.length, 0);
+  // Legitimate fact was stored as model_inferred.
+  const foundFact = core.searchMemoriesSync({ query: "Codex Antigravity" });
+  assert.equal(foundFact.items.length, 1);
+  assert.equal(foundFact.items[0].sourceType, "model_inferred");
+});
+
+test("P1: time decay, shallow expiry, corroborated promotion, duplicate merge, and consolidation privacy", async (t) => {
+  const dir = makeTempDir(t);
+  const DAY = 24 * 60 * 60 * 1000;
+  let clock = 1_700_000_000_000;
+  const core = createMemoryCore({ directory: dir, now: () => clock });
+  core.open();
+  t.after(() => core.close());
+
+  // 1. Shallow unpinned note vs pinned shallow note vs deep fact.
+  const staleShallow = core.remember({
+    content: "今天下午需要核对一下测试脚本的输出路径",
+    layer: "shallow",
+    category: "plan",
+    userExplicit: false,
+    sourceType: "model_inferred",
+    sourceSessionId: "s-day0",
+  }).memory;
+  const pinnedShallow = core.remember({
+    content: "固定提醒：发布前必须检查本地签名配置",
+    layer: "shallow",
+    category: "plan",
+    pinned: true,
+    userExplicit: true,
+    sourceSessionId: "s-day0",
+  }).memory;
+  const deepFact = core.remember({
+    content: "长期偏好：始终优先保持前端简洁收敛",
+    layer: "deep",
+    category: "preference",
+    userExplicit: true,
+    sourceSessionId: "s-day0",
+  }).memory;
+
+  // 2. Corroborated shallow experience across 2 distinct sessions -> eligible for promotion to L2.
+  const exp1 = core.remember({
+    content: "在 Character OS 中通过 SQLite WAL 模式读写历史记录稳定且不阻塞界面",
+    layer: "shallow",
+    category: "experience",
+    sourceType: "agent_observed",
+    sourceSessionId: "s-exp-1",
+    importance: 0.72,
+    confidence: 0.84,
+  }).memory;
+  clock += 1000;
+  core.remember({
+    content: "在 Character OS 中通过 SQLite WAL 模式读写历史记录稳定且不阻塞界面",
+    layer: "shallow",
+    category: "experience",
+    sourceType: "agent_observed",
+    sourceSessionId: "s-exp-2",
+    importance: 0.72,
+    confidence: 0.84,
+  });
+  assert.equal(core.getMemory(exp1.id).memory.layer, "deep");
+
+  // 3. Advance clock by 25 days: shallow freshness drops sharply while deep & pinned stay strong.
+  clock += 25 * DAY;
+  assert.ok(computeFreshness(staleShallow, clock) < 0.12);
+  assert.equal(computeFreshness(pinnedShallow, clock), 0.95);
+  assert.ok(computeFreshness(deepFact, clock) > 0.85);
+
+  const consolidator = createMemoryConsolidator({ memoryCore: core, now: () => clock });
+  const cRes = await consolidator.runConsolidation({ force: true });
+  assert.equal(cRes.status, "ok");
+  assert.equal(cRes.archivedCount, 1);
+
+  // Stale shallow memory archived (not hard-deleted), pinned & deep remain active!
+  assert.equal(core.getMemory(staleShallow.id).memory.status, "archived");
+  assert.equal(core.getMemory(pinnedShallow.id).memory.status, "active");
+  assert.equal(core.getMemory(deepFact.id).memory.status, "active");
+
+  // 4. Verified agent outcome records shallow agent_observed memory; unverified stage ignored.
+  const extractor = createMemoryExtractor({ memoryCore: core, now: () => clock });
+  const ignored = extractor.onVerifiedAgentOutcome({ taskId: "t1", client: "codex", project: "character-os", stage: "started", summary: "Running tests" });
+  assert.equal(ignored.status, "skipped");
+  const observed = extractor.onVerifiedAgentOutcome({
+    taskId: "t2",
+    client: "codex",
+    project: "character-os",
+    stage: "completed",
+    summary: "Codex 完成 character-os 单元测试并全部通过",
+  });
+  assert.equal(observed.status, "ok");
+  assert.equal(observed.memory.sourceType, "agent_observed");
+});
+
+test("P1: LLM cluster consolidation compresses old shallow project notes while excluding local-only memories from remote calls", async (t) => {
+  const dir = makeTempDir(t);
+  const DAY = 24 * 60 * 60 * 1000;
+  let clock = 1_700_000_000_000;
+  const core = createMemoryCore({ directory: dir, now: () => (clock += 1000) });
+  core.open();
+  t.after(() => core.close());
+
+  const notes = [
+    "character-os 完成了 SQLite WAL 持久化设计",
+    "character-os 增加了中文 trigram FTS5 混合检索",
+    "character-os 为记忆工具加上了删除确认卡片",
+    "character-os 完成了自动提取的频率限制与遥测统计",
+  ];
+  for (const note of notes) {
+    core.remember({
+      content: note,
+      layer: "shallow",
+      category: "project",
+      projectName: "character-os",
+      userExplicit: false,
+      sourceType: "model_inferred",
+    });
+  }
+  const secretLocalNote = core.remember({
+    content: "character-os 本地私有内部备忘录：仅供本机参考",
+    layer: "shallow",
+    category: "project",
+    projectName: "character-os",
+    allowRemote: false,
+    userExplicit: true,
+    sourceType: "user_explicit",
+  }).memory;
+
+  // Move forward 5 days (old enough for cluster consolidation >= 3d, not yet expired < 21d).
+  clock += 5 * DAY;
+
+  let promptSent = "";
+  const consolidator = createMemoryConsolidator({
+    memoryCore: core,
+    now: () => clock,
+    streamReplyFn: async ({ messages }) => {
+      promptSent = messages.map((m) => m.content).join("\n");
+      return {
+        content: JSON.stringify({
+          content: "character-os 已完成本地 SQLite 记忆核心、混合检索、删除确认和自动提取基础架构",
+          layer: "deep",
+          category: "project",
+          importance: 0.78,
+        }),
+        toolCalls: [],
+      };
+    },
+  });
+
+  const res = await consolidator.runConsolidation({
+    force: true,
+    modelConfig: { endpoint: "https://api.deepseek.com/v1/chat/completions", model: "deepseek-chat", apiKey: "k" },
+  });
+  assert.equal(res.status, "ok");
+  assert.equal(res.usedLlm, true);
+  assert.equal(res.summarizedCount, 1);
+  assert.ok(!promptSent.includes("本地私有内部备忘录"), "Local-only memory must NEVER be sent to remote consolidation LLM");
+  // Local-only note stays untouched and active.
+  assert.equal(core.getMemory(secretLocalNote.id).memory.status, "active");
+  // Summary memory created and searchable.
+  const deepSearch = core.searchMemoriesSync({ query: "SQLite 记忆核心", layer: "deep" });
+  assert.equal(deepSearch.items.length, 1);
+  assert.equal(deepSearch.items[0].sourceType, "consolidation_summary");
+});
+
