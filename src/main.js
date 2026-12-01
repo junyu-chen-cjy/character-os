@@ -2511,6 +2511,7 @@ const telemetryStore = createTelemetryStore({
   directory: path.join(app.getPath("userData"), "telemetry-v1"),
   onError: () => console.warn("Character OS: telemetry history storage unavailable."),
 });
+const telemetry = createTelemetry({ onRecord: telemetryStore.record });
 const { createMemoryCore } = require("./memory/core");
 const { createMemoryExtractor } = require("./memory/extractor");
 const { createMemoryConsolidator } = require("./memory/consolidator");
@@ -2518,7 +2519,6 @@ const memoryCore = createMemoryCore({
   directory: path.join(app.getPath("userData"), "memory-v1"),
   onError: () => console.warn("Character OS: memory storage unavailable."),
 });
-memoryCore.open();
 const memoryExtractor = createMemoryExtractor({ memoryCore, telemetry });
 const memoryConsolidator = createMemoryConsolidator({ memoryCore, telemetry });
 memoryCore.subscribe((event) => {
@@ -2546,7 +2546,6 @@ async function exportMemoryBundleWithDialog(parentWin = null) {
   fs.writeFileSync(result.filePath, JSON.stringify(bundle, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
   return { status: "ok", cancelled: false, filePath: result.filePath };
 }
-const telemetry = createTelemetry({ onRecord: telemetryStore.record });
 const telemetryReader = createJsonlReader({
   sources: [...codexSources(codexProfiles, telemetry), ...antigravitySources(telemetry), ...antigravityGenerationSources(telemetry)],
   loadCursor: telemetryStore.loadCursor,
@@ -6653,6 +6652,7 @@ if (!gotTheLock) {
     createWindow();
     quotaRefreshManager?.start();
     telemetryStore.open(telemetry);
+    memoryCore.open();
     telemetryReader.start();
     void agentRegistry.refresh({ force: true }).catch(() => {});
     // nativeTheme reads are only used to pick an appearance, so subscribing
