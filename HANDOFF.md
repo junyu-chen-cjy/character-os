@@ -1,5 +1,15 @@
 # Character OS · Telemetry 交接
 
+## 2026-12-01 · 聊天中文候选窗专项
+
+代码 checkpoint `22b2a814`，基线 `223f9564`。上一轮正式版在用户物理键盘验收中失败。专项目标是让真正的系统候选窗显示在聊天光标附近并处于当前可见 Space。
+
+- **三个独立对照**：标准 BrowserWindow `87275` 的简体拼音候选窗 `87320` 在普通桌面 `1` 贴近输入位置且可见。`regular` 策略下，普通浮窗默认仍落在桌面 `1`。把浮窗 `87346` 单独加入全屏 `582` 并激活后，Chromium 取得输入上下文，候选窗 `87410` 仍只归属桌面 `1`。现有非激活面板 `87277` 在 ChatGPT 全屏 `495` 可见且拥有输入上下文，候选窗 `87292` 仍在桌面 `1`。单独激活应用仍出现同样的归属结果。隔离进程切换为 `accessory` 后，候选窗 `87414` 在全屏 `582` 可见，表明 `regular` 是本机的关键触发条件。
+- **原生修复**：聊天仍复用一个窗口，保留 Workspace 的 `regular` 策略。真实组字时，确认聊天是当前键窗口且拥有 AppKit 输入上下文，然后在 `NSApp.windows` 中识别唯一、可见、未附着的 level 20 `NSPanel.ViewBridge.rendezvous` 候选窗。候选窗不在当前 Space 时，仅请求 WindowServer 加入当前用户 Space。AppKit 继续管理候选内容、位置和关闭。移除上一轮重复刷新光标坐标的分支。仅在组字期间短时等候系统通过 XPC 创建窗口，失焦、完成组字或收起立即取消。本机确认候选窗挂为子窗会影响候选窗关闭，因此采用仅加入 Space 的方式。
+- **真实系统证据**：隔离 Electron 对照中，同类型候选窗 `87545` 加入全屏 `586` 后，WindowServer 记录 `on=true`，位置 `(1198, 267)`，在测试输入框下方。前台和活动 Space 保持原状。原生数字键 `1` 选出「你好」，随后候选窗消失。这是对照结果，正式聊天的紧凑、展开、切换全屏和物理选词仍需用户确认。系统缺少该原生类或 SkyLight 符号时，保留原生候选路径。未验证其他 macOS 版本和第三方输入法。
+- 24 项窗口、聊天与三态面板定向测试通过。上游 Electron 的 `type: panel` 与 Chromium 文本客户端只解释键窗口和坐标查询，候选窗所在 Space 以本机 WindowServer 为准。[Electron 41 显示与聚焦源码](https://raw.githubusercontent.com/electron/electron/v41.10.4/shell/browser/native_window_mac.mm) · [Chromium 文本输入客户端](https://chromium.googlesource.com/experimental/chromium/src/+/HEAD/content/app_shim_remote_cocoa/render_widget_host_view_cocoa.mm)
+- 正式 App 已通过 `npm run deploy:mac` 部署，CDHash `357857b3b0eb89c57c6e1ad71c45cd30079cc11f`。继续使用 `Character OS Local Development`，严格签名校验及四个 Helper 校验通过，designated requirement 一致，健康端点 HTTP 200。部署使用之前校验的本机 Electron 缓存，本次省去远程时间戳。数据库与用户配置沿用原目录。
+
 ## 2026-12-01 · macOS 原生焦点、输入法与悬浮
 
 代码 checkpoint `7d6e2d84`、`b7a46bc1`，基线 `fa76fa2c`。
