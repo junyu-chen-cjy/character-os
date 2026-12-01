@@ -24,6 +24,9 @@ contextBridge.exposeInMainWorld("chat", {
   setPanelMode: mode => ipcRenderer.invoke("chat:set-panel-mode", mode),
   setAutoExpand: enabled => ipcRenderer.invoke("chat:set-auto-expand", enabled),
   resize: height => ipcRenderer.send("chat:resize", height),
+  imeCandidates: composing => {
+    if (process.platform === "darwin") ipcRenderer.send("chat:ime-candidates", composing);
+  },
   dragStart: () => ipcRenderer.send("chat:drag-start"),
   dragMove: () => ipcRenderer.send("chat:drag-move"),
   dragEnd: () => ipcRenderer.send("chat:drag-end"),

@@ -21,7 +21,9 @@ const NSWindowCollectionBehaviorCanJoinAllApplications = 1 << 18;
 const NSWindowAnimationBehaviorNone = 2;
 const NSNormalWindowLevel = 0;
 const NSFloatingWindowLevel = 3;
+const MAC_IME_CANDIDATE_LEVEL = 20;
 const CGAssistiveTechHighWindowLevel = 1500;
+const CGSSpaceTypeUser = 0;
 const CGSSpaceTypeFullscreen = 4;
 
 let objc = null;
@@ -38,7 +40,13 @@ let selIsVisible = null;
 let selFirstResponder = null;
 let selCurrentInputContext = null;
 let selTextInputClient = null;
-let selInvalidateCharacterCoordinates = null;
+let selIsOnActiveSpace = null;
+let selWindows = null;
+let selCount = null;
+let selObjectAtIndex = null;
+let selIsKindOfClass = null;
+let selParentWindow = null;
+let selNumberWithUnsignedLongLong = null;
 let selLevel = null;
 let selSetLevel = null;
 let selIsKeyWindow = null;
@@ -56,6 +64,7 @@ let warnedApplyFailure = false;
 let warnedSkyLightFailure = false;
 let skyLight = null;
 let skyLightSpaceQueryApi = undefined;
+let addWindowsToSpaces = undefined;
 
 function initObjc() {
   if (objc) return objc;
@@ -67,6 +76,7 @@ function initObjc() {
   const sel_registerName = libobjc.func("void *sel_registerName(const char *name)");
 
   objc = {
+    getClass: objc_getClass,
     NSApplication: objc_getClass("NSApplication"),
     NSTextInputContext: objc_getClass("NSTextInputContext"),
     NSWorkspace: objc_getClass("NSWorkspace"),
@@ -74,13 +84,14 @@ function initObjc() {
     NSArray: objc_getClass("NSArray"),
     msgPtr: libobjc.func("objc_msgSend", "void *", ["void *", "void *"]),
     msgBool: libobjc.func("objc_msgSend", "bool", ["void *", "void *"]),
+    msgBoolPtr: libobjc.func("objc_msgSend", "bool", ["void *", "void *", "void *"]),
     msgInt: libobjc.func("objc_msgSend", "int", ["void *", "void *"]),
     msgStr: libobjc.func("objc_msgSend", "const char *", ["void *", "void *"]),
     msgULong: libobjc.func("objc_msgSend", "ulong", ["void *", "void *"]),
     msgLong: libobjc.func("objc_msgSend", "long", ["void *", "void *"]),
     msgPtrInt: libobjc.func("objc_msgSend", "void *", ["void *", "void *", "int"]),
     msgPtrPtr: libobjc.func("objc_msgSend", "void *", ["void *", "void *", "void *"]),
-    msgVoid: libobjc.func("objc_msgSend", "void", ["void *", "void *"]),
+    msgPtrUInt64: libobjc.func("objc_msgSend", "void *", ["void *", "void *", "uint64"]),
     msgVoidULong: libobjc.func("objc_msgSend", "void", ["void *", "void *", "ulong"]),
     msgVoidLong: libobjc.func("objc_msgSend", "void", ["void *", "void *", "long"]),
     msgVoidBool: libobjc.func("objc_msgSend", "void", ["void *", "void *", "bool"]),
@@ -99,7 +110,13 @@ function initObjc() {
   selFirstResponder = sel_registerName("firstResponder");
   selCurrentInputContext = sel_registerName("currentInputContext");
   selTextInputClient = sel_registerName("client");
-  selInvalidateCharacterCoordinates = sel_registerName("invalidateCharacterCoordinates");
+  selIsOnActiveSpace = sel_registerName("isOnActiveSpace");
+  selWindows = sel_registerName("windows");
+  selCount = sel_registerName("count");
+  selObjectAtIndex = sel_registerName("objectAtIndex:");
+  selIsKindOfClass = sel_registerName("isKindOfClass:");
+  selParentWindow = sel_registerName("parentWindow");
+  selNumberWithUnsignedLongLong = sel_registerName("numberWithUnsignedLongLong:");
   selLevel = sel_registerName("level");
   selSetLevel = sel_registerName("setLevel:");
   selIsKeyWindow = sel_registerName("isKeyWindow");
@@ -126,6 +143,7 @@ function initSkyLightSpaceQueryApi() {
     const SLSGetActiveSpace = lib.func("SLSGetActiveSpace", "uint64", ["int"]);
     const SLSSpaceGetType = lib.func("SLSSpaceGetType", "int", ["int", "uint64"]);
     skyLightSpaceQueryApi = {
+      lib,
       connection: SLSMainConnectionID(),
       SLSGetActiveSpace,
       SLSSpaceGetType,
@@ -237,20 +255,61 @@ function getMacWindowInteractionState(browserWindow) {
   }
 }
 
-function refreshMacTextInputCoordinates(win) {
-  if (!isMac || win.isDestroyed() || !win.isFocused() || typeof win.getNativeWindowHandle !== "function") return;
+// Return false only while AppKit may still be creating the candidate window.
+function ensureMacCompanionCandidateSpace(win) {
+  if (!isMac || win.isDestroyed() || !win.isFocused() || typeof win.getNativeWindowHandle !== "function") return true;
   try {
-    const { NSTextInputContext, msgPtr, msgVoid } = initObjc();
+    const spaceApi = initSkyLightSpaceQueryApi();
+    if (!spaceApi) return true;
+    const { connection, SLSGetActiveSpace, SLSSpaceGetType } = spaceApi;
+    const activeSpace = BigInt(SLSGetActiveSpace(connection));
+    if (!activeSpace) return true;
+    const spaceType = SLSSpaceGetType(connection, activeSpace);
+    if (spaceType !== CGSSpaceTypeUser && spaceType !== CGSSpaceTypeFullscreen) return true;
+    const { NSApplication, NSTextInputContext, NSNumber, NSArray, getClass, msgPtr, msgBool,
+      msgLong, msgBoolPtr, msgULong, msgPtrUInt64, msgPtrPtr } = initObjc();
     const view = nativeHandleToPointer(win.getNativeWindowHandle());
     const window = view && msgPtr(view, selWindow);
-    const responder = window && msgPtr(window, selFirstResponder);
+    if (!window || !msgBool(window, selIsOnActiveSpace)) return true;
+    const responder = msgPtr(window, selFirstResponder);
     const context = responder && msgPtr(NSTextInputContext, selCurrentInputContext);
     const client = context && msgPtr(context, selTextInputClient);
-    // Let AppKit bind the context. Only invalidate the caret geometry of the
-    // text client already editing in this key window.
     const { address } = require("koffi");
-    if (client && address(client) === address(responder)) msgVoid(context, selInvalidateCharacterCoordinates);
-  } catch {}
+    if (!client || address(client) !== address(responder)) return false;
+
+    // On macOS 26 the system can create this app-owned ViewBridge panel on
+    // the desktop even while the composing Chromium window is in fullscreen.
+    // Inspect only our app's windows and leave ownership/lifetime with AppKit.
+    const candidateClass = getClass("NSPanel.ViewBridge.rendezvous");
+    const app = msgPtr(NSApplication, selSharedApplication);
+    const windows = app && msgPtr(app, selWindows);
+    if (!candidateClass || !windows) return false;
+    const count = Number(msgULong(windows, selCount));
+    let candidate = null;
+    for (let i = 0; i < count; i++) {
+      const item = msgPtrUInt64(windows, selObjectAtIndex, i);
+      if (!msgBoolPtr(item, selIsKindOfClass, candidateClass) || !msgBool(item, selIsVisible)
+        || Number(msgLong(item, selLevel)) !== MAC_IME_CANDIDATE_LEVEL || msgPtr(item, selParentWindow)) continue;
+      if (candidate) return false;
+      candidate = item;
+    }
+    if (!candidate) return false;
+    if (msgBool(candidate, selIsOnActiveSpace)) return true;
+    if (BigInt(SLSGetActiveSpace(connection)) !== activeSpace) return true;
+
+    if (addWindowsToSpaces === undefined) {
+      try { addWindowsToSpaces = spaceApi.lib.func("SLSAddWindowsToSpaces", "int", ["int", "void *", "void *"]); }
+      catch { addWindowsToSpaces = null; }
+    }
+    const windowNumber = Number(msgLong(candidate, selWindowNumber));
+    if (addWindowsToSpaces && windowNumber > 0) {
+      const id = msgPtrUInt64(NSNumber, selNumberWithUnsignedLongLong, activeSpace);
+      addWindowsToSpaces(connection, makeNSNumberArray(windowNumber), msgPtrPtr(NSArray, selArrayWithObject, id));
+    }
+    return true;
+  } catch {
+    return true;
+  }
 }
 
 function ensureNormalMacWindowLevel(browserWindow) {
@@ -756,7 +815,7 @@ module.exports = {
   getNativeWindowLevel,
   isNativeKeyWindow,
   getMacWindowInteractionState,
-  refreshMacTextInputCoordinates,
+  ensureMacCompanionCandidateSpace,
   isActiveMacSpaceFullscreen,
   isMacAppActive,
   getFrontmostMacApp,

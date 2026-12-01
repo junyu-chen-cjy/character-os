@@ -1246,9 +1246,12 @@ el("composer").addEventListener("submit", event => {
 
 messageInput.addEventListener("compositionstart", () => {
   imeComposing = true;
+  window.chat.imeCandidates?.(true);
 });
+messageInput.addEventListener("compositionupdate", () => window.chat.imeCandidates?.(true));
 messageInput.addEventListener("compositionend", () => {
   imeComposing = false;
+  window.chat.imeCandidates?.(false);
   lastCompositionEndAt = Date.now();
   syncTextareaHeight();
   updateComposer();

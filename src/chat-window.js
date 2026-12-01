@@ -14,7 +14,7 @@ const {
   applyCompanionPanelBehavior,
   getFrontmostMacApp,
   getMacWindowInteractionState,
-  refreshMacTextInputCoordinates,
+  ensureMacCompanionCandidateSpace,
 } = require("./mac-window");
 const {
   COMPACT_WIDTH,
@@ -800,6 +800,7 @@ function createChatWindow({
   let dragAnchor = null;
   let lastExternalFrontApp = null;
   let composerFocusRequested = false;
+  let imeCandidateTimer = null;
 
   function chatDebug(eventName, detail = {}) {
     if (!debugEnabled) return;
@@ -1022,6 +1023,25 @@ function createChatWindow({
     setPanelMode("collapsed", { focus: false });
   }
 
+  function cancelImeCandidatePlacement() {
+    if (imeCandidateTimer) clearTimeout(imeCandidateTimer);
+    imeCandidateTimer = null;
+  }
+
+  function placeImeCandidate() {
+    if (imeCandidateTimer || !win || panelMode === "collapsed") return;
+    const target = win;
+    // ViewBridge creates the candidate asynchronously over XPC. Look for it
+    // only during composition and stop after the first completed placement.
+    let attemptsRemaining = 10;
+    const attempt = () => {
+      imeCandidateTimer = null;
+      if (target !== win || ensureMacCompanionCandidateSpace(target) || --attemptsRemaining === 0) return;
+      imeCandidateTimer = setTimeout(attempt, 50);
+    };
+    attempt();
+  }
+
   if (ipcMain && typeof ipcMain.on === "function") {
     ipcMain.on("chat:resize", (event, height) => { if (fromWindow(event)) resizeCompactTo(Number(height)); });
     ipcMain.on("chat:drag-start", (event) => { if (fromWindow(event)) beginDrag(); });
@@ -1030,6 +1050,11 @@ function createChatWindow({
     ipcMain.on("chat:snap-to-pet", (event) => { if (fromWindow(event)) snapToPet(); });
     ipcMain.on("chat:dismiss", (event) => { if (fromWindow(event)) hide(); });
     ipcMain.on("chat:stream-ready", (event) => { if (fromWindow(event)) streamPatchSupported = true; });
+    if (process.platform === "darwin") ipcMain.on("chat:ime-candidates", (event, composing) => {
+      if (!fromWindow(event)) return;
+      if (composing === true) placeImeCandidate();
+      if (composing === false) cancelImeCandidatePlacement();
+    });
     ipcMain.on("chat:debug-log", (event, payload) => {
       if (fromWindow(event)) chatDebug("renderer", payload && typeof payload === "object" ? payload : { payload });
     });
@@ -1112,19 +1137,8 @@ function createChatWindow({
         focusPanelInput(window);
       }
     });
-    let caretRefreshPending = false;
-    const refreshCaretAfterGeometryChange = () => {
-      if (process.platform !== "darwin" || caretRefreshPending || !window.isFocused()) return;
-      caretRefreshPending = true;
-      setImmediate(() => {
-        caretRefreshPending = false;
-        if (win === window && panelMode !== "collapsed") refreshMacTextInputCoordinates(window);
-      });
-    };
-    window.on("move", refreshCaretAfterGeometryChange);
     window.on("resize", () => {
       if (win !== window || window.isDestroyed()) return;
-      refreshCaretAfterGeometryChange();
       if (programmaticResizeDepth > 0 || panelMode !== "expanded") return;
       if (typeof window.getBounds !== "function") return;
       const b = window.getBounds();
@@ -1142,10 +1156,7 @@ function createChatWindow({
       if (process.platform === "darwin") {
         // AppKit may still be changing first responder within the key event.
         // A stale notification after a click on Workspace must do nothing.
-        setImmediate(() => {
-          syncPanelInput(window);
-          if (win === window && panelMode !== "collapsed") refreshMacTextInputCoordinates(window);
-        });
+        setImmediate(() => syncPanelInput(window));
         return;
       }
       try {
@@ -1157,6 +1168,7 @@ function createChatWindow({
     // Companion panel deliberately stays visible when focus moves to another app.
     window.on("blur", () => {
       if (win !== window || window.isDestroyed()) return;
+      cancelImeCandidatePlacement();
       chatDebug("window-blur-kept-visible");
     });
     window.on("close", (event) => {
@@ -1167,6 +1179,7 @@ function createChatWindow({
     });
     window.on("closed", () => {
       if (saveSizeTimer) { clearTimeout(saveSizeTimer); saveSizeTimer = null; }
+      cancelImeCandidatePlacement();
       endDrag();
       win = null;
       composerFocusRequested = false;
@@ -1182,6 +1195,7 @@ function createChatWindow({
     const mode = ["collapsed", "compact", "expanded"].includes(nextMode) ? nextMode : "compact";
     if (mode === "collapsed") {
       endDrag();
+      cancelImeCandidatePlacement();
       panelMode = "collapsed";
       composerFocusRequested = false;
       if (win && !win.isDestroyed() && (typeof win.isVisible !== "function" || win.isVisible())) {
