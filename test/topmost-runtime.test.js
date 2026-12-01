@@ -1137,6 +1137,7 @@ describe("topmost runtime macOS visibility", () => {
     const updateBubble = new FakeWindow();
     const sessionHud = new FakeWindow();
     const contextMenuOwner = new FakeWindow();
+    const companion = new FakeWindow();
     const stationaryCalls = [];
     const runtime = createTopmostRuntime({
       isMac: true,
@@ -1146,7 +1147,7 @@ describe("topmost runtime macOS visibility", () => {
       getUpdateBubbleWindow: () => updateBubble,
       getSessionHudWindow: () => sessionHud,
       getContextMenuOwner: () => contextMenuOwner,
-      getShowDock: () => false,
+      getCompanionChatWindow: () => companion,
       applyStationaryCollectionBehavior: (window) => {
         stationaryCalls.push(window);
         return false;
@@ -1164,7 +1165,8 @@ describe("topmost runtime macOS visibility", () => {
         }],
       ]);
     }
-    assert.strictEqual(stationaryCalls.length, 14);
+    assert.strictEqual(stationaryCalls.length, 12);
+    assert.deepStrictEqual(companion.calls, [], "the desktop overlays must not rewrite chat Space behavior");
   });
 
   it("reasserts only presentation-visible permission windows", () => {

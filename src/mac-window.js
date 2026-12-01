@@ -34,9 +34,11 @@ let selSetHidesOnDeactivate = null;
 let selSetMovable = null;
 let selSetIgnoresMouseEvents = null;
 let selIgnoresMouseEvents = null;
-let selMakeKeyAndOrderFront = null;
-let selMakeMainWindow = null;
-let selActivateIgnoringOtherApps = null;
+let selIsVisible = null;
+let selFirstResponder = null;
+let selCurrentInputContext = null;
+let selTextInputClient = null;
+let selInvalidateCharacterCoordinates = null;
 let selLevel = null;
 let selSetLevel = null;
 let selIsKeyWindow = null;
@@ -66,6 +68,7 @@ function initObjc() {
 
   objc = {
     NSApplication: objc_getClass("NSApplication"),
+    NSTextInputContext: objc_getClass("NSTextInputContext"),
     NSWorkspace: objc_getClass("NSWorkspace"),
     NSNumber: objc_getClass("NSNumber"),
     NSArray: objc_getClass("NSArray"),
@@ -78,7 +81,6 @@ function initObjc() {
     msgPtrInt: libobjc.func("objc_msgSend", "void *", ["void *", "void *", "int"]),
     msgPtrPtr: libobjc.func("objc_msgSend", "void *", ["void *", "void *", "void *"]),
     msgVoid: libobjc.func("objc_msgSend", "void", ["void *", "void *"]),
-    msgVoidPtr: libobjc.func("objc_msgSend", "void", ["void *", "void *", "void *"]),
     msgVoidULong: libobjc.func("objc_msgSend", "void", ["void *", "void *", "ulong"]),
     msgVoidLong: libobjc.func("objc_msgSend", "void", ["void *", "void *", "long"]),
     msgVoidBool: libobjc.func("objc_msgSend", "void", ["void *", "void *", "bool"]),
@@ -93,9 +95,11 @@ function initObjc() {
   selSetMovable = sel_registerName("setMovable:");
   selSetIgnoresMouseEvents = sel_registerName("setIgnoresMouseEvents:");
   selIgnoresMouseEvents = sel_registerName("ignoresMouseEvents");
-  selMakeKeyAndOrderFront = sel_registerName("makeKeyAndOrderFront:");
-  selMakeMainWindow = sel_registerName("makeMainWindow");
-  selActivateIgnoringOtherApps = sel_registerName("activateIgnoringOtherApps:");
+  selIsVisible = sel_registerName("isVisible");
+  selFirstResponder = sel_registerName("firstResponder");
+  selCurrentInputContext = sel_registerName("currentInputContext");
+  selTextInputClient = sel_registerName("client");
+  selInvalidateCharacterCoordinates = sel_registerName("invalidateCharacterCoordinates");
   selLevel = sel_registerName("level");
   selSetLevel = sel_registerName("setLevel:");
   selIsKeyWindow = sel_registerName("isKeyWindow");
@@ -233,32 +237,20 @@ function getMacWindowInteractionState(browserWindow) {
   }
 }
 
-function forceActivateMacKeyWindow(browserWindow) {
-  if (!isMac || !browserWindow || (typeof browserWindow.isDestroyed === "function" && browserWindow.isDestroyed())) {
-    return null;
-  }
+function refreshMacTextInputCoordinates(win) {
+  if (!isMac || win.isDestroyed() || !win.isFocused() || typeof win.getNativeWindowHandle !== "function") return;
   try {
-    if (typeof browserWindow.getNativeWindowHandle !== "function") return null;
-    const { NSApplication, msgPtr, msgPtrPtr, msgVoidBool, msgBool, msgLong } = initObjc();
-    const nsView = nativeHandleToPointer(browserWindow.getNativeWindowHandle());
-    if (!nsView) return null;
-    const nsWindow = msgPtr(nsView, selWindow);
-    if (!nsWindow) return null;
-    const nsApp = msgPtr(NSApplication, selSharedApplication);
-    msgVoidBool(nsWindow, selSetIgnoresMouseEvents, false);
-    if (nsApp) {
-      msgVoidBool(nsApp, selActivateIgnoringOtherApps, true);
-    }
-    msgPtrPtr(nsWindow, selMakeKeyAndOrderFront, null);
-    return {
-      isKeyWindow: Boolean(msgBool(nsWindow, selIsKeyWindow)),
-      ignoresMouseEvents: Boolean(msgBool(nsWindow, selIgnoresMouseEvents)),
-      windowLevel: Number(msgLong(nsWindow, selLevel)),
-      isAppActive: Boolean(nsApp && msgBool(nsApp, selIsActive)),
-    };
-  } catch {
-    return null;
-  }
+    const { NSTextInputContext, msgPtr, msgVoid } = initObjc();
+    const view = nativeHandleToPointer(win.getNativeWindowHandle());
+    const window = view && msgPtr(view, selWindow);
+    const responder = window && msgPtr(window, selFirstResponder);
+    const context = responder && msgPtr(NSTextInputContext, selCurrentInputContext);
+    const client = context && msgPtr(context, selTextInputClient);
+    // Let AppKit bind the context. Only invalidate the caret geometry of the
+    // text client already editing in this key window.
+    const { address } = require("koffi");
+    if (client && address(client) === address(responder)) msgVoid(context, selInvalidateCharacterCoordinates);
+  } catch {}
 }
 
 function ensureNormalMacWindowLevel(browserWindow) {
@@ -726,34 +718,31 @@ function applyOrdinaryMacWindowBehavior(browserWindow) {
   }
 }
 
-function orderOrdinaryWindow(win) {
-  if (!isMac || typeof win.getNativeWindowHandle !== "function") return false;
+function isOrdinaryWindowOrdered(win) {
   try {
-    const { msgPtr, msgVoid, msgVoidPtr } = initObjc();
-    const view = nativeHandleToPointer(win.getNativeWindowHandle());
-    const window = view && msgPtr(view, selWindow);
-    if (!window) return false;
-    msgVoid(window, selMakeMainWindow);
-    msgVoidPtr(window, selMakeKeyAndOrderFront, null);
-    return true;
-  } catch {
-    return false;
-  }
+    if (isMac && typeof win.getNativeWindowHandle === "function") {
+      const { msgPtr, msgBool } = initObjc();
+      const view = nativeHandleToPointer(win.getNativeWindowHandle());
+      const window = view && msgPtr(view, selWindow);
+      // Electron's isVisible includes an occlusion check. An ordinary window
+      // in a different Space can still be ordered in AppKit.
+      if (window) return Boolean(msgBool(window, selIsVisible));
+    }
+  } catch {}
+  return win.isVisible?.() === true;
 }
 
-// Existing windows can be visible in Electron while on a different Space.
-// Choose the ordinary target before asking macOS to activate the application.
-function revealOrdinaryMacWindow(win, app, { orderWindow = orderOrdinaryWindow, isAppActive = isMacAppActive } = {}) {
+function revealOrdinaryMacWindow(win, {
+  isOrdered = isOrdinaryWindowOrdered,
+  isAppFrontmost = () => getFrontmostMacApp()?.pid === process.pid,
+} = {}) {
   if (win.isMinimized?.()) win.restore?.();
-  if (!win.isVisible?.()) {
-    // Electron's first show also sets its native visibility intent.
-    win.show();
-    return;
-  }
-  if (!orderWindow(win)) win.focus?.();
-  if ((!isAppActive() || !win.isFocused?.()) && typeof app?.focus === "function") {
-    try { app.focus({ steal: true }); } catch {}
-  }
+  if (win.isFocused?.() && isAppFrontmost()) return;
+  // Order the existing target first, then let Electron perform the normal
+  // activation and key-window transition once. Calling makeKeyAndOrderFront:
+  // through FFI can re-enter Electron's V8 focus callbacks synchronously.
+  if (isOrdered(win)) win.moveTop?.();
+  win.show();
 }
 
 module.exports = {
@@ -767,7 +756,7 @@ module.exports = {
   getNativeWindowLevel,
   isNativeKeyWindow,
   getMacWindowInteractionState,
-  forceActivateMacKeyWindow,
+  refreshMacTextInputCoordinates,
   isActiveMacSpaceFullscreen,
   isMacAppActive,
   getFrontmostMacApp,

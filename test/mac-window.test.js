@@ -93,32 +93,32 @@ describe("macOS stationary Space de-delegation transaction", () => {
 });
 
 describe("ordinary macOS window reveal", () => {
-  it("orders the existing target before one app activation without showing it again", () => {
+  it("orders an off-Space target before letting Electron activate it once", () => {
     const calls = [];
-    const win = { isVisible: () => true, isFocused: () => false, show: () => assert.fail("already visible") };
-    const app = { focus: options => calls.push(["activate", options]) };
-    revealOrdinaryMacWindow(win, app, {
-      orderWindow: target => { calls.push(["order", target]); return true; },
-      isAppActive: () => false,
+    const win = { isVisible: () => false, isFocused: () => false,
+      moveTop: () => calls.push("order"), show: () => calls.push("show") };
+    revealOrdinaryMacWindow(win, {
+      isOrdered: target => target === win,
     });
-    assert.deepEqual(calls, [["order", win], ["activate", { steal: true }]]);
+    assert.deepEqual(calls, ["order", "show"]);
   });
 
   it("restores a miniaturized window and skips activation when already key", () => {
     const calls = [];
     const win = { isMinimized: () => true, restore: () => calls.push("restore"),
       isVisible: () => true, isFocused: () => true };
-    revealOrdinaryMacWindow(win, { focus: () => assert.fail("already active") }, {
-      orderWindow: () => { calls.push("order"); return true; },
-      isAppActive: () => true,
+    revealOrdinaryMacWindow(win, {
+      isOrdered: () => assert.fail("already frontmost and key"),
+      isAppFrontmost: () => true,
     });
-    assert.deepEqual(calls, ["restore", "order"]);
+    assert.deepEqual(calls, ["restore"]);
   });
 
   it("lets Electron activate the window once for a first show", () => {
     let shown = 0;
-    revealOrdinaryMacWindow({ isVisible: () => false, show: () => shown++ }, { focus: () => assert.fail("duplicate activation") }, {
-      orderWindow: () => assert.fail("cold window must be shown first"),
+    revealOrdinaryMacWindow({
+      isVisible: () => false, show: () => shown++,
+      moveTop: () => assert.fail("cold window must be shown first"),
     });
     assert.equal(shown, 1);
   });

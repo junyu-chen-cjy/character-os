@@ -133,7 +133,7 @@ module.exports = function initDashboard(ctx) {
     const runShow = () => {
       if (win !== dashboardWindow || (typeof win.isDestroyed === "function" && win.isDestroyed())) return;
       applyOrdinaryMacWindowBehavior(win);
-      revealOrdinaryMacWindow(win, ctx.app);
+      revealOrdinaryMacWindow(win);
       if (typeof afterShow === "function") afterShow();
     };
     if (settleMs > 0) {

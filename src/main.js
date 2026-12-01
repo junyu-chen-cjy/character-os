@@ -2178,8 +2178,6 @@ const topmostRuntime = createTopmostRuntime({
   getPetWindowBounds,
   // #640: tight sprite rect for the editing-overlap dodge test
   getHitRectScreen: (bounds) => getHitRectScreen(bounds),
-  getShowDock: () => showDock,
-  hasStandardMacWindows: () => _menu.isRegularActivationActive(),
   isDragLocked: () => petWindowRuntime.isDragLocked(),
   isMiniAnimating: () => _mini.getIsAnimating(),
   isMiniTransitioning: () => _mini.getMiniTransitioning(),
@@ -6405,11 +6403,7 @@ if (!gotTheLock) {
   });
 
   // macOS: hide dock icon early if user previously disabled it
-  if (isMac && app.dock) {
-    if (_settingsController.get("showDock") === false) {
-      app.dock.hide();
-    }
-  }
+  if (isMac && _settingsController.get("showDock") === false) void applyDockVisibility();
 
   // ── Codex official-hook health nudge ──
   //

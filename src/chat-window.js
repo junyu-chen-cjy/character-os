@@ -14,6 +14,7 @@ const {
   applyCompanionPanelBehavior,
   getFrontmostMacApp,
   getMacWindowInteractionState,
+  refreshMacTextInputCoordinates,
 } = require("./mac-window");
 const {
   COMPACT_WIDTH,
@@ -798,6 +799,7 @@ function createChatWindow({
 
   let dragAnchor = null;
   let lastExternalFrontApp = null;
+  let composerFocusRequested = false;
 
   function chatDebug(eventName, detail = {}) {
     if (!debugEnabled) return;
@@ -962,7 +964,8 @@ function createChatWindow({
     if (!win || win.isDestroyed() || panelMode === "collapsed") return;
     if (dragAnchor) return;
     if (typeof win.isVisible === "function" && !win.isVisible()) return;
-    const { width, height } = win.getBounds ? win.getBounds() : targetSizeForMode(panelMode);
+    const currentBounds = win.getBounds?.();
+    const { width, height } = currentBounds || targetSizeForMode(panelMode);
     const { petHitRect, workArea, haloBounds } = resolveAnchorInputs();
     const bounds = computeCompanionBounds({
       petHitRect,
@@ -972,7 +975,7 @@ function createChatWindow({
       panelHeight: height,
       customOffset,
     });
-    if (typeof win.setPosition === "function") {
+    if (typeof win.setPosition === "function" && (bounds.x !== currentBounds?.x || bounds.y !== currentBounds?.y)) {
       win.setPosition(bounds.x, bounds.y, false);
     }
   }
@@ -994,11 +997,24 @@ function createChatWindow({
     if (!targetWin || targetWin.isDestroyed()) return;
     if (typeof targetWin.isVisible === "function" && !targetWin.isVisible()) return;
     try {
-      // The native nonactivating panel can take a key window without changing
-      // the active application. A resize of an already key panel needs only DOM focus.
+      if (process.platform === "darwin") composerFocusRequested = true;
+      // The native panel can take key focus without activating the application.
       if (acquireKey && !targetWin.isFocused?.()) targetWin.focus?.();
+      syncPanelInput(targetWin, { focusComposer: true });
+    } catch {}
+  }
+
+  function syncPanelInput(targetWin, { focusComposer = false } = {}) {
+    if (targetWin !== win || targetWin.isDestroyed() || panelMode === "collapsed") return;
+    try {
+      if (process.platform === "darwin" && !targetWin.isFocused()) return;
       const contents = targetWin.webContents;
-      if (contents && !contents.isDestroyed()) contents.send("chat:focus-input");
+      if (!contents || contents.isDestroyed()) return;
+      if (process.platform === "darwin" && contents.isFocused?.() === false) contents.focus();
+      if (focusComposer || composerFocusRequested) {
+        composerFocusRequested = false;
+        contents.send("chat:focus-input");
+      }
     } catch {}
   }
 
@@ -1096,8 +1112,19 @@ function createChatWindow({
         focusPanelInput(window);
       }
     });
+    let caretRefreshPending = false;
+    const refreshCaretAfterGeometryChange = () => {
+      if (process.platform !== "darwin" || caretRefreshPending || !window.isFocused()) return;
+      caretRefreshPending = true;
+      setImmediate(() => {
+        caretRefreshPending = false;
+        if (win === window && panelMode !== "collapsed") refreshMacTextInputCoordinates(window);
+      });
+    };
+    window.on("move", refreshCaretAfterGeometryChange);
     window.on("resize", () => {
       if (win !== window || window.isDestroyed()) return;
+      refreshCaretAfterGeometryChange();
       if (programmaticResizeDepth > 0 || panelMode !== "expanded") return;
       if (typeof window.getBounds !== "function") return;
       const b = window.getBounds();
@@ -1112,6 +1139,15 @@ function createChatWindow({
     window.on("focus", () => {
       if (win !== window || window.isDestroyed()) return;
       chatDebug("window-focus");
+      if (process.platform === "darwin") {
+        // AppKit may still be changing first responder within the key event.
+        // A stale notification after a click on Workspace must do nothing.
+        setImmediate(() => {
+          syncPanelInput(window);
+          if (win === window && panelMode !== "collapsed") refreshMacTextInputCoordinates(window);
+        });
+        return;
+      }
       try {
         if (window.webContents && !window.webContents.isDestroyed() && typeof window.webContents.focus === "function") {
           window.webContents.focus();
@@ -1133,6 +1169,7 @@ function createChatWindow({
       if (saveSizeTimer) { clearTimeout(saveSizeTimer); saveSizeTimer = null; }
       endDrag();
       win = null;
+      composerFocusRequested = false;
       streamPatchSupported = false;
       panelMode = "collapsed";
       stop();
@@ -1146,6 +1183,7 @@ function createChatWindow({
     if (mode === "collapsed") {
       endDrag();
       panelMode = "collapsed";
+      composerFocusRequested = false;
       if (win && !win.isDestroyed() && (typeof win.isVisible !== "function" || win.isVisible())) {
         try { win.hide(); } catch {}
       }

@@ -3,7 +3,6 @@
 const {
   applyStationaryCollectionBehavior: defaultApplyStationaryCollectionBehavior,
   deDelegateWindowFromStationarySpace: defaultDeDelegateWindowFromStationarySpace,
-  applyCompanionPanelBehavior: defaultApplyCompanionPanelBehavior,
 } = require("./mac-window");
 const { animateWindowOpacity } = require("./window-opacity-transition");
 
@@ -90,11 +89,8 @@ function createTopmostRuntime(options = {}) {
   const imeEditingFadeMs = Number.isFinite(options.imeEditingFadeMs)
     ? options.imeEditingFadeMs
     : IME_EDIT_PET_FADE_MS;
-  const getShowDock = options.getShowDock || (() => true);
-  const hasStandardMacWindows = options.hasStandardMacWindows || (() => false);
   const shouldTrackMacFullscreenSpace = options.shouldTrackMacFullscreenSpace || (() => false);
   const onMacFullscreenSpaceChange = options.onMacFullscreenSpaceChange || (() => {});
-  const applyCompanionPanelBehavior = options.applyCompanionPanelBehavior || defaultApplyCompanionPanelBehavior;
   const isDragLocked = options.isDragLocked || (() => false);
   const isMiniAnimating = options.isMiniAnimating || (() => false);
   const isMiniTransitioning = options.isMiniTransitioning || (() => false);
@@ -290,11 +286,9 @@ function createTopmostRuntime(options = {}) {
   function reapplyMacVisibility() {
     if (!isMac) return;
     const applyElectronCrossSpace = (win) => {
-      const options = { visibleOnFullScreen: true };
-      // Electron may call DockHide for a fullscreen auxiliary window.
-      // Keep app activation regular while any normal window is open.
-      if (!getShowDock() || hasStandardMacWindows()) options.skipTransformProcessType = true;
-      win.setVisibleOnAllWorkspaces(true, options);
+      // An overlay never owns app activation policy. Electron otherwise calls
+      // DockHide here, even if a normal window is about to become key.
+      win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
     };
     const apply = (win) => {
       if (!isLiveWindow(win)) return;
@@ -357,12 +351,7 @@ function createTopmostRuntime(options = {}) {
     apply(getUpdateBubbleWindow());
     apply(getSessionHudWindow());
     apply(getContextMenuOwner());
-    // Keep the Companion Chat Panel cross-Space floating WITHOUT moving it into
-    // the SkyLight private space (which would occlude the OS Chinese IME window).
-    const chatWin = getCompanionChatWindow();
-    if (isLiveWindow(chatWin)) {
-      applyCompanionPanelBehavior(chatWin);
-    }
+    // Companion Chat owns its AppKit collection behavior and its input focus.
     syncImeEditingPetDodge();
   }
 

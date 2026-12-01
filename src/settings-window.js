@@ -422,7 +422,7 @@ function createSettingsWindowRuntime(options = {}) {
       const runShow = () => {
         if (win !== settingsWindow || !isLiveWindow(win)) return;
         applyOrdinaryMacWindowBehavior(win);
-        revealOrdinaryMacWindow(win, app);
+        revealOrdinaryMacWindow(win);
       };
       if (settleMs > 0) {
         pendingOrdinaryShowTimer = scheduleTimer(() => {
