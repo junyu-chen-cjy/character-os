@@ -62,6 +62,14 @@ function disabledInChatError() {
 function createMemoryTools({ memoryCore }) {
   if (!memoryCore) throw new Error("createMemoryTools requires memoryCore");
 
+  function memoryAccessError(ctx) {
+    if (ctx.chatMemoryDisabled) return disabledInChatError();
+    if (ctx.isRemoteEndpoint && !memoryCore.getSettings().allowRemoteMemoryContext) {
+      return { status: "error", code: "remote_memory_disabled", error: "Remote memory access is disabled." };
+    }
+    return null;
+  }
+
   const tools = [
     makeTool(
       "search_memory",
@@ -76,7 +84,8 @@ function createMemoryTools({ memoryCore }) {
       },
       ["query"],
       async (args, ctx = {}) => {
-        if (ctx.chatMemoryDisabled) return disabledInChatError();
+        const denied = memoryAccessError(ctx);
+        if (denied) return denied;
         const isRemoteEndpoint = ctx.isRemoteEndpoint === true;
         const res = await memoryCore.searchMemories({
           query: args.query,
@@ -106,9 +115,10 @@ function createMemoryTools({ memoryCore }) {
       },
       ["id"],
       async (args, ctx = {}) => {
-        if (ctx.chatMemoryDisabled) return disabledInChatError();
+        const denied = memoryAccessError(ctx);
+        if (denied) return denied;
         const res = memoryCore.getMemory(args.id, {
-          includeRevisions: true,
+          includeRevisions: !ctx.isRemoteEndpoint,
           isRemoteEndpoint: ctx.isRemoteEndpoint === true,
         });
         if (res.status !== "ok") return res;
@@ -147,7 +157,11 @@ function createMemoryTools({ memoryCore }) {
       },
       ["content"],
       async (args, ctx = {}) => {
-        if (ctx.chatMemoryDisabled) return disabledInChatError();
+        const denied = memoryAccessError(ctx);
+        if (denied) return denied;
+        const requested = /记住|记下|记录|remember|memorize|save/i.test(ctx.originalRequest || "");
+        if (!requested) return { status: "error", error: "A user request to remember this fact is required." };
+        const explicit = ctx.originalRequest.includes(args.content);
         const res = memoryCore.remember({
           content: args.content,
           layer: args.layer,
@@ -160,8 +174,9 @@ function createMemoryTools({ memoryCore }) {
           pinned: args.pinned === true,
           allowRemote: args.allow_remote !== false,
           importance: args.importance,
-          userExplicit: true,
-          sourceType: "user_explicit",
+          userExplicit: explicit,
+          sourceType: explicit ? "user_explicit" : "model_inferred",
+          isRemoteEndpoint: ctx.isRemoteEndpoint,
           sourceSessionId: ctx.sessionId || "",
         });
         if (res.status !== "ok") return res;
@@ -169,7 +184,7 @@ function createMemoryTools({ memoryCore }) {
           status: "ok",
           action: res.action,
           ...(res.supersededId ? { supersededId: res.supersededId } : {}),
-          memory: res.memory ? compactMemoryForModel(res.memory) : null,
+          memory: res.memory && !(ctx.isRemoteEndpoint && !res.memory.allowRemote) ? compactMemoryForModel(res.memory) : null,
         };
       },
     ),
@@ -194,9 +209,18 @@ function createMemoryTools({ memoryCore }) {
       },
       ["id"],
       async (args, ctx = {}) => {
-        if (ctx.chatMemoryDisabled) return disabledInChatError();
+        const denied = memoryAccessError(ctx);
+        if (denied) return denied;
         if (args.status === "deleted") {
           return { status: "error", error: "Use forget_memory (which requires explicit user confirmation) to delete memories." };
+        }
+        const found = memoryCore.getMemory(args.id, { includeRevisions: false, isRemoteEndpoint: ctx.isRemoteEndpoint });
+        if (found.status !== "ok") return found;
+        if (!/记忆|记住|更新|修改|更正|改为|改成|update|correct|change|remember/i.test(ctx.originalRequest || "")) {
+          return { status: "error", error: "A user request to update this memory is required." };
+        }
+        if (args.content && !ctx.originalRequest.includes(args.content)) {
+          return { status: "error", error: "Use the exact new wording from the user's message." };
         }
         const res = memoryCore.updateMemory(args.id, {
           content: args.content,
@@ -219,7 +243,7 @@ function createMemoryTools({ memoryCore }) {
         return {
           status: "ok",
           action: res.action,
-          memory: compactMemoryForModel(res.memory),
+          memory: ctx.isRemoteEndpoint && !res.memory.allowRemote ? null : compactMemoryForModel(res.memory),
         };
       },
     ),
@@ -235,7 +259,8 @@ function createMemoryTools({ memoryCore }) {
       },
       [],
       async (args, ctx = {}) => {
-        if (ctx.chatMemoryDisabled) return disabledInChatError();
+        const denied = memoryAccessError(ctx);
+        if (denied) return denied;
         const confirmedIds = ctx.confirmation?.action === "forget_memory" && Array.isArray(ctx.confirmation.memoryIds)
           ? ctx.confirmation.memoryIds
           : null;
@@ -249,7 +274,8 @@ function createMemoryTools({ memoryCore }) {
         return res;
       },
       async (args, ctx = {}) => {
-        if (ctx.chatMemoryDisabled) return disabledInChatError();
+        const denied = memoryAccessError(ctx);
+        if (denied) return denied;
         const candidates = [];
         const seen = new Set();
         const directIds = [
@@ -257,7 +283,7 @@ function createMemoryTools({ memoryCore }) {
           ...(Array.isArray(args.ids) ? args.ids.filter((v) => typeof v === "string" && v.trim()).map((v) => v.trim()) : []),
         ];
         for (const memId of directIds) {
-          const found = memoryCore.getMemory(memId, { includeRevisions: false, isRemoteEndpoint: false });
+          const found = memoryCore.getMemory(memId, { includeRevisions: false, isRemoteEndpoint: ctx.isRemoteEndpoint === true });
           if (found.status === "ok" && found.memory && !seen.has(found.memory.id)) {
             seen.add(found.memory.id);
             candidates.push(found.memory);
@@ -269,7 +295,7 @@ function createMemoryTools({ memoryCore }) {
             limit: 6,
             minRelevance: 0.14,
             touchAccess: false,
-            isRemoteEndpoint: false,
+            isRemoteEndpoint: ctx.isRemoteEndpoint === true,
           });
           for (const item of found.items || []) {
             if (!seen.has(item.id)) {
@@ -306,7 +332,8 @@ function createMemoryTools({ memoryCore }) {
       },
       [],
       async (args, ctx = {}) => {
-        if (ctx.chatMemoryDisabled) return disabledInChatError();
+        const denied = memoryAccessError(ctx);
+        if (denied) return denied;
         const res = memoryCore.listMemories({
           layer: args.layer || "all",
           category: args.category || "",
@@ -333,7 +360,8 @@ function createMemoryTools({ memoryCore }) {
       {},
       [],
       async (_args, ctx = {}) => {
-        if (ctx.chatMemoryDisabled) return disabledInChatError();
+        const denied = memoryAccessError(ctx);
+        if (denied) return denied;
         return memoryCore.getSummary({ isRemoteEndpoint: ctx.isRemoteEndpoint === true });
       },
     ),

@@ -160,6 +160,7 @@ function createMemoryConsolidator({
         for (let j = i + 1; j < refreshedActive.length; j += 1) {
           const b = refreshedActive[j];
           if (retired.has(b.id)) continue;
+          if (retired.has(a.id)) break;
           if (a.category !== b.category || a.layer !== b.layer) continue;
           const sim = tokenSimilarity(a.content, b.content);
           if (sim < 0.80) continue;
@@ -168,11 +169,10 @@ function createMemoryConsolidator({
           const prioA = (SOURCE_PRIORITY[a.sourceType] || 1) * 10 + (a.pinned ? 5 : 0);
           const prioB = (SOURCE_PRIORITY[b.sourceType] || 1) * 10 + (b.pinned ? 5 : 0);
           const aWins = prioA !== prioB ? prioA > prioB : a.updatedAt >= b.updatedAt;
-          const keeper = aWins ? a : b;
+          const keeper = memoryCore.store.getMemory(aWins ? a.id : b.id);
           const loser = aWins ? b : a;
 
-          if ((loser.userExplicit || loser.sourceType === "user_explicit")
-              && !keeper.userExplicit && keeper.sourceType === "model_inferred") {
+          if (loser.userExplicit) {
             continue;
           }
 
@@ -240,7 +240,7 @@ function createMemoryConsolidator({
         const remaining = memoryCore.store.listMemories({ characterId, includeNonActive: false });
         const byProject = new Map();
         for (const mem of remaining) {
-          if (mem.layer !== "shallow" || mem.pinned || !mem.projectName) continue;
+          if (mem.layer !== "shallow" || mem.pinned || mem.userExplicit || !mem.projectName) continue;
           if (isRemote && mem.allowRemote === false) continue; // Strict local-only privacy boundary
           if ((ts - mem.updatedAt) < 3 * DAY_MS) continue;
           const key = mem.projectName.toLowerCase();
@@ -295,8 +295,9 @@ function createMemoryConsolidator({
                 importance: parsed?.importance ?? 0.72,
                 confidence: 0.78,
               });
-              if (savedSummary.status === "ok" && savedSummary.memory && savedSummary.action !== "suppressed") {
+              if (savedSummary.status === "ok" && savedSummary.memory && ["created", "merged", "superseded", "deduplicated"].includes(savedSummary.action)) {
                 for (const oldMem of sample) {
+                  if (oldMem.id === savedSummary.memory.id) continue;
                   memoryCore.store.upsertMemory({
                     ...oldMem,
                     status: "archived",

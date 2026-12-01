@@ -514,14 +514,15 @@ function createMemoryStore({ directory, filePath, now = Date.now, onError = () =
   function getSettings(characterId = getCharacterId()) {
     ensureOpen();
     const row = stmts.getSettings.get(characterId);
-    if (!row) return { ...DEFAULT_MEMORY_SETTINGS };
+    // Version one is the untouched install-time default. Preserve all user edits.
+    if (!row || row.version === 1) return { ...DEFAULT_MEMORY_SETTINGS };
     return normalizeMemorySettings(parseJsonSafe(row.payload_json, {}), DEFAULT_MEMORY_SETTINGS);
   }
 
   function saveSettings(patch = {}, characterId = getCharacterId()) {
     ensureOpen();
     const row = stmts.getSettings.get(characterId);
-    const current = row ? normalizeMemorySettings(parseJsonSafe(row.payload_json, {}), DEFAULT_MEMORY_SETTINGS) : { ...DEFAULT_MEMORY_SETTINGS };
+    const current = getSettings(characterId);
     const next = normalizeMemorySettings(patch, current);
     const nextVersion = (Number(row?.version) || 0) + 1;
     stmts.upsertSettings.run(characterId, JSON.stringify(next), nextVersion, now());

@@ -284,7 +284,7 @@
 
     if (typeof window.dashboardAPI?.onMemoryUpdated === "function") {
       window.dashboardAPI.onMemoryUpdated(() => {
-        if (active) void refresh();
+        if (active && !editingId) void refresh();
       });
     }
   }
@@ -330,7 +330,7 @@
       cancelBtn.textContent = t("cancel");
       cancelBtn.addEventListener("click", () => {
         editingId = null;
-        render();
+        void refresh();
       });
       const saveBtn = document.createElement("button");
       saveBtn.type = "submit";
@@ -546,6 +546,7 @@
   }
 
   function show(nextActive, nextLang) {
+    const languageChanged = Boolean(nextLang && nextLang !== lang);
     lang = nextLang || lang;
     bindEventsOnce();
     const becameActive = Boolean(nextActive) && !active;
@@ -558,7 +559,7 @@
       statusMessage = "";
       confirmingDeleteId = null;
       void refresh();
-    } else {
+    } else if (languageChanged && !editingId) {
       render();
     }
   }

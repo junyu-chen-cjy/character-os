@@ -152,15 +152,14 @@ function createMemoryCore({
     return { status: "ok", settings: updated };
   }
 
-  function isSuppressed({ content, hash, subjectKey, sourceType, userExplicit }) {
+  function isSuppressed({ content, hash, subjectKey }) {
     // Explicit user remember intentionally overrides earlier suppression.
-    if (userExplicit || sourceType === "user_explicit") return null;
     const suppressions = store.listSuppressions();
     if (!suppressions.length) return null;
     const candidateTokens = new Set(extractSearchTokens(content));
     for (const sup of suppressions) {
       if (hash && sup.contentHash && sup.contentHash === hash) return sup;
-      if (subjectKey && sup.subjectKey && sup.subjectKey === subjectKey && sourceType === "model_inferred") {
+      if (subjectKey && sup.subjectKey && sup.subjectKey === subjectKey) {
         return sup;
       }
       if (Array.isArray(sup.tokens) && sup.tokens.length >= 2 && candidateTokens.size >= 2) {
@@ -251,7 +250,8 @@ function createMemoryCore({
     const ts = now();
     const characterId = getCharacterId();
 
-    const suppressed = isSuppressed({ content, hash, subjectKey, sourceType, userExplicit });
+    const deliberateWrite = userExplicit && !input.autoExtracted;
+    const suppressed = !deliberateWrite && isSuppressed({ content, hash, subjectKey });
     if (suppressed) {
       return {
         status: "ok",
@@ -261,14 +261,11 @@ function createMemoryCore({
       };
     }
 
-    if (userExplicit) {
-      store.clearSuppressionForExplicit({ characterId, contentHash: hash, subjectKey });
-    }
-
     // 1. Exact duplicate check
     const exactMatches = store.findActiveByHash(hash, characterId);
     if (exactMatches.length > 0) {
       const existing = exactMatches[0];
+      if (input.isRemoteEndpoint && !existing.allowRemote) return { status: "error", code: "local_only_memory" };
       const isDistinctEvidence = Boolean(
         (sourceSessionId && existing.sourceSessionId && sourceSessionId !== existing.sourceSessionId)
         || (userExplicit && !existing.userExplicit),
@@ -305,6 +302,8 @@ function createMemoryCore({
         candidate.layer = "deep";
         candidate.expiresAt = null;
       }
+      if (candidate.layer === "deep") candidate.expiresAt = null;
+      if (candidate.layer !== existing.layer) candidate.version = existing.version + 1;
       const saved = store.upsertMemory(candidate, candidate.layer !== existing.layer ? {
         id: createRevisionId(),
         memoryId: existing.id,
@@ -329,8 +328,9 @@ function createMemoryCore({
 
     if (conflict) {
       const existing = conflict.target;
+      if (input.isRemoteEndpoint && !existing.allowRemote) return { status: "error", code: "local_only_memory" };
       // CRITICAL INVARIANT: model inference cannot overwrite user-explicit facts.
-      if ((existing.userExplicit || existing.sourceType === "user_explicit") && sourceType === "model_inferred" && !userExplicit) {
+      if ((existing.userExplicit || existing.sourceType === "user_explicit") && !userExplicit) {
         return {
           status: "ok",
           action: "conflict_blocked_by_explicit",
@@ -519,6 +519,7 @@ function createMemoryCore({
       sourceType,
       changedAt: ts,
     });
+    if (deliberateWrite) store.clearSuppressionForExplicit({ characterId, contentHash: hash, subjectKey });
     emitChange({ type: "memory-created", memory: saved });
     return { status: "ok", action: "created", memory: formatMemoryForView(saved, ts) };
   }
@@ -528,7 +529,7 @@ function createMemoryCore({
     if (!existing || existing.status === "deleted") {
       return { status: "error", error: `Memory "${id}" was not found.` };
     }
-    if ((existing.userExplicit || existing.sourceType === "user_explicit") && sourceType === "model_inferred" && !userExplicit) {
+    if ((existing.userExplicit || existing.sourceType === "user_explicit") && !userExplicit) {
       return { status: "error", error: "Model inference cannot overwrite a user-explicit memory." };
     }
 

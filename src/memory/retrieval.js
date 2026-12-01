@@ -383,8 +383,7 @@ function packContextMemories(ranked, { tokenBudget = 900, maxItems = 8 } = {}) {
     if (selected.length >= maxItems) break;
     const line = formatMemoryLine(entry.memory);
     const lineTokens = estimateTokens(line) + 4;
-    if (selected.length > 0 && usedTokens + lineTokens > tokenBudget) break;
-    if (selected.length === 0 && usedTokens + lineTokens > tokenBudget * 1.35) break;
+    if (usedTokens + lineTokens > tokenBudget) continue;
     usedTokens += lineTokens;
     selected.push(entry);
     lines.push(line);

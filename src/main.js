@@ -2525,7 +2525,10 @@ memoryCore.subscribe((event) => {
   try { _dashboard?.notifyMemoryUpdated?.(event); } catch {}
 });
 let memoryConsolidateTimer = setTimeout(() => {
-  void memoryConsolidator.maybeAutoConsolidate().catch(() => {});
+  const run = () => void memoryConsolidator.maybeAutoConsolidate().catch(() => {});
+  run();
+  memoryConsolidateTimer = setInterval(run, 12 * 60 * 60 * 1000);
+  memoryConsolidateTimer.unref();
 }, 90_000);
 if (typeof memoryConsolidateTimer.unref === "function") memoryConsolidateTimer.unref();
 

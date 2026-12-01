@@ -491,6 +491,7 @@ test("P1: batched LLM extraction respects rate limits, records telemetry, respec
   core.forgetMemory({ id: toDelete.memory.id, reason: "user_deleted" });
 
   let llmCalls = 0;
+  core.updateSettings({ extractionMode: "hybrid" });
   const extractor = createMemoryExtractor({
     memoryCore: core,
     telemetry,
@@ -934,3 +935,61 @@ test("P2: chatWindow end-to-end shares memory across chats and model switches, r
   assert.equal(core.listMemories().total, 1, "No auto-extraction should run when chat memory is disabled");
 });
 
+test("remote tool access respects both privacy switches, including writes and revisions", async (t) => {
+  const core = createMemoryCore({ directory: makeTempDir(t) });
+  core.open();
+  t.after(() => core.close());
+  const tools = createMemoryTools({ memoryCore: core });
+  const ctx = { isRemoteEndpoint: true, originalRequest: "修改记忆" };
+  const { memory } = core.remember({ content: "机内验收用的私人项目记录", allowRemote: false, userExplicit: true });
+  const result = await tools.update_memory.execute({ id: memory.id, allow_remote: true }, ctx);
+  assert.equal(result.code, "local_only_memory");
+  assert.equal(core.getMemory(memory.id).memory.allowRemote, false);
+  core.updateSettings({ allowRemoteMemoryContext: false });
+  for (const name of ["search_memory", "list_memory", "get_memory", "update_memory", "remember", "get_memory_summary"]) {
+    assert.equal((await tools[name].execute({ id: memory.id }, ctx)).code, "remote_memory_disabled");
+  }
+});
+
+test("rule extraction respects questions, direct statements and deletion across chats", async (t) => {
+  const core = createMemoryCore({ directory: makeTempDir(t) });
+  core.open();
+  t.after(() => core.close());
+  const extractor = createMemoryExtractor({ memoryCore: core });
+  const text = "我平时习惯先给结论再解释细节";
+  for (const userText of [text + "？", "假设" + text]) {
+    assert.equal((await extractor.onTurnCompleted({ userText })).created, 0);
+  }
+  const result = await extractor.onTurnCompleted({ userText: text, sessionId: "first" });
+  assert.equal(result.memories[0].userExplicit, true);
+  core.forgetMemory({ id: result.memories[0].id });
+  assert.equal((await extractor.onTurnCompleted({ userText: text, sessionId: "second" })).created, 0);
+});
+
+test("hybrid extraction isolates model endpoints and rate-limits failed requests", async (t) => {
+  const core = createMemoryCore({ directory: makeTempDir(t) });
+  core.open();
+  t.after(() => core.close());
+  core.updateSettings({ extractionMode: "hybrid", maxExtractionCallsPerHour: 1 });
+  const prompts = [];
+  const extractor = createMemoryExtractor({ memoryCore: core, batchTurnThreshold: 2,
+    streamReplyFn: async ({ messages }) => { prompts.push(messages.at(-1).content); throw new Error("offline"); } });
+  const turn = (endpoint, userText) => extractor.onTurnCompleted({
+    sessionId: "same", modelConfig: { endpoint, model: "example" }, userText, assistantText: "PRIVATE_REPLY",
+  });
+  await turn("http://localhost:8100/v1", "PRIVATE_LOCAL_TURN should stay in the local conversation.");
+  for (let i = 0; i < 4; i++) await turn("https://example.test/v1", "这段文字仅供验收模型请求的来源隔离以及失败后的计数行为。");
+  assert.equal(prompts.length, 1);
+  assert.doesNotMatch(prompts[0], /PRIVATE/);
+  assert.equal(core.store.getLastRun("extract").status, "failed");
+});
+
+test("an oversized first memory leaves the remaining context budget available", () => {
+  const { packContextMemories } = require("../src/memory/retrieval");
+  const entries = ["很长的项目说明".repeat(70), "简短的项目说明"].map((content, index) => ({
+    memory: { id: String(index), category: "project", layer: "deep", sourceType: "user_explicit", content },
+  }));
+  const result = packContextMemories(entries, { tokenBudget: 160 });
+  assert.deepEqual(result.items, [entries[1]]);
+  assert.ok(result.budgetUsedTokens <= 160);
+});

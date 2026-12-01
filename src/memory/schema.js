@@ -92,10 +92,10 @@ const DEFAULT_MEMORY_SETTINGS = Object.freeze({
   consolidationEnabled: true,
   contextInjectionEnabled: true,
   allowRemoteMemoryContext: true,
-  extractionMode: "hybrid",
+  extractionMode: "rules_only",
   contextTokenBudget: 900,
   maxInjectedMemories: 8,
-  maxExtractionCallsPerHour: 12,
+  maxExtractionCallsPerHour: 2,
   minExtractionIntervalMs: 30_000,
   maxConsolidationCallsPerDay: 4,
 });

@@ -24,7 +24,7 @@ const KNOWN_ENTITIES = [
   "SQLite", "Electron", "macOS", "VS Code", "Cursor", "Git", "Node.js",
 ];
 
-const PURE_QUESTION_RE = /^(?:请问|帮我(?:查|看|找|搜|列|写|解释|算)|能(?:不能|否)|可不可以|为什么|怎么|如何|什么是|有哪些|现在|今天|what\b|how\b|why\b|where\b|when\b|who\b|can you\b|could you\b|please check\b|list\b|show\b)/i;
+const PURE_QUESTION_RE = /^(?:请问|帮我(?:查|看|找|搜|列|写|解释|算)|能(?:不能|否)|可不可以|为什么|怎么|如何|什么是|有哪些|what\b|how\b|why\b|where\b|when\b|who\b|can you\b|could you\b|please check\b|list\b|show\b)/i;
 
 const RULE_SPECS = [
   {
@@ -130,8 +130,7 @@ function detectProject(text, workingContext = null) {
 }
 
 function splitClauses(text) {
-  return String(text || "")
-    .split(/[\n。！？!?;；]+/)
+  return (String(text || "").match(/[^\n。！？!?;；]+[?？]?/g) || [])
     .map((s) => cleanText(s, 260))
     .filter((s) => s.length >= 6);
 }
@@ -168,7 +167,7 @@ function extractCandidatesByRules({ userText, workingContext = null } = {}) {
           break;
         }
       }
-      if (!matchedText || matchedText.length < 6) continue;
+      if (!matchedText || matchedText.length < 6 || !clause.startsWith(matchedText)) continue;
       const key = matchedText.toLowerCase();
       if (seen.has(key)) break;
       seen.add(key);
@@ -220,6 +219,9 @@ function createMemoryExtractor({
 
   const sessionBuffers = new Map();
   let inFlight = false;
+  memoryCore.subscribe((event) => {
+    if (event.type === "settings-updated" || event.type === "memory-deleted") sessionBuffers.clear();
+  });
 
   function hasExplicitMemoryToolInTurn(steps) {
     if (!Array.isArray(steps)) return false;
@@ -238,8 +240,7 @@ function createMemoryExtractor({
     if (settings.maxExtractionCallsPerHour <= 0) return { ok: false, reason: "hourly_limit_zero" };
 
     const ts = now();
-    const lastRun = memoryCore.store.getLastRun("extract");
-    if (lastRun && lastRun.usedLlm && (ts - lastRun.createdAt) < settings.minExtractionIntervalMs) {
+    if (memoryCore.store.countLlmRunsSince("extract", ts - settings.minExtractionIntervalMs)) {
       return { ok: false, reason: "min_interval_cooldown" };
     }
     const lastHourCount = memoryCore.store.countLlmRunsSince("extract", ts - 3_600_000);
@@ -249,19 +250,8 @@ function createMemoryExtractor({
     return { ok: true, reason: null };
   }
 
-  async function extractWithLlm({ turns, sessionId, modelConfig, workingContext }) {
-    const snippet = turns
-      .map((t, idx) => {
-        const u = stripSecretsForModelInput(t.userText, 480);
-        const a = stripSecretsForModelInput(t.assistantText, 280);
-        return `Turn ${idx + 1}:\nUser: ${u}${a ? `\nAssistant: ${a}` : ""}`;
-      })
-      .join("\n\n")
-      .slice(0, 1800);
-
-    const projectHint = Array.isArray(workingContext?.projects) && workingContext.projects.length
-      ? `\nActive local projects (context only): ${workingContext.projects.slice(0, 5).join(", ")}`
-      : "";
+  async function extractWithLlm({ turns, sessionId, modelConfig }) {
+    const snippet = turns.map((turn) => stripSecretsForModelInput(turn.userText, 480)).join("\n\n").slice(0, 1800);
 
     const observer = telemetry
       ? createCharacterObserver(telemetry, {
@@ -278,7 +268,7 @@ function createMemoryExtractor({
       apiKey: modelConfig.apiKey || "",
       messages: [
         { role: "system", content: LLM_EXTRACT_SYSTEM_PROMPT },
-        { role: "user", content: `${snippet}${projectHint}` },
+        { role: "user", content: snippet },
       ],
       signal,
       telemetry: observer,
@@ -313,7 +303,6 @@ function createMemoryExtractor({
   async function onTurnCompleted({
     sessionId = "",
     userText = "",
-    assistantText = "",
     steps = [],
     workingContext = null,
     isRemoteEndpoint = null,
@@ -341,6 +330,7 @@ function createMemoryExtractor({
     let created = 0;
     let updated = 0;
     let usedLlm = false;
+    let failed = false;
     const savedMemories = [];
 
     // 1. Always run fast zero-cost local rule extraction first.
@@ -348,8 +338,9 @@ function createMemoryExtractor({
     for (const cand of ruleCandidates) {
       const res = memoryCore.remember({
         ...cand,
-        sourceType: "model_inferred",
-        userExplicit: false,
+        sourceType: "user_explicit",
+        userExplicit: true,
+        autoExtracted: true,
         sourceSessionId: sessionId,
       });
       if (res.status === "ok") {
@@ -365,11 +356,17 @@ function createMemoryExtractor({
       && !isPureQuestionClause(cleanUser);
 
     if (ruleCandidates.length === 0 && isSubstantiveNonQuestion) {
-      const bufKey = sessionId || "default";
-      const buf = sessionBuffers.get(bufKey) || [];
-      buf.push({ userText: cleanUser, assistantText: cleanText(assistantText, 600), at: now() });
+      if (settings.extractionMode !== "hybrid" || !modelConfig?.endpoint || (remote && !settings.allowRemoteMemoryContext)) {
+        sessionBuffers.delete(sessionId);
+        return { status: "skipped", created, updated, usedLlm };
+      }
+      const bufKey = sessionId;
+      const previous = sessionBuffers.get(bufKey);
+      const buf = previous?.endpoint === modelConfig.endpoint && previous.model === modelConfig.model ? previous.turns : [];
+      buf.push({ userText: cleanUser });
       if (buf.length > 6) buf.splice(0, buf.length - 6);
-      sessionBuffers.set(bufKey, buf);
+      sessionBuffers.set(bufKey, { endpoint: modelConfig.endpoint, model: modelConfig.model, turns: buf });
+      if (sessionBuffers.size > 64) sessionBuffers.delete(sessionBuffers.keys().next().value);
 
       const shouldFireBatch = buf.length >= batchTurnThreshold;
       const gate = shouldFireBatch ? canRunLlmExtraction(settings, { isRemoteEndpoint: remote, modelConfig }) : { ok: false };
@@ -377,13 +374,13 @@ function createMemoryExtractor({
         inFlight = true;
         const batchTurns = buf.splice(0, buf.length);
         try {
+          usedLlm = true;
           const llmCandidates = await extractWithLlm({
             turns: batchTurns,
             sessionId,
             modelConfig,
-            workingContext,
           });
-          usedLlm = true;
+          if (!memoryCore.getSettings().autoExtractEnabled) llmCandidates.length = 0;
           for (const cand of llmCandidates) {
             const res = memoryCore.remember({
               ...cand,
@@ -397,7 +394,7 @@ function createMemoryExtractor({
             }
           }
         } catch {
-          // Non-fatal background failure; never disturb chat.
+          failed = true;
         } finally {
           inFlight = false;
         }
@@ -414,7 +411,7 @@ function createMemoryExtractor({
         itemsCreated: created,
         itemsUpdated: updated,
         itemsArchived: 0,
-        status: "ok",
+        status: failed ? "failed" : "ok",
         detail: usedLlm ? "hybrid_batch" : "rules",
         createdAt: now(),
       });

@@ -540,6 +540,7 @@ function createChatWindow({
     const assistant = {
       role: "assistant",
       text: request.text,
+      ...(request.isRemoteEndpoint === false ? { localOnly: true } : {}),
       status,
       detail,
       ...(savedSteps ? { steps: savedSteps } : {}),
@@ -558,12 +559,11 @@ function createChatWindow({
     }
     publish();
 
-    if (status === "done" && !request.regenerate && !request.chatMemoryDisabled
+    if (status === "done" && !request.regenerate && !request.chatMemoryDisabled && !session.memoryDisabled
         && memoryExtractor && typeof memoryExtractor.onTurnCompleted === "function") {
       const payload = {
         sessionId: request.sessionId,
         userText: request.userText || "",
-        assistantText: request.text || "",
         steps: savedSteps || [],
         workingContext: request.workingContext || null,
         isRemoteEndpoint: Boolean(request.isRemoteEndpoint),
@@ -620,6 +620,7 @@ function createChatWindow({
     if (!profile.baseUrl || !profile.model) throw new ChatError("Configure your model before sending.");
     const endpoint = parseEndpoint(profile.baseUrl);
     const apiKey = decryptKey(profile);
+    const isRemoteEndpoint = !isLocalEndpointUrl(endpoint);
 
     const previous = history.sessions.find(item => item.id === history.selectedId) || newSession();
     let session = previous;
@@ -627,9 +628,10 @@ function createChatWindow({
     if (regenerate) {
       const index = context.findLastIndex(message => message.role === "user");
       if (index < 0) throw new ChatError("There is no earlier message to retry.");
+      if (isRemoteEndpoint && context[index].localOnly) throw new ChatError("Retry this local message with a local model.");
       context = context.slice(0, index + 1);
     } else {
-      const message = { role: "user", text: text.trim() };
+      const message = { role: "user", text: text.trim(), ...(!isRemoteEndpoint ? { localOnly: true } : {}) };
       context = [...context, message];
       session = { ...previous, updatedAt: Date.now(), messages: context,
         title: previous.title || Array.from(message.text.split(/\r?\n/, 1)[0].trim()).slice(0, 64).join("") };
@@ -638,10 +640,9 @@ function createChatWindow({
     }
     notice = "";
 
-    const messages = context.filter(item => item.text).map(item => ({ role: item.role, content: item.text }));
+    const messages = context.filter(item => item.text && !(isRemoteEndpoint && item.localOnly)).map(item => ({ role: item.role, content: item.text }));
     const latestUserText = messages.findLast(m => m.role === "user")?.content || "";
     const chatMemoryDisabled = session.memoryDisabled === true;
-    const isRemoteEndpoint = !isLocalEndpointUrl(endpoint);
     let workingContext = null;
     if (typeof getWorkingContext === "function") {
       try { workingContext = getWorkingContext(); } catch { workingContext = null; }
