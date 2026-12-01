@@ -353,8 +353,6 @@ function applyLocaleChrome() {
     expandBtn.title = t("expandTitle");
     expandBtn.setAttribute("aria-label", t("expandTitle"));
   }
-  const panelTitle = el("panel-title");
-  if (panelTitle) panelTitle.textContent = t("title");
   const autoExpandLabel = el("auto-expand-label");
   if (autoExpandLabel) autoExpandLabel.textContent = t("autoExpandOnReply");
   const grip = el("composer-grip");
@@ -1075,6 +1073,8 @@ function render(next) {
     currentLang = state.lang;
   }
   applyLocaleChrome();
+  const panelTitle = el("panel-title");
+  if (panelTitle) panelTitle.textContent = state.characterName || t("title");
 
   const navKey = JSON.stringify([currentLang, state.selectedId, state.sessions]);
   if (navKey !== sidebarKey) {

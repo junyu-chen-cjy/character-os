@@ -335,6 +335,10 @@ function createChatWindow({
     };
   }
 
+  memoryCore?.subscribe?.(event => {
+    if (event.type === "identity-updated" && win && !win.isDestroyed()) publish();
+  });
+
   function publish() {
     if (active?.timer) {
       clearTimeout(active.timer);
