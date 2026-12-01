@@ -34,6 +34,7 @@ function createHarness({ dragLocked = false, includeReleaseEntry = true } = {}) 
     isDestroyed: () => false,
     setBounds: () => calls.push("owner.setBounds"),
     show: () => calls.push("owner.show"),
+    showInactive: () => calls.push("owner.showInactive"),
     focus: () => calls.push("owner.focus"),
     hide: () => calls.push("owner.hide"),
   };

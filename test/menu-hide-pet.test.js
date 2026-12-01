@@ -135,14 +135,17 @@ describe("context menu hide pet action (#460)", () => {
   it("popup close callback does not resurrect a pet the menu just hid", () => {
     let ownerWindow = null;
     const electron = fakeElectron();
-    electron.BrowserWindow = function BrowserWindow() {
+    electron.BrowserWindow = function BrowserWindow(options) {
+      assert.equal(options.type, "panel");
+      assert.equal(options.focusable, false);
       ownerWindow = {
         isDestroyed: () => false,
         loadURL: () => {},
         on: () => {},
         setBounds: () => {},
-        show: () => {},
-        focus: () => {},
+        showInactive: () => {},
+        show: () => assert.fail("the menu should not activate the app"),
+        focus: () => assert.fail("the menu owner should not become key"),
         hide: () => {},
       };
       return ownerWindow;
@@ -150,7 +153,7 @@ describe("context menu hide pet action (#460)", () => {
     const keepCalls = [];
     const initMenu = loadMenuWithElectron(electron, {
       keepOutOfTaskbar: (win) => keepCalls.push(win),
-    });
+    }, "darwin");
 
     let restoredPet = false;
     const ctx = buildBaseCtx({

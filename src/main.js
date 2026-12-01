@@ -5827,6 +5827,8 @@ function createWindow() {
       petWindowRuntime.reloadWindowWebContents(ownedHitWin, { crashKey: "hitWin", details });
     },
   });
+  // The visibility coordinator can now see both members of the pet pair.
+  if (isMac) reapplyMacVisibility();
 
   // Issue #690 plan §4.3.9: these replace (not supplement) the previous
   // synchronous "move"/"resize" -> syncFloatingWindowsAfterPetBoundsChange()

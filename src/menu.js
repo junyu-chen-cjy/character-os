@@ -161,7 +161,8 @@ module.exports = function initMenu(ctx) {
       alwaysOnTop: true,
       resizable: false,
       skipTaskbar: true,
-      focusable: true,
+      focusable: !isMac,
+      ...(isMac ? { type: "panel" } : {}),
       closable: false,
       minimizable: false,
       maximizable: false,
@@ -249,9 +250,10 @@ module.exports = function initMenu(ctx) {
 
     const cursor = screen.getCursorScreenPoint();
     owner.setBounds({ x: cursor.x, y: cursor.y, width: 1, height: 1 });
-    owner.show();
+    if (isMac) owner.showInactive();
+    else owner.show();
     keepOutOfTaskbar(owner);
-    owner.focus();
+    if (!isMac) owner.focus();
 
     ctx.menuOpen = true;
     whenOwnerFocused(owner, () => menu.popup({

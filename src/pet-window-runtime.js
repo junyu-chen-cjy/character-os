@@ -2488,7 +2488,7 @@ function createPetWindowRuntime(options = {}) {
       // controller installs the click-delivery guard and toggles only
       // WS_EX_NOACTIVATE. If setup is unavailable, retain the legacy focusable
       // path so desktop click/drag still works.
-      focusable: isWin ? windowsHitWindowFocusable : !isLinux,
+      focusable: isWin ? windowsHitWindowFocusable : !isMac && !isLinux,
       webPreferences: {
         preload: optionsArg.preloadPath,
         backgroundThrottling: false,
@@ -2506,7 +2506,6 @@ function createPetWindowRuntime(options = {}) {
     // false. Passed explicitly because getHitWindow() can't resolve to this
     // window until createHitWindow() returns and the caller assigns it.
     applyHitInputState(hitWin);
-    if (isMac) hitWin.setFocusable(false);
     if (isWin && typeof optionsArg.prepareActivation === "function") {
       const prepared = optionsArg.prepareActivation(hitWin);
       if (prepared === false && !windowsHitWindowFocusable) hitWin.setFocusable(true);
