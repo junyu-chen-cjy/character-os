@@ -2511,6 +2511,12 @@ const telemetryStore = createTelemetryStore({
   directory: path.join(app.getPath("userData"), "telemetry-v1"),
   onError: () => console.warn("Character OS: telemetry history storage unavailable."),
 });
+const { createMemoryCore } = require("./memory/core");
+const memoryCore = createMemoryCore({
+  directory: path.join(app.getPath("userData"), "memory-v1"),
+  onError: () => console.warn("Character OS: memory storage unavailable."),
+});
+memoryCore.open();
 const telemetry = createTelemetry({ onRecord: telemetryStore.record });
 const telemetryReader = createJsonlReader({
   sources: [...codexSources(codexProfiles, telemetry), ...antigravitySources(telemetry), ...antigravityGenerationSources(telemetry)],
@@ -2534,6 +2540,7 @@ app.on("will-quit", () => {
   if (telemetryPushTimer) { clearTimeout(telemetryPushTimer); telemetryPushTimer = null; }
   telemetryReader.stop();
   telemetryStore.close();
+  try { memoryCore.close(); } catch {}
 });
 let quotaRefreshManager;
 const _stateCtx = {
@@ -4860,7 +4867,29 @@ const personalAgentTools = {
     taskStore,
     getQuota: localAgentTools.get_quota.execute,
   }),
+  ...require("./memory/tools").createMemoryTools({ memoryCore }),
 };
+
+function buildMemoryWorkingContext() {
+  try {
+    const snap = _state.getLastSessionSnapshot?.();
+    const sessions = Array.isArray(snap?.sessions) ? snap.sessions : [];
+    const projects = Array.from(new Set(
+      sessions
+        .filter((s) => s && !s.headless && s.cwd)
+        .map((s) => path.basename(String(s.cwd).replace(/[\\/]+$/, "")))
+        .filter(Boolean),
+    )).slice(0, 8);
+    const activeAgents = Array.from(new Set(
+      sessions
+        .filter((s) => s && !s.headless && s.agentId)
+        .map((s) => String(s.agentId)),
+    )).slice(0, 8);
+    return { projects, activeAgents };
+  } catch {
+    return { projects: [], activeAgents: [] };
+  }
+}
 
 const chatWindow = require("./chat-window").createChatWindow({
   app, BrowserWindow, ipcMain, nativeTheme, safeStorage, shell, screen,
@@ -4868,6 +4897,8 @@ const chatWindow = require("./chat-window").createChatWindow({
   isAppQuitting: () => isQuitting,
   toolsRegistry: personalAgentTools,
   telemetry,
+  memoryCore,
+  getWorkingContext: buildMemoryWorkingContext,
   getAutoExpandOnSend: () => _settingsController.get("chatAutoExpandOnSend") !== false,
   setAutoExpandOnSend: (enabled) => {
     void _settingsController.applyUpdate("chatAutoExpandOnSend", Boolean(enabled));

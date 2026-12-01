@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld("chat", {
   openFile: payload => ipcRenderer.invoke("chat:open-file", payload),
   setPanelMode: mode => ipcRenderer.invoke("chat:set-panel-mode", mode),
   setAutoExpand: enabled => ipcRenderer.invoke("chat:set-auto-expand", enabled),
+  setSessionMemory: enabled => ipcRenderer.invoke("chat:set-session-memory", enabled),
   resize: height => ipcRenderer.send("chat:resize", height),
   imeCandidates: composing => {
     if (process.platform === "darwin") ipcRenderer.send("chat:ime-candidates", composing);

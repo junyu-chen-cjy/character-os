@@ -10,6 +10,7 @@ const { ChatError, parseEndpoint, streamReply } = require("./chat-provider");
 const { DEFAULT_PROFILE, loadProfiles, publicProfile, validateModelProfile, discoverCompatibleModels, testCompatibleConnection } = require("./chat-model-profiles");
 const { runAgentTurn } = require("./personal-agent-core");
 const { createCharacterObserver } = require("./telemetry/character-api");
+const { isLocalEndpointUrl } = require("./memory/schema");
 const {
   applyCompanionPanelBehavior,
   getFrontmostMacApp,
@@ -111,9 +112,43 @@ function summarizeStepForUi(step) {
       if (r.status === "ambiguous" && Array.isArray(r.candidates)) {
         out.ambiguousCount = r.candidates.length;
       }
+    } else if (step.tool === "remember") {
+      out.memoryAction = r.action || r.status || "";
+    } else if (step.tool === "update_memory") {
+      out.memoryAction = r.action || r.status || "";
+    } else if (step.tool === "forget_memory") {
+      out.deletedCount = Number(r.deletedCount) || 0;
+    } else if (step.tool === "search_memory" || step.tool === "list_memory") {
+      out.memoryCount = Array.isArray(r.items) ? r.items.length : 0;
+    } else if (step.tool === "get_memory_summary") {
+      out.memoryCount = Number(r.counts?.totalActive) || 0;
+    } else if (step.tool === "get_character_identity" || step.tool === "update_character_identity") {
+      out.characterName = r.identity?.name || "";
     }
   }
   return out;
+}
+
+function summarizeMemoryFeedback(request) {
+  if (!request) return undefined;
+  const usedCount = Number(request.memoryUsedCount) || 0;
+  let remembered = 0;
+  let updated = 0;
+  let forgotten = 0;
+  for (const step of request.steps || []) {
+    if (!step || step.status !== "done") continue;
+    if (step.tool === "remember") {
+      if (step.memoryAction === "created") remembered += 1;
+      else if (step.memoryAction === "superseded" || step.memoryAction === "merged") updated += 1;
+      else if (step.memoryAction === "deduplicated") remembered += 1;
+    } else if (step.tool === "update_memory" && step.memoryAction === "updated") {
+      updated += 1;
+    } else if (step.tool === "forget_memory" && step.deletedCount > 0) {
+      forgotten += step.deletedCount;
+    }
+  }
+  if (!usedCount && !remembered && !updated && !forgotten) return undefined;
+  return { usedCount, remembered, updated, forgotten };
 }
 
 function createChatWindow({
@@ -128,6 +163,9 @@ function createChatWindow({
   isAppQuitting,
   toolsRegistry,
   telemetry,
+  memoryCore = null,
+  memoryExtractor = null,
+  getWorkingContext = null,
   onBeforeOpen,
   getAnchorContext,
   onLayoutChanged,
@@ -259,15 +297,18 @@ function createChatWindow({
         status: message.status,
         detail: message.detail,
         ...(Array.isArray(message.steps) && message.steps.length ? { steps: message.steps } : {}),
+        ...(message.memoryFeedback ? { memoryFeedback: message.memoryFeedback } : {}),
       };
     });
     if (session && active?.sessionId === session.id) {
+      const liveMemFeedback = summarizeMemoryFeedback(active);
       messages.push({
         role: "assistant",
         html: markdown.render(active.text),
         status: "streaming",
         phase: active.phase,
         ...(Array.isArray(active.steps) && active.steps.length ? { steps: active.steps } : {}),
+        ...(liveMemFeedback ? { memoryFeedback: liveMemFeedback } : {}),
       });
     }
     loadPanelState();
@@ -278,9 +319,12 @@ function createChatWindow({
       panelMode,
       autoExpandOnReply: isAutoExpandEnabled(),
       hasUnreadReply,
+      memoryAvailable: Boolean(memoryCore),
+      memoryDisabled: Boolean(session?.memoryDisabled),
+      characterName: memoryCore ? (memoryCore.getIdentity()?.name || "") : "",
       sessions: history.sessions.filter(item => !historyQuery || item.title.toLowerCase().includes(historyQuery)
         || item.messages.some(message => message.text.toLowerCase().includes(historyQuery)))
-        .map(({ id, title, updatedAt }) => ({ id, title, updatedAt })),
+        .map(({ id, title, updatedAt, memoryDisabled }) => ({ id, title, updatedAt, memoryDisabled: Boolean(memoryDisabled) })),
       selectedId: history.selectedId,
       messages,
       generating: Boolean(active),
@@ -357,6 +401,20 @@ function createChatWindow({
     const sessions = history.sessions.filter(item => item.id !== id);
     if (sessions.length === history.sessions.length) throw new ChatError("Chat not found.");
     saveHistory({ ...history, sessions, selectedId: history.selectedId === id ? sessions[0]?.id || null : history.selectedId });
+  }
+
+  function setSessionMemory(enabled) {
+    const nextDisabled = enabled === false;
+    let target = history.sessions.find(item => item.id === history.selectedId);
+    if (!target) {
+      target = { ...newSession(), memoryDisabled: nextDisabled };
+      saveHistory({ ...history, selectedId: target.id, sessions: [target, ...history.sessions] });
+      return;
+    }
+    saveHistory({
+      ...history,
+      sessions: history.sessions.map(item => item.id === target.id ? { ...item, memoryDisabled: nextDisabled } : item),
+    });
   }
 
   function requireSecureStorage() {
@@ -478,12 +536,14 @@ function createChatWindow({
     const savedSteps = Array.isArray(request.steps) && request.steps.length
       ? request.steps.map((s) => (s.status === "confirming" ? { ...s, status: "cancelled" } : s))
       : undefined;
+    const memoryFeedback = summarizeMemoryFeedback(request);
     const assistant = {
       role: "assistant",
       text: request.text,
       status,
       detail,
       ...(savedSteps ? { steps: savedSteps } : {}),
+      ...(memoryFeedback ? { memoryFeedback } : {}),
     };
     try {
       saveHistory({
@@ -497,6 +557,22 @@ function createChatWindow({
       notice = error.message;
     }
     publish();
+
+    if (status === "done" && !request.regenerate && !request.chatMemoryDisabled
+        && memoryExtractor && typeof memoryExtractor.onTurnCompleted === "function") {
+      const payload = {
+        sessionId: request.sessionId,
+        userText: request.userText || "",
+        assistantText: request.text || "",
+        steps: savedSteps || [],
+        workingContext: request.workingContext || null,
+        isRemoteEndpoint: Boolean(request.isRemoteEndpoint),
+        modelConfig: request.modelConfig || null,
+      };
+      setImmediate(() => {
+        void Promise.resolve(memoryExtractor.onTurnCompleted(payload)).catch(() => {});
+      });
+    }
   }
 
   function stop() {
@@ -563,9 +639,48 @@ function createChatWindow({
     notice = "";
 
     const messages = context.filter(item => item.text).map(item => ({ role: item.role, content: item.text }));
+    const latestUserText = messages.findLast(m => m.role === "user")?.content || "";
+    const chatMemoryDisabled = session.memoryDisabled === true;
+    const isRemoteEndpoint = !isLocalEndpointUrl(endpoint);
+    let workingContext = null;
+    if (typeof getWorkingContext === "function") {
+      try { workingContext = getWorkingContext(); } catch { workingContext = null; }
+    }
+    let characterIdentityPrompt = "";
+    let memoryContextPrompt = "";
+    let memoryUsedCount = 0;
+    if (memoryCore) {
+      try {
+        characterIdentityPrompt = memoryCore.buildIdentityPrompt();
+        if (!chatMemoryDisabled && !regenerate && latestUserText) {
+          const recalled = memoryCore.retrieveForContext({
+            query: latestUserText,
+            recentMessages: messages,
+            workingContext,
+            sessionId: session.id,
+            isRemoteEndpoint,
+          });
+          memoryContextPrompt = recalled.promptBlock || "";
+          memoryUsedCount = Array.isArray(recalled.items) ? recalled.items.length : 0;
+        }
+      } catch {}
+    }
+
     const startedAt = Date.now();
     const request = {
       sessionId: session.id,
+      userText: latestUserText,
+      regenerate,
+      chatMemoryDisabled,
+      isRemoteEndpoint,
+      workingContext,
+      modelConfig: {
+        endpoint,
+        model: profile.model,
+        reasoningEffort: profile.effort,
+        apiKey,
+      },
+      memoryUsedCount,
       controller: new AbortController(),
       text: "",
       phase: "waiting",
@@ -662,6 +777,14 @@ function createChatWindow({
         apiKey,
         messages,
         userSystemPrompt: profile.systemPrompt,
+        characterIdentityPrompt,
+        memoryContextPrompt,
+        turnContext: {
+          sessionId: session.id,
+          isRemoteEndpoint,
+          chatMemoryDisabled,
+          workingContext,
+        },
         registry: toolsRegistry,
         signal: combinedSignal,
         onDelta,
@@ -697,8 +820,14 @@ function createChatWindow({
         },
       })
       : (() => {
-        const system = [profile.systemPrompt, regenerate
-          ? "Only regenerate the text reply. You have no tools in this retry. Do not claim that a task was sent, repeated, or completed." : ""].filter(Boolean).join("\n");
+        const system = [
+          characterIdentityPrompt,
+          profile.systemPrompt,
+          !regenerate ? memoryContextPrompt : "",
+          regenerate
+            ? "Only regenerate the text reply. You have no tools in this retry. Do not claim that a task was sent, repeated, or completed."
+            : "",
+        ].filter(Boolean).join("\n\n");
         const plainMessages = system ? [{ role: "system", content: system }, ...messages] : messages;
         return streamReply({
           endpoint,
@@ -791,6 +920,9 @@ function createChatWindow({
     if (typeof setAutoExpandOnSend === "function") {
       try { setAutoExpandOnSend(next); } catch {}
     }
+  });
+  handle("set-session-memory", (enabled) => {
+    setSessionMemory(Boolean(enabled));
   });
 
   function fromWindow(event) {
