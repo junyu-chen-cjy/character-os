@@ -943,6 +943,11 @@ module.exports = function initDashboard(ctx) {
       if (typeof dashboardWindow.isVisible === "function" && !dashboardWindow.isVisible()) return;
       sendToPage("dashboard:telemetry-updated", payload);
     },
+    notifyMemoryUpdated(payload) {
+      if (!dashboardWindow || dashboardWindow.isDestroyed()) return;
+      if (typeof dashboardWindow.isVisible === "function" && !dashboardWindow.isVisible()) return;
+      sendToPage("dashboard:memory-updated", payload);
+    },
     getWindow: () => dashboardWindow,
     getWebContents,
     // The window that currently owns the page — the modal parent and the

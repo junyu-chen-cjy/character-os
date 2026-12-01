@@ -175,3 +175,17 @@ input[aria-invalid="true"] { box-shadow: inset 0 0 0 1px var(--bad); }
 .row-label:has(> .row-desc-toggle) { display: flex; align-items: center; gap: 6px; }
 .row-desc-toggle { margin-left: 0; vertical-align: baseline; }
 .row-desc-toggle .row-desc-toggle-dot { fill: currentColor; stroke: none; }
+
+/* Character Identity & Memory fields */
+.identity-form-wrap { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; }
+.identity-field { display: flex; flex-direction: column; gap: 5px; }
+.identity-field-label { font-size: var(--fs-xs); font-weight: 560; color: var(--text-2); }
+.identity-input, .identity-textarea {
+  width: 100%; box-sizing: border-box; padding: 7px 10px;
+  border-radius: var(--r-md); border: 1px solid var(--line);
+  background: var(--bg); color: var(--text); font: inherit; font-size: var(--fs-sm); line-height: 1.45;
+}
+.identity-textarea { resize: vertical; min-height: 54px; }
+.identity-input:focus, .identity-textarea:focus { outline: none; border-color: var(--accent); }
+.identity-form-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-top: 2px; }
+.identity-meta { font-size: var(--fs-xs); color: var(--text-3); }

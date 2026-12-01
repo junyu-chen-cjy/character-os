@@ -2521,10 +2521,31 @@ const memoryCore = createMemoryCore({
 memoryCore.open();
 const memoryExtractor = createMemoryExtractor({ memoryCore, telemetry });
 const memoryConsolidator = createMemoryConsolidator({ memoryCore, telemetry });
+memoryCore.subscribe((event) => {
+  try { _dashboard?.notifyMemoryUpdated?.(event); } catch {}
+});
 let memoryConsolidateTimer = setTimeout(() => {
   void memoryConsolidator.maybeAutoConsolidate().catch(() => {});
 }, 90_000);
 if (typeof memoryConsolidateTimer.unref === "function") memoryConsolidateTimer.unref();
+
+async function exportMemoryBundleWithDialog(parentWin = null) {
+  const bundle = memoryCore.exportBundle({ includeNonActive: true });
+  const dateTag = new Date().toISOString().slice(0, 10);
+  const dialogOptions = {
+    title: lang.startsWith("zh") ? "导出 Character OS 记忆" : "Export Character OS Memories",
+    defaultPath: path.join(app.getPath("documents"), `character-os-memory-${dateTag}.json`),
+    filters: [{ name: "JSON", extensions: ["json"] }],
+  };
+  const result = parentWin && !parentWin.isDestroyed()
+    ? await dialog.showSaveDialog(parentWin, dialogOptions)
+    : await dialog.showSaveDialog(dialogOptions);
+  if (result.canceled || !result.filePath) {
+    return { status: "ok", cancelled: true };
+  }
+  fs.writeFileSync(result.filePath, JSON.stringify(bundle, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
+  return { status: "ok", cancelled: false, filePath: result.filePath };
+}
 const telemetry = createTelemetry({ onRecord: telemetryStore.record });
 const telemetryReader = createJsonlReader({
   sources: [...codexSources(codexProfiles, telemetry), ...antigravitySources(telemetry), ...antigravityGenerationSources(telemetry)],
@@ -5361,6 +5382,10 @@ const settingsIpcRuntime = registerSettingsIpc({
       return true;
     },
   },
+  memoryCore,
+  memoryConsolidator,
+  exportMemoryBundle: (parentWin) => exportMemoryBundleWithDialog(parentWin),
+  openMemoryWorkspace: () => showDashboard({ view: "memory" }),
   ipcMain,
   app,
   BrowserWindow,
@@ -5637,6 +5662,50 @@ async function runWorkspaceActionFromDashboard(payload) {
   }
   if (type === "get-ui-state") {
     return { status: "ok", state: workspaceUiState.get() };
+  }
+  if (type === "memory-list") {
+    return memoryCore.listMemories({
+      layer: typeof payload.layer === "string" ? payload.layer : "all",
+      category: typeof payload.category === "string" ? payload.category : "",
+      status: typeof payload.status === "string" ? payload.status : "active",
+      search: typeof payload.search === "string" ? payload.search : "",
+      limit: Number(payload.limit) || 60,
+      offset: Number(payload.offset) || 0,
+      isRemoteEndpoint: false,
+    });
+  }
+  if (type === "memory-create") {
+    return memoryCore.remember({
+      content: typeof payload.content === "string" ? payload.content : "",
+      layer: payload.layer === "shallow" ? "shallow" : "deep",
+      category: typeof payload.category === "string" ? payload.category : "fact",
+      projectName: typeof payload.projectName === "string" ? payload.projectName : "",
+      pinned: payload.pinned === true,
+      allowRemote: payload.allowRemote !== false,
+      userExplicit: true,
+      sourceType: "user_explicit",
+    });
+  }
+  if (type === "memory-update") {
+    return memoryCore.updateMemory(String(payload.id || ""), {
+      content: payload.content,
+      layer: payload.layer,
+      pinned: payload.pinned,
+      allowRemote: payload.allowRemote,
+      status: payload.status,
+    }, { sourceType: "user_explicit", userExplicit: true, reason: "workspace_ui_edit" });
+  }
+  if (type === "memory-delete") {
+    return memoryCore.forgetMemory({
+      id: String(payload.id || ""),
+      reason: "workspace_ui_delete",
+    });
+  }
+  if (type === "memory-consolidate") {
+    return memoryConsolidator.runConsolidation({ force: true });
+  }
+  if (type === "memory-export") {
+    return exportMemoryBundleWithDialog(_dashboard?.getWindow?.() || null);
   }
   if (type === "save-ui-state") {
     const patch = payload.state && typeof payload.state === "object" ? payload.state : payload;

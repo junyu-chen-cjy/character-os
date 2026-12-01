@@ -83,6 +83,22 @@ const STRINGS = {
     expandTitle: "Expand chat panel (Expanded)",
     collapseToPetTitle: "Close & collapse to pet (Collapsed)",
     autoExpandOnReply: "Auto-expand after sending",
+    useSessionMemory: "Use memory in this chat",
+    memoryOffBadge: "Memory off",
+    confirmForgetMemory: "Confirm memory deletion",
+    confirmForgetBtn: "Delete memory",
+    confirmUpdateIdentity: "Confirm identity update",
+    confirmUpdateIdentityBtn: "Update identity",
+    memRemembered: "Remembered",
+    memUpdated: "Memory updated",
+    memForgotten: "Memory deleted",
+    memUsed: "Used memory",
+    stepMemorySearching: "Checking memory…",
+    stepMemoryChecked: "Checked memory",
+    stepMemorySaving: "Saving memory…",
+    stepMemoryDeleting: "Deleting memory…",
+    stepIdentityChecked: "Checked character identity",
+    stepIdentityUpdated: "Updated character identity",
     snapToPetHint: "Drag to move · Double-click to snap next to pet",
   },
   zh: {
@@ -167,6 +183,22 @@ const STRINGS = {
     expandTitle: "展开完整对话 (Expanded)",
     collapseToPetTitle: "关闭并收起到桌宠 (Collapsed)",
     autoExpandOnReply: "发送后自动展开",
+    useSessionMemory: "本对话使用记忆",
+    memoryOffBadge: "记忆已关",
+    confirmForgetMemory: "等待确认 · 删除记忆",
+    confirmForgetBtn: "确认删除",
+    confirmUpdateIdentity: "等待确认 · 更新角色设定",
+    confirmUpdateIdentityBtn: "确认更新",
+    memRemembered: "已记住",
+    memUpdated: "已更新记忆",
+    memForgotten: "已删除记忆",
+    memUsed: "使用了相关记忆",
+    stepMemorySearching: "正在检索记忆…",
+    stepMemoryChecked: "已检索记忆",
+    stepMemorySaving: "正在保存记忆…",
+    stepMemoryDeleting: "正在删除记忆…",
+    stepIdentityChecked: "已读取角色身份",
+    stepIdentityUpdated: "已更新角色身份",
     snapToPetHint: "拖动移动位置 · 双击贴回桌宠旁",
   },
   "zh-TW": {
@@ -364,6 +396,10 @@ function applyLocaleChrome() {
   el("confirm-remove-profile").textContent = t("confirmDeleteProfile");
   el("history-search").placeholder = t("searchChats");
   el("history-search").ariaLabel = t("searchChats");
+  const sessionMemLabel = el("session-memory-label");
+  if (sessionMemLabel) sessionMemLabel.textContent = t("useSessionMemory");
+  const memOffBadge = el("memory-off-badge");
+  if (memOffBadge) memOffBadge.textContent = t("memoryOffBadge");
   if (scrollBottomBtn) {
     scrollBottomBtn.title = t("scrollToBottomTitle");
     scrollBottomBtn.setAttribute("aria-label", t("scrollToBottomTitle"));
@@ -492,6 +528,8 @@ function stepHeadline(step) {
     if (step.confirmation?.action === "create_project") return t("confirmCreate");
     if (step.confirmation?.action === "share_excerpt") return t("shareExcerpt");
     if (step.confirmation?.action === "share_telemetry_project_names") return t("shareProjectNames");
+    if (step.confirmation?.action === "forget_memory") return t("confirmForgetMemory");
+    if (step.confirmation?.action === "update_character_identity") return t("confirmUpdateIdentity");
     return t("stepConfirmTitle");
   }
   if (step.status === "cancelled") return t("stepCancelled");
@@ -531,6 +569,26 @@ function stepHeadline(step) {
     if (step.deliveryStatus === "delivered" || step.deliveryStatus === "sent") return t("stepTaskSent");
     if (step.ambiguousCount) return t("stepFoundSessions").replace("{n}", String(step.ambiguousCount));
     return step.error ? t("stepFailed") : t("stepTaskSent");
+  }
+  if (step.tool === "remember") {
+    if (step.status === "running") return t("stepMemorySaving");
+    if (step.memoryAction === "superseded" || step.memoryAction === "merged") return t("memUpdated");
+    return t("memRemembered");
+  }
+  if (step.tool === "update_memory") {
+    return step.status === "running" ? t("stepMemorySaving") : t("memUpdated");
+  }
+  if (step.tool === "forget_memory") {
+    return step.status === "running" ? t("stepMemoryDeleting") : t("memForgotten");
+  }
+  if (step.tool === "search_memory" || step.tool === "list_memory" || step.tool === "get_memory" || step.tool === "get_memory_summary") {
+    return step.status === "running" ? t("stepMemorySearching") : t("stepMemoryChecked");
+  }
+  if (step.tool === "get_character_identity") {
+    return t("stepIdentityChecked");
+  }
+  if (step.tool === "update_character_identity") {
+    return t("stepIdentityUpdated");
   }
   return step.tool || "";
 }
@@ -674,8 +732,13 @@ function renderStepsBlock(steps) {
       const okBtn = document.createElement("button");
       okBtn.type = "button";
       okBtn.className = "ui-btn primary";
-      okBtn.textContent = t(editable ? "stepConfirmSend" : c.action === "create_project" ? "confirmCreate" : c.action === "interrupt" ? "stop"
-        : c.action === "share_telemetry_project_names" ? "shareProjectNames" : "shareExcerpt");
+      okBtn.textContent = t(editable ? "stepConfirmSend"
+        : c.action === "create_project" ? "confirmCreate"
+          : c.action === "interrupt" ? "stop"
+            : c.action === "share_telemetry_project_names" ? "shareProjectNames"
+              : c.action === "forget_memory" ? "confirmForgetBtn"
+                : c.action === "update_character_identity" ? "confirmUpdateIdentityBtn"
+                  : "shareExcerpt");
       const validate = () => {
         okBtn.disabled = (editable && !preview.value.trim()) || Boolean(c.choices?.length && !selector.value);
         const target = c.choices?.find(item => item.sessionKey === selector.value) || c;
@@ -724,6 +787,25 @@ function syncStreamingNote(row, message) {
   note.textContent = t(label);
 }
 
+function buildMemoryFeedbackBar(feedback) {
+  if (!feedback || typeof feedback !== "object") return null;
+  const labels = [];
+  if (feedback.remembered > 0) labels.push(t("memRemembered"));
+  if (feedback.updated > 0) labels.push(t("memUpdated"));
+  if (feedback.forgotten > 0) labels.push(t("memForgotten"));
+  if (feedback.usedCount > 0) labels.push(t("memUsed"));
+  if (!labels.length) return null;
+  const bar = document.createElement("div");
+  bar.className = "memory-feedback";
+  for (const label of labels) {
+    const pill = document.createElement("span");
+    pill.className = "memory-feedback-pill";
+    pill.textContent = label;
+    bar.append(pill);
+  }
+  return bar;
+}
+
 function buildMessageElement(message, isLast) {
   const row = document.createElement("article");
   row.className = message.role === "assistant" ? "message assistant" : "message user";
@@ -739,6 +821,8 @@ function buildMessageElement(message, isLast) {
   body.className = "markdown";
   body.innerHTML = message.html;
   row.append(body);
+  const memBar = buildMemoryFeedbackBar(message.memoryFeedback);
+  if (memBar) row.append(memBar);
   if (message.status === "streaming") syncStreamingNote(row, message);
   if (message.detail) {
     const detail = document.createElement("p");
@@ -1083,6 +1167,12 @@ function render(next) {
   }
   const autoExpandToggle = el("auto-expand-toggle");
   if (autoExpandToggle) autoExpandToggle.checked = state.autoExpandOnReply !== false;
+  const sessionMemRow = el("session-memory-row");
+  if (sessionMemRow) sessionMemRow.hidden = state.memoryAvailable === false;
+  const sessionMemToggle = el("session-memory-toggle");
+  if (sessionMemToggle) sessionMemToggle.checked = state.memoryDisabled !== true;
+  const memOffBadge = el("memory-off-badge");
+  if (memOffBadge) memOffBadge.hidden = state.memoryDisabled !== true;
   const expandDot = el("expand-dot");
   if (expandDot) expandDot.hidden = !(state.hasUnreadReply || state.generating);
   renderModelPicker();
@@ -1219,6 +1309,11 @@ el("btn-expand")?.addEventListener("click", () => {
 el("auto-expand-toggle")?.addEventListener("change", (event) => {
   if (typeof window.chat.setAutoExpand === "function") {
     void action(() => window.chat.setAutoExpand(Boolean(event.target.checked)));
+  }
+});
+el("session-memory-toggle")?.addEventListener("change", (event) => {
+  if (typeof window.chat.setSessionMemory === "function") {
+    void action(() => window.chat.setSessionMemory(Boolean(event.target.checked)));
   }
 });
 toggleHistoryBtn.addEventListener("click", () => {

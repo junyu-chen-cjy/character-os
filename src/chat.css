@@ -447,3 +447,17 @@ textarea.confirm-msg { resize: vertical; }
 #model-options .session[aria-current="true"] { background: var(--accent-bg); }
 #model-settings-heading { margin: 0; }
 .cmd[data-view="model"] .model-chip { visibility: hidden; }
+.memory-off-badge {
+  display: inline-flex; align-items: center; height: 18px; padding: 0 7px;
+  border-radius: 999px; font-size: 11px; font-weight: 500;
+  color: var(--text-3); background: var(--hover); white-space: nowrap;
+}
+.memory-off-badge[hidden] { display: none; }
+.memory-feedback {
+  display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px;
+}
+.memory-feedback-pill {
+  display: inline-flex; align-items: center; height: 19px; padding: 0 7px;
+  border-radius: 999px; font-size: 11px; color: var(--text-3);
+  background: var(--hover);
+}

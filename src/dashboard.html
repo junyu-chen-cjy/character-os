@@ -34,6 +34,10 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-6 4 12 3-6h4"/></svg>
           <span data-ws-nav-label="telemetry">Telemetry</span>
         </button>
+        <button type="button" class="nav-btn" data-ws-view="memory">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a6 6 0 0 0-6 6c0 2.3 1.2 4.3 3 5.4V17a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2v-2.6c1.8-1.1 3-3.1 3-5.4a6 6 0 0 0-6-6Z"/><path d="M9.5 21h5"/></svg>
+          <span data-ws-nav-label="memory">Memory</span>
+        </button>
       </nav>
 
       <div class="side-foot">
@@ -162,6 +166,47 @@
           </details>
         </section>
 
+        <section id="wsMemoryPanel" class="memory-page" hidden>
+          <div class="memory-toolbar">
+            <input type="search" class="memory-search" data-memory="search" maxlength="160" placeholder="Search memories…">
+            <div class="memory-filters" data-memory="filters">
+              <button type="button" class="ui-btn quiet is-active" data-memory-layer="all">All</button>
+              <button type="button" class="ui-btn quiet" data-memory-layer="deep">Deep (L2)</button>
+              <button type="button" class="ui-btn quiet" data-memory-layer="shallow">Shallow (L1)</button>
+            </div>
+            <div class="memory-toolbar-actions">
+              <button type="button" class="ui-btn primary" data-memory="addToggle">Add memory</button>
+              <button type="button" class="ui-btn quiet" data-memory="consolidate">Consolidate</button>
+              <button type="button" class="ui-btn quiet" data-memory="export">Export</button>
+            </div>
+          </div>
+
+          <form class="memory-add-form" data-memory="addForm" hidden>
+            <textarea class="memory-textarea" data-memory="addContent" rows="2" maxlength="600" placeholder="Concise preference, fact, habit, or short-term project note…"></textarea>
+            <div class="memory-edit-bar">
+              <select class="ui-btn quiet" data-memory="addLayer">
+                <option value="deep">Deep (L2)</option>
+                <option value="shallow">Shallow (L1)</option>
+              </select>
+              <label class="memory-check">
+                <input type="checkbox" data-memory="addLocalOnly">
+                <span data-memory="addLocalLabel">Local only (do not send to remote models)</span>
+              </label>
+              <div class="memory-card-actions">
+                <button type="button" class="ui-btn quiet" data-memory="addCancel">Cancel</button>
+                <button type="submit" class="ui-btn primary" data-memory="addSave">Save</button>
+              </div>
+            </div>
+          </form>
+
+          <div class="memory-subbar">
+            <span class="note" data-memory="count"></span>
+            <span class="note" data-memory="status" role="status" hidden></span>
+          </div>
+
+          <div class="memory-list" data-memory="list"></div>
+        </section>
+
         <section id="wsQuotasPanel" class="quotas-panel" hidden>
           <div class="qp-col">
             <div class="block-head">
@@ -194,6 +239,7 @@
   <script src="./quota-balance.js"></script>
   <script src="./quota-view-model.js"></script>
   <script src="./dashboard-telemetry.js"></script>
+  <script src="./dashboard-memory.js"></script>
   <script src="./dashboard-renderer.js"></script>
 </body>
 </html>

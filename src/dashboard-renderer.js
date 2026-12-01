@@ -124,6 +124,7 @@ const WS_STRINGS = {
     navProjects: "Projects",
     navQuotas: "Quotas",
     navTelemetry: "Telemetry",
+    navMemory: "Memory",
     cmdButton: "Command",
     settingsButton: "Settings",
     quotasTitle: "AI Service Quotas",
@@ -247,6 +248,7 @@ const WS_STRINGS = {
     navProjects: "项目",
     navQuotas: "额度",
     navTelemetry: "遥测",
+    navMemory: "记忆",
     cmdButton: "指令",
     settingsButton: "设置",
     quotasTitle: "AI 服务额度",
@@ -3503,7 +3505,7 @@ function renderWorkspaceChrome(sessions) {
 
   // Header: the view's own name, then one honest line about what is happening.
   if (titleEl) {
-    const viewLabel = { overview: "navOverview", sessions: "navSessions", projects: "navProjects", quotas: "navQuotas", telemetry: "navTelemetry" }[workspaceView];
+    const viewLabel = { overview: "navOverview", sessions: "navSessions", projects: "navProjects", quotas: "navQuotas", telemetry: "navTelemetry", memory: "navMemory" }[workspaceView];
     titleEl.textContent = viewLabel ? wt(viewLabel) : wt("workspaceTitle");
   }
   if (wsStatusDotEl) wsStatusDotEl.hidden = true;
@@ -3562,6 +3564,7 @@ function renderWorkspaceChrome(sessions) {
       projects: wt("navProjects"),
       quotas: wt("navQuotas"),
       telemetry: wt("navTelemetry"),
+      memory: wt("navMemory"),
     };
     for (const btn of wsNavEl.querySelectorAll("[data-ws-view]")) {
       const view = btn.getAttribute("data-ws-view");
@@ -3575,9 +3578,11 @@ function renderWorkspaceChrome(sessions) {
 
   const showQuotasDetail = workspaceView === "quotas";
   const showTelemetry = workspaceView === "telemetry" && !quick.active;
-  if (contentEl) contentEl.hidden = showQuotasDetail || showTelemetry;
+  const showMemory = workspaceView === "memory" && !quick.active;
+  if (contentEl) contentEl.hidden = showQuotasDetail || showTelemetry || showMemory;
   const showTelemetryOverview = workspaceView === "overview" && !quick.active;
   window.workspaceTelemetry?.show(showTelemetry ? "telemetry" : showTelemetryOverview ? "overview" : null, i18nPayload?.lang || "en");
+  window.workspaceMemory?.show(showMemory, i18nPayload?.lang || "en");
   if (wsQuotasPanelEl) wsQuotasPanelEl.hidden = !showQuotasDetail;
 
   if (wsQuotaTitleEl) wsQuotaTitleEl.textContent = wt("quotasTitle");
@@ -3742,14 +3747,14 @@ function renderWorkspaceChrome(sessions) {
   }
 }
 
-let workspaceScrollByView = { overview: 0, sessions: 0, projects: 0, quotas: 0, telemetry: 0 };
+let workspaceScrollByView = { overview: 0, sessions: 0, projects: 0, quotas: 0, telemetry: 0, memory: 0 };
 let explicitViewSelected = false;
 let uiStateLoaded = false;
 let uiStateSaveTimer = null;
 let pendingScrollRestoreView = null;
 
 function isValidWorkspaceView(view) {
-  return view === "overview" || view === "sessions" || view === "projects" || view === "quotas" || view === "telemetry";
+  return view === "overview" || view === "sessions" || view === "projects" || view === "quotas" || view === "telemetry" || view === "memory";
 }
 
 function captureActiveViewScroll() {
@@ -3938,7 +3943,7 @@ function render(options = {}) {
 
   renderQuickBanner();
 
-  if (isWsDom && (workspaceView === "quotas" || (workspaceView === "telemetry" && !quick.active))) {
+  if (isWsDom && (workspaceView === "quotas" || ((workspaceView === "telemetry" || workspaceView === "memory") && !quick.active))) {
     return;
   }
 

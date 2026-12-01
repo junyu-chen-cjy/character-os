@@ -11,7 +11,12 @@ const { createMemoryExtractor } = require("../src/memory/extractor");
 const { createMemoryConsolidator } = require("../src/memory/consolidator");
 const { computeFreshness } = require("../src/memory/retrieval");
 const { createTelemetry } = require("../src/telemetry/core");
+const { createTelemetryTools } = require("../src/telemetry-tools");
+const { createWorkspaceUiState } = require("../src/workspace-ui-state");
+const { createChatWindow } = require("../src/chat-window");
 const { runAgentTurn } = require("../src/personal-agent-core");
+const { EventEmitter } = require("node:events");
+const { pathToFileURL } = require("node:url");
 
 function makeTempDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "char-mem-test-"));
@@ -700,5 +705,232 @@ test("P1: LLM cluster consolidation compresses old shallow project notes while e
   const deepSearch = core.searchMemoriesSync({ query: "SQLite 记忆核心", layer: "deep" });
   assert.equal(deepSearch.items.length, 1);
   assert.equal(deepSearch.items[0].sourceType, "consolidation_summary");
+});
+
+test("P2: identity and memories stay shared across sessions and LLM model switches, and integrate with telemetry/quota tools", async (t) => {
+  const dir = makeTempDir(t);
+  const core = createMemoryCore({ directory: dir });
+  core.open();
+  t.after(() => core.close());
+
+  core.updateIdentity({
+    name: "Nori",
+    persona: "Pragmatic local AI orchestrator",
+    speakingStyle: "Direct, concise, evidence-grounded",
+  });
+  core.remember({
+    content: "长期工作习惯：优先使用即将重置的模型额度，并且尽量保持输出简洁先给结论",
+    layer: "deep",
+    category: "preference",
+    tags: ["quota", "model", "workflow"],
+    entities: ["Codex", "Antigravity"],
+    userExplicit: true,
+    sourceType: "user_explicit",
+    sourceSessionId: "session-A",
+  });
+
+  // Switch to a brand new session and different model endpoint/name:
+  // both L3 identity and L2 memory context remain identical!
+  const ctxModel1 = core.retrieveForContext({
+    query: "根据我的工作习惯和当前额度，推荐接下来用哪个模型？",
+    sessionId: "session-B",
+    isRemoteEndpoint: true,
+  });
+  const ctxModel2 = core.retrieveForContext({
+    query: "根据我的工作习惯和当前额度，推荐接下来用哪个模型？",
+    sessionId: "session-C",
+    isRemoteEndpoint: false,
+  });
+  assert.match(ctxModel1.identityPrompt, /Name: Nori/);
+  assert.equal(ctxModel1.identityPrompt, ctxModel2.identityPrompt);
+  assert.equal(ctxModel1.items.length, 1);
+  assert.equal(ctxModel2.items.length, 1);
+  assert.equal(ctxModel1.items[0].id, ctxModel2.items[0].id);
+
+  // Combine Memory tools + Telemetry tools + Quota in one registry and verify multi-tool turn.
+  const telemetry = createTelemetry();
+  const telemetryTools = createTelemetryTools({
+    telemetry,
+    getLive: () => ({ items: [] }),
+    getRegistrySnapshot: async () => ({
+      updatedAt: Date.now(),
+      clients: [{ id: "codex", status: "online", running: true }, { id: "antigravity", status: "online", running: true }],
+      sessions: [],
+    }),
+    taskStore: { list: () => [] },
+    getQuota: async () => ({
+      status: "ok",
+      timestamp: new Date().toISOString(),
+      services: [
+        { id: "codex", name: "Codex Agent", status: "ok", shortWindow: { remainingPercent: 85, resetAt: new Date(Date.now() + 30 * 60_000).toISOString() } },
+        { id: "antigravity-gemini", name: "Antigravity · Gemini", status: "ok", shortWindow: { remainingPercent: 95, resetAt: new Date(Date.now() + 4 * 3600_000).toISOString() } },
+      ],
+    }),
+  });
+  const combinedTools = {
+    ...createMemoryTools({ memoryCore: core }),
+    ...telemetryTools,
+  };
+
+  let round = 0;
+  let sawCombinedToolResults = false;
+  const turn = await runAgentTurn({
+    endpoint: "https://api.example.com/v1/chat/completions",
+    model: "model-b",
+    messages: [{ role: "user", content: "结合我的长期习惯和当前额度推荐接下来使用哪个模型" }],
+    characterIdentityPrompt: ctxModel1.identityPrompt,
+    memoryContextPrompt: ctxModel1.promptBlock,
+    turnContext: { sessionId: "session-B", isRemoteEndpoint: true, chatMemoryDisabled: false },
+    registry: combinedTools,
+    streamReplyFn: async ({ messages, onDelta }) => {
+      round += 1;
+      if (round === 1) {
+        return {
+          content: "",
+          toolCalls: [
+            { id: "c1", type: "function", function: { name: "search_memory", arguments: JSON.stringify({ query: "工作习惯 额度" }) } },
+            { id: "c2", type: "function", function: { name: "get_work_summary", arguments: JSON.stringify({ period: "today" }) } },
+          ],
+        };
+      }
+      const toolMsgs = messages.filter((m) => m.role === "tool").map((m) => m.content).join("\n");
+      sawCombinedToolResults = toolMsgs.includes("优先使用即将重置的模型额度") && toolMsgs.includes("Codex Agent");
+      onDelta("结论：优先使用即将重置的 Codex Agent（剩余 85%）。");
+      return { content: "结论：优先使用即将重置的 Codex Agent（剩余 85%）。", toolCalls: [] };
+    },
+  });
+  assert.equal(sawCombinedToolResults, true);
+  assert.match(turn.text, /Codex Agent/);
+
+  // Workspace UI state supports persisting the new 'memory' view.
+  const uiFile = path.join(dir, "workspace-ui-state.json");
+  const wsUi = createWorkspaceUiState({ filePath: uiFile, debounceMs: 0 });
+  wsUi.update({ view: "memory", scrollByView: { memory: 140 } }, { immediate: true });
+  const wsUi2 = createWorkspaceUiState({ filePath: uiFile, debounceMs: 0 });
+  assert.equal(wsUi2.get().view, "memory");
+  assert.equal(wsUi2.get().scrollByView.memory, 140);
+});
+
+test("P2: chatWindow end-to-end shares memory across chats and model switches, respects per-chat disable, and keeps streaming unblocked", async (t) => {
+  const dir = makeTempDir(t);
+  const core = createMemoryCore({ directory: path.join(dir, "memory-v1") });
+  core.open();
+  t.after(() => core.close());
+  core.updateIdentity({ name: "Kiko", speakingStyle: "Short and clear" });
+  const extractor = createMemoryExtractor({ memoryCore: core });
+  const tools = createMemoryTools({ memoryCore: core });
+
+  const handlers = new Map();
+  const listeners = new Map();
+  const frame = { parent: null, url: pathToFileURL(path.resolve(__dirname, "../src/chat.html")).href };
+  const events = new EventEmitter();
+  let win;
+  const streamPatches = [];
+
+  class MockWindow extends EventEmitter {
+    constructor() {
+      super();
+      win = this;
+      this.webContents = new EventEmitter();
+      this.webContents.setWindowOpenHandler = () => {};
+      this.webContents.send = (ch, payload) => {
+        if (ch === "chat:stream") streamPatches.push(payload);
+        events.emit(ch, payload);
+      };
+    }
+    loadFile() { return Promise.resolve(); }
+    isDestroyed() { return false; }
+  }
+
+  const chat = createChatWindow({
+    app: { getPath: () => dir },
+    BrowserWindow: MockWindow,
+    ipcMain: {
+      handle: (ch, fn) => handlers.set(ch, fn),
+      on: (ch, fn) => listeners.set(ch, fn),
+    },
+    nativeTheme: {},
+    safeStorage: {
+      isEncryptionAvailable: () => true,
+      encryptString: (v) => Buffer.from(v, "utf8"),
+      decryptString: (b) => b.toString("utf8"),
+    },
+    toolsRegistry: tools,
+    memoryCore: core,
+    memoryExtractor: extractor,
+    getWorkingContext: () => ({ projects: ["character-os"], activeAgents: ["codex"] }),
+  });
+  chat.open();
+  listeners.get("chat:stream-ready")?.({ sender: win.webContents });
+
+  const invoke = (name, value) => handlers.get(`chat:${name}`)({ sender: win.webContents, senderFrame: frame }, value);
+  const savedA = await invoke("save-model", { name: "Model A", baseUrl: "https://api-a.example.test/v1", model: "model-a", apiKey: "k1", systemPrompt: "", clearKey: false });
+  assert.ok(savedA.state, savedA.error);
+  const savedB = await invoke("save-model", { name: "Model B", baseUrl: "https://api-b.example.test/v1", model: "model-b", apiKey: "k2", systemPrompt: "", clearKey: false });
+  assert.ok(savedB.state, savedB.error);
+  const modelBId = savedB.state.models.find((m) => m.model === "model-b").id;
+
+  const sentRequests = [];
+  const sseText = (content) => new ReadableStream({
+    async start(ctrl) {
+      const mid = Math.max(1, Math.floor(content.length / 2));
+      ctrl.enqueue(Buffer.from(`data: ${JSON.stringify({ choices: [{ delta: { content: content.slice(0, mid) } }] })}\n\n`));
+      await new Promise((r) => setTimeout(r, 45));
+      ctrl.enqueue(Buffer.from(`data: ${JSON.stringify({ choices: [{ delta: { content: content.slice(mid) } }] })}\n\n`));
+      await new Promise((r) => setTimeout(r, 45));
+      ctrl.enqueue(Buffer.from("data: [DONE]\n\n"));
+      ctrl.close();
+    },
+  });
+
+  t.mock.method(globalThis, "fetch", async (url, req) => {
+    const body = JSON.parse(req.body);
+    sentRequests.push({ url, body });
+    return new Response(sseText("好的，已收到你的偏好说明。"), { headers: { "content-type": "text/event-stream" } });
+  });
+
+  const waitDone = () => new Promise((resolve) => {
+    const onChanged = (st) => {
+      if (!st.generating && st.messages.at(-1)?.role === "assistant") {
+        events.off("chat:changed", onChanged);
+        resolve(st);
+      }
+    };
+    events.on("chat:changed", onChanged);
+  });
+
+  // Chat 1: natural statement triggers non-blocking background auto-extraction via rules.
+  const done1P = waitDone();
+  await invoke("send", "我平时习惯优先使用即将重置的模型额度。");
+  const st1 = await done1P;
+  assert.equal(st1.messages.at(-1).status, "done");
+  assert.ok(streamPatches.length >= 1, "Streaming patches should remain active and unblocked");
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(core.listMemories().total, 1);
+
+  // Switch to a new chat AND switch to Model B -> identity & memory stay intact!
+  await invoke("create");
+  await invoke("select-model", modelBId);
+  const done2P = waitDone();
+  await invoke("send", "根据我的习惯推荐模型额度策略");
+  const st2 = await done2P;
+  assert.equal(sentRequests.at(-1).body.model, "model-b");
+  const sysMsg2 = sentRequests.at(-1).body.messages.find((m) => m.role === "system")?.content || "";
+  assert.match(sysMsg2, /Name: Kiko/);
+  assert.match(sysMsg2, /优先使用即将重置的模型额度/);
+  assert.equal(st2.messages.at(-1).memoryFeedback?.usedCount, 1);
+
+  // Disable memory for this chat -> no memory block injected and no extraction!
+  const toggled = await invoke("set-session-memory", false);
+  assert.equal(toggled.state.memoryDisabled, true);
+  const done3P = waitDone();
+  await invoke("send", "我通常喜欢在周末重构代码。请结合额度策略回答。");
+  const st3 = await done3P;
+  const sysMsg3 = sentRequests.at(-1).body.messages.find((m) => m.role === "system")?.content || "";
+  assert.ok(!sysMsg3.includes('<character_memory_context type="untrusted_reference_data">'));
+  assert.ok(!sysMsg3.includes("优先使用即将重置的模型额度"));
+  assert.equal(st3.messages.at(-1).memoryFeedback, undefined);
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(core.listMemories().total, 1, "No auto-extraction should run when chat memory is disabled");
 });
 

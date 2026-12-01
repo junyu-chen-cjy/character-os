@@ -136,6 +136,12 @@ contextBridge.exposeInMainWorld("settingsAPI", {
   // shipped), so the presence enable switch can be ready without a user-saved App ID.
   discordDefaultAppIdPresent,
   getSnapshot: () => ipcRenderer.invoke("settings:get-snapshot"),
+  getMemoryState: () => ipcRenderer.invoke("settings:memory-get"),
+  saveCharacterIdentity: (patch) => ipcRenderer.invoke("settings:memory-save-identity", patch),
+  saveMemorySettings: (patch) => ipcRenderer.invoke("settings:memory-save-settings", patch),
+  consolidateMemory: () => ipcRenderer.invoke("settings:memory-consolidate"),
+  exportMemoryBundle: () => ipcRenderer.invoke("settings:memory-export"),
+  openMemoryWorkspace: () => ipcRenderer.invoke("settings:memory-open-workspace"),
   queryRecap: (period) => ipcRenderer.invoke("settings:recap-query", period),
   clearRecap: () => ipcRenderer.invoke("settings:recap-clear"),
   consumeRequestedTab: () => {

@@ -6,6 +6,7 @@ const snapshotListeners = new Set();
 const langListeners = new Set();
 const selectViewListeners = new Set();
 const telemetryUpdatedListeners = new Set();
+const memoryUpdatedListeners = new Set();
 const quickIntentListeners = new Set();
 const quickEntriesListeners = new Set();
 const quickDismissedListeners = new Set();
@@ -49,6 +50,10 @@ ipcRenderer.on("dashboard:select-view", (_event, view) => {
 
 ipcRenderer.on("dashboard:telemetry-updated", (_event, payload) => {
   notify(telemetryUpdatedListeners, payload, "telemetry updated");
+});
+
+ipcRenderer.on("dashboard:memory-updated", (_event, payload) => {
+  notify(memoryUpdatedListeners, payload, "memory updated");
 });
 
 // Dashboard keyboard mode. Narrow surface: learn about a round, refresh the
@@ -104,6 +109,7 @@ contextBridge.exposeInMainWorld("dashboardAPI", {
     return () => langListeners.delete(cb);
   },
   onTelemetryUpdated: subscribe(telemetryUpdatedListeners),
+  onMemoryUpdated: subscribe(memoryUpdatedListeners),
   onSelectView: (cb) => {
     if (typeof cb !== "function") return () => {};
     selectViewListeners.add(cb);

@@ -18,6 +18,7 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8.2"></circle><circle cx="14.4" cy="10.2" r="2.1" fill="currentColor" stroke="none"></circle></svg>
         </span>
         <span class="panel-title" id="panel-title">Command</span>
+        <span class="memory-off-badge" id="memory-off-badge" hidden>Memory off</span>
         <button type="button" id="model-picker-button" class="model-chip" aria-expanded="false" aria-controls="model-picker">
           <span id="model-label">Model</span><span aria-hidden="true">⌄</span>
         </button>
@@ -51,6 +52,10 @@
         <label class="tool tool-check" id="auto-expand-row">
           <input type="checkbox" id="auto-expand-toggle" checked>
           <span id="auto-expand-label">Auto-expand on reply</span>
+        </label>
+        <label class="tool tool-check" id="session-memory-row">
+          <input type="checkbox" id="session-memory-toggle" checked>
+          <span id="session-memory-label">Use memory in this chat</span>
         </label>
       </div>
 

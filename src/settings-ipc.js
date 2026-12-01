@@ -10,6 +10,8 @@ const PRODUCT_SETTINGS_CHANNELS = new Set([
   "settings:get-startup-render-state", "settings:list-themes", "settings:list-agents",
   "settings:begin-size-preview", "settings:preview-size", "settings:end-size-preview",
   "settings:get-size-context",
+  "settings:memory-get", "settings:memory-save-identity", "settings:memory-save-settings",
+  "settings:memory-consolidate", "settings:memory-export", "settings:memory-open-workspace",
 ]);
 const PRODUCT_SETTINGS_KEYS = new Set([
   "lang", "openAtLogin", "soundMuted", "size", "keepSizeAcrossDisplays",
@@ -492,6 +494,70 @@ function registerSettingsIpc(options = {}) {
   }
 
   handle("settings:get-snapshot", () => settingsController.getSnapshot());
+  handle("settings:memory-get", (event) => {
+    const rejected = rejectUntrustedSettingsEvent(event);
+    if (rejected) return rejected;
+    if (!options.memoryCore) return { status: "error", message: "Memory Core is unavailable." };
+    try {
+      return {
+        status: "ok",
+        identity: options.memoryCore.getIdentity(),
+        settings: options.memoryCore.getSettings(),
+        summary: options.memoryCore.getSummary({ isRemoteEndpoint: false }),
+      };
+    } catch {
+      return { status: "error", message: "Could not read character identity and memory settings." };
+    }
+  });
+  handle("settings:memory-save-identity", (event, payload) => {
+    const rejected = rejectUntrustedSettingsEvent(event);
+    if (rejected) return rejected;
+    if (!options.memoryCore) return { status: "error", message: "Memory Core is unavailable." };
+    if (!isPlainObject(payload)) return { status: "error", message: "Invalid identity payload." };
+    try {
+      return options.memoryCore.updateIdentity(payload, { source: "user" });
+    } catch {
+      return { status: "error", message: "Could not save character identity." };
+    }
+  });
+  handle("settings:memory-save-settings", (event, payload) => {
+    const rejected = rejectUntrustedSettingsEvent(event);
+    if (rejected) return rejected;
+    if (!options.memoryCore) return { status: "error", message: "Memory Core is unavailable." };
+    if (!isPlainObject(payload)) return { status: "error", message: "Invalid memory settings payload." };
+    try {
+      return options.memoryCore.updateSettings(payload);
+    } catch {
+      return { status: "error", message: "Could not save memory settings." };
+    }
+  });
+  handle("settings:memory-consolidate", async (event) => {
+    const rejected = rejectUntrustedSettingsEvent(event);
+    if (rejected) return rejected;
+    if (!options.memoryConsolidator) return { status: "error", message: "Memory consolidator is unavailable." };
+    try {
+      return await options.memoryConsolidator.runConsolidation({ force: true });
+    } catch {
+      return { status: "error", message: "Consolidation failed." };
+    }
+  });
+  handle("settings:memory-export", async (event) => {
+    const rejected = rejectUntrustedSettingsEvent(event);
+    if (rejected) return rejected;
+    if (typeof options.exportMemoryBundle !== "function") return { status: "error", message: "Export is unavailable." };
+    try {
+      const parent = getSettingsDialogParent(event, { BrowserWindow, getSettingsWindow });
+      return await options.exportMemoryBundle(parent);
+    } catch {
+      return { status: "error", message: "Export failed." };
+    }
+  });
+  handle("settings:memory-open-workspace", (event) => {
+    const rejected = rejectUntrustedSettingsEvent(event);
+    if (rejected) return rejected;
+    if (typeof options.openMemoryWorkspace === "function") options.openMemoryWorkspace();
+    return { status: "ok" };
+  });
   handle("settings:recap-query", async (event, period) => {
     const rejected = rejectUntrustedSettingsEvent(event);
     if (rejected) return rejected;
