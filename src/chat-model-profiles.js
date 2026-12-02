@@ -6,6 +6,34 @@ const { ChatError, parseEndpoint } = require("./chat-provider");
 const DEFAULT_PROFILE = Object.freeze({ id: "", name: "", baseUrl: "", model: "", systemPrompt: "", encryptedKey: "", effort: "" });
 const EFFORTS = new Set(["", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
 
+function getSupportedReasoningEfforts(profile) {
+  const modelId = typeof profile?.model === "string" ? profile.model.trim().toLowerCase() : "";
+  const configuredEffort = typeof profile?.effort === "string" && EFFORTS.has(profile.effort) ? profile.effort : "";
+  if (!modelId) return configuredEffort ? [configuredEffort] : [];
+
+  let supported = [];
+  if (/^o1-(preview|mini)($|[-_])/.test(modelId)) {
+    supported = [];
+  } else if (/^(o1|o3|o4)($|[-_])/.test(modelId)) {
+    supported = ["low", "medium", "high"];
+  } else if (/^(gpt-5|gpt-6)/.test(modelId) || /codex/.test(modelId)) {
+    supported = ["minimal", "low", "medium", "high", "xhigh"];
+  } else if (/^grok-(3-mini|4)/.test(modelId)) {
+    supported = ["low", "high"];
+  } else if (/^gemini-(2\.5|3|4)/.test(modelId)) {
+    supported = ["none", "low", "medium", "high"];
+  } else if (/^claude-(3[-.]7|(sonnet|opus)[-.]4)/.test(modelId)) {
+    supported = ["low", "medium", "high"];
+  } else if (/^(qwq|qwen3)/.test(modelId)) {
+    supported = ["low", "medium", "high"];
+  }
+
+  if (configuredEffort && !supported.includes(configuredEffort)) {
+    return [...supported, configuredEffort];
+  }
+  return supported;
+}
+
 function loadProfiles(saved) {
   if (saved?.version === 2 && Array.isArray(saved.profiles) && saved.profiles.length <= 30
       && saved.profiles.every(p => p && Object.keys(DEFAULT_PROFILE).every(k => typeof p[k] === "string"))
@@ -25,7 +53,16 @@ function loadProfiles(saved) {
 }
 
 function publicProfile({ id, name, baseUrl, model, systemPrompt, effort, encryptedKey }) {
-  return { id, name, baseUrl, model, systemPrompt, effort, hasKey: Boolean(encryptedKey) };
+  return {
+    id,
+    name,
+    baseUrl,
+    model,
+    systemPrompt,
+    effort,
+    hasKey: Boolean(encryptedKey),
+    supportedEfforts: getSupportedReasoningEfforts({ baseUrl, model, effort }),
+  };
 }
 
 function validateModelProfile(input, existing, encryptKey) {
@@ -111,4 +148,4 @@ async function testCompatibleConnection({ baseUrl, apiKey, model, effort, fetchF
   }
 }
 
-module.exports = { DEFAULT_PROFILE, loadProfiles, publicProfile, validateModelProfile, discoverCompatibleModels, testCompatibleConnection };
+module.exports = { DEFAULT_PROFILE, EFFORTS, getSupportedReasoningEfforts, loadProfiles, publicProfile, validateModelProfile, discoverCompatibleModels, testCompatibleConnection };

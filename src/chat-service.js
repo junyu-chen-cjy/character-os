@@ -1,0 +1,1643 @@
+"use strict";
+
+const fs = require("node:fs");
+const path = require("node:path");
+const { randomUUID } = require("node:crypto");
+const { atomicWriteJson } = require("./quota-credential-store");
+const { ChatError, parseEndpoint, streamReply } = require("./chat-provider");
+const {
+  DEFAULT_PROFILE,
+  EFFORTS,
+  getSupportedReasoningEfforts,
+  loadProfiles,
+  publicProfile,
+  validateModelProfile,
+  discoverCompatibleModels,
+  testCompatibleConnection,
+} = require("./chat-model-profiles");
+const { runAgentTurn } = require("./personal-agent-core");
+const { createCharacterObserver } = require("./telemetry/character-api");
+const { isLocalEndpointUrl } = require("./memory/schema");
+
+const SETTINGS_DEFAULT = { version: 2, selectedId: null, profiles: [] };
+
+// Mutating / external-action tools that MUST NEVER be automatically re-executed
+// when regenerating an assistant reply or retrying a failed turn.
+const SIDE_EFFECT_TOOLS = new Set([
+  "send_agent_message",
+  "create_project",
+  "open_project",
+  "create_agent_session",
+  "focus_agent_session",
+  "launch_agent",
+  "cancel_agent_task",
+  "open_file",
+  "remember",
+  "update_memory",
+  "forget_memory",
+  "update_character_identity",
+]);
+
+const SECRET_KEY_RE = /^(?:api[_-]?key|access[_-]?key|secret(?:[_-]?access[_-]?key|[_-]?key)?|access[_-]?token|refresh[_-]?token|auth[_-]?token|api[_-]?token|private[_-]?key|client[_-]?secret|password|passwd|cookie|authorization|proxy[_-]?authorization|encryptedkey)$/i;
+
+function createMsgId() {
+  return `msg_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
+}
+
+function redactTokenStrings(text) {
+  let out = String(text || "");
+  out = out.replace(/\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/-]+=*/gi, "Bearer [REDACTED]");
+  out = out.replace(/\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{10,}\b/g, "[REDACTED]");
+  out = out.replace(/\bxox[abprs]-[A-Za-z0-9-]{10,}\b/g, "[REDACTED]");
+  out = out.replace(/\b(?:github_pat_[A-Za-z0-9_]{20,}|gh[pousr]_[A-Za-z0-9]{20,})\b/g, "[REDACTED]");
+  out = out.replace(/\bglpat-[A-Za-z0-9_-]{16,}\b/g, "[REDACTED]");
+  out = out.replace(/\bAIza[A-Za-z0-9_-]{20,}\b/g, "[REDACTED]");
+  out = out.replace(/\bAKIA[A-Z0-9]{12,}\b/g, "[REDACTED]");
+  out = out.replace(
+    /\b(api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|secret[_-]?key|private[_-]?key|client[_-]?secret|password|passwd)"?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"',;}{]+)/gi,
+    "$1=[REDACTED]",
+  );
+  return out;
+}
+
+function sanitizeToolValue(value, depth = 0) {
+  if (value === null || value === undefined) return value;
+  if (typeof value === "boolean" || typeof value === "number") return value;
+  if (typeof value === "string") {
+    const clean = redactTokenStrings(value);
+    return clean.length > 480 ? `${clean.slice(0, 480)}…` : clean;
+  }
+  if (depth >= 4) return "[…]";
+  if (Array.isArray(value)) {
+    const slice = value.slice(0, 12).map((item) => sanitizeToolValue(item, depth + 1));
+    if (value.length > 12) slice.push(`… (+${value.length - 12} more)`);
+    return slice;
+  }
+  if (typeof value === "object") {
+    const out = {};
+    const entries = Object.entries(value);
+    for (const [k, v] of entries.slice(0, 24)) {
+      if (SECRET_KEY_RE.test(k)) {
+        out[k] = "[REDACTED]";
+      } else {
+        out[k] = sanitizeToolValue(v, depth + 1);
+      }
+    }
+    if (entries.length > 24) out.__truncatedKeys = entries.length - 24;
+    return out;
+  }
+  return String(value).slice(0, 120);
+}
+
+function buildReadOnlyRegistry(toolsRegistry) {
+  if (!toolsRegistry || typeof toolsRegistry !== "object") return {};
+  const filtered = {};
+  for (const [name, tool] of Object.entries(toolsRegistry)) {
+    if (!SIDE_EFFECT_TOOLS.has(name)) {
+      filtered[name] = tool;
+    }
+  }
+  return filtered;
+}
+
+function compactMemoryRef(mem, action = "") {
+  if (!mem || typeof mem !== "object" || !mem.id || !mem.content) return null;
+  return {
+    id: String(mem.id),
+    content: String(mem.content).slice(0, 320),
+    layer: mem.layer === "deep" ? "deep" : "shallow",
+    category: String(mem.category || "other"),
+    sourceType: String(mem.sourceType || "user_explicit"),
+    pinned: Boolean(mem.pinned),
+    localOnly: mem.allowRemote === false,
+    updatedAt: Number.isFinite(mem.updatedAt) ? mem.updatedAt : (mem.updatedAt ? Date.parse(mem.updatedAt) || null : null),
+    ...(Number.isFinite(mem.retrievalScore) ? { retrievalScore: Number(mem.retrievalScore.toFixed(3)) } : {}),
+    ...(action ? { action: String(action) } : {}),
+  };
+}
+
+function summarizeStepForUi(step) {
+  if (!step || typeof step !== "object") return null;
+  const out = {
+    id: String(step.id || ""),
+    tool: String(step.tool || ""),
+    status: String(step.status || "running"),
+  };
+  if (step.stage) out.stage = String(step.stage);
+  if (step.code) out.code = String(step.code);
+  if (step.error) out.error = redactTokenStrings(String(step.error)).slice(0, 300);
+  if (step.preservedSideEffect) out.preservedSideEffect = true;
+  if (step.status === "confirming" && step.confirmation) out.confirmation = step.confirmation;
+
+  if (step.args && typeof step.args === "object" && Object.keys(step.args).length > 0) {
+    out.safeArgs = sanitizeToolValue(step.args);
+  }
+
+  const r = step.result;
+  if (r && typeof r === "object") {
+    out.safeResult = sanitizeToolValue(r);
+    if (step.tool === "search_files" && Array.isArray(r.results)) {
+      out.totalFound = Number(r.totalFound) || r.results.length;
+      out.files = r.results.slice(0, 8).map((f) => ({
+        path: f.path,
+        name: f.name,
+        type: f.type,
+        extension: f.extension || null,
+        modifiedAt: f.modifiedAt || null,
+      }));
+    } else if (step.tool === "open_file") {
+      out.file = { action: r.action, path: r.path, name: r.name };
+    } else if (step.tool === "list_agent_sessions") {
+      out.liveCount = Number(r.liveCount) || 0;
+      out.recentCount = Number(r.recentCount) || 0;
+      out.onlineClientCount = Array.isArray(r.clients) ? r.clients.filter((c) => c && c.running).length : 0;
+    } else if (step.tool === "get_agent_status") {
+      out.sessionCount = Array.isArray(r.sessions) ? r.sessions.length : 0;
+    } else if (step.tool === "get_quota") {
+      out.serviceCount = Array.isArray(r.services) ? r.services.length : 0;
+    } else if (step.tool === "send_agent_message") {
+      out.taskId = r.taskId || "";
+      out.transport = r.transport || "";
+      out.deliveryMode = r.deliveryMode || "";
+      out.focusRestored = Boolean(r.focusRestored);
+      if (Number.isFinite(r.foregroundSwitchCount)) out.foregroundSwitchCount = r.foregroundSwitchCount;
+      if (r.selectedModel) out.selectedModel = r.selectedModel;
+      out.stage = r.stage || out.stage || "";
+      out.deliveryStatus = r.deliveryStatus || r.status || "";
+      out.executionStatus = r.executionStatus || "";
+      out.verifiedInConversation = Boolean(r.verifiedInConversation);
+      out.clientLabel = r.clientLabel || r.client || "";
+      out.project = r.project || "";
+      out.sessionTitle = r.sessionTitle || "";
+      out.isBlankDraft = Boolean(r.isBlankDraft);
+      out.isNewSession = Boolean(r.isNewSession);
+      if (r.status === "ambiguous" && Array.isArray(r.candidates)) {
+        out.ambiguousCount = r.candidates.length;
+      }
+    } else if (step.tool === "remember") {
+      out.memoryAction = r.action || r.status || "";
+      if (r.memory) out.memoryRef = compactMemoryRef(r.memory, out.memoryAction || "created");
+    } else if (step.tool === "update_memory") {
+      out.memoryAction = r.action || r.status || "";
+      if (r.memory) out.memoryRef = compactMemoryRef(r.memory, "updated");
+    } else if (step.tool === "forget_memory") {
+      out.deletedCount = Number(r.deletedCount) || 0;
+    } else if (step.tool === "search_memory" || step.tool === "list_memory") {
+      out.memoryCount = Array.isArray(r.items) ? r.items.length : 0;
+      if (Array.isArray(r.items) && r.items.length) {
+        out.memoryItems = r.items.slice(0, 8).map((item) => compactMemoryRef(item)).filter(Boolean);
+      }
+    } else if (step.tool === "get_memory_summary") {
+      out.memoryCount = Number(r.counts?.totalActive) || 0;
+    } else if (step.tool === "get_character_identity" || step.tool === "update_character_identity") {
+      out.characterName = r.identity?.name || "";
+    }
+  } else if (step.safeArgs || step.safeResult) {
+    if (step.safeResult) out.safeResult = step.safeResult;
+    if (step.memoryRef) out.memoryRef = step.memoryRef;
+  }
+  return out;
+}
+
+function summarizeMemoryFeedback(request, autoExtractedItems = []) {
+  if (!request) return undefined;
+  const usedItems = Array.isArray(request.memoryUsedItems) ? request.memoryUsedItems : [];
+  const usedCount = Number(request.memoryUsedCount) || usedItems.length || 0;
+  let remembered = 0;
+  let updated = 0;
+  let forgotten = 0;
+  const writtenItems = [];
+  for (const step of request.steps || []) {
+    if (!step || step.status !== "done") continue;
+    if (step.tool === "remember") {
+      if (step.memoryAction === "created") remembered += 1;
+      else if (step.memoryAction === "superseded" || step.memoryAction === "merged") updated += 1;
+      else if (step.memoryAction === "deduplicated") remembered += 1;
+      if (step.memoryRef) writtenItems.push(step.memoryRef);
+    } else if (step.tool === "update_memory" && step.memoryAction === "updated") {
+      updated += 1;
+      if (step.memoryRef) writtenItems.push(step.memoryRef);
+    } else if (step.tool === "forget_memory" && step.deletedCount > 0) {
+      forgotten += step.deletedCount;
+    }
+  }
+  const autoItems = Array.isArray(autoExtractedItems) ? autoExtractedItems.filter(Boolean) : [];
+  if (!usedCount && !remembered && !updated && !forgotten && !autoItems.length) return undefined;
+  return {
+    usedCount,
+    remembered,
+    updated,
+    forgotten,
+    ...(usedItems.length ? { usedItems } : {}),
+    ...(writtenItems.length ? { writtenItems } : {}),
+    ...(autoItems.length ? { autoExtractedItems: autoItems } : {}),
+  };
+}
+
+function deriveAutoSessionTitle(text) {
+  const firstLine = String(text || "")
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^#{1,6}\s+/, "").replace(/^[>*\-+]\s+/, "").replace(/`+/g, "").trim())
+    .find(Boolean) || "";
+  return Array.from(firstLine).slice(0, 64).join("");
+}
+
+function readJson(file, fallback) {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (error) {
+    if (error.code === "ENOENT") return fallback;
+    throw new ChatError("Chat data could not be read from disk.");
+  }
+}
+
+function createChatService({
+  app,
+  safeStorage,
+  shell,
+  getLang,
+  toolsRegistry,
+  telemetry,
+  memoryCore = null,
+  memoryExtractor = null,
+  getWorkingContext = null,
+  onFirstVisibleDelta = null,
+  onStepActivity = null,
+  onSendStarted = null,
+  debugLog = null,
+} = {}) {
+  const hasToolsRegistry = Boolean(toolsRegistry && typeof toolsRegistry === "object" && Object.keys(toolsRegistry).length > 0);
+  let history = null;
+  let settings = null;
+  let active = null;
+  let notice = "";
+  let lastStreamMetrics = null;
+  const pendingConfirmations = new Map();
+  const temporarySessions = new Map();
+  const listeners = new Set();
+  const unreadableKeys = new WeakSet();
+  const ephemeralMsgIds = new WeakMap();
+
+  function resolveLang() {
+    try {
+      const value = typeof getLang === "function" ? getLang() : "en";
+      return typeof value === "string" && value ? value : "en";
+    } catch {
+      return "en";
+    }
+  }
+
+  function dataPath(name) {
+    return path.join(app.getPath("userData"), "chat", name);
+  }
+
+  function getMessageId(msg) {
+    if (!msg || typeof msg !== "object") return "";
+    if (typeof msg.id === "string" && msg.id) return msg.id;
+    let id = ephemeralMsgIds.get(msg);
+    if (!id) {
+      id = createMsgId();
+      ephemeralMsgIds.set(msg, id);
+    }
+    return id;
+  }
+
+  function ensureLoaded() {
+    if (history && settings) return;
+    const nextHistory = readJson(dataPath("history.json"), { version: 1, selectedId: null, sessions: [] });
+    if (
+      nextHistory?.version !== 1
+      || !Array.isArray(nextHistory.sessions)
+      || nextHistory.sessions.some((session) => typeof session?.id !== "string"
+        || typeof session.title !== "string"
+        || !Array.isArray(session.messages)
+        || session.messages.some((message) => !["user", "assistant"].includes(message?.role)
+          || typeof message.text !== "string"))
+    ) {
+      throw new ChatError("The chat history format is unsupported.");
+    }
+    settings = loadProfiles(readJson(dataPath("model.json"), SETTINGS_DEFAULT));
+    history = nextHistory;
+    if (!history.sessions.some((session) => session.id === history.selectedId)) {
+      const firstUnarchived = history.sessions.find((s) => !s.archived);
+      history.selectedId = (firstUnarchived || history.sessions[0])?.id ?? null;
+    }
+  }
+
+  function saveHistory(next) {
+    try {
+      atomicWriteJson(dataPath("history.json"), next);
+    } catch {
+      throw new ChatError("Chat history could not be saved.");
+    }
+    history = next;
+  }
+
+  function emit(event) {
+    for (const listener of listeners) {
+      try { listener(event); } catch {}
+    }
+  }
+
+  function notifyChanged(reason = "updated", extra = {}) {
+    if (active?.timer) {
+      clearTimeout(active.timer);
+      active.timer = null;
+    }
+    emit({ type: "changed", reason, ...extra });
+  }
+
+  function notifyStream(request) {
+    if (!request || active !== request) return;
+    const now = Date.now();
+    request.metrics.ipcPushCount += 1;
+    if (request.metrics.firstIpcAt == null) request.metrics.firstIpcAt = now;
+    if (request.metrics.ipcSamples.length < 40) {
+      request.metrics.ipcSamples.push({ at: now, chars: request.text.length, phase: request.phase });
+    }
+    emit({
+      type: "stream",
+      patch: {
+        sessionId: request.sessionId,
+        text: request.text,
+        phase: request.phase,
+        generating: true,
+        sentAt: now,
+      },
+    });
+  }
+
+  memoryCore?.subscribe?.((event) => {
+    if (
+      event.type === "identity-updated"
+      || event.type === "memory-created"
+      || event.type === "memory-updated"
+      || event.type === "memory-superseded"
+      || event.type === "memory-deleted"
+      || event.type === "settings-updated"
+    ) {
+      if (history && settings) notifyChanged("memory-updated", { memoryEvent: event });
+    }
+  });
+
+  function findSession(id) {
+    ensureLoaded();
+    if (!id) return null;
+    if (temporarySessions.has(id)) return temporarySessions.get(id);
+    return history.sessions.find((item) => item.id === id) || null;
+  }
+
+  function updateSessionRecord(updated, { selectPersistent = false } = {}) {
+    if (updated.temporary) {
+      temporarySessions.set(updated.id, updated);
+      return updated;
+    }
+    const rest = history.sessions.filter((item) => item.id !== updated.id);
+    const ordered = [updated, ...rest];
+    saveHistory({
+      ...history,
+      selectedId: selectPersistent ? updated.id : history.selectedId,
+      sessions: ordered,
+    });
+    return updated;
+  }
+
+  function updateSessionInPlace(updated) {
+    if (updated.temporary) {
+      temporarySessions.set(updated.id, updated);
+      return updated;
+    }
+    saveHistory({
+      ...history,
+      sessions: history.sessions.map((item) => (item.id === updated.id ? updated : item)),
+    });
+    return updated;
+  }
+
+  function newSession({ temporary = false, memoryDisabled = false } = {}) {
+    const now = Date.now();
+    return {
+      id: randomUUID(),
+      title: "",
+      createdAt: now,
+      updatedAt: now,
+      ...(temporary ? { temporary: true, memoryDisabled: true } : (memoryDisabled ? { memoryDisabled: true } : {})),
+      messages: [],
+    };
+  }
+
+  function select(id) {
+    ensureLoaded();
+    const target = findSession(id);
+    if (!target) throw new ChatError("Chat not found.");
+    if (!target.temporary) {
+      saveHistory({ ...history, selectedId: target.id });
+    }
+    notice = "";
+    notifyChanged("session-selected", { sessionId: target.id, temporary: Boolean(target.temporary) });
+    return target;
+  }
+
+  function create({ temporary = false, memoryDisabled = false, currentSessionId = null } = {}) {
+    ensureLoaded();
+    if (temporary) {
+      for (const [, existingTemp] of temporarySessions) {
+        if (!existingTemp.messages.length) {
+          notice = "";
+          notifyChanged("session-selected", { sessionId: existingTemp.id, temporary: true });
+          return existingTemp;
+        }
+      }
+      const session = newSession({ temporary: true, memoryDisabled: true });
+      temporarySessions.set(session.id, session);
+      notice = "";
+      notifyChanged("session-created", { sessionId: session.id, temporary: true });
+      return session;
+    }
+
+    const activeTargetId = currentSessionId || history.selectedId;
+    const existing = history.sessions.find((session) => session.id === activeTargetId);
+    if (existing && !existing.messages.length && !existing.archived) {
+      if (history.selectedId !== existing.id) {
+        saveHistory({ ...history, selectedId: existing.id });
+      }
+      notice = "";
+      notifyChanged("session-selected", { sessionId: existing.id, temporary: false });
+      return existing;
+    }
+    const session = newSession({ temporary: false, memoryDisabled: Boolean(memoryDisabled) });
+    saveHistory({ ...history, sessions: [session, ...history.sessions], selectedId: session.id });
+    notice = "";
+    notifyChanged("session-created", { sessionId: session.id, temporary: false });
+    return session;
+  }
+
+  function renameSession({ id, title } = {}) {
+    ensureLoaded();
+    const label = typeof title === "string" ? title.replace(/\s+/g, " ").trim() : "";
+    if (!label || label.length > 100) throw new ChatError("Enter a title of up to 100 characters.");
+    const target = findSession(id);
+    if (!target) throw new ChatError("Chat not found.");
+    updateSessionInPlace({ ...target, title: label, titleManual: true });
+    notifyChanged("session-renamed", { sessionId: id });
+  }
+
+  function pinSession({ id, pinned } = {}) {
+    ensureLoaded();
+    const target = findSession(id);
+    if (!target || target.temporary) throw new ChatError("Chat not found.");
+    const nextPinned = Boolean(pinned);
+    updateSessionInPlace({
+      ...target,
+      pinned: nextPinned,
+      pinnedAt: nextPinned ? Date.now() : undefined,
+    });
+    notifyChanged("session-pinned", { sessionId: id });
+  }
+
+  function archiveSession({ id, archived } = {}) {
+    ensureLoaded();
+    const target = findSession(id);
+    if (!target || target.temporary) throw new ChatError("Chat not found.");
+    if (active?.sessionId === id && archived) {
+      throw new ChatError("Stop this chat's current reply before archiving it.");
+    }
+    const nextArchived = Boolean(archived);
+    const nextSessions = history.sessions.map((item) => (
+      item.id === id ? { ...item, archived: nextArchived, ...(nextArchived ? { pinned: false } : {}) } : item
+    ));
+    let nextSelectedId = history.selectedId;
+    if (nextArchived && history.selectedId === id) {
+      nextSelectedId = nextSessions.find((s) => !s.archived)?.id || null;
+    }
+    saveHistory({ ...history, sessions: nextSessions, selectedId: nextSelectedId });
+    notifyChanged("session-archived", { sessionId: id, archived: nextArchived });
+  }
+
+  function deleteSession({ id, confirmed } = {}) {
+    ensureLoaded();
+    if (confirmed !== true) throw new ChatError("Confirm deletion of the selected local chat.");
+    if (active?.sessionId === id) throw new ChatError("Stop this chat's current reply before deleting it.");
+    if (temporarySessions.has(id)) {
+      temporarySessions.delete(id);
+      notifyChanged("session-deleted", { sessionId: id, temporary: true });
+      return;
+    }
+    const sessions = history.sessions.filter((item) => item.id !== id);
+    if (sessions.length === history.sessions.length) throw new ChatError("Chat not found.");
+    const fallbackSelected = sessions.find((s) => !s.archived)?.id || sessions[0]?.id || null;
+    saveHistory({
+      ...history,
+      sessions,
+      selectedId: history.selectedId === id ? fallbackSelected : history.selectedId,
+    });
+    notifyChanged("session-deleted", { sessionId: id, temporary: false });
+  }
+
+  function setSessionMemory(enabled, { sessionId } = {}) {
+    ensureLoaded();
+    const nextDisabled = enabled === false;
+    const targetId = sessionId || history.selectedId;
+    let target = targetId ? findSession(targetId) : null;
+    if (target?.temporary) {
+      if (!nextDisabled) {
+        throw new ChatError("Temporary chats always keep long-term memory disabled.");
+      }
+      return target;
+    }
+    if (!target) {
+      target = newSession({ temporary: false, memoryDisabled: nextDisabled });
+      saveHistory({ ...history, selectedId: target.id, sessions: [target, ...history.sessions] });
+      notifyChanged("session-memory", { sessionId: target.id });
+      return target;
+    }
+    updateSessionInPlace({ ...target, memoryDisabled: nextDisabled });
+    notifyChanged("session-memory", { sessionId: target.id });
+    return target;
+  }
+
+  function branchSession({ sessionId, upToMessageId } = {}) {
+    ensureLoaded();
+    const source = findSession(sessionId || history.selectedId);
+    if (!source || !source.messages.length) throw new ChatError("No messages available to branch.");
+    let cutoffIdx = source.messages.length - 1;
+    if (upToMessageId) {
+      const foundIdx = source.messages.findIndex((m) => getMessageId(m) === upToMessageId);
+      if (foundIdx < 0) throw new ChatError("Target message not found in conversation.");
+      cutoffIdx = foundIdx;
+    }
+    const clonedMessages = source.messages.slice(0, cutoffIdx + 1).map((m) => ({
+      ...m,
+      id: createMsgId(),
+      ...(Array.isArray(m.steps) ? { steps: m.steps.map((s) => ({ ...s })) } : {}),
+      ...(m.memoryFeedback ? { memoryFeedback: JSON.parse(JSON.stringify(m.memoryFeedback)) } : {}),
+    }));
+    const now = Date.now();
+    const suffix = resolveLang().startsWith("zh") ? " · 分支" : " · Branch";
+    const baseTitle = source.title || deriveAutoSessionTitle(clonedMessages[0]?.text || "") || (resolveLang().startsWith("zh") ? "新对话" : "Chat");
+    const branched = {
+      id: randomUUID(),
+      title: `${baseTitle}${suffix}`.slice(0, 100),
+      createdAt: now,
+      updatedAt: now,
+      ...(source.temporary ? { temporary: true, memoryDisabled: true } : {}),
+      ...(source.memoryDisabled ? { memoryDisabled: true } : {}),
+      parentSessionId: source.id,
+      branchedFromMessageId: upToMessageId || getMessageId(source.messages[cutoffIdx]),
+      messages: clonedMessages,
+    };
+    if (branched.temporary) {
+      temporarySessions.set(branched.id, branched);
+    } else {
+      saveHistory({
+        ...history,
+        selectedId: branched.id,
+        sessions: [branched, ...history.sessions],
+      });
+    }
+    notice = "";
+    notifyChanged("session-branched", { sessionId: branched.id, temporary: Boolean(branched.temporary) });
+    return branched;
+  }
+
+  // ── Model Profiles & Credentials ──────────────────────────────────────────
+
+  function requireSecureStorage() {
+    if (
+      !safeStorage.isEncryptionAvailable()
+      || ["basic_text", "plaintext"].includes(safeStorage.getSelectedStorageBackend?.())
+    ) {
+      throw new ChatError("System credential storage is unavailable. The API key was not saved or read.");
+    }
+  }
+
+  function activeProfile() {
+    ensureLoaded();
+    return settings.profiles.find((p) => p.id === settings.selectedId) || DEFAULT_PROFILE;
+  }
+
+  function publicProfileWithKeyStatus(profile) {
+    const pub = publicProfile(profile);
+    return unreadableKeys.has(profile) ? { ...pub, keyNeedsReentry: true } : pub;
+  }
+
+  function persistProfiles(next) {
+    try {
+      atomicWriteJson(dataPath("model.json"), next);
+    } catch {
+      throw new ChatError("Model settings could not be saved.");
+    }
+    settings = next;
+    notice = "";
+    notifyChanged("model-updated");
+  }
+
+  function savedProfile(id) {
+    ensureLoaded();
+    const profile = settings.profiles.find((p) => p.id === id);
+    if (!profile) throw new ChatError("The model profile is no longer available.");
+    return profile;
+  }
+
+  function saveModel(input) {
+    ensureLoaded();
+    const existing = input?.id ? savedProfile(input.id) : null;
+    if (!existing && settings.profiles.length >= 30) throw new ChatError("At most 30 model profiles can be saved.");
+    const profile = validateModelProfile(input || {}, existing, (apiKey) => {
+      requireSecureStorage();
+      try {
+        return safeStorage.encryptString(apiKey).toString("base64");
+      } catch {
+        throw new ChatError("The system could not encrypt the API key.");
+      }
+    });
+    const profiles = existing ? settings.profiles.map((p) => (p === existing ? profile : p)) : [...settings.profiles, profile];
+    persistProfiles({
+      ...settings,
+      selectedId: settings.selectedId || profile.id,
+      defaultId: settings.defaultId || profile.id,
+      profiles,
+    });
+    return publicProfileWithKeyStatus(profile);
+  }
+
+  function selectModel(id) {
+    ensureLoaded();
+    const profile = savedProfile(id);
+    persistProfiles({ ...settings, selectedId: profile.id });
+    return publicProfileWithKeyStatus(profile);
+  }
+
+  function setModelEffort({ id, effort } = {}) {
+    ensureLoaded();
+    const target = id ? savedProfile(id) : savedProfile(settings.selectedId);
+    const nextEffort = typeof effort === "string" ? effort.trim() : "";
+    if (!EFFORTS.has(nextEffort)) throw new ChatError("Unsupported reasoning effort.");
+    const supported = getSupportedReasoningEfforts(target);
+    if (nextEffort && !supported.includes(nextEffort)) {
+      throw new ChatError("This model does not support the requested reasoning effort.");
+    }
+    const updated = { ...target, effort: nextEffort };
+    const profiles = settings.profiles.map((p) => (p.id === target.id ? updated : p));
+    persistProfiles({ ...settings, profiles });
+    return publicProfileWithKeyStatus(updated);
+  }
+
+  function setDefaultModel(id) {
+    ensureLoaded();
+    const profile = savedProfile(id);
+    persistProfiles({ ...settings, selectedId: profile.id, defaultId: profile.id });
+  }
+
+  function deleteModel({ id, confirmed } = {}) {
+    ensureLoaded();
+    if (confirmed !== true) throw new ChatError("Confirm deletion of the model profile.");
+    const profile = savedProfile(id);
+    const profiles = settings.profiles.filter((p) => p !== profile);
+    const selectedId = settings.selectedId === id ? profiles[0]?.id || null : settings.selectedId;
+    const defaultId = settings.defaultId === id ? profiles[0]?.id || null : settings.defaultId;
+    persistProfiles({ ...settings, selectedId, defaultId, profiles });
+  }
+
+  function decryptKey(profile) {
+    if (!profile.encryptedKey) return "";
+    requireSecureStorage();
+    try {
+      const key = safeStorage.decryptString(Buffer.from(profile.encryptedKey, "base64"));
+      unreadableKeys.delete(profile);
+      return key;
+    } catch {
+      unreadableKeys.add(profile);
+      notifyChanged("key-unreadable");
+      throw new ChatError(
+        resolveLang().startsWith("zh")
+          ? "暂时无法读取已保存的 API Key。请处理 macOS 钥匙串提示后重试。如果密钥由另一版应用保存，可在模型配置中重新输入。"
+          : "Could not read the saved API key. Respond to any macOS Keychain prompt and retry. If the key was saved by another app, re-enter it in Model Settings.",
+      );
+    }
+  }
+
+  function modelRequest(input) {
+    ensureLoaded();
+    const baseUrl = typeof input?.baseUrl === "string" ? input.baseUrl.trim() : "";
+    if (baseUrl.length > 2048) throw new ChatError("Invalid Base URL.");
+    const endpoint = parseEndpoint(baseUrl);
+    const profile = input?.id ? savedProfile(input.id) : null;
+    let apiKey = typeof input?.apiKey === "string" ? input.apiKey : "";
+    if (apiKey.length > 4096 || /[^\x21-\x7e]/.test(apiKey)) throw new ChatError("Invalid API key.");
+    if (!apiKey && input?.clearKey !== true && profile?.baseUrl && parseEndpoint(profile.baseUrl) === endpoint) {
+      apiKey = decryptKey(profile);
+    }
+    return { baseUrl, apiKey };
+  }
+
+  async function listModels(input) {
+    const request = modelRequest(input);
+    try {
+      return await discoverCompatibleModels(request);
+    } catch (err) {
+      if (err instanceof ChatError) throw err;
+      throw new ChatError("Could not load models. Enter a Model ID manually.");
+    }
+  }
+
+  async function testModel(input) {
+    const request = modelRequest(input);
+    try {
+      return await testCompatibleConnection({ ...request, model: input?.model, effort: input?.effort });
+    } catch (err) {
+      if (err instanceof ChatError) throw err;
+      throw new ChatError("The connection test could not verify a model response.");
+    }
+  }
+
+  // ── Generation, Tool Confirmation & Streaming ─────────────────────────────
+
+  function finish(request, status, detail = "") {
+    if (active !== request) return;
+    clearTimeout(request.timer);
+    if (request.reasoningStartedAt && !request.reasoningDurationMs) {
+      request.reasoningDurationMs = Math.max(0, Date.now() - request.reasoningStartedAt);
+    }
+    active = null;
+    for (const [, resolver] of pendingConfirmations) {
+      try { resolver(false); } catch {}
+    }
+    pendingConfirmations.clear();
+
+    const session = findSession(request.sessionId);
+    if (!session) {
+      notifyChanged("stream-finished");
+      return;
+    }
+
+    const savedSteps = Array.isArray(request.steps) && request.steps.length
+      ? request.steps.map((s) => (s.status === "confirming" ? { ...s, status: "cancelled" } : s))
+      : undefined;
+    const memoryFeedback = summarizeMemoryFeedback(request);
+    const assistantMsgId = createMsgId();
+    const assistant = {
+      id: assistantMsgId,
+      role: "assistant",
+      text: request.text,
+      createdAt: Date.now(),
+      model: request.modelConfig?.model || "",
+      ...(request.modelConfig?.reasoningEffort ? { effort: request.modelConfig.reasoningEffort } : {}),
+      ...(request.reasoningDurationMs ? { reasoningDurationMs: request.reasoningDurationMs } : {}),
+      ...(request.isRemoteEndpoint === false ? { localOnly: true } : {}),
+      status,
+      detail,
+      ...(savedSteps ? { steps: savedSteps } : {}),
+      ...(memoryFeedback ? { memoryFeedback } : {}),
+    };
+
+    try {
+      updateSessionRecord({
+        ...session,
+        updatedAt: Date.now(),
+        messages: [...session.messages, assistant],
+      });
+    } catch (error) {
+      session.messages.push(assistant);
+      notice = error.message;
+    }
+    notifyChanged("stream-finished", { sessionId: session.id, status });
+
+    if (
+      status === "done"
+      && !request.regenerate
+      && !request.isTemporary
+      && !request.chatMemoryDisabled
+      && !session.memoryDisabled
+      && memoryExtractor
+      && typeof memoryExtractor.onTurnCompleted === "function"
+    ) {
+      const payload = {
+        sessionId: request.sessionId,
+        userText: request.userText || "",
+        steps: savedSteps || [],
+        workingContext: request.workingContext || null,
+        isRemoteEndpoint: Boolean(request.isRemoteEndpoint),
+        modelConfig: request.modelConfig || null,
+      };
+      setImmediate(() => {
+        void Promise.resolve(memoryExtractor.onTurnCompleted(payload))
+          .then((res) => {
+            if (!res || res.status !== "ok" || !Array.isArray(res.memories) || !res.memories.length) return;
+            const autoItems = res.memories.map((m) => compactMemoryRef(m, "auto")).filter(Boolean);
+            if (!autoItems.length) return;
+            const latestSession = findSession(request.sessionId);
+            if (!latestSession || latestSession.temporary) return;
+            const idx = latestSession.messages.findIndex((m) => getMessageId(m) === assistantMsgId);
+            if (idx < 0) return;
+            const targetMsg = latestSession.messages[idx];
+            const mergedFeedback = summarizeMemoryFeedback(request, autoItems) || {
+              usedCount: 0,
+              remembered: 0,
+              updated: 0,
+              forgotten: 0,
+              autoExtractedItems: autoItems,
+            };
+            const updatedMsg = { ...targetMsg, memoryFeedback: mergedFeedback };
+            const nextMessages = latestSession.messages.slice();
+            nextMessages[idx] = updatedMsg;
+            try {
+              updateSessionInPlace({ ...latestSession, messages: nextMessages });
+              notifyChanged("memory-extracted", { sessionId: latestSession.id });
+            } catch {}
+          })
+          .catch(() => {});
+      });
+    }
+  }
+
+  function stop(options = {}) {
+    if (!active) return;
+    if (options?.sessionId && active.sessionId !== options.sessionId) return;
+    const request = active;
+    for (const [, resolver] of pendingConfirmations) {
+      try { resolver(false); } catch {}
+    }
+    pendingConfirmations.clear();
+    request.controller.abort();
+    finish(request, "stopped", "Generation stopped.");
+  }
+
+  function confirmTool(payload) {
+    const stepId = typeof payload?.stepId === "string" ? payload.stepId : "";
+    const approved = payload?.approved === true;
+    const resolver = pendingConfirmations.get(stepId);
+    if (!resolver) return;
+    pendingConfirmations.delete(stepId);
+    resolver(
+      approved
+        ? {
+          message: typeof payload.message === "string" ? payload.message : undefined,
+          model: typeof payload.model === "string" ? payload.model : undefined,
+          effort: typeof payload.effort === "string" ? payload.effort : undefined,
+          sessionKey: typeof payload.sessionKey === "string" ? payload.sessionKey : undefined,
+        }
+        : false,
+    );
+  }
+
+  async function openFileFromUi(payload) {
+    if (!hasToolsRegistry || !toolsRegistry.open_file) {
+      throw new ChatError("File opener is unavailable.");
+    }
+    const res = await toolsRegistry.open_file.execute({
+      path: typeof payload?.path === "string" ? payload.path : "",
+      reveal: payload?.reveal === true,
+    });
+    if (res?.status === "error") {
+      throw new ChatError(res.error || "Could not open file.");
+    }
+  }
+
+  function openLink(link) {
+    let url;
+    try { url = new URL(link); } catch {}
+    if (url && ["https:", "http:", "mailto:"].includes(url.protocol) && !url.username && !url.password) {
+      void shell?.openExternal?.(url.href)?.catch?.(() => {});
+    }
+  }
+
+  function startGeneration({
+    session,
+    contextMessages,
+    profile,
+    endpoint,
+    apiKey,
+    regenerate = false,
+    allowReadOnlyTools = false,
+    preservedSteps = [],
+    surface = "companion",
+  }) {
+    const isRemoteEndpoint = !isLocalEndpointUrl(endpoint);
+
+    const messages = contextMessages
+      .filter((item) => item.text && !(isRemoteEndpoint && item.localOnly))
+      .map((item) => ({ role: item.role, content: item.text }));
+    const latestUserText = messages.findLast((m) => m.role === "user")?.content || "";
+    const isTemporary = Boolean(session.temporary);
+    const chatMemoryDisabled = isTemporary || session.memoryDisabled === true;
+
+    let workingContext = null;
+    if (typeof getWorkingContext === "function") {
+      try { workingContext = getWorkingContext(); } catch { workingContext = null; }
+    }
+
+    let characterIdentityPrompt = "";
+    let memoryContextPrompt = "";
+    let memoryUsedCount = 0;
+    let memoryUsedItems = [];
+    if (memoryCore) {
+      try {
+        characterIdentityPrompt = memoryCore.buildIdentityPrompt();
+        if (!chatMemoryDisabled && !regenerate && latestUserText) {
+          const recalled = memoryCore.retrieveForContext({
+            query: latestUserText,
+            recentMessages: messages,
+            workingContext,
+            sessionId: session.id,
+            isRemoteEndpoint,
+          });
+          memoryContextPrompt = recalled.promptBlock || "";
+          if (Array.isArray(recalled.items) && recalled.items.length) {
+            memoryUsedCount = recalled.items.length;
+            memoryUsedItems = recalled.items.map((item) => compactMemoryRef(item, "recalled")).filter(Boolean);
+          }
+        }
+      } catch {}
+    }
+
+    const startedAt = Date.now();
+    const initialSteps = Array.isArray(preservedSteps) && preservedSteps.length
+      ? preservedSteps.map((s) => ({ ...s, preservedSideEffect: true }))
+      : [];
+
+    const request = {
+      sessionId: session.id,
+      userText: latestUserText,
+      regenerate,
+      isTemporary,
+      chatMemoryDisabled,
+      isRemoteEndpoint,
+      workingContext,
+      modelConfig: {
+        endpoint,
+        model: profile.model,
+        reasoningEffort: profile.effort,
+        apiKey,
+      },
+      memoryUsedCount,
+      memoryUsedItems,
+      controller: new AbortController(),
+      text: "",
+      phase: "waiting",
+      steps: initialSteps,
+      reasoningStartedAt: null,
+      reasoningDurationMs: 0,
+      timer: null,
+      sentInitialVisible: false,
+      metrics: {
+        startedAt,
+        firstDeltaAt: null,
+        firstIpcAt: null,
+        deltaCount: 0,
+        ipcPushCount: 0,
+        deltaSamples: [],
+        ipcSamples: [],
+        rounds: 0,
+      },
+    };
+    active = request;
+    lastStreamMetrics = request.metrics;
+    notice = "";
+
+    if (!regenerate && surface === "companion") {
+      try { onSendStarted?.({ sessionId: session.id, surface }); } catch {}
+      emit({ type: "send-started", sessionId: session.id, surface });
+    }
+
+    notifyChanged("stream-started", { sessionId: session.id, surface });
+
+    const timeout = AbortSignal.timeout(5 * 60 * 1000);
+    const combinedSignal = AbortSignal.any([request.controller.signal, timeout]);
+    const STREAM_FLUSH_MS = 32;
+    const scheduleStreamPatch = () => {
+      request.timer ??= setTimeout(() => {
+        request.timer = null;
+        if (active === request) notifyStream(request);
+      }, STREAM_FLUSH_MS);
+    };
+
+    const setPhase = (nextPhase, { immediate = true } = {}) => {
+      if (active !== request || request.phase === nextPhase) return;
+      request.phase = nextPhase;
+      if (immediate) {
+        if (request.sentInitialVisible) notifyStream(request);
+        else notifyChanged("phase-changed", { sessionId: session.id });
+      } else {
+        scheduleStreamPatch();
+      }
+    };
+
+    const onReasoning = () => {
+      if (active === request && !request.reasoningStartedAt) {
+        request.reasoningStartedAt = Date.now();
+      }
+      setPhase("reasoning", { immediate: true });
+    };
+    const onToolCallDelta = () => setPhase("tool-calling", { immediate: true });
+    const onRoundStart = ({ loop }) => {
+      if (active !== request) return;
+      request.metrics.rounds = loop + 1;
+      if (loop > 0) setPhase("waiting", { immediate: true });
+    };
+    const onDelta = (delta) => {
+      if (active !== request) return;
+      const now = Date.now();
+      const isFirstDelta = !request.text;
+      const prevPhase = request.phase;
+      if (request.reasoningStartedAt && !request.reasoningDurationMs) {
+        request.reasoningDurationMs = Math.max(0, now - request.reasoningStartedAt);
+      }
+      request.metrics.deltaCount += 1;
+      if (request.metrics.firstDeltaAt == null) request.metrics.firstDeltaAt = now;
+      if (request.metrics.deltaSamples.length < 40) {
+        request.metrics.deltaSamples.push({ at: now, len: delta.length, total: request.text.length + delta.length });
+      }
+      request.phase = "answering";
+      request.text += delta;
+      if (isFirstDelta) {
+        try { onFirstVisibleDelta?.({ sessionId: session.id, surface }); } catch {}
+        emit({ type: "first-delta-meta", sessionId: session.id, surface });
+      }
+      if (!request.sentInitialVisible) {
+        request.sentInitialVisible = true;
+        request.metrics.ipcPushCount += 1;
+        if (request.metrics.firstIpcAt == null) request.metrics.firstIpcAt = now;
+        if (request.metrics.ipcSamples.length < 40) {
+          request.metrics.ipcSamples.push({ at: now, chars: request.text.length, phase: request.phase });
+        }
+        notifyChanged("first-delta", { sessionId: session.id, surface });
+        return;
+      }
+      if (prevPhase !== "answering") {
+        if (request.timer) { clearTimeout(request.timer); request.timer = null; }
+        notifyStream(request);
+        return;
+      }
+      scheduleStreamPatch();
+    };
+
+    const requestObserver = telemetry && createCharacterObserver(telemetry, {
+      sessionId: session.id,
+      model: profile.model,
+      effort: profile.effort,
+      retry: regenerate,
+    });
+
+    const effectiveRegistry = !regenerate
+      ? toolsRegistry
+      : (allowReadOnlyTools ? buildReadOnlyRegistry(toolsRegistry) : null);
+    const useAgentTurn = Boolean(
+      effectiveRegistry
+      && typeof effectiveRegistry === "object"
+      && Object.keys(effectiveRegistry).length > 0,
+    );
+
+    const preservedNotice = initialSteps.length
+      ? [
+        "Side-effect tool actions in this turn have ALREADY completed and MUST NOT be repeated:",
+        ...initialSteps.map((s) => `- ${s.tool} (status: ${s.status})`),
+        "Provide or refine the assistant explanation based on these completed actions without claiming a second execution.",
+      ].join("\n")
+      : (regenerate && !useAgentTurn
+        ? "Only regenerate the text reply. You have no tools in this retry. Do not claim that a task was sent, repeated, or completed."
+        : "");
+
+    const effectiveUserSystemPrompt = [profile.systemPrompt, preservedNotice].filter(Boolean).join("\n\n");
+
+    const runPromise = useAgentTurn
+      ? runAgentTurn({
+        endpoint,
+        model: profile.model,
+        reasoningEffort: profile.effort,
+        apiKey,
+        messages,
+        userSystemPrompt: effectiveUserSystemPrompt,
+        characterIdentityPrompt,
+        memoryContextPrompt,
+        turnContext: {
+          sessionId: session.id,
+          isRemoteEndpoint,
+          chatMemoryDisabled,
+          workingContext,
+        },
+        registry: effectiveRegistry,
+        signal: combinedSignal,
+        onDelta,
+        onReasoning,
+        onToolCallDelta,
+        onRoundStart,
+        telemetry: requestObserver,
+        onStep(nextSteps) {
+          if (active !== request) return;
+          const liveSteps = nextSteps.map(summarizeStepForUi).filter(Boolean);
+          request.steps = [...initialSteps, ...liveSteps];
+          const needsConfirm = request.steps.some((s) => s && s.status === "confirming");
+          const hasRunning = request.steps.some((s) => s && s.status === "running");
+          if (needsConfirm) request.phase = "confirming";
+          else if (hasRunning) request.phase = "tool-running";
+          if (typeof onStepActivity === "function") {
+            try { onStepActivity({ sessionId: session.id, needsConfirm, stepsCount: request.steps.length, surface }); } catch {}
+          }
+          notifyChanged("step-updated", { sessionId: session.id, needsConfirm, stepsCount: request.steps.length, surface });
+        },
+        requestConfirmation(stepId, _confirm, sig) {
+          return new Promise((resolve) => {
+            if (sig?.aborted) { resolve(false); return; }
+            const done = (val) => {
+              pendingConfirmations.delete(stepId);
+              resolve(val);
+            };
+            pendingConfirmations.set(stepId, done);
+            if (sig) sig.addEventListener("abort", () => done(false), { once: true });
+          });
+        },
+      })
+      : (() => {
+        const system = [
+          characterIdentityPrompt,
+          effectiveUserSystemPrompt,
+          !regenerate ? memoryContextPrompt : "",
+        ].filter(Boolean).join("\n\n");
+        const plainMessages = system ? [{ role: "system", content: system }, ...messages] : messages;
+        return streamReply({
+          endpoint,
+          model: profile.model,
+          reasoningEffort: profile.effort,
+          apiKey,
+          messages: plainMessages,
+          signal: combinedSignal,
+          onDelta,
+          onReasoning,
+          onToolCallDelta,
+          telemetry: requestObserver,
+        });
+      })();
+
+    void runPromise.then(
+      () => {
+        request.metrics.completedAt = Date.now();
+        try { debugLog?.("stream-finished", request.metrics); } catch {}
+        finish(request, "done");
+      },
+      (error) => {
+        request.metrics.completedAt = Date.now();
+        try { debugLog?.("stream-error", { ...request.metrics, error: error?.message || "" }); } catch {}
+        finish(
+          request,
+          "error",
+          error instanceof ChatError
+            ? error.message
+            : timeout.aborted
+              ? "The model request timed out."
+              : "Could not reach the model endpoint.",
+        );
+      },
+    );
+
+    return session;
+  }
+
+  function send(text, options = {}) {
+    ensureLoaded();
+    if (active) throw new ChatError("Stop the current reply before sending another message.");
+    const isLegacyRegen = options === true;
+    const opts = isLegacyRegen ? { regenerate: true } : (options || {});
+    if (opts.regenerate) {
+      return regenerate({
+        sessionId: opts.sessionId || history.selectedId,
+        allowReadOnlyTools: false,
+        surface: opts.surface || "companion",
+      });
+    }
+
+    if (typeof text !== "string" || !text.trim() || text.length > 32000) {
+      throw new ChatError("Enter a message of up to 32,000 characters.");
+    }
+
+    const profile = activeProfile();
+    if (!profile.baseUrl || !profile.model) throw new ChatError("Configure your model before sending.");
+    const endpoint = parseEndpoint(profile.baseUrl);
+    const apiKey = decryptKey(profile);
+    const isRemoteEndpoint = !isLocalEndpointUrl(endpoint);
+
+    const requestedSessionId = opts.sessionId || history.selectedId;
+    const previous = (requestedSessionId ? findSession(requestedSessionId) : null)
+      || newSession({ temporary: Boolean(opts.temporary), memoryDisabled: Boolean(opts.memoryDisabled) });
+
+    const message = {
+      id: createMsgId(),
+      role: "user",
+      text: text.trim(),
+      createdAt: Date.now(),
+      ...(!isRemoteEndpoint ? { localOnly: true } : {}),
+    };
+    const contextMessages = [...previous.messages, message];
+    const updatedSession = {
+      ...previous,
+      archived: false,
+      updatedAt: Date.now(),
+      messages: contextMessages,
+      title: previous.title || deriveAutoSessionTitle(message.text),
+    };
+    updateSessionRecord(updatedSession, { selectPersistent: !updatedSession.temporary });
+    return startGeneration({
+      session: updatedSession,
+      contextMessages,
+      profile,
+      endpoint,
+      apiKey,
+      regenerate: false,
+      surface: opts.surface || "companion",
+    });
+  }
+
+  function regenerate({
+    sessionId,
+    messageId = null,
+    mode = "regenerate",
+    allowReadOnlyTools = false,
+    surface = "studio",
+  } = {}) {
+    ensureLoaded();
+    if (active) throw new ChatError("Stop the current reply before sending another message.");
+    const profile = activeProfile();
+    if (!profile.baseUrl || !profile.model) throw new ChatError("Configure your model before sending.");
+    const endpoint = parseEndpoint(profile.baseUrl);
+    const apiKey = decryptKey(profile);
+    const isRemoteEndpoint = !isLocalEndpointUrl(endpoint);
+
+    const session = findSession(sessionId || history.selectedId);
+    if (!session || !session.messages.length) throw new ChatError("There is no earlier message to retry.");
+
+    let userIdx = -1;
+    let replacedAssistant = null;
+
+    if (messageId) {
+      const targetIdx = session.messages.findIndex((m) => getMessageId(m) === messageId);
+      if (targetIdx < 0) throw new ChatError("Target message was not found.");
+      if (session.messages[targetIdx].role === "assistant") {
+        replacedAssistant = session.messages[targetIdx];
+        for (let i = targetIdx - 1; i >= 0; i -= 1) {
+          if (session.messages[i].role === "user") {
+            userIdx = i;
+            break;
+          }
+        }
+      } else {
+        userIdx = targetIdx;
+        if (session.messages[targetIdx + 1]?.role === "assistant") {
+          replacedAssistant = session.messages[targetIdx + 1];
+        }
+      }
+    } else {
+      userIdx = session.messages.findLastIndex((m) => m.role === "user");
+      if (userIdx >= 0 && session.messages[userIdx + 1]?.role === "assistant") {
+        replacedAssistant = session.messages[userIdx + 1];
+      }
+    }
+
+    if (userIdx < 0) throw new ChatError("There is no earlier message to retry.");
+    if (isRemoteEndpoint && session.messages[userIdx].localOnly) {
+      throw new ChatError("Retry this local message with a local model.");
+    }
+
+    // Never auto-repeat already completed side-effect tools!
+    const completedSideEffects = (replacedAssistant?.steps || []).filter(
+      (s) => s && s.status === "done" && SIDE_EFFECT_TOOLS.has(s.tool),
+    );
+    const canUseReadOnlyTools = Boolean(
+      allowReadOnlyTools
+      && completedSideEffects.length === 0
+      && (mode === "retry" || replacedAssistant?.status === "error" || replacedAssistant?.status === "stopped" || !replacedAssistant),
+    );
+
+    const contextMessages = session.messages.slice(0, userIdx + 1);
+    const updatedSession = {
+      ...session,
+      updatedAt: Date.now(),
+      messages: contextMessages,
+    };
+    updateSessionRecord(updatedSession, { selectPersistent: !updatedSession.temporary });
+
+    return startGeneration({
+      session: updatedSession,
+      contextMessages,
+      profile,
+      endpoint,
+      apiKey,
+      regenerate: true,
+      allowReadOnlyTools: canUseReadOnlyTools,
+      preservedSteps: completedSideEffects,
+      surface,
+    });
+  }
+
+  function editUserMessage({ sessionId, messageId, text, surface = "studio" } = {}) {
+    ensureLoaded();
+    if (active) throw new ChatError("Stop the current reply before editing a message.");
+    if (typeof text !== "string" || !text.trim() || text.length > 32000) {
+      throw new ChatError("Enter a message of up to 32,000 characters.");
+    }
+    const profile = activeProfile();
+    if (!profile.baseUrl || !profile.model) throw new ChatError("Configure your model before sending.");
+    const endpoint = parseEndpoint(profile.baseUrl);
+    const apiKey = decryptKey(profile);
+    const isRemoteEndpoint = !isLocalEndpointUrl(endpoint);
+
+    const session = findSession(sessionId || history.selectedId);
+    if (!session) throw new ChatError("Chat not found.");
+    const idx = session.messages.findIndex((m) => getMessageId(m) === messageId && m.role === "user");
+    if (idx < 0) throw new ChatError("User message not found.");
+
+    const original = session.messages[idx];
+    const editedMsg = {
+      id: getMessageId(original),
+      role: "user",
+      text: text.trim(),
+      createdAt: original.createdAt || Date.now(),
+      editedAt: Date.now(),
+      ...(!isRemoteEndpoint ? { localOnly: true } : {}),
+    };
+    const contextMessages = [...session.messages.slice(0, idx), editedMsg];
+    const nextTitle = idx === 0 && !session.titleManual
+      ? deriveAutoSessionTitle(editedMsg.text)
+      : session.title;
+    const updatedSession = {
+      ...session,
+      updatedAt: Date.now(),
+      title: nextTitle,
+      messages: contextMessages,
+    };
+    updateSessionRecord(updatedSession, { selectPersistent: !updatedSession.temporary });
+
+    return startGeneration({
+      session: updatedSession,
+      contextMessages,
+      profile,
+      endpoint,
+      apiKey,
+      regenerate: false,
+      surface,
+    });
+  }
+
+  // ── Snapshot Builders for Companion & Studio ──────────────────────────────
+
+  function getSelectedId() {
+    ensureLoaded();
+    return history.selectedId;
+  }
+
+  function buildCompanionSnapshot({
+    markdownRenderer,
+    renderedCache,
+    historyQuery = "",
+    panelMode = "compact",
+    autoExpandOnReply = true,
+    hasUnreadReply = false,
+    revision = 1,
+  }) {
+    ensureLoaded();
+    const session = history.sessions.find((item) => item.id === history.selectedId);
+    const messages = (session?.messages || []).map((message) => {
+      if (message.role !== "assistant") return message;
+      if (!renderedCache.has(message)) renderedCache.set(message, markdownRenderer.render(message.text));
+      return {
+        id: getMessageId(message),
+        role: "assistant",
+        html: renderedCache.get(message),
+        text: message.text,
+        status: message.status,
+        detail: message.detail,
+        ...(Array.isArray(message.steps) && message.steps.length ? { steps: message.steps } : {}),
+        ...(message.memoryFeedback ? { memoryFeedback: message.memoryFeedback } : {}),
+      };
+    });
+    if (session && active?.sessionId === session.id) {
+      const liveMemFeedback = summarizeMemoryFeedback(active);
+      messages.push({
+        id: "streaming-tail",
+        role: "assistant",
+        html: markdownRenderer.render(active.text),
+        status: "streaming",
+        phase: active.phase,
+        ...(Array.isArray(active.steps) && active.steps.length ? { steps: active.steps } : {}),
+        ...(liveMemFeedback ? { memoryFeedback: liveMemFeedback } : {}),
+      });
+    }
+    const activePub = publicProfileWithKeyStatus(activeProfile());
+    const q = String(historyQuery || "").toLowerCase();
+    return {
+      revision,
+      lang: resolveLang(),
+      panelMode,
+      autoExpandOnReply,
+      hasUnreadReply,
+      memoryAvailable: Boolean(memoryCore),
+      memoryDisabled: Boolean(session?.memoryDisabled),
+      characterName: memoryCore ? (memoryCore.getIdentity()?.name || "") : "",
+      sessions: history.sessions
+        .filter((item) => (!item.archived || item.id === history.selectedId) && (!q
+          || item.title.toLowerCase().includes(q)
+          || item.messages.some((m) => m.text.toLowerCase().includes(q))))
+        .map(({ id, title, updatedAt, memoryDisabled, pinned }) => ({
+          id,
+          title,
+          updatedAt,
+          pinned: Boolean(pinned),
+          memoryDisabled: Boolean(memoryDisabled),
+        })),
+      selectedId: history.selectedId,
+      messages,
+      generating: Boolean(active),
+      generatingSessionId: active?.sessionId || null,
+      notice,
+      model: activePub,
+      models: settings.profiles.map(publicProfileWithKeyStatus),
+      defaultModelId: settings.defaultId,
+    };
+  }
+
+  function buildStudioSnapshot({
+    markdownRenderer,
+    renderedCache,
+    selectedSessionId = null,
+    searchQuery = "",
+    revision = 1,
+    themePreference = "system",
+    effectiveDark = true,
+    sidebarCollapsed = false,
+    isFullscreen = false,
+  }) {
+    ensureLoaded();
+    let targetSession = selectedSessionId ? findSession(selectedSessionId) : null;
+    if (!targetSession) {
+      targetSession = history.selectedId ? findSession(history.selectedId) : null;
+    }
+    if (!targetSession) {
+      targetSession = history.sessions.find((s) => !s.archived) || history.sessions[0] || null;
+    }
+
+    const messages = (targetSession?.messages || []).map((message) => {
+      const msgId = getMessageId(message);
+      if (message.role !== "assistant") {
+        return {
+          id: msgId,
+          role: "user",
+          text: message.text,
+          createdAt: message.createdAt || null,
+          editedAt: message.editedAt || null,
+          localOnly: Boolean(message.localOnly),
+        };
+      }
+      if (!renderedCache.has(message)) renderedCache.set(message, markdownRenderer.render(message.text));
+      return {
+        id: msgId,
+        role: "assistant",
+        html: renderedCache.get(message),
+        text: message.text,
+        createdAt: message.createdAt || null,
+        model: message.model || "",
+        effort: message.effort || "",
+        reasoningDurationMs: message.reasoningDurationMs || 0,
+        localOnly: Boolean(message.localOnly),
+        status: message.status || "done",
+        detail: message.detail || "",
+        ...(Array.isArray(message.steps) && message.steps.length ? { steps: message.steps } : {}),
+        ...(message.memoryFeedback ? { memoryFeedback: message.memoryFeedback } : {}),
+      };
+    });
+
+    if (targetSession && active?.sessionId === targetSession.id) {
+      const liveMemFeedback = summarizeMemoryFeedback(active);
+      messages.push({
+        id: "streaming-tail",
+        role: "assistant",
+        html: markdownRenderer.render(active.text),
+        text: active.text,
+        model: active.modelConfig?.model || "",
+        effort: active.modelConfig?.reasoningEffort || "",
+        reasoningDurationMs: active.reasoningDurationMs || (active.reasoningStartedAt ? Math.max(0, Date.now() - active.reasoningStartedAt) : 0),
+        status: "streaming",
+        phase: active.phase,
+        ...(Array.isArray(active.steps) && active.steps.length ? { steps: active.steps } : {}),
+        ...(liveMemFeedback ? { memoryFeedback: liveMemFeedback } : {}),
+      });
+    }
+
+    const q = String(searchQuery || "").trim().toLowerCase();
+    const matchesQuery = (s) => !q
+      || s.title.toLowerCase().includes(q)
+      || s.messages.some((m) => m.text.toLowerCase().includes(q));
+
+    const mapSessionMeta = (s) => ({
+      id: s.id,
+      title: s.title,
+      createdAt: s.createdAt || s.updatedAt || null,
+      updatedAt: s.updatedAt || null,
+      pinned: Boolean(s.pinned),
+      pinnedAt: s.pinnedAt || null,
+      archived: Boolean(s.archived),
+      temporary: Boolean(s.temporary),
+      memoryDisabled: Boolean(s.memoryDisabled || s.temporary),
+      parentSessionId: s.parentSessionId || null,
+      messageCount: s.messages.length,
+      isGenerating: active?.sessionId === s.id,
+      preview: s.messages.at(-1)?.text ? String(s.messages.at(-1).text).replace(/\s+/g, " ").trim().slice(0, 80) : "",
+    });
+
+    const tempList = Array.from(temporarySessions.values()).filter(matchesQuery).map(mapSessionMeta);
+    const persistentFiltered = history.sessions.filter(matchesQuery).map(mapSessionMeta);
+
+    const activePub = publicProfileWithKeyStatus(activeProfile());
+    const identity = memoryCore ? memoryCore.getIdentity() : null;
+    const memSummary = memoryCore ? memoryCore.getSummary({ isRemoteEndpoint: false }) : null;
+
+    return {
+      revision,
+      lang: resolveLang(),
+      themePreference,
+      effectiveDark,
+      sidebarCollapsed,
+      isFullscreen,
+      platform: process.platform,
+      memoryAvailable: Boolean(memoryCore),
+      character: identity
+        ? {
+          id: identity.id,
+          name: identity.name || "Character OS",
+          persona: identity.persona || "",
+          speakingStyle: identity.speakingStyle || "",
+          userRelationship: identity.userRelationship || "",
+        }
+        : { id: "default", name: "Character OS", persona: "", speakingStyle: "", userRelationship: "" },
+      memorySummary: memSummary
+        ? {
+          counts: memSummary.counts,
+          settings: memSummary.settings,
+          activity: memSummary.activity,
+        }
+        : null,
+      selectedId: targetSession?.id || null,
+      session: targetSession ? mapSessionMeta(targetSession) : null,
+      sessions: [...tempList, ...persistentFiltered],
+      archivedCount: history.sessions.filter((s) => s.archived).length,
+      messages,
+      generating: Boolean(active),
+      generatingSessionId: active?.sessionId || null,
+      generatingPhase: active?.phase || null,
+      notice,
+      model: activePub,
+      models: settings.profiles.map(publicProfileWithKeyStatus),
+      defaultModelId: settings.defaultId,
+      toolsAvailable: hasToolsRegistry,
+    };
+  }
+
+  function subscribe(listener) {
+    if (typeof listener !== "function") return () => {};
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }
+
+  return {
+    SIDE_EFFECT_TOOLS,
+    ensureLoaded,
+    subscribe,
+    getSelectedId,
+    findSession,
+    select,
+    create,
+    renameSession,
+    pinSession,
+    archiveSession,
+    deleteSession,
+    setSessionMemory,
+    branchSession,
+    send,
+    regenerate,
+    editUserMessage,
+    stop,
+    confirmTool,
+    openFileFromUi,
+    openLink,
+    activeProfile,
+    saveModel,
+    selectModel,
+    setModelEffort,
+    setDefaultModel,
+    deleteModel,
+    listModels,
+    testModel,
+    buildCompanionSnapshot,
+    buildStudioSnapshot,
+    getMemoryCore: () => memoryCore,
+    getLastStreamMetrics: () => lastStreamMetrics,
+    isGenerating: () => Boolean(active),
+    getGeneratingSessionId: () => active?.sessionId || null,
+  };
+}
+
+module.exports = {
+  SIDE_EFFECT_TOOLS,
+  sanitizeToolValue,
+  summarizeStepForUi,
+  summarizeMemoryFeedback,
+  createChatService,
+};
