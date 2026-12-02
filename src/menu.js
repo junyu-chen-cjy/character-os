@@ -106,6 +106,7 @@ module.exports = function initMenu(ctx) {
   function buildMacDockMenu() {
     if (!isMac || typeof app.dock?.setMenu !== "function") return;
     app.dock.setMenu(Menu.buildFromTemplate([
+      ...(typeof ctx.openChatStudio === "function" ? [{ label: t("openChatStudio"), click: () => ctx.openChatStudio() }] : []),
       { label: t("openDashboard"), click: () => ctx.openDashboard?.() },
       { label: t("settings"), click: () => ctx.openSettingsWindow() },
     ]));
@@ -297,6 +298,7 @@ module.exports = function initMenu(ctx) {
   function buildWorkGroup() {
     return [
       ...(typeof ctx.openChat === "function" ? [{ label: t("openChat"), click: ctx.openChat }] : []),
+      ...(typeof ctx.openChatStudio === "function" ? [{ label: t("openChatStudio"), click: ctx.openChatStudio }] : []),
       { label: t("openDashboard"), click: () => ctx.openDashboard?.() },
       ...(isMac ? [buildAgentClientsMenuItem()] : []),
     ];

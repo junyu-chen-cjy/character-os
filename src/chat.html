@@ -27,6 +27,9 @@
         <button type="button" id="more" class="ghost" aria-expanded="false" aria-controls="tools" title="More actions" aria-label="More actions">
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5.5" cy="12" r="1.6"></circle><circle cx="12" cy="12" r="1.6"></circle><circle cx="18.5" cy="12" r="1.6"></circle></svg>
         </button>
+        <button type="button" id="btn-open-studio" class="ghost panel-ctrl" hidden title="Open in Chat Studio" aria-label="Open in Chat Studio">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"></rect><path d="M9 4.5v15"></path></svg>
+        </button>
         <span class="ctrl-sep" aria-hidden="true"></span>
         <button type="button" id="btn-compact" class="ghost panel-ctrl" title="Shrink to compact bar" aria-label="Shrink to compact bar">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14h6v6"></path><path d="M20 10h-6V4"></path><path d="m14 10 6-6"></path><path d="m10 14-6 6"></path></svg>
@@ -49,6 +52,7 @@
       <div id="tools" class="tools" hidden>
         <button type="button" id="new-chat" class="tool"><span id="new-chat-label">New</span><kbd class="ui-kbd">⌘N</kbd></button>
         <button type="button" id="toggle-history" class="tool"><span id="history-label">History</span></button>
+        <button type="button" id="open-studio-tool" class="tool" hidden><span id="open-studio-label">Chat Studio</span></button>
         <label class="tool tool-check" id="auto-expand-row">
           <input type="checkbox" id="auto-expand-toggle" checked>
           <span id="auto-expand-label">Auto-expand on reply</span>

@@ -84,6 +84,7 @@ const STRINGS = {
     collapseToPetTitle: "Close & collapse to pet (Collapsed)",
     autoExpandOnReply: "Auto-expand after sending",
     useSessionMemory: "Use memory in this chat",
+    openInStudio: "Open in Chat Studio",
     memoryOffBadge: "Memory off",
     confirmForgetMemory: "Confirm memory deletion",
     confirmForgetBtn: "Delete memory",
@@ -184,6 +185,7 @@ const STRINGS = {
     collapseToPetTitle: "关闭并收起到桌宠 (Collapsed)",
     autoExpandOnReply: "发送后自动展开",
     useSessionMemory: "本对话使用记忆",
+    openInStudio: "在聊天工作室中打开",
     memoryOffBadge: "记忆已关",
     confirmForgetMemory: "等待确认 · 删除记忆",
     confirmForgetBtn: "确认删除",
@@ -283,6 +285,7 @@ const STRINGS = {
     expandTitle: "展開完整對話 (Expanded)",
     collapseToPetTitle: "關閉並收起到桌寵 (Collapsed)",
     autoExpandOnReply: "傳送後自動展開",
+    openInStudio: "在聊天工作室中開啟",
     snapToPetHint: "拖曳移動位置 · 雙擊貼回桌寵旁",
   },
 };
@@ -396,6 +399,13 @@ function applyLocaleChrome() {
   el("history-search").ariaLabel = t("searchChats");
   const sessionMemLabel = el("session-memory-label");
   if (sessionMemLabel) sessionMemLabel.textContent = t("useSessionMemory");
+  const openStudioBtn = el("btn-open-studio");
+  if (openStudioBtn) {
+    openStudioBtn.title = t("openInStudio");
+    openStudioBtn.setAttribute("aria-label", t("openInStudio"));
+  }
+  const openStudioLabel = el("open-studio-label");
+  if (openStudioLabel) openStudioLabel.textContent = t("openInStudio");
   const memOffBadge = el("memory-off-badge");
   if (memOffBadge) memOffBadge.textContent = t("memoryOffBadge");
   if (scrollBottomBtn) {
@@ -1173,6 +1183,10 @@ function render(next) {
   if (sessionMemToggle) sessionMemToggle.checked = state.memoryDisabled !== true;
   const memOffBadge = el("memory-off-badge");
   if (memOffBadge) memOffBadge.hidden = state.memoryDisabled !== true;
+  const openStudioBtn = el("btn-open-studio");
+  if (openStudioBtn) openStudioBtn.hidden = !state.studioAvailable;
+  const openStudioTool = el("open-studio-tool");
+  if (openStudioTool) openStudioTool.hidden = !state.studioAvailable;
   const expandDot = el("expand-dot");
   if (expandDot) expandDot.hidden = !(state.hasUnreadReply || state.generating);
   renderModelPicker();
@@ -1327,6 +1341,14 @@ el("history-search").addEventListener("input", event => {
   searchTimer = setTimeout(() => void action(() => window.chat.search(query), el("history-error")), 180);
 });
 el("new-chat").addEventListener("click", newConversation);
+function openStudioFromPanel() {
+  setToolsOpen(false);
+  if (typeof window.chat.openStudio === "function") {
+    void action(() => window.chat.openStudio());
+  }
+}
+el("btn-open-studio")?.addEventListener("click", openStudioFromPanel);
+el("open-studio-tool")?.addEventListener("click", openStudioFromPanel);
 el("configure").addEventListener("click", () => showSettings(state?.model?.keyNeedsReentry ? (state.model.id || "") : ""));
 el("model-settings").addEventListener("click", () => showSettings());
 el("add-model").addEventListener("click", () => showSettings(""));

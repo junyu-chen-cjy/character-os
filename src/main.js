@@ -4923,6 +4923,42 @@ function buildMemoryWorkingContext() {
   }
 }
 
+const chatService = require("./chat-service").createChatService({
+  app,
+  safeStorage,
+  shell,
+  getLang: () => lang,
+  toolsRegistry: personalAgentTools,
+  telemetry,
+  memoryCore,
+  memoryExtractor,
+  getWorkingContext: buildMemoryWorkingContext,
+});
+
+const chatStudioWindow = require("./chat-studio-window").createChatStudioWindow({
+  app,
+  BrowserWindow,
+  ipcMain,
+  nativeTheme,
+  screen,
+  chatService,
+  memoryCore,
+  memoryConsolidator,
+  getLang: () => lang,
+  isAppQuitting: () => isQuitting,
+  onBeforeStandardCreate: () => { if (isMac) _menu.prepareStandardWindow(); },
+  onOrdinaryShow: (window) => _menu.registerStandardWindow(window),
+  getNearestWorkArea: (cx, cy) => getNearestWorkArea(cx, cy),
+  openWorkspace: (opts) => {
+    if (opts?.view) {
+      try { workspaceUiState.update({ view: opts.view }, { immediate: true }); } catch {}
+    }
+    showDashboard(opts || {});
+  },
+  openSettings: (opts) => settingsWindowRuntime.open(opts || {}),
+  iconPath: settingsWindowRuntime.getIconPath(),
+});
+
 const chatWindow = require("./chat-window").createChatWindow({
   app, BrowserWindow, ipcMain, nativeTheme, safeStorage, shell, screen,
   getLang: () => lang,
@@ -4932,6 +4968,8 @@ const chatWindow = require("./chat-window").createChatWindow({
   memoryCore,
   memoryExtractor,
   getWorkingContext: buildMemoryWorkingContext,
+  chatService,
+  onOpenStudio: (opts) => chatStudioWindow.open(opts || {}),
   getAutoExpandOnSend: () => _settingsController.get("chatAutoExpandOnSend") !== false,
   setAutoExpandOnSend: (enabled) => {
     void _settingsController.applyUpdate("chatAutoExpandOnSend", Boolean(enabled));
@@ -5034,6 +5072,7 @@ const _menuCtx = {
   miniHandleResize: (sizeKey) => _mini.handleResize(sizeKey),
   openDashboard: () => showDashboard(),
   openChat: chatWindow.open,
+  openChatStudio: () => chatStudioWindow.open(),
   restartApp: () => _restartClawdNow(),
   launchClaudeSession: (mode, cwd, sessionId) => launchClaudeSession(mode, cwd, sessionId),
   newSessionWithFolder: async (t) => {
@@ -5223,6 +5262,7 @@ const settingsEffectRouter = createSettingsEffectRouter({
   syncWindowTitles: () => {
     settingsWindowRuntime.applyTitleToWindow();
     chatWindow.syncLang?.();
+    chatStudioWindow.syncLang?.();
     // syncLocalization pushes BOTH the native title AND fresh renderer state
     // (dictionary/lang), so an external language change from Settings keeps
     // the tutorial body, buttons, and document.title in sync with the new
@@ -5716,6 +5756,10 @@ async function runWorkspaceActionFromDashboard(payload) {
   }
   if (type === "open-command") {
     chatWindow.open();
+    return { status: "ok" };
+  }
+  if (type === "open-studio") {
+    chatStudioWindow.open();
     return { status: "ok" };
   }
   if (type === "open-settings") {
@@ -6514,6 +6558,7 @@ if (!gotTheLock) {
     codexPetMain.enqueueImportUrlsFromArgv(commandLine);
     reapplyMacVisibility();
     if (commandLine.includes("--open-chat")) void app.whenReady().then(() => chatWindow.open());
+    if (commandLine.includes("--open-chat-studio")) void app.whenReady().then(() => chatStudioWindow.open());
   });
 
   // macOS: hide dock icon early if user previously disabled it
@@ -6751,6 +6796,7 @@ if (!gotTheLock) {
     const codexHookNudgeTimer = setTimeout(maybeNudgeCodexHookHealth, 4000);
     if (codexHookNudgeTimer && typeof codexHookNudgeTimer.unref === "function") codexHookNudgeTimer.unref();
     if (process.argv.includes("--open-chat")) chatWindow.open();
+    if (process.argv.includes("--open-chat-studio")) chatStudioWindow.open();
   });
 
   app.on("before-quit", (event) => {
