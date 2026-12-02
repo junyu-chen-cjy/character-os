@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Character OS · Chat Studio</title>
+  <link rel="stylesheet" href="./studio.css">
+  <script src="./platform-adapter.js" defer></script>
+  <script src="./client-service.js" defer></script>
+  <script src="./studio-app.js" defer></script>
+</head>
+<body>
+  <div class="studio-shell" id="studio-shell" data-sidebar="open" data-platform="darwin" data-fullscreen="false">
+    <div class="sidebar-scrim" id="sidebar-scrim" hidden></div>
+
+    <!-- Left Sidebar -->
+    <aside class="studio-sidebar" id="studio-sidebar" aria-label="Conversations">
+      <div class="sidebar-top" id="sidebar-top">
+        <div class="sidebar-top-spacer"></div>
+        <div class="sidebar-top-actions">
+          <button type="button" class="icon-btn" id="btn-temp-chat" title="Temporary chat" aria-label="Temporary chat">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3a9 9 0 1 0 9 9"></path>
+              <path d="M12 7v5l3 2"></path>
+              <path d="M19 4v4h4"></path>
+            </svg>
+          </button>
+          <button type="button" class="icon-btn" id="btn-new-chat" title="New chat (⌘N)" aria-label="New chat">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 20h9"></path>
+              <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+            </svg>
+          </button>
+          <button type="button" class="icon-btn" id="btn-collapse-sidebar" title="Hide sidebar (⌘\)" aria-label="Hide sidebar">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="16" rx="2.5"></rect>
+              <path d="M9 4v16"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="sidebar-search-wrap">
+        <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="6.8"></circle>
+          <path d="m16.2 16.2 4.3 4.3"></path>
+        </svg>
+        <input type="search" id="sidebar-search" class="sidebar-search" maxlength="160" autocomplete="off" spellcheck="false" placeholder="Search chats…">
+      </div>
+
+      <div class="sidebar-sessions" id="sidebar-sessions" role="navigation" aria-label="Chat history"></div>
+
+      <footer class="sidebar-footer">
+        <button type="button" class="sidebar-nav-btn" id="btn-sidebar-memory">
+          <span class="sidebar-nav-left">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3c-4.4 0-8 2.9-8 6.5 0 2.1 1.2 4 3.1 5.2L6.5 20l4.3-2.1c.4.1.8.1 1.2.1 4.4 0 8-2.9 8-6.5S16.4 3 12 3Z"></path>
+              <path d="M9.5 9.5h5M9.5 12.5h3"></path>
+            </svg>
+            <span id="lbl-sidebar-memory">记忆管理</span>
+          </span>
+          <span class="sidebar-count" id="sidebar-memory-count" hidden>0</span>
+        </button>
+
+        <button type="button" class="sidebar-nav-btn" id="btn-sidebar-workspace">
+          <span class="sidebar-nav-left">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="3.5" width="7.5" height="7.5" rx="1.5"></rect>
+              <rect x="13.5" y="3.5" width="7.5" height="7.5" rx="1.5"></rect>
+              <rect x="3" y="13" width="7.5" height="7.5" rx="1.5"></rect>
+              <rect x="13.5" y="13" width="7.5" height="7.5" rx="1.5"></rect>
+            </svg>
+            <span id="lbl-sidebar-workspace">工作台</span>
+          </span>
+        </button>
+
+        <div class="sidebar-bottom-row">
+          <button type="button" class="sidebar-nav-btn flex-1" id="btn-sidebar-settings">
+            <span class="sidebar-nav-left">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3"></circle>
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"></path>
+              </svg>
+              <span id="lbl-sidebar-settings">设置</span>
+            </span>
+          </button>
+
+          <div class="theme-seg" id="theme-seg" role="group" aria-label="Appearance">
+            <button type="button" class="theme-seg-btn" data-theme-pref="light" title="浅色">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="4"></circle>
+                <path d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"></path>
+              </svg>
+            </button>
+            <button type="button" class="theme-seg-btn" data-theme-pref="dark" title="深色">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M20.4 14.5A8.5 8.5 0 0 1 9.5 3.6a8.5 8.5 0 1 0 10.9 10.9Z"></path>
+              </svg>
+            </button>
+            <button type="button" class="theme-seg-btn" data-theme-pref="system" title="跟随系统">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="12.5" rx="2"></rect>
+                <path d="M8 20h8M12 16.5V20"></path>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </footer>
+    </aside>
+
+    <!-- Main Workspace Column -->
+    <div class="studio-main">
+      <!-- Top Header -->
+      <header class="studio-topbar" id="studio-topbar">
+        <div class="topbar-left">
+          <div class="collapsed-controls" id="collapsed-controls">
+            <button type="button" class="icon-btn" id="btn-expand-sidebar" title="Show sidebar (⌘\)" aria-label="Show sidebar">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="16" rx="2.5"></rect>
+                <path d="M9 4v16"></path>
+              </svg>
+            </button>
+            <button type="button" class="icon-btn" id="btn-topbar-new" title="New chat (⌘N)" aria-label="New chat">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 20h9"></path>
+                <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+              </svg>
+            </button>
+          </div>
+
+          <div class="model-selector-group">
+            <button type="button" class="model-trigger" id="btn-model-trigger" aria-expanded="false" aria-haspopup="true">
+              <span class="char-label" id="topbar-char-name">Character OS</span>
+              <span class="topbar-sep" aria-hidden="true">/</span>
+              <span class="model-name" id="topbar-model-name">Model</span>
+              <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m6 9 6 6 6-6"></path>
+              </svg>
+            </button>
+
+            <div class="effort-wrap" id="effort-wrap" hidden>
+              <select id="topbar-effort" class="effort-select" aria-label="Reasoning effort"></select>
+            </div>
+          </div>
+        </div>
+
+        <div class="topbar-center">
+          <button type="button" class="session-title-trigger" id="btn-session-title" title="Click to rename">
+            <span id="topbar-session-title"></span>
+          </button>
+          <input type="text" id="topbar-title-input" class="topbar-title-input" maxlength="100" hidden>
+          <span class="session-mode-tag is-temp" id="tag-temp-chat" hidden>临时对话</span>
+          <span class="session-mode-tag" id="tag-memory-off" hidden>记忆已关</span>
+        </div>
+
+        <div class="topbar-right">
+          <button type="button" class="icon-btn" id="btn-topbar-memory" title="Memory Inspector (⌘M)" aria-label="Memory Inspector">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3c-4.4 0-8 2.9-8 6.5 0 2.1 1.2 4 3.1 5.2L6.5 20l4.3-2.1c.4.1.8.1 1.2.1 4.4 0 8-2.9 8-6.5S16.4 3 12 3Z"></path>
+              <path d="M9.5 9.5h5M9.5 12.5h3"></path>
+            </svg>
+          </button>
+          <button type="button" class="icon-btn" id="btn-session-menu" aria-expanded="false" aria-haspopup="true" title="Conversation actions" aria-label="Conversation actions">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <circle cx="5.5" cy="12" r="1.5"></circle>
+              <circle cx="12" cy="12" r="1.5"></circle>
+              <circle cx="18.5" cy="12" r="1.5"></circle>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Setup / Key Warning Banner -->
+      <div class="setup-banner" id="setup-banner" hidden>
+        <span id="setup-banner-text"></span>
+        <button type="button" class="text-action-btn" id="btn-setup-configure"></button>
+      </div>
+
+      <!-- Chat Stage -->
+      <div class="stage-wrap">
+        <div class="chat-viewport" id="chat-viewport">
+          <!-- Empty State -->
+          <section class="empty-stage" id="empty-stage" hidden>
+            <div class="empty-inner">
+              <div class="empty-mark" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                  <circle cx="12" cy="12" r="8.5"></circle>
+                  <circle cx="14.5" cy="10" r="2" fill="currentColor" stroke="none"></circle>
+                </svg>
+              </div>
+              <h1 class="empty-heading" id="empty-heading">Character OS</h1>
+              <p class="empty-subtitle" id="empty-subtitle"></p>
+              <div class="starter-grid" id="starter-grid"></div>
+            </div>
+          </section>
+
+          <!-- Message Stream -->
+          <div class="transcript-column" id="transcript-column">
+            <div class="transcript-list" id="transcript-list" role="log" aria-live="polite"></div>
+            <div class="global-error-banner" id="global-error" role="alert" hidden></div>
+          </div>
+        </div>
+
+        <button type="button" class="jump-latest-btn" id="btn-jump-latest" hidden aria-label="Jump to latest message">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 5v14"></path>
+            <path d="m18 13-6 6-6-6"></path>
+          </svg>
+          <span id="lbl-jump-latest">最新消息</span>
+        </button>
+
+        <!-- Composer -->
+        <footer class="composer-dock">
+          <form class="composer-box" id="composer-form">
+            <textarea
+              id="composer-input"
+              class="composer-textarea"
+              rows="1"
+              maxlength="32000"
+              spellcheck="false"
+              placeholder="输入问题或下达指令…"
+            ></textarea>
+            <div class="composer-toolbar">
+              <div class="composer-meta-left">
+                <button type="button" class="composer-chip" id="btn-composer-memory" title="Toggle memory for this conversation">
+                  <span class="chip-dot" id="composer-memory-dot"></span>
+                  <span id="lbl-composer-memory">记忆开启</span>
+                </button>
+                <span class="composer-status-hint" id="composer-status-hint"></span>
+              </div>
+              <div class="composer-actions-right">
+                <span class="composer-kbd-hint" id="composer-kbd-hint">⏎ 发送 · ⇧⏎ 换行</span>
+                <button type="button" class="send-circle is-stop" id="btn-stop" hidden title="Stop generating" aria-label="Stop generating">
+                  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <rect x="7" y="7" width="10" height="10" rx="2"></rect>
+                  </svg>
+                </button>
+                <button type="submit" class="send-circle is-send" id="btn-send" disabled title="Send (Enter)" aria-label="Send">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 19V5"></path>
+                    <path d="m5 12 7-7 7 7"></path>
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </form>
+        </footer>
+      </div>
+    </div>
+
+    <!-- Right Slide-Over Memory Inspector Drawer -->
+    <aside class="memory-drawer" id="memory-drawer" hidden aria-label="Memory Inspector">
+      <header class="drawer-head">
+        <div class="drawer-title-group">
+          <h2 class="drawer-title" id="lbl-drawer-title">角色记忆</h2>
+          <span class="drawer-sub" id="drawer-char-sub"></span>
+        </div>
+        <div class="drawer-head-actions">
+          <button type="button" class="quiet-btn" id="btn-drawer-open-ws"></button>
+          <button type="button" class="icon-btn" id="btn-close-drawer" aria-label="Close">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <path d="M6.5 6.5 17.5 17.5M17.5 6.5 6.5 17.5"></path>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="drawer-overview" id="drawer-overview"></div>
+
+      <div class="drawer-tabs" role="tablist">
+        <button type="button" class="drawer-tab is-active" data-mem-tab="session" id="tab-mem-session">本对话相关</button>
+        <button type="button" class="drawer-tab" data-mem-tab="all" id="tab-mem-all">全部记忆</button>
+      </div>
+
+      <div class="drawer-body" id="drawer-session-pane">
+        <div class="drawer-list" id="drawer-session-list"></div>
+      </div>
+
+      <div class="drawer-body" id="drawer-all-pane" hidden>
+        <div class="drawer-controls">
+          <input type="search" id="mem-search-input" class="compact-field" maxlength="120" placeholder="搜索浅层与深层记忆…">
+          <div class="drawer-filter-row">
+            <div class="layer-pills" id="mem-layer-pills">
+              <button type="button" class="layer-pill is-active" data-layer="all" id="mem-filter-all">全部</button>
+              <button type="button" class="layer-pill" data-layer="deep" id="mem-filter-deep">深层</button>
+              <button type="button" class="layer-pill" data-layer="shallow" id="mem-filter-shallow">浅层</button>
+            </div>
+            <div class="drawer-mini-actions">
+              <button type="button" class="quiet-btn" id="btn-mem-consolidate">整理</button>
+              <button type="button" class="quiet-btn is-accent" id="btn-mem-add-toggle">+ 新增</button>
+            </div>
+          </div>
+        </div>
+
+        <form class="mem-add-box" id="mem-add-form" hidden>
+          <textarea id="mem-add-content" class="compact-textarea" rows="2" maxlength="600" placeholder="输入简明的偏好、长期事实或短期项目计划…"></textarea>
+          <div class="mem-add-foot">
+            <select id="mem-add-layer" class="compact-select">
+              <option value="deep">深层记忆 (L2)</option>
+              <option value="shallow">浅层记忆 (L1)</option>
+            </select>
+            <label class="inline-check">
+              <input type="checkbox" id="mem-add-local">
+              <span id="lbl-mem-add-local">仅本地</span>
+            </label>
+            <div class="spacer"></div>
+            <button type="button" class="quiet-btn" id="btn-mem-add-cancel">取消</button>
+            <button type="submit" class="primary-btn" id="btn-mem-add-save">保存</button>
+          </div>
+        </form>
+
+        <p class="drawer-status" id="mem-drawer-status" hidden></p>
+        <div class="drawer-list" id="drawer-all-list"></div>
+      </div>
+    </aside>
+
+    <!-- Floating Popovers -->
+    <div class="floating-popover" id="model-popover" hidden role="menu"></div>
+    <div class="floating-popover" id="session-popover" hidden role="menu"></div>
+    <div class="floating-popover" id="row-context-popover" hidden role="menu"></div>
+
+    <!-- Model Configuration Modal (Reusing Shared Model Profiles & SafeStorage) -->
+    <div class="modal-backdrop" id="model-modal-backdrop" hidden>
+      <div class="studio-modal" role="dialog" aria-modal="true" aria-labelledby="modal-model-heading">
+        <header class="modal-head">
+          <h2 id="modal-model-heading">模型与接口配置</h2>
+          <button type="button" class="icon-btn" id="btn-close-model-modal" aria-label="Close">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+              <path d="M6.5 6.5 17.5 17.5M17.5 6.5 6.5 17.5"></path>
+            </svg>
+          </button>
+        </header>
+        <form id="studio-model-form" class="modal-body">
+          <div class="modal-toolbar">
+            <select id="modal-profile-select" class="compact-field flex-1"></select>
+            <button type="button" class="quiet-btn" id="btn-modal-new-profile">新建</button>
+            <button type="button" class="quiet-btn" id="btn-modal-default-profile">设为默认</button>
+            <button type="button" class="quiet-btn is-danger" id="btn-modal-delete-profile">删除</button>
+          </div>
+
+          <div class="form-grid">
+            <label class="field-label">
+              <span id="lbl-modal-name">配置名称</span>
+              <input type="text" id="modal-profile-name" class="compact-field" maxlength="100" autocomplete="off">
+            </label>
+            <label class="field-label">
+              <span id="lbl-modal-url">Base URL</span>
+              <input type="url" id="modal-base-url" class="compact-field" placeholder="https://api.openai.com/v1" maxlength="2048" required autocomplete="off" spellcheck="false">
+            </label>
+            <label class="field-label">
+              <span id="lbl-modal-model">Model ID</span>
+              <input type="text" id="modal-model-id" class="compact-field" placeholder="deepseek-chat / gpt-5.2" maxlength="512" required autocomplete="off" spellcheck="false">
+            </label>
+          </div>
+
+          <div class="modal-toolbar">
+            <button type="button" class="quiet-btn" id="btn-modal-test">测试连接</button>
+            <button type="button" class="quiet-btn" id="btn-modal-discover">拉取模型列表</button>
+            <select id="modal-discovered-select" class="compact-field flex-1" hidden></select>
+          </div>
+
+          <div class="form-grid two-col">
+            <label class="field-label">
+              <span id="lbl-modal-effort">默认推理档位（可选）</span>
+              <select id="modal-effort" class="compact-field">
+                <option value="">服务商默认</option>
+                <option value="none">None</option>
+                <option value="minimal">Minimal</option>
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+                <option value="xhigh">Extra High</option>
+              </select>
+            </label>
+            <label class="field-label">
+              <span id="lbl-modal-key">API Key</span>
+              <input type="password" id="modal-api-key" class="compact-field" maxlength="4096" autocomplete="off" spellcheck="false">
+            </label>
+          </div>
+          <p class="modal-hint" id="modal-key-hint"></p>
+          <label class="inline-check" id="modal-clear-key-wrap" hidden>
+            <input type="checkbox" id="modal-clear-key">
+            <span id="lbl-modal-clear-key">清除已保存密钥</span>
+          </label>
+
+          <label class="field-label">
+            <span id="lbl-modal-sysprompt">系统提示词（可选）</span>
+            <textarea id="modal-sys-prompt" class="compact-textarea" rows="3" maxlength="16000"></textarea>
+          </label>
+
+          <p class="modal-status" id="modal-status" hidden></p>
+          <p class="modal-error" id="modal-error" hidden></p>
+
+          <footer class="modal-foot">
+            <button type="button" class="quiet-btn" id="btn-modal-cancel">取消</button>
+            <button type="submit" class="primary-btn" id="btn-modal-save">保存配置</button>
+          </footer>
+        </form>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

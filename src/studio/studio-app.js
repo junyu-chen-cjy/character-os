@@ -1,0 +1,2726 @@
+"use strict";
+
+(function initCharacterChatStudio(root) {
+  const STRINGS = {
+    zh: {
+      appTitle: "Character OS · 聊天工作室",
+      searchPlaceholder: "搜索历史对话…",
+      groupTemp: "临时对话",
+      groupPinned: "已置顶",
+      groupToday: "今天",
+      groupYesterday: "昨天",
+      group7d: "过去 7 天",
+      group30d: "过去 30 天",
+      groupOlder: "更早",
+      archivedToggle: "已归档 ({n})",
+      noChats: "暂无匹配的对话",
+      untitled: "新对话",
+      tempUntitled: "临时对话",
+      memoryNav: "记忆管理",
+      workspaceNav: "工作台",
+      settingsNav: "设置",
+      themeLight: "浅色外观",
+      themeDark: "深色外观",
+      themeSystem: "跟随系统",
+      unconfiguredModel: "尚未配置对话模型。",
+      keyUnreadable: "暂时无法读取已保存的 API Key。请确认钥匙串授权提示，或在模型配置中重新输入。",
+      configureModelBtn: "配置模型",
+      reenterKeyBtn: "重新输入密钥",
+      connectModelLabel: "选择或配置模型",
+      effortDefault: "默认推理",
+      effortLabel: "推理 {v}",
+      tempBadge: "临时对话",
+      memOffBadge: "记忆已关",
+      emptyRegularSub: "统一调度本机 Agent、实时配额、Token 遥测与长期角色记忆。",
+      emptyTempSub: "当前为临时对话：不会保存聊天记录，也不会读取或自动写入长期记忆。",
+      starter1: "检查 Codex 与 Antigravity 当前额度",
+      starter2: "汇总今日 Token 消耗与模型生成吞吐",
+      starter3: "查看当前活跃的 Coding Agent 会话",
+      starter4: "查看你目前记住的偏好与工作习惯",
+      composerPlaceholder: "输入问题或指令…",
+      composerTempPlaceholder: "在临时对话中提问（不留历史、不读写记忆）…",
+      memChipOn: "记忆开启",
+      memChipOff: "记忆已关",
+      memChipTemp: "临时对话 · 记忆隔离",
+      memUnavailable: "记忆未启用",
+      kbdHint: "⏎ 发送 · ⇧⏎ 换行",
+      jumpLatest: "最新消息",
+      statusToolsReady: "工具已就绪",
+      statusWaiting: "等待模型响应…",
+      statusReasoning: "正在思考…",
+      statusToolCalling: "正在准备工具调用…",
+      statusToolRunning: "正在执行工具…",
+      statusConfirming: "等待你的确认…",
+      statusAnswering: "正在生成…",
+      reasonedFor: "已思考 {s}s",
+      copyBtn: "复制",
+      copiedBtn: "已复制",
+      editBtn: "编辑",
+      saveAndSend: "保存并发送",
+      cancelBtn: "取消",
+      regenerateBtn: "重新生成",
+      retryBtn: "重试",
+      branchBtn: "创建分支",
+      stoppedDetail: "生成已停止。",
+      errorFallback: "请求未能完成，请重试。",
+      // Popover & Menu
+      menuNewChat: "新建对话",
+      menuTempChat: "新建临时对话",
+      menuBranchChat: "从当前对话创建分支",
+      menuCopyThread: "复制整段对话 Markdown",
+      menuOpenMemory: "打开记忆检查器",
+      menuRename: "重命名",
+      menuPin: "置顶",
+      menuUnpin: "取消置顶",
+      menuArchive: "归档",
+      menuUnarchive: "取消归档",
+      menuDelete: "删除",
+      menuConfirmDelete: "确认删除",
+      modelMenuHeader: "对话模型",
+      modelDefaultTag: "默认",
+      modelAddNew: "+ 添加新模型…",
+      modelManage: "管理模型与密钥…",
+      modelIdentity: "角色与人格设定…",
+      // Tools
+      toolArgsLabel: "调用参数",
+      toolResultLabel: "执行结果",
+      toolPreservedNote: "此前已完成的有副作用操作（本次重新生成未重复执行）",
+      toolUnsupported: "当前模型不支持工具调用，已自动切换为纯文本对话。",
+      toolConfirmSend: "确认发送",
+      toolConfirmDeleteMem: "确认删除记忆",
+      toolConfirmIdentity: "确认更新设定",
+      toolConfirmCreateDir: "确认创建目录",
+      toolConfirmApprove: "批准并继续",
+      toolOpenFile: "打开",
+      toolChooseSession: "选择目标项目与会话",
+      toolTargetModelPlaceholder: "客户端模型（留空保持当前）",
+      toolTargetEffortPlaceholder: "推理档位（可选）",
+      toolBadgeBg: "后台直接投递 · 不切前台",
+      toolBadgeFg: "确认后短暂切换客户端并自动切回",
+      toolStatusRunning: "执行中",
+      toolStatusConfirming: "待确认",
+      toolStatusDone: "已完成",
+      toolStatusError: "失败",
+      toolStatusCancelled: "已取消",
+      // Memory Provenance & Drawer
+      memProvUsed: "参考了 {n} 条记忆",
+      memProvWritten: "写入 {n} 条记忆",
+      memProvAuto: "自动提取 {n} 条记忆",
+      memProvForgotten: "删除 {n} 条记忆",
+      memInspectBtn: "管理",
+      drawerTitle: "角色记忆",
+      drawerOpenWs: "工作台视图",
+      drawerTabSession: "本对话相关",
+      drawerTabAll: "全部记忆",
+      drawerStatTotal: "活跃 {n}",
+      drawerStatDeep: "深层 {n}",
+      drawerStatShallow: "浅层 {n}",
+      drawerStatPinned: "固定 {n}",
+      drawerStatLocal: "仅本地 {n}",
+      drawerSessionEmpty: "本对话尚未引用或产生新的记忆记录。",
+      drawerSessionTemp: "临时对话已隔离长期记忆，不会读取也不会自动写入记忆。",
+      drawerSessionOff: "本对话已关闭记忆开关，不会自动检索或提取长期记忆。",
+      drawerAllEmpty: "暂无匹配的记忆记录。",
+      memSearchPlaceholder: "搜索浅层与深层记忆…",
+      memFilterAll: "全部",
+      memFilterDeep: "深层",
+      memFilterShallow: "浅层",
+      memConsolidate: "整理",
+      memConsolidating: "整理中…",
+      memConsolidatedDone: "整理完成：升级 {p} 条，合并 {m} 条，归档 {a} 条。",
+      memAddBtn: "+ 新增",
+      memAddPlaceholder: "输入简明的偏好、长期事实、工作习惯或短期项目计划…",
+      memLayerDeep: "深层 (L2)",
+      memLayerShallow: "浅层 (L1)",
+      memLocalOnly: "仅本地",
+      memAllowRemote: "允许远程",
+      memPinned: "已固定",
+      memPin: "固定",
+      memUnpin: "取消固定",
+      memSave: "保存",
+      memRoleUsed: "本次检索引用",
+      memRoleWritten: "工具写入",
+      memRoleAuto: "自动提取",
+      source_user_explicit: "用户明确陈述",
+      source_agent_observed: "Agent 实际结果",
+      source_consolidation_summary: "整理总结",
+      source_model_inferred: "模型推断",
+      // Modal
+      modalHeading: "模型与接口配置",
+      modalNewProfile: "新建配置",
+      modalSetDefault: "设为默认",
+      modalDeleteProfile: "删除",
+      modalConfirmDeleteProfile: "确认删除",
+      modalName: "配置名称",
+      modalUrl: "接口地址 (Base URL)",
+      modalModelId: "模型 ID",
+      modalTest: "测试连接",
+      modalTestOk: "连接正常：{model}",
+      modalDiscover: "拉取模型列表",
+      modalEffort: "默认推理档位（可选）",
+      modalProviderDefault: "服务商默认",
+      modalApiKey: "API 密钥",
+      modalKeySavedPlaceholder: "留空则保留当前已保存密钥",
+      modalKeyEmptyPlaceholder: "本地免鉴权接口可留空",
+      modalKeyHint: "密钥使用 macOS 系统安全存储在本机加密，不会明文落盘。",
+      modalKeySavedHint: "当前接口已加密保存密钥，输入新密钥即可替换。",
+      modalClearKey: "移除已保存密钥",
+      modalSysPrompt: "全局附加系统提示词（可选）",
+      modalSave: "保存配置",
+    },
+    en: {
+      appTitle: "Character OS · Chat Studio",
+      searchPlaceholder: "Search conversations…",
+      groupTemp: "Temporary",
+      groupPinned: "Pinned",
+      groupToday: "Today",
+      groupYesterday: "Yesterday",
+      group7d: "Previous 7 Days",
+      group30d: "Previous 30 Days",
+      groupOlder: "Older",
+      archivedToggle: "Archived ({n})",
+      noChats: "No matching conversations",
+      untitled: "New chat",
+      tempUntitled: "Temporary chat",
+      memoryNav: "Memory",
+      workspaceNav: "Workspace",
+      settingsNav: "Settings",
+      themeLight: "Light theme",
+      themeDark: "Dark theme",
+      themeSystem: "Match system",
+      unconfiguredModel: "No chat model configured yet.",
+      keyUnreadable: "Cannot read saved API key. Respond to any Keychain prompt or re-enter it in Model Settings.",
+      configureModelBtn: "Configure model",
+      reenterKeyBtn: "Re-enter key",
+      connectModelLabel: "Select model",
+      effortDefault: "Default effort",
+      effortLabel: "Effort: {v}",
+      tempBadge: "Temporary",
+      memOffBadge: "Memory off",
+      emptyRegularSub: "Unified control entry for local Coding Agents, live quotas, token telemetry, and persistent character memory.",
+      emptyTempSub: "Temporary chat: messages are not saved to history and long-term memory is neither read nor updated.",
+      starter1: "Check current Codex and Antigravity quotas",
+      starter2: "Summarize today's token usage and generation speed",
+      starter3: "List currently active Coding Agent sessions",
+      starter4: "Show preferences and habits you remember about me",
+      composerPlaceholder: "Ask anything or issue a command…",
+      composerTempPlaceholder: "Message in temporary chat (no history, no memory)…",
+      memChipOn: "Memory on",
+      memChipOff: "Memory off",
+      memChipTemp: "Temporary · Memory isolated",
+      memUnavailable: "Memory unavailable",
+      kbdHint: "⏎ Send · ⇧⏎ New line",
+      jumpLatest: "Latest",
+      statusToolsReady: "Tools ready",
+      statusWaiting: "Waiting for response…",
+      statusReasoning: "Reasoning…",
+      statusToolCalling: "Preparing tool call…",
+      statusToolRunning: "Running tool…",
+      statusConfirming: "Awaiting confirmation…",
+      statusAnswering: "Generating…",
+      reasonedFor: "Thought for {s}s",
+      copyBtn: "Copy",
+      copiedBtn: "Copied",
+      editBtn: "Edit",
+      saveAndSend: "Save & Submit",
+      cancelBtn: "Cancel",
+      regenerateBtn: "Regenerate",
+      retryBtn: "Retry",
+      branchBtn: "Branch",
+      stoppedDetail: "Generation stopped.",
+      errorFallback: "Request failed. Try again.",
+      menuNewChat: "New chat",
+      menuTempChat: "New temporary chat",
+      menuBranchChat: "Branch conversation",
+      menuCopyThread: "Copy thread as Markdown",
+      menuOpenMemory: "Open Memory Inspector",
+      menuRename: "Rename",
+      menuPin: "Pin",
+      menuUnpin: "Unpin",
+      menuArchive: "Archive",
+      menuUnarchive: "Unarchive",
+      menuDelete: "Delete",
+      menuConfirmDelete: "Confirm delete",
+      modelMenuHeader: "Chat Models",
+      modelDefaultTag: "Default",
+      modelAddNew: "+ Add model…",
+      modelManage: "Manage models & keys…",
+      modelIdentity: "Character identity…",
+      toolArgsLabel: "Arguments",
+      toolResultLabel: "Result",
+      toolPreservedNote: "Previously completed side-effect action (not repeated during regeneration)",
+      toolUnsupported: "This model does not support tool calling; switched to plain chat.",
+      toolConfirmSend: "Confirm & Send",
+      toolConfirmDeleteMem: "Delete memory",
+      toolConfirmIdentity: "Update identity",
+      toolConfirmCreateDir: "Create folder",
+      toolConfirmApprove: "Approve",
+      toolOpenFile: "Open",
+      toolChooseSession: "Select target project & session",
+      toolTargetModelPlaceholder: "Client model (blank keeps current)",
+      toolTargetEffortPlaceholder: "Reasoning effort (optional)",
+      toolBadgeBg: "Background delivery · 0 foreground switches",
+      toolBadgeFg: "Brief client switch · auto-restores focus",
+      toolStatusRunning: "Running",
+      toolStatusConfirming: "Confirm",
+      toolStatusDone: "Done",
+      toolStatusError: "Failed",
+      toolStatusCancelled: "Cancelled",
+      memProvUsed: "Used {n} memor{ies}",
+      memProvWritten: "Saved {n} memor{ies}",
+      memProvAuto: "Auto-extracted {n} memor{ies}",
+      memProvForgotten: "Deleted {n} memor{ies}",
+      memInspectBtn: "Inspect",
+      drawerTitle: "Character Memory",
+      drawerOpenWs: "Workspace",
+      drawerTabSession: "This Chat",
+      drawerTabAll: "All Memories",
+      drawerStatTotal: "Active {n}",
+      drawerStatDeep: "Deep {n}",
+      drawerStatShallow: "Shallow {n}",
+      drawerStatPinned: "Pinned {n}",
+      drawerStatLocal: "Local-only {n}",
+      drawerSessionEmpty: "No memories have been recalled or written in this conversation yet.",
+      drawerSessionTemp: "Temporary chat isolates long-term memory: nothing is read or saved.",
+      drawerSessionOff: "Memory is turned off for this conversation.",
+      drawerAllEmpty: "No matching memories found.",
+      memSearchPlaceholder: "Search shallow & deep memories…",
+      memFilterAll: "All",
+      memFilterDeep: "Deep",
+      memFilterShallow: "Shallow",
+      memConsolidate: "Consolidate",
+      memConsolidating: "Consolidating…",
+      memConsolidatedDone: "Done: {p} promoted, {m} merged, {a} archived.",
+      memAddBtn: "+ Add",
+      memAddPlaceholder: "Concise preference, durable fact, habit, or short-term project plan…",
+      memLayerDeep: "Deep (L2)",
+      memLayerShallow: "Shallow (L1)",
+      memLocalOnly: "Local only",
+      memAllowRemote: "Allow remote",
+      memPinned: "Pinned",
+      memPin: "Pin",
+      memUnpin: "Unpin",
+      memSave: "Save",
+      memRoleUsed: "Recalled",
+      memRoleWritten: "Saved via tool",
+      memRoleAuto: "Auto-extracted",
+      source_user_explicit: "User explicit",
+      source_agent_observed: "Agent observed",
+      source_consolidation_summary: "Consolidated",
+      source_model_inferred: "Model inferred",
+      modalHeading: "Model & Endpoint Settings",
+      modalNewProfile: "New profile",
+      modalSetDefault: "Set default",
+      modalDeleteProfile: "Delete",
+      modalConfirmDeleteProfile: "Confirm delete",
+      modalName: "Profile name",
+      modalUrl: "Base URL",
+      modalModelId: "Model ID",
+      modalTest: "Test connection",
+      modalTestOk: "Connected: {model}",
+      modalDiscover: "Fetch models",
+      modalEffort: "Default reasoning effort (optional)",
+      modalProviderDefault: "Provider default",
+      modalApiKey: "API Key",
+      modalKeySavedPlaceholder: "Leave blank to keep saved key",
+      modalKeyEmptyPlaceholder: "Optional for local endpoints",
+      modalKeyHint: "Encrypted locally with system credential storage.",
+      modalKeySavedHint: "A key is saved for this endpoint. Enter a new key to replace it.",
+      modalClearKey: "Remove saved key",
+      modalSysPrompt: "System prompt (optional)",
+      modalSave: "Save profile",
+    },
+  };
+
+  const TOOL_LABELS_ZH = Object.freeze({
+    get_quota: "查询 AI 服务额度",
+    get_telemetry_summary: "读取 Token 遥测概览",
+    query_telemetry_history: "查询历史 Token 消耗",
+    query_generation_metrics: "查询模型生成速度与 TTFT",
+    get_work_summary: "生成综合工作与额度摘要",
+    list_agent_sessions: "检查 Coding Agent 会话",
+    get_agent_status: "读取 Agent 实时运行状态",
+    list_agents: "检查已安装 Agent 客户端",
+    list_agent_models: "读取客户端可选模型",
+    launch_agent: "启动桌面 Agent 客户端",
+    list_projects: "查询本地与注册项目",
+    create_project: "创建新项目目录",
+    open_project: "在客户端中打开项目",
+    create_agent_session: "创建空白 Agent 会话",
+    search_agent_sessions: "搜索历史 Agent 会话",
+    focus_agent_session: "聚焦目标 Agent 会话",
+    read_session_history: "读取会话历史摘录",
+    cancel_agent_task: "中断进行中的委托任务",
+    list_delegated_tasks: "查询已委托任务记录",
+    get_task_result: "读取委托任务执行结果",
+    send_agent_message: "向 Coding Agent 委托任务",
+    search_files: "搜索本机文件",
+    open_file: "打开本机文件",
+    search_memory: "检索角色记忆",
+    list_memory: "读取角色记忆列表",
+    get_memory: "查看记忆详情",
+    get_memory_summary: "读取角色记忆统计",
+    remember: "保存新记忆",
+    update_memory: "更新已有记忆",
+    forget_memory: "删除指定记忆",
+    get_character_identity: "读取角色核心身份",
+    update_character_identity: "更新角色核心身份",
+  });
+
+  const TOOL_LABELS_EN = Object.freeze({
+    get_quota: "Check AI service quotas",
+    get_telemetry_summary: "Read telemetry overview",
+    query_telemetry_history: "Query token usage history",
+    query_generation_metrics: "Query generation speed & TTFT",
+    get_work_summary: "Build work & quota summary",
+    list_agent_sessions: "List Coding Agent sessions",
+    get_agent_status: "Inspect live Agent status",
+    list_agents: "Inspect installed Agent clients",
+    list_agent_models: "Inspect client models",
+    launch_agent: "Launch desktop Agent client",
+    list_projects: "List local & registered projects",
+    create_project: "Create project folder",
+    open_project: "Open project in client",
+    create_agent_session: "Create blank Agent chat",
+    search_agent_sessions: "Search Agent session history",
+    focus_agent_session: "Focus Agent session",
+    read_session_history: "Read session excerpt",
+    cancel_agent_task: "Interrupt delegated task",
+    list_delegated_tasks: "List delegated tasks",
+    get_task_result: "Read delegated task result",
+    send_agent_message: "Delegate task to Coding Agent",
+    search_files: "Search local files",
+    open_file: "Open local file",
+    search_memory: "Search character memory",
+    list_memory: "List character memories",
+    get_memory: "Inspect memory record",
+    get_memory_summary: "Read memory summary",
+    remember: "Remember fact",
+    update_memory: "Update memory",
+    forget_memory: "Forget memory",
+    get_character_identity: "Read character identity",
+    update_character_identity: "Update character identity",
+  });
+
+  const adapter = root.CharacterStudioPlatform.createDesktopBridgeAdapter();
+  const client = root.CharacterStudioClient.createStudioClientService(adapter);
+
+  const el = (id) => document.getElementById(id);
+  const shellEl = el("studio-shell");
+  const viewportEl = el("chat-viewport");
+  const transcriptListEl = el("transcript-list");
+  const composerInputEl = el("composer-input");
+
+  const SCROLL_BOTTOM_THRESHOLD = 48;
+
+  let state = null;
+  let lang = "zh";
+  let appliedLang = "";
+  let pendingAction = false;
+  let autoFollow = true;
+  let isProgrammaticScroll = false;
+  let scrollRaf = null;
+  let streamRaf = null;
+  let queuedStreamPatch = null;
+
+  // UI Ephemeral States
+  let renamingSessionId = null;
+  let showArchived = false;
+  let editingMessageId = null;
+  let editingDraftText = "";
+  const draftsBySession = new Map();
+  let renderedSessionId = "";
+  let renderedMsgKeys = [];
+  const openDetailIds = new Set();
+
+  // IME State
+  let imeComposing = false;
+  let lastCompositionEndAt = 0;
+
+  // Memory Drawer State
+  let memoryDrawerOpen = false;
+  let memoryTab = "session"; // "session" | "all"
+  let memLayerFilter = "all";
+  let memSearchQuery = "";
+  let memAllItems = [];
+  let memEditingId = null;
+  let memConfirmDeleteId = null;
+  let memHighlightId = null;
+  let memStatusText = "";
+  let memSearchTimer = null;
+
+  // Model Modal State
+  let modalOpen = false;
+  let modalProfileId = "";
+  let modalConfirmDelete = false;
+
+  // Context Menu State
+  let rowMenuConfirmDeleteId = null;
+
+  function isZh() {
+    return String(lang || "zh").toLowerCase().startsWith("zh");
+  }
+
+  function t(key) {
+    const pack = isZh() ? STRINGS.zh : STRINGS.en;
+    return pack[key] ?? STRINGS.en[key] ?? key;
+  }
+
+  function formatShortTime(ts) {
+    if (!Number.isFinite(ts) || ts <= 0) return "";
+    try {
+      const d = new Date(ts);
+      return d.toLocaleString(isZh() ? "zh-CN" : "en-US", {
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+    } catch {
+      return "";
+    }
+  }
+
+  function localizeCodeCopyLabels(container) {
+    if (!container) return;
+    const copyLabel = t("copyBtn");
+    for (const btn of container.querySelectorAll(".md-codecopy")) {
+      if (!btn.classList.contains("is-copied")) {
+        btn.textContent = copyLabel;
+      }
+    }
+  }
+
+  function showGlobalError(msg = "") {
+    const banner = el("global-error");
+    if (!banner) return;
+    banner.hidden = !msg;
+    banner.textContent = msg || "";
+  }
+
+  async function runAction(fn) {
+    showGlobalError("");
+    pendingAction = true;
+    syncComposerControls();
+    try {
+      const res = await fn();
+      if (res?.error) {
+        showGlobalError(res.error);
+        return null;
+      }
+      return res;
+    } catch (err) {
+      showGlobalError(err?.message || t("errorFallback"));
+      return null;
+    } finally {
+      pendingAction = false;
+      syncComposerControls();
+    }
+  }
+
+  // ── Scroll & Follow Management ────────────────────────────────────────────
+
+  function distanceFromBottom() {
+    return Math.max(0, viewportEl.scrollHeight - viewportEl.clientHeight - viewportEl.scrollTop);
+  }
+
+  function syncJumpButton() {
+    const btn = el("btn-jump-latest");
+    if (!btn) return;
+    const hasMessages = Boolean(state?.messages?.length);
+    const canScroll = viewportEl.scrollHeight > viewportEl.clientHeight + SCROLL_BOTTOM_THRESHOLD;
+    btn.hidden = !hasMessages || !canScroll || autoFollow;
+  }
+
+  function scrollToBottomNow() {
+    scrollRaf = null;
+    if (!autoFollow) {
+      syncJumpButton();
+      return;
+    }
+    const target = Math.max(0, viewportEl.scrollHeight - viewportEl.clientHeight);
+    if (Math.abs(viewportEl.scrollTop - target) > 1) {
+      isProgrammaticScroll = true;
+      viewportEl.scrollTop = target;
+      requestAnimationFrame(() => {
+        isProgrammaticScroll = false;
+        syncJumpButton();
+      });
+    } else {
+      syncJumpButton();
+    }
+  }
+
+  function scheduleScrollToBottom({ force = false } = {}) {
+    if (force) autoFollow = true;
+    if (!autoFollow) {
+      syncJumpButton();
+      return;
+    }
+    if (scrollRaf !== null) return;
+    scrollRaf = requestAnimationFrame(scrollToBottomNow);
+  }
+
+  viewportEl.addEventListener("wheel", (e) => {
+    if (e.deltaY < -2) {
+      autoFollow = false;
+      syncJumpButton();
+    }
+  }, { passive: true });
+
+  viewportEl.addEventListener("scroll", () => {
+    if (isProgrammaticScroll) return;
+    autoFollow = distanceFromBottom() <= SCROLL_BOTTOM_THRESHOLD;
+    syncJumpButton();
+  }, { passive: true });
+
+  el("btn-jump-latest")?.addEventListener("click", () => {
+    scheduleScrollToBottom({ force: true });
+    composerInputEl.focus({ preventScroll: true });
+  });
+
+  new ResizeObserver(() => {
+    if (autoFollow) scheduleScrollToBottom();
+    else syncJumpButton();
+  }).observe(transcriptListEl);
+
+  // ── Locale Chrome Application ─────────────────────────────────────────────
+
+  function applyStaticLocale() {
+    if (appliedLang === lang) return;
+    appliedLang = lang;
+    document.documentElement.lang = isZh() ? "zh-CN" : "en";
+    document.title = t("appTitle");
+
+    el("sidebar-search").placeholder = t("searchPlaceholder");
+    el("lbl-sidebar-memory").textContent = t("memoryNav");
+    el("lbl-sidebar-workspace").textContent = t("workspaceNav");
+    el("lbl-sidebar-settings").textContent = t("settingsNav");
+    el("tag-temp-chat").textContent = t("tempBadge");
+    el("tag-memory-off").textContent = t("memOffBadge");
+    el("lbl-jump-latest").textContent = t("jumpLatest");
+    el("composer-kbd-hint").textContent = t("kbdHint");
+
+    // Theme seg tooltips
+    for (const btn of document.querySelectorAll("[data-theme-pref]")) {
+      const pref = btn.getAttribute("data-theme-pref");
+      btn.title = pref === "light" ? t("themeLight") : pref === "dark" ? t("themeDark") : t("themeSystem");
+    }
+
+    // Drawer static labels
+    el("lbl-drawer-title").textContent = t("drawerTitle");
+    el("btn-drawer-open-ws").textContent = t("drawerOpenWs");
+    el("tab-mem-session").textContent = t("drawerTabSession");
+    el("tab-mem-all").textContent = t("drawerTabAll");
+    el("mem-search-input").placeholder = t("memSearchPlaceholder");
+    el("mem-filter-all").textContent = t("memFilterAll");
+    el("mem-filter-deep").textContent = t("memFilterDeep");
+    el("mem-filter-shallow").textContent = t("memFilterShallow");
+    el("btn-mem-consolidate").textContent = t("memConsolidate");
+    el("btn-mem-add-toggle").textContent = t("memAddBtn");
+    el("mem-add-content").placeholder = t("memAddPlaceholder");
+    el("mem-add-layer").options[0].textContent = t("memLayerDeep");
+    el("mem-add-layer").options[1].textContent = t("memLayerShallow");
+    el("lbl-mem-add-local").textContent = t("memLocalOnly");
+    el("btn-mem-add-cancel").textContent = t("cancelBtn");
+    el("btn-mem-add-save").textContent = t("memSave");
+
+    // Modal static labels
+    el("modal-model-heading").textContent = t("modalHeading");
+    el("btn-modal-new-profile").textContent = t("modalNewProfile");
+    el("btn-modal-default-profile").textContent = t("modalSetDefault");
+    el("lbl-modal-name").textContent = t("modalName");
+    el("lbl-modal-url").textContent = t("modalUrl");
+    el("lbl-modal-model").textContent = t("modalModelId");
+    el("btn-modal-test").textContent = t("modalTest");
+    el("btn-modal-discover").textContent = t("modalDiscover");
+    el("lbl-modal-effort").textContent = t("modalEffort");
+    el("modal-effort").options[0].textContent = t("modalProviderDefault");
+    el("lbl-modal-key").textContent = t("modalApiKey");
+    el("lbl-modal-clear-key").textContent = t("modalClearKey");
+    el("lbl-modal-sysprompt").textContent = t("modalSysPrompt");
+    el("btn-modal-cancel").textContent = t("cancelBtn");
+    el("btn-modal-save").textContent = t("modalSave");
+  }
+
+  // ── Sidebar Grouping & Rendering ──────────────────────────────────────────
+
+  function bucketForTimestamp(ts, nowMs) {
+    if (!Number.isFinite(ts) || ts <= 0) return "groupOlder";
+    const nowDate = new Date(nowMs);
+    const startOfToday = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate()).getTime();
+    if (ts >= startOfToday) return "groupToday";
+    if (ts >= startOfToday - 86_400_000) return "groupYesterday";
+    if (ts >= startOfToday - 7 * 86_400_000) return "group7d";
+    if (ts >= startOfToday - 30 * 86_400_000) return "group30d";
+    return "groupOlder";
+  }
+
+  function buildSessionRow(session) {
+    const row = document.createElement("div");
+    row.className = "session-row" + (session.id === state.selectedId ? " is-selected" : "");
+    row.dataset.sessionId = session.id;
+
+    if (renamingSessionId === session.id) {
+      const input = document.createElement("input");
+      input.type = "text";
+      input.className = "session-inline-input";
+      input.maxLength = 100;
+      input.value = session.title || "";
+      let committed = false;
+      let localIme = false;
+      input.addEventListener("compositionstart", () => { localIme = true; });
+      input.addEventListener("compositionend", () => { localIme = false; });
+      const finishRename = async (save) => {
+        if (committed) return;
+        committed = true;
+        const nextVal = input.value.trim();
+        renamingSessionId = null;
+        if (save && nextVal && nextVal !== session.title) {
+          await runAction(() => client.renameSession(session.id, nextVal));
+        } else {
+          renderSidebar();
+        }
+      };
+      input.addEventListener("keydown", (e) => {
+        if (e.isComposing || localIme || e.keyCode === 229) return;
+        if (e.key === "Enter") { e.preventDefault(); void finishRename(true); }
+        else if (e.key === "Escape") { e.preventDefault(); void finishRename(false); }
+      });
+      input.addEventListener("blur", () => { void finishRename(true); });
+      row.append(input);
+      requestAnimationFrame(() => { input.focus(); input.select(); });
+      return row;
+    }
+
+    const mainBtn = document.createElement("button");
+    mainBtn.type = "button";
+    mainBtn.className = "session-row-main";
+    if (session.isGenerating) {
+      const dot = document.createElement("span");
+      dot.className = "session-live-dot";
+      mainBtn.append(dot);
+    }
+    const titleSpan = document.createElement("span");
+    titleSpan.className = "session-row-title";
+    titleSpan.textContent = session.title || (session.temporary ? t("tempUntitled") : t("untitled"));
+    mainBtn.append(titleSpan);
+    if (session.pinned) {
+      const pinMark = document.createElement("span");
+      pinMark.className = "session-pin-mark";
+      pinMark.textContent = "📌";
+      pinMark.style.fontSize = "10px";
+      pinMark.style.opacity = "0.65";
+      pinMark.textContent = "•";
+      mainBtn.append(pinMark);
+    }
+    mainBtn.addEventListener("click", async () => {
+      closeAllPopovers();
+      if (window.innerWidth <= 860) {
+        void client.setUiPrefs({ sidebarCollapsed: true });
+      }
+      if (session.id !== state.selectedId) {
+        autoFollow = true;
+        await runAction(() => client.selectSession(session.id));
+        scheduleScrollToBottom({ force: true });
+      }
+      composerInputEl.focus({ preventScroll: true });
+    });
+
+    const moreBtn = document.createElement("button");
+    moreBtn.type = "button";
+    moreBtn.className = "session-row-more";
+    moreBtn.setAttribute("aria-label", "More");
+    moreBtn.textContent = "···";
+    moreBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openRowContextMenu(session, moreBtn.getBoundingClientRect());
+    });
+
+    row.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      openRowContextMenu(session, { left: e.clientX, bottom: e.clientY, top: e.clientY, right: e.clientX });
+    });
+
+    row.append(mainBtn, moreBtn);
+    return row;
+  }
+
+  let lastSidebarSignature = "";
+  function renderSidebar(force = false) {
+    if (!state) return;
+    const container = el("sidebar-sessions");
+    const sig = JSON.stringify([
+      lang,
+      state.selectedId,
+      renamingSessionId,
+      showArchived,
+      state.sessions,
+      state.archivedCount,
+    ]);
+    if (!force && sig === lastSidebarSignature) return;
+    lastSidebarSignature = sig;
+
+    const nowMs = Date.now();
+    const activeSessions = (state.sessions || []).filter((s) => !s.archived);
+    const archivedSessions = (state.sessions || []).filter((s) => s.archived);
+
+    const groups = {
+      groupTemp: [],
+      groupPinned: [],
+      groupToday: [],
+      groupYesterday: [],
+      group7d: [],
+      group30d: [],
+      groupOlder: [],
+    };
+
+    for (const s of activeSessions) {
+      if (s.temporary) groups.groupTemp.push(s);
+      else if (s.pinned) groups.groupPinned.push(s);
+      else groups[bucketForTimestamp(s.updatedAt || s.createdAt, nowMs)].push(s);
+    }
+
+    const fragment = document.createDocumentFragment();
+    let renderedAny = false;
+
+    for (const key of ["groupTemp", "groupPinned", "groupToday", "groupYesterday", "group7d", "group30d", "groupOlder"]) {
+      const list = groups[key];
+      if (!list.length) continue;
+      renderedAny = true;
+      const section = document.createElement("div");
+      section.className = "session-group";
+      const label = document.createElement("div");
+      label.className = "session-group-label";
+      label.textContent = t(key);
+      section.append(label);
+      for (const item of list) {
+        section.append(buildSessionRow(item));
+      }
+      fragment.append(section);
+    }
+
+    if (!renderedAny && !archivedSessions.length) {
+      const empty = document.createElement("div");
+      empty.className = "sidebar-empty";
+      empty.textContent = t("noChats");
+      fragment.append(empty);
+    }
+
+    if (archivedSessions.length > 0) {
+      const archWrap = document.createElement("div");
+      archWrap.className = "archived-section";
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "archived-toggle";
+      toggle.innerHTML = `<span>${escapeText(t("archivedToggle").replace("{n}", String(archivedSessions.length)))}</span><span>${showArchived ? "▾" : "▸"}</span>`;
+      toggle.addEventListener("click", () => {
+        showArchived = !showArchived;
+        renderSidebar(true);
+      });
+      archWrap.append(toggle);
+      if (showArchived) {
+        for (const item of archivedSessions) {
+          archWrap.append(buildSessionRow(item));
+        }
+      }
+      fragment.append(archWrap);
+    }
+
+    container.replaceChildren(fragment);
+  }
+
+  function escapeText(s) {
+    return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  // ── Tool Call & Confirmation Rendering ────────────────────────────────────
+
+  function describeToolHeadline(step) {
+    const dict = isZh() ? TOOL_LABELS_ZH : TOOL_LABELS_EN;
+    const baseName = dict[step.tool] || step.tool || "Tool";
+
+    if (step.tool === "system" && step.code === "tools-unsupported") {
+      return t("toolUnsupported");
+    }
+    if (step.status === "confirming") {
+      if (step.confirmation?.action === "forget_memory") return `${baseName} · ${t("toolConfirmDeleteMem")}`;
+      if (step.confirmation?.action === "update_character_identity") return `${baseName} · ${t("toolConfirmIdentity")}`;
+      return `${baseName} · ${t("statusConfirming")}`;
+    }
+    if (step.status === "cancelled") return `${baseName} · ${t("toolStatusCancelled")}`;
+    if (step.status === "error") return `${baseName} · ${t("toolStatusError")}`;
+
+    if (step.tool === "search_files" && step.status === "done") {
+      const n = step.totalFound ?? (step.files?.length || 0);
+      return isZh() ? `${baseName} · 找到 ${n} 项` : `${baseName} · ${n} result(s)`;
+    }
+    if (step.tool === "open_file" && step.status === "done" && step.file?.name) {
+      return `${baseName} · ${step.file.name}`;
+    }
+    if (step.tool === "list_agent_sessions" && step.status === "done") {
+      return isZh() ? `${baseName} · ${step.liveCount || 0} 个活跃会话` : `${baseName} · ${step.liveCount || 0} live`;
+    }
+    if (step.tool === "get_quota" && step.status === "done") {
+      return isZh() ? `${baseName} · ${step.serviceCount || 0} 项服务` : `${baseName} · ${step.serviceCount || 0} service(s)`;
+    }
+    if ((step.tool === "search_memory" || step.tool === "list_memory") && step.status === "done") {
+      return isZh() ? `${baseName} · ${step.memoryCount || 0} 条记录` : `${baseName} · ${step.memoryCount || 0} item(s)`;
+    }
+    if (step.tool === "send_agent_message") {
+      if (step.status === "running" && step.stage) return `${baseName} (${step.stage})`;
+      if (step.clientLabel) return `${baseName} · ${step.clientLabel}`;
+    }
+    return baseName;
+  }
+
+  function buildToolStepElement(step, msgId) {
+    const detailKey = `tool:${msgId}:${step.id}`;
+    const box = document.createElement("div");
+    box.className = `tool-item is-${step.status || "done"}`;
+
+    const details = document.createElement("details");
+    details.className = "tool-disclosure";
+    if (openDetailIds.has(detailKey)) details.open = true;
+    details.addEventListener("toggle", () => {
+      if (details.open) openDetailIds.add(detailKey);
+      else openDetailIds.delete(detailKey);
+    });
+
+    const summary = document.createElement("summary");
+    const dot = document.createElement("span");
+    dot.className = "tool-dot";
+    const headline = document.createElement("span");
+    headline.className = "tool-headline";
+    headline.textContent = describeToolHeadline(step);
+    const mono = document.createElement("span");
+    mono.className = "tool-name-mono";
+    mono.textContent = step.tool !== "system" ? step.tool : "";
+    const chev = document.createElement("span");
+    chev.className = "tool-chevron";
+    chev.textContent = "›";
+    summary.append(dot, headline, mono, chev);
+    details.append(summary);
+
+    const detailBody = document.createElement("div");
+    detailBody.className = "tool-detail-body";
+
+    if (step.preservedSideEffect) {
+      const note = document.createElement("div");
+      note.className = "tool-kv-label";
+      note.textContent = t("toolPreservedNote");
+      detailBody.append(note);
+    }
+    if (step.error) {
+      const errLine = document.createElement("div");
+      errLine.style.color = "var(--status-err)";
+      errLine.textContent = step.error;
+      detailBody.append(errLine);
+    }
+    if (step.safeArgs) {
+      const argWrap = document.createElement("div");
+      argWrap.className = "tool-kv-block";
+      const lbl = document.createElement("span");
+      lbl.className = "tool-kv-label";
+      lbl.textContent = t("toolArgsLabel");
+      const pre = document.createElement("pre");
+      pre.className = "tool-kv-pre";
+      pre.textContent = JSON.stringify(step.safeArgs, null, 2);
+      argWrap.append(lbl, pre);
+      detailBody.append(argWrap);
+    }
+    if (step.safeResult) {
+      const resWrap = document.createElement("div");
+      resWrap.className = "tool-kv-block";
+      const lbl = document.createElement("span");
+      lbl.className = "tool-kv-label";
+      lbl.textContent = t("toolResultLabel");
+      const pre = document.createElement("pre");
+      pre.className = "tool-kv-pre";
+      pre.textContent = JSON.stringify(step.safeResult, null, 2);
+      resWrap.append(lbl, pre);
+      detailBody.append(resWrap);
+    }
+
+    if (step.tool === "search_files" && Array.isArray(step.files) && step.files.length) {
+      const filesWrap = document.createElement("div");
+      filesWrap.className = "tool-files-list";
+      for (const f of step.files) {
+        const fRow = document.createElement("div");
+        fRow.className = "tool-file-row";
+        const fInfo = document.createElement("div");
+        fInfo.className = "tool-file-info";
+        const fName = document.createElement("span");
+        fName.className = "tool-file-name";
+        fName.textContent = f.name;
+        const fPath = document.createElement("span");
+        fPath.className = "tool-file-path";
+        fPath.textContent = f.path;
+        fPath.title = f.path;
+        fInfo.append(fName, fPath);
+
+        const openBtn = document.createElement("button");
+        openBtn.type = "button";
+        openBtn.className = "quiet-btn is-accent";
+        openBtn.textContent = t("toolOpenFile");
+        openBtn.addEventListener("click", () => {
+          void runAction(() => client.openFile({ path: f.path }));
+        });
+        fRow.append(fInfo, openBtn);
+        filesWrap.append(fRow);
+      }
+      detailBody.append(filesWrap);
+    }
+
+    if (detailBody.childElementCount > 0) {
+      details.append(detailBody);
+    }
+    box.append(details);
+
+    // Inline Confirmation Sheet (always visible when status === "confirming")
+    if (step.status === "confirming" && step.confirmation) {
+      const c = step.confirmation;
+      const sheet = document.createElement("div");
+      sheet.className = "tool-confirm-sheet";
+
+      const targetText = [c.clientLabel || c.client, c.cwd || c.project, c.sessionTitle].filter(Boolean).join(" · ");
+      if (targetText) {
+        const targetLine = document.createElement("div");
+        targetLine.className = "confirm-target-line";
+        targetLine.textContent = targetText;
+        sheet.append(targetLine);
+      }
+
+      if (c.action === "send_agent_message" && typeof c.willSwitchForeground === "boolean") {
+        const badges = document.createElement("div");
+        badges.className = "confirm-badges-row";
+        const b = document.createElement("span");
+        b.className = "confirm-tag";
+        b.textContent = c.willSwitchForeground ? t("toolBadgeFg") : t("toolBadgeBg");
+        badges.append(b);
+        sheet.append(badges);
+      }
+
+      const selector = document.createElement("select");
+      selector.className = "compact-field";
+      if (Array.isArray(c.choices) && c.choices.length) {
+        selector.add(new Option(t("toolChooseSession"), ""));
+        for (const ch of c.choices) {
+          const lbl = [ch.client, ch.cwd || ch.project, ch.sessionTitle || ch.sessionKey].filter(Boolean).join(" · ");
+          selector.add(new Option(lbl, ch.sessionKey));
+        }
+        selector.value = c.sessionKey || "";
+        sheet.append(selector);
+      }
+
+      const editable = c.action === "send_agent_message";
+      const modelInput = document.createElement("input");
+      const effortInput = document.createElement("input");
+      if (editable) {
+        const rowInputs = document.createElement("div");
+        rowInputs.className = "confirm-inputs-row";
+        modelInput.className = "compact-field";
+        modelInput.placeholder = t("toolTargetModelPlaceholder");
+        modelInput.maxLength = 120;
+        modelInput.value = c.model || "";
+        effortInput.className = "compact-field";
+        effortInput.placeholder = t("toolTargetEffortPlaceholder");
+        effortInput.maxLength = 120;
+        effortInput.value = c.effort || "";
+        rowInputs.append(modelInput, effortInput);
+        sheet.append(rowInputs);
+      }
+
+      const msgPreview = document.createElement(editable ? "textarea" : "div");
+      if (editable) {
+        msgPreview.className = "compact-textarea";
+        msgPreview.rows = 4;
+        msgPreview.maxLength = 8000;
+        msgPreview.value = c.message || "";
+      } else {
+        msgPreview.className = "confirm-prompt-box";
+        msgPreview.textContent = c.message || "";
+      }
+      sheet.append(msgPreview);
+
+      const btnRow = document.createElement("div");
+      btnRow.className = "confirm-btn-row";
+      const cancelBtn = document.createElement("button");
+      cancelBtn.type = "button";
+      cancelBtn.className = "quiet-btn";
+      cancelBtn.textContent = t("cancelBtn");
+      cancelBtn.addEventListener("click", () => {
+        void client.confirmTool({ stepId: step.id, approved: false });
+      });
+
+      const okBtn = document.createElement("button");
+      okBtn.type = "button";
+      okBtn.className = "primary-btn";
+      okBtn.textContent = editable
+        ? t("toolConfirmSend")
+        : c.action === "forget_memory"
+          ? t("toolConfirmDeleteMem")
+          : c.action === "update_character_identity"
+            ? t("toolConfirmIdentity")
+            : c.action === "create_project"
+              ? t("toolConfirmCreateDir")
+              : t("toolConfirmApprove");
+
+      const syncValid = () => {
+        okBtn.disabled = (editable && !msgPreview.value.trim()) || Boolean(c.choices?.length && !selector.value);
+      };
+      selector.addEventListener("change", syncValid);
+      if (editable) msgPreview.addEventListener("input", syncValid);
+      syncValid();
+
+      okBtn.addEventListener("click", () => {
+        void client.confirmTool({
+          stepId: step.id,
+          approved: true,
+          message: editable ? msgPreview.value : undefined,
+          sessionKey: selector.value || undefined,
+          model: editable ? modelInput.value : undefined,
+          effort: editable ? effortInput.value : undefined,
+        });
+      });
+
+      btnRow.append(cancelBtn, okBtn);
+      sheet.append(btnRow);
+      box.append(sheet);
+    }
+
+    return box;
+  }
+
+  // ── Real Memory Provenance Rendering ──────────────────────────────────────
+
+  function buildMemoryProvenanceElement(feedback, msgId) {
+    if (!feedback || typeof feedback !== "object") return null;
+    const usedItems = Array.isArray(feedback.usedItems) ? feedback.usedItems : [];
+    const writtenItems = Array.isArray(feedback.writtenItems) ? feedback.writtenItems : [];
+    const autoItems = Array.isArray(feedback.autoExtractedItems) ? feedback.autoExtractedItems : [];
+    const usedCount = Number(feedback.usedCount) || usedItems.length || 0;
+    const savedCount = (Number(feedback.remembered) || 0) + (Number(feedback.updated) || 0);
+    const autoCount = autoItems.length;
+    const forgottenCount = Number(feedback.forgotten) || 0;
+
+    const parts = [];
+    if (usedCount > 0) {
+      parts.push(t("memProvUsed").replace("{n}", String(usedCount)).replace("{ies}", usedCount === 1 ? "y" : "ies"));
+    }
+    if (savedCount > 0) {
+      parts.push(t("memProvWritten").replace("{n}", String(savedCount)).replace("{ies}", savedCount === 1 ? "y" : "ies"));
+    }
+    if (autoCount > 0) {
+      parts.push(t("memProvAuto").replace("{n}", String(autoCount)).replace("{ies}", autoCount === 1 ? "y" : "ies"));
+    }
+    if (forgottenCount > 0) {
+      parts.push(t("memProvForgotten").replace("{n}", String(forgottenCount)).replace("{ies}", forgottenCount === 1 ? "y" : "ies"));
+    }
+    if (!parts.length) return null;
+
+    const wrap = document.createElement("div");
+    wrap.className = "mem-provenance";
+
+    const detailRecords = [
+      ...usedItems.map((m) => ({ ...m, _role: t("memRoleUsed") })),
+      ...writtenItems.map((m) => ({ ...m, _role: t("memRoleWritten") })),
+      ...autoItems.map((m) => ({ ...m, _role: t("memRoleAuto") })),
+    ];
+
+    const detailKey = `memprov:${msgId}`;
+    const details = document.createElement("details");
+    details.className = "mem-prov-details";
+    if (openDetailIds.has(detailKey)) details.open = true;
+    details.addEventListener("toggle", () => {
+      if (details.open) openDetailIds.add(detailKey);
+      else openDetailIds.delete(detailKey);
+    });
+
+    const summary = document.createElement("summary");
+    summary.textContent = parts.join(" · ");
+    details.append(summary);
+
+    if (detailRecords.length > 0) {
+      const panel = document.createElement("div");
+      panel.className = "mem-prov-panel";
+      for (const rec of detailRecords) {
+        const row = document.createElement("div");
+        row.className = "mem-prov-row";
+
+        const left = document.createElement("div");
+        const p = document.createElement("p");
+        p.className = "mem-prov-text";
+        p.textContent = rec.content;
+        const meta = document.createElement("div");
+        meta.className = "mem-prov-meta";
+        const metaBits = [
+          rec._role,
+          rec.layer === "deep" ? t("memLayerDeep") : t("memLayerShallow"),
+          t(`source_${rec.sourceType}`) || rec.sourceType,
+          rec.localOnly ? t("memLocalOnly") : "",
+          rec.updatedAt ? formatShortTime(rec.updatedAt) : "",
+        ].filter(Boolean);
+        meta.textContent = metaBits.join(" · ");
+        left.append(p, meta);
+
+        const inspectBtn = document.createElement("button");
+        inspectBtn.type = "button";
+        inspectBtn.className = "quiet-btn";
+        inspectBtn.textContent = t("memInspectBtn");
+        inspectBtn.addEventListener("click", () => {
+          openMemoryDrawerToItem(rec.id);
+        });
+
+        row.append(left, inspectBtn);
+        panel.append(row);
+      }
+      details.append(panel);
+    }
+
+    wrap.append(details);
+    return wrap;
+  }
+
+  // ── Transcript Turn Construction & Incremental Patching ───────────────────
+
+  function streamingPhaseText(phase, hasText, hasSteps) {
+    if (phase === "reasoning") return t("statusReasoning");
+    if (phase === "tool-calling") return t("statusToolCalling");
+    if (phase === "tool-running") return t("statusToolRunning");
+    if (phase === "confirming") return t("statusConfirming");
+    if (phase === "waiting" && !hasText && !hasSteps) return t("statusWaiting");
+    if (phase === "waiting") return t("statusWaiting");
+    return "";
+  }
+
+  function buildMessageTurnElement(msg, isLastAssistant) {
+    const turn = document.createElement("article");
+    turn.dataset.msgId = msg.id || "";
+
+    if (msg.role === "user") {
+      turn.className = "msg-turn is-user";
+
+      if (editingMessageId && editingMessageId === msg.id) {
+        const editBox = document.createElement("div");
+        editBox.className = "user-edit-box";
+        const ta = document.createElement("textarea");
+        ta.className = "user-edit-textarea";
+        ta.maxLength = 32000;
+        ta.value = editingDraftText;
+        let editComposing = false;
+        ta.addEventListener("compositionstart", () => { editComposing = true; });
+        ta.addEventListener("compositionend", () => { editComposing = false; });
+        ta.addEventListener("input", () => { editingDraftText = ta.value; });
+
+        const submitEdit = async () => {
+          const trimmed = ta.value.trim();
+          if (!trimmed || !state?.selectedId) return;
+          const targetMsgId = msg.id;
+          editingMessageId = null;
+          editingDraftText = "";
+          autoFollow = true;
+          await runAction(() => client.editUserMessage(state.selectedId, targetMsgId, trimmed));
+          scheduleScrollToBottom({ force: true });
+        };
+
+        ta.addEventListener("keydown", (e) => {
+          if (e.isComposing || editComposing || e.keyCode === 229) return;
+          if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+            e.preventDefault();
+            void submitEdit();
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            editingMessageId = null;
+            editingDraftText = "";
+            renderTranscript(true);
+          }
+        });
+
+        const actRow = document.createElement("div");
+        actRow.className = "user-edit-actions";
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.className = "quiet-btn";
+        cancelBtn.textContent = t("cancelBtn");
+        cancelBtn.addEventListener("click", () => {
+          editingMessageId = null;
+          editingDraftText = "";
+          renderTranscript(true);
+        });
+        const saveBtn = document.createElement("button");
+        saveBtn.type = "button";
+        saveBtn.className = "primary-btn";
+        saveBtn.textContent = t("saveAndSend");
+        saveBtn.addEventListener("click", () => void submitEdit());
+
+        actRow.append(cancelBtn, saveBtn);
+        editBox.append(ta, actRow);
+        turn.append(editBox);
+        requestAnimationFrame(() => { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); });
+        return turn;
+      }
+
+      const bubble = document.createElement("div");
+      bubble.className = "user-bubble";
+      bubble.textContent = msg.text;
+      turn.append(bubble);
+
+      const actions = document.createElement("div");
+      actions.className = "msg-actions";
+      const copyBtn = makeMsgActionBtn(t("copyBtn"), async () => {
+        await client.copyText(msg.text);
+        copyBtn.textContent = t("copiedBtn");
+        setTimeout(() => { copyBtn.textContent = t("copyBtn"); }, 1400);
+      });
+      const editBtn = makeMsgActionBtn(t("editBtn"), () => {
+        if (state?.generating) return;
+        editingMessageId = msg.id;
+        editingDraftText = msg.text;
+        renderTranscript(true);
+      });
+      const branchBtn = makeMsgActionBtn(t("branchBtn"), () => {
+        if (!state?.selectedId) return;
+        void runAction(() => client.branchSession(state.selectedId, msg.id));
+      });
+      actions.append(copyBtn, editBtn, branchBtn);
+      turn.append(actions);
+      return turn;
+    }
+
+    // Assistant Turn
+    turn.className = "msg-turn is-assistant"
+      + (msg.status === "streaming" ? " is-streaming" : "")
+      + (isLastAssistant ? " is-last-assistant" : "");
+
+    if (msg.reasoningDurationMs >= 200 && msg.phase !== "reasoning") {
+      const rCap = document.createElement("div");
+      rCap.className = "reasoning-caption";
+      rCap.textContent = t("reasonedFor").replace("{s}", (msg.reasoningDurationMs / 1000).toFixed(1));
+      turn.append(rCap);
+    }
+
+    if (Array.isArray(msg.steps) && msg.steps.length > 0) {
+      const stack = document.createElement("div");
+      stack.className = "tool-stack";
+      for (const s of msg.steps) {
+        stack.append(buildToolStepElement(s, msg.id || "stream"));
+      }
+      turn.append(stack);
+    }
+
+    const mdBody = document.createElement("div");
+    mdBody.className = "studio-md";
+    mdBody.innerHTML = msg.html || "";
+    localizeCodeCopyLabels(mdBody);
+    turn.append(mdBody);
+
+    if (msg.status === "streaming") {
+      const phaseNote = streamingPhaseText(msg.phase, Boolean(msg.html), Boolean(msg.steps?.length));
+      if (phaseNote) {
+        const line = document.createElement("div");
+        line.className = "streaming-status-line";
+        line.textContent = phaseNote;
+        turn.append(line);
+      }
+      return turn;
+    }
+
+    const prov = buildMemoryProvenanceElement(msg.memoryFeedback, msg.id);
+    if (prov) turn.append(prov);
+
+    if (msg.status === "error" || msg.status === "stopped") {
+      const banner = document.createElement("div");
+      banner.className = "turn-status-banner" + (msg.status === "error" ? " is-error" : "");
+      const span = document.createElement("span");
+      span.textContent = msg.detail || (msg.status === "stopped" ? t("stoppedDetail") : t("errorFallback"));
+      const retryBtn = document.createElement("button");
+      retryBtn.type = "button";
+      retryBtn.className = "quiet-btn" + (msg.status === "error" ? " is-danger" : "");
+      retryBtn.textContent = t("retryBtn");
+      retryBtn.addEventListener("click", () => {
+        if (!state?.selectedId || state.generating) return;
+        autoFollow = true;
+        void runAction(() => client.retryMessage(state.selectedId, msg.id));
+      });
+      banner.append(span, retryBtn);
+      turn.append(banner);
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "msg-actions";
+    if (msg.text) {
+      const copyBtn = makeMsgActionBtn(t("copyBtn"), async () => {
+        await client.copyText(msg.text);
+        copyBtn.textContent = t("copiedBtn");
+        setTimeout(() => { copyBtn.textContent = t("copyBtn"); }, 1400);
+      });
+      actions.append(copyBtn);
+    }
+    const regenBtn = makeMsgActionBtn(
+      msg.status === "error" ? t("retryBtn") : t("regenerateBtn"),
+      () => {
+        if (!state?.selectedId || state.generating) return;
+        autoFollow = true;
+        if (msg.status === "error") {
+          void runAction(() => client.retryMessage(state.selectedId, msg.id));
+        } else {
+          void runAction(() => client.regenerateMessage(state.selectedId, msg.id));
+        }
+      },
+    );
+    const branchBtn = makeMsgActionBtn(t("branchBtn"), () => {
+      if (!state?.selectedId) return;
+      void runAction(() => client.branchSession(state.selectedId, msg.id));
+    });
+    actions.append(regenBtn, branchBtn);
+    if (msg.model) {
+      const stamp = document.createElement("span");
+      stamp.className = "msg-model-stamp";
+      stamp.textContent = msg.effort ? `${msg.model} (${msg.effort})` : msg.model;
+      actions.append(stamp);
+    }
+    turn.append(actions);
+    return turn;
+  }
+
+  function makeMsgActionBtn(label, onClick) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "msg-action-btn";
+    b.textContent = label;
+    b.addEventListener("click", onClick);
+    return b;
+  }
+
+  function renderTranscript(force = false) {
+    if (!state) return;
+    const messages = state.messages || [];
+    const emptyStage = el("empty-stage");
+    const transcriptCol = el("transcript-column");
+
+    if (messages.length === 0 && !state.notice) {
+      emptyStage.hidden = false;
+      transcriptCol.hidden = true;
+      transcriptListEl.replaceChildren();
+      renderedSessionId = state.selectedId || "";
+      renderedMsgKeys = [];
+      renderEmptyState();
+      syncJumpButton();
+      return;
+    }
+
+    emptyStage.hidden = true;
+    transcriptCol.hidden = false;
+
+    const lastAssistantIdx = messages.findLastIndex((m) => m.role === "assistant");
+    const nextKeys = messages.map((m, idx) => JSON.stringify([
+      lang,
+      m.id,
+      m.role,
+      m.status,
+      m.phase,
+      m.html || m.text,
+      m.detail,
+      m.steps,
+      m.memoryFeedback,
+      m.reasoningDurationMs,
+      idx === lastAssistantIdx,
+      editingMessageId === m.id ? editingDraftText : null,
+    ]));
+
+    const switched = state.selectedId !== renderedSessionId;
+    const shrunk = nextKeys.length < renderedMsgKeys.length;
+
+    if (!force && !switched && !shrunk) {
+      let firstDiff = 0;
+      while (firstDiff < renderedMsgKeys.length && renderedMsgKeys[firstDiff] === nextKeys[firstDiff]) {
+        firstDiff += 1;
+      }
+      if (firstDiff === nextKeys.length) {
+        return;
+      }
+      // Fast path: only streaming tail updated without active confirmation sheet rebuild
+      const tail = messages.at(-1);
+      const tailNode = transcriptListEl.lastElementChild;
+      if (
+        firstDiff === nextKeys.length - 1
+        && nextKeys.length === renderedMsgKeys.length
+        && tail?.status === "streaming"
+        && tailNode?.classList.contains("is-streaming")
+        && !tail.steps?.some((s) => s.status === "confirming")
+      ) {
+        const mdEl = tailNode.querySelector(".studio-md");
+        if (mdEl) {
+          mdEl.innerHTML = tail.html || "";
+          localizeCodeCopyLabels(mdEl);
+        }
+        const existingStatus = tailNode.querySelector(".streaming-status-line");
+        const nextStatus = streamingPhaseText(tail.phase, Boolean(tail.html), Boolean(tail.steps?.length));
+        if (nextStatus) {
+          if (existingStatus) existingStatus.textContent = nextStatus;
+          else {
+            const line = document.createElement("div");
+            line.className = "streaming-status-line";
+            line.textContent = nextStatus;
+            tailNode.append(line);
+          }
+        } else {
+          existingStatus?.remove();
+        }
+        renderedMsgKeys = nextKeys;
+        if (autoFollow) scheduleScrollToBottom();
+        return;
+      }
+
+      while (transcriptListEl.children.length > firstDiff) {
+        transcriptListEl.lastElementChild.remove();
+      }
+      for (let i = firstDiff; i < messages.length; i += 1) {
+        transcriptListEl.append(buildMessageTurnElement(messages[i], i === lastAssistantIdx));
+      }
+    } else {
+      const frag = document.createDocumentFragment();
+      for (let i = 0; i < messages.length; i += 1) {
+        frag.append(buildMessageTurnElement(messages[i], i === lastAssistantIdx));
+      }
+      transcriptListEl.replaceChildren(frag);
+    }
+
+    renderedSessionId = state.selectedId || "";
+    renderedMsgKeys = nextKeys;
+    if (switched) {
+      scheduleScrollToBottom({ force: true });
+    } else if (autoFollow) {
+      scheduleScrollToBottom();
+    } else {
+      syncJumpButton();
+    }
+  }
+
+  function renderEmptyState() {
+    if (!state) return;
+    const isTemp = Boolean(state.session?.temporary);
+    el("empty-heading").textContent = isTemp
+      ? t("tempUntitled")
+      : (state.character?.name || "Character OS");
+    el("empty-subtitle").textContent = isTemp ? t("emptyTempSub") : t("emptyRegularSub");
+
+    const grid = el("starter-grid");
+    const prompts = [t("starter1"), t("starter2"), t("starter3"), t("starter4")];
+    grid.replaceChildren(...prompts.map((promptText) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "starter-btn";
+      b.textContent = promptText;
+      b.addEventListener("click", () => {
+        composerInputEl.value = promptText;
+        syncTextareaHeight();
+        syncComposerControls();
+        void submitComposer();
+      });
+      return b;
+    }));
+  }
+
+  // ── Incremental Stream Patch Handler ──────────────────────────────────────
+
+  client.subscribeStream((patch) => {
+    if (!state || patch.sessionId !== state.selectedId) return;
+    queuedStreamPatch = patch;
+    if (streamRaf !== null) return;
+    streamRaf = requestAnimationFrame(() => {
+      streamRaf = null;
+      const p = queuedStreamPatch;
+      queuedStreamPatch = null;
+      if (!p || !state || p.sessionId !== state.selectedId) return;
+
+      const tailNode = transcriptListEl.lastElementChild;
+      if (tailNode && tailNode.classList.contains("is-streaming")) {
+        const mdEl = tailNode.querySelector(".studio-md");
+        if (mdEl) {
+          mdEl.innerHTML = p.html || "";
+          localizeCodeCopyLabels(mdEl);
+        }
+        const existingStatus = tailNode.querySelector(".streaming-status-line");
+        const nextStatus = streamingPhaseText(p.phase, Boolean(p.html), false);
+        if (nextStatus) {
+          if (existingStatus) existingStatus.textContent = nextStatus;
+          else {
+            const line = document.createElement("div");
+            line.className = "streaming-status-line";
+            line.textContent = nextStatus;
+            tailNode.append(line);
+          }
+        } else {
+          existingStatus?.remove();
+        }
+        syncComposerStatusFromPhase(p.phase);
+        if (autoFollow) scheduleScrollToBottom();
+      }
+    });
+  });
+
+  // ── Topbar, Composer & Theme Synchronization ──────────────────────────────
+
+  function syncComposerStatusFromPhase(phase) {
+    const hint = el("composer-status-hint");
+    if (!hint) return;
+    if (state?.generating && state.generatingSessionId === state.selectedId) {
+      hint.textContent = streamingPhaseText(phase || state.generatingPhase, true, false) || t("statusAnswering");
+    } else if (state?.toolsAvailable) {
+      hint.textContent = t("statusToolsReady");
+    } else {
+      hint.textContent = "";
+    }
+  }
+
+  function syncComposerControls() {
+    const isThisGenerating = Boolean(state?.generating && state.generatingSessionId === state.selectedId);
+    const anyGenerating = Boolean(state?.generating);
+    el("btn-stop").hidden = !anyGenerating;
+    el("btn-stop").disabled = pendingAction;
+    el("btn-send").hidden = anyGenerating;
+    el("btn-send").disabled = pendingAction || !state || !composerInputEl.value.trim();
+
+    const isTemp = Boolean(state?.session?.temporary);
+    composerInputEl.placeholder = isTemp ? t("composerTempPlaceholder") : t("composerPlaceholder");
+
+    const memChip = el("btn-composer-memory");
+    const memLabel = el("lbl-composer-memory");
+    if (!state?.memoryAvailable) {
+      memChip.disabled = true;
+      memChip.className = "composer-chip is-off";
+      memLabel.textContent = t("memUnavailable");
+    } else if (isTemp) {
+      memChip.disabled = true;
+      memChip.className = "composer-chip is-temp";
+      memLabel.textContent = t("memChipTemp");
+    } else if (state?.session?.memoryDisabled) {
+      memChip.disabled = false;
+      memChip.className = "composer-chip is-off";
+      memLabel.textContent = t("memChipOff");
+    } else {
+      memChip.disabled = false;
+      memChip.className = "composer-chip";
+      memLabel.textContent = t("memChipOn");
+    }
+
+    syncComposerStatusFromPhase(state?.generatingPhase);
+  }
+
+  function syncTopbarAndShell() {
+    if (!state) return;
+    document.documentElement.dataset.theme = state.effectiveDark ? "dark" : "light";
+    shellEl.dataset.sidebar = state.sidebarCollapsed ? "collapsed" : "open";
+    shellEl.dataset.platform = state.platform || adapter.platform || "darwin";
+    shellEl.dataset.fullscreen = state.isFullscreen ? "true" : "false";
+
+    for (const btn of document.querySelectorAll("[data-theme-pref]")) {
+      btn.classList.toggle("is-active", btn.getAttribute("data-theme-pref") === state.themePreference);
+    }
+
+    el("topbar-char-name").textContent = state.character?.name || "Character OS";
+    const configured = Boolean(state.model?.baseUrl && state.model?.model);
+    el("topbar-model-name").textContent = configured
+      ? (state.model.name || state.model.model)
+      : t("connectModelLabel");
+
+    // Honest Reasoning Effort Selector — ONLY displayed if supported by the active model
+    const supportedEfforts = Array.isArray(state.model?.supportedEfforts) ? state.model.supportedEfforts : [];
+    const effortWrap = el("effort-wrap");
+    const effortSelect = el("topbar-effort");
+    if (configured && supportedEfforts.length > 0) {
+      effortWrap.hidden = false;
+      const opts = [new Option(t("effortDefault"), "")];
+      for (const eff of supportedEfforts) {
+        opts.push(new Option(t("effortLabel").replace("{v}", eff), eff));
+      }
+      effortSelect.replaceChildren(...opts);
+      effortSelect.value = state.model.effort || "";
+    } else {
+      effortWrap.hidden = true;
+    }
+
+    // Session Title & Mode Tags
+    const sessionTitle = state.session?.title || "";
+    el("topbar-session-title").textContent = sessionTitle;
+    const isTemp = Boolean(state.session?.temporary);
+    const isMemOff = Boolean(!isTemp && state.session?.memoryDisabled);
+    el("tag-temp-chat").hidden = !isTemp;
+    el("tag-memory-off").hidden = !isMemOff;
+    el("btn-temp-chat").classList.toggle("is-active", isTemp);
+
+    // Setup / Keychain Notice
+    const needsKey = Boolean(configured && state.model?.keyNeedsReentry);
+    const setupBanner = el("setup-banner");
+    setupBanner.hidden = configured && !needsKey;
+    el("setup-banner-text").textContent = needsKey ? t("keyUnreadable") : t("unconfiguredModel");
+    el("btn-setup-configure").textContent = needsKey ? t("reenterKeyBtn") : t("configureModelBtn");
+
+    // Memory Badge Count in Sidebar
+    const memCountEl = el("sidebar-memory-count");
+    const totalMem = state.memorySummary?.counts?.totalActive;
+    if (Number.isFinite(totalMem)) {
+      memCountEl.hidden = false;
+      memCountEl.textContent = String(totalMem);
+    } else {
+      memCountEl.hidden = true;
+    }
+    el("btn-topbar-memory").classList.toggle("is-active", memoryDrawerOpen);
+  }
+
+  // ── Main State Subscriber ─────────────────────────────────────────────────
+
+  client.subscribeState((next) => {
+    const prevSelectedId = state?.selectedId;
+    if (prevSelectedId && next.selectedId !== prevSelectedId) {
+      draftsBySession.set(prevSelectedId, composerInputEl.value);
+      composerInputEl.value = draftsBySession.get(next.selectedId) || "";
+      editingMessageId = null;
+      editingDraftText = "";
+      syncTextareaHeight();
+    }
+    state = next;
+    if (typeof state.lang === "string" && state.lang) {
+      lang = state.lang;
+    }
+    applyStaticLocale();
+    syncTopbarAndShell();
+    renderSidebar();
+    renderTranscript();
+    showGlobalError(state.notice || "");
+    syncComposerControls();
+    if (memoryDrawerOpen) {
+      renderMemoryOverview();
+      if (memoryTab === "session") renderSessionMemoriesTab();
+    }
+  });
+
+  // ── Composer Input & Chinese IME Safe Submission ──────────────────────────
+
+  function syncTextareaHeight() {
+    composerInputEl.style.height = "auto";
+    composerInputEl.style.height = `${Math.min(220, Math.max(26, composerInputEl.scrollHeight))}px`;
+  }
+
+  async function submitComposer() {
+    const text = composerInputEl.value.trim();
+    if (!text || pendingAction || state?.generating) return;
+    const prevValue = composerInputEl.value;
+    composerInputEl.value = "";
+    if (state?.selectedId) draftsBySession.delete(state.selectedId);
+    syncTextareaHeight();
+    autoFollow = true;
+    const res = await runAction(() => client.sendMessage(text));
+    if (!res) {
+      composerInputEl.value = prevValue;
+      syncTextareaHeight();
+      syncComposerControls();
+    } else {
+      scheduleScrollToBottom({ force: true });
+    }
+    composerInputEl.focus({ preventScroll: true });
+  }
+
+  composerInputEl.addEventListener("compositionstart", () => {
+    imeComposing = true;
+  });
+  composerInputEl.addEventListener("compositionend", () => {
+    imeComposing = false;
+    lastCompositionEndAt = Date.now();
+    syncTextareaHeight();
+    syncComposerControls();
+  });
+  composerInputEl.addEventListener("input", () => {
+    syncTextareaHeight();
+    syncComposerControls();
+  });
+  composerInputEl.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      // Strictly guard Chinese / Japanese / Korean IME composition & candidate commit!
+      if (e.isComposing || imeComposing || e.keyCode === 229 || Date.now() - lastCompositionEndAt < 60) {
+        return;
+      }
+      e.preventDefault();
+      void submitComposer();
+    }
+  });
+
+  el("composer-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    void submitComposer();
+  });
+
+  el("btn-stop").addEventListener("click", () => {
+    void runAction(() => client.stopGeneration());
+  });
+
+  el("btn-composer-memory").addEventListener("click", () => {
+    if (!state || state.session?.temporary) return;
+    const nextEnabled = Boolean(state.session?.memoryDisabled);
+    void runAction(() => client.setSessionMemory(nextEnabled, state.selectedId));
+  });
+
+  // ── Delegated Transcript Clicks (Copy Code & Safe External Links) ─────────
+
+  transcriptListEl.addEventListener("click", async (e) => {
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target) return;
+
+    const copyBtn = target.closest("[data-copy-code='1']");
+    if (copyBtn) {
+      const codeEl = copyBtn.closest(".md-codeblock")?.querySelector("pre > code");
+      if (codeEl) {
+        await client.copyText(codeEl.textContent || "");
+        copyBtn.textContent = t("copiedBtn");
+        copyBtn.classList.add("is-copied");
+        setTimeout(() => {
+          copyBtn.classList.remove("is-copied");
+          copyBtn.textContent = t("copyBtn");
+        }, 1600);
+      }
+      return;
+    }
+
+    const link = target.closest("a[href]");
+    if (link) {
+      e.preventDefault();
+      void client.openExternalLink(link.href);
+    }
+  });
+
+  // ── Popovers (Model Picker, Session Menu, Row Context Menu) ───────────────
+
+  function closeAllPopovers() {
+    el("model-popover").hidden = true;
+    el("session-popover").hidden = true;
+    el("row-context-popover").hidden = true;
+    el("btn-model-trigger").setAttribute("aria-expanded", "false");
+    el("btn-session-menu").setAttribute("aria-expanded", "false");
+    rowMenuConfirmDeleteId = null;
+  }
+
+  function positionPopover(popEl, anchorRect, alignRight = false) {
+    const pad = 8;
+    popEl.style.top = `${Math.min(window.innerHeight - 260, Math.max(pad, anchorRect.bottom + 6))}px`;
+    if (alignRight) {
+      popEl.style.left = "auto";
+      popEl.style.right = `${Math.max(pad, window.innerWidth - anchorRect.right)}px`;
+    } else {
+      popEl.style.right = "auto";
+      popEl.style.left = `${Math.min(window.innerWidth - 240, Math.max(pad, anchorRect.left))}px`;
+    }
+  }
+
+  function openModelPopover() {
+    if (!state) return;
+    const pop = el("model-popover");
+    const wasOpen = !pop.hidden;
+    closeAllPopovers();
+    if (wasOpen) return;
+
+    const frag = document.createDocumentFragment();
+    const hdr = document.createElement("div");
+    hdr.className = "pop-section-label";
+    hdr.textContent = t("modelMenuHeader");
+    frag.append(hdr);
+
+    for (const m of state.models || []) {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = "pop-item";
+      const left = document.createElement("span");
+      left.textContent = m.name || m.model;
+      const right = document.createElement("span");
+      right.className = "pop-item-sub";
+      const marks = [];
+      if (m.id === state.defaultModelId) marks.push(t("modelDefaultTag"));
+      if (m.id === state.model?.id) marks.push("✓");
+      right.textContent = marks.join(" · ");
+      item.append(left, right);
+      item.addEventListener("click", async () => {
+        closeAllPopovers();
+        await runAction(() => client.selectModel(m.id));
+      });
+      frag.append(item);
+    }
+
+    const sep = document.createElement("div");
+    sep.className = "pop-sep";
+    frag.append(sep);
+
+    const addBtn = document.createElement("button");
+    addBtn.type = "button";
+    addBtn.className = "pop-item";
+    addBtn.textContent = t("modelAddNew");
+    addBtn.addEventListener("click", () => {
+      closeAllPopovers();
+      openModelModal("");
+    });
+
+    const manageBtn = document.createElement("button");
+    manageBtn.type = "button";
+    manageBtn.className = "pop-item";
+    manageBtn.textContent = t("modelManage");
+    manageBtn.addEventListener("click", () => {
+      closeAllPopovers();
+      openModelModal(state.model?.id || "");
+    });
+
+    const idBtn = document.createElement("button");
+    idBtn.type = "button";
+    idBtn.className = "pop-item";
+    idBtn.textContent = t("modelIdentity");
+    idBtn.addEventListener("click", () => {
+      closeAllPopovers();
+      void client.openSettings({ tab: "character" });
+    });
+
+    frag.append(addBtn, manageBtn, idBtn);
+    pop.replaceChildren(frag);
+    positionPopover(pop, el("btn-model-trigger").getBoundingClientRect(), false);
+    pop.hidden = false;
+    el("btn-model-trigger").setAttribute("aria-expanded", "true");
+  }
+
+  function openSessionPopover() {
+    if (!state) return;
+    const pop = el("session-popover");
+    const wasOpen = !pop.hidden;
+    closeAllPopovers();
+    if (wasOpen) return;
+
+    const sess = state.session;
+    const frag = document.createDocumentFragment();
+    const makeItem = (label, fn, danger = false, disabled = false) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "pop-item" + (danger ? " is-danger" : "");
+      b.disabled = disabled;
+      b.textContent = label;
+      b.addEventListener("click", () => {
+        closeAllPopovers();
+        fn();
+      });
+      return b;
+    };
+
+    frag.append(
+      makeItem(t("menuNewChat"), () => void startNewChat(false)),
+      makeItem(t("menuTempChat"), () => void startNewChat(true)),
+    );
+
+    if (sess && state.messages?.length > 0) {
+      const sep1 = document.createElement("div");
+      sep1.className = "pop-sep";
+      frag.append(
+        sep1,
+        makeItem(t("menuBranchChat"), () => void runAction(() => client.branchSession(sess.id, null))),
+        makeItem(t("menuCopyThread"), () => {
+          const mdText = (state.messages || [])
+            .filter((m) => m.text)
+            .map((m) => `### ${m.role === "user" ? "User" : (state.character?.name || "Assistant")}\n\n${m.text}`)
+            .join("\n\n---\n\n");
+          void client.copyText(mdText);
+        }),
+      );
+    }
+
+    if (sess && !sess.temporary) {
+      const sep2 = document.createElement("div");
+      sep2.className = "pop-sep";
+      frag.append(
+        sep2,
+        makeItem(t("menuRename"), () => beginTopbarTitleEdit()),
+        makeItem(sess.pinned ? t("menuUnpin") : t("menuPin"), () => void runAction(() => client.pinSession(sess.id, !sess.pinned))),
+        makeItem(sess.archived ? t("menuUnarchive") : t("menuArchive"), () => void runAction(() => client.archiveSession(sess.id, !sess.archived))),
+        makeItem(t("menuDelete"), () => void runAction(() => client.deleteSession(sess.id)), true, sess.isGenerating),
+      );
+    }
+
+    pop.replaceChildren(frag);
+    positionPopover(pop, el("btn-session-menu").getBoundingClientRect(), true);
+    pop.hidden = false;
+    el("btn-session-menu").setAttribute("aria-expanded", "true");
+  }
+
+  function openRowContextMenu(session, anchorRect) {
+    const pop = el("row-context-popover");
+    closeAllPopovers();
+
+    const buildMenu = () => {
+      const frag = document.createDocumentFragment();
+      const addItem = (label, fn, danger = false, disabled = false) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "pop-item" + (danger ? " is-danger" : "");
+        b.disabled = disabled;
+        b.textContent = label;
+        b.addEventListener("click", fn);
+        frag.append(b);
+      };
+
+      addItem(t("menuRename"), () => {
+        closeAllPopovers();
+        renamingSessionId = session.id;
+        renderSidebar(true);
+      });
+
+      if (!session.temporary) {
+        addItem(session.pinned ? t("menuUnpin") : t("menuPin"), () => {
+          closeAllPopovers();
+          void runAction(() => client.pinSession(session.id, !session.pinned));
+        });
+      }
+
+      if (session.messageCount > 0) {
+        addItem(t("menuBranchChat"), () => {
+          closeAllPopovers();
+          void runAction(() => client.branchSession(session.id, null));
+        });
+      }
+
+      if (!session.temporary) {
+        addItem(session.archived ? t("menuUnarchive") : t("menuArchive"), () => {
+          closeAllPopovers();
+          void runAction(() => client.archiveSession(session.id, !session.archived));
+        }, false, session.isGenerating);
+      }
+
+      const sep = document.createElement("div");
+      sep.className = "pop-sep";
+      frag.append(sep);
+
+      const isConfirming = rowMenuConfirmDeleteId === session.id;
+      addItem(
+        isConfirming ? t("menuConfirmDelete") : t("menuDelete"),
+        (e) => {
+          e.stopPropagation();
+          if (!isConfirming) {
+            rowMenuConfirmDeleteId = session.id;
+            buildMenu();
+            return;
+          }
+          closeAllPopovers();
+          void runAction(() => client.deleteSession(session.id));
+        },
+        true,
+        session.isGenerating,
+      );
+
+      pop.replaceChildren(frag);
+    };
+
+    buildMenu();
+    positionPopover(pop, anchorRect, false);
+    pop.hidden = false;
+  }
+
+  // ── Topbar & Sidebar Controls Wiring ──────────────────────────────────────
+
+  async function startNewChat(temporary = false) {
+    closeAllPopovers();
+    autoFollow = true;
+    editingMessageId = null;
+    if (temporary) {
+      await runAction(() => client.startTemporaryChat());
+    } else {
+      await runAction(() => client.createSession({ temporary: false }));
+    }
+    composerInputEl.focus({ preventScroll: true });
+  }
+
+  function toggleSidebar() {
+    if (!state) return;
+    void client.setUiPrefs({ sidebarCollapsed: !state.sidebarCollapsed });
+  }
+
+  el("btn-new-chat").addEventListener("click", () => void startNewChat(false));
+  el("btn-topbar-new").addEventListener("click", () => void startNewChat(false));
+  el("btn-temp-chat").addEventListener("click", () => void startNewChat(true));
+  el("btn-collapse-sidebar").addEventListener("click", toggleSidebar);
+  el("btn-expand-sidebar").addEventListener("click", toggleSidebar);
+  el("sidebar-scrim").addEventListener("click", () => void client.setUiPrefs({ sidebarCollapsed: true }));
+
+  let sidebarSearchTimer = null;
+  el("sidebar-search").addEventListener("input", (e) => {
+    const val = e.target.value || "";
+    clearTimeout(sidebarSearchTimer);
+    sidebarSearchTimer = setTimeout(() => {
+      void client.searchSessions(val);
+    }, 140);
+  });
+
+  el("btn-sidebar-memory").addEventListener("click", () => toggleMemoryDrawer(true, "all"));
+  el("btn-topbar-memory").addEventListener("click", () => toggleMemoryDrawer(!memoryDrawerOpen));
+  el("btn-sidebar-workspace").addEventListener("click", () => void client.openWorkspace());
+  el("btn-sidebar-settings").addEventListener("click", () => void client.openSettings());
+
+  el("theme-seg").addEventListener("click", (e) => {
+    const btn = e.target instanceof Element ? e.target.closest("[data-theme-pref]") : null;
+    if (!btn) return;
+    const pref = btn.getAttribute("data-theme-pref");
+    if (pref) void client.setUiPrefs({ themePreference: pref });
+  });
+
+  el("btn-model-trigger").addEventListener("click", (e) => {
+    e.stopPropagation();
+    openModelPopover();
+  });
+  el("btn-session-menu").addEventListener("click", (e) => {
+    e.stopPropagation();
+    openSessionPopover();
+  });
+
+  el("topbar-effort").addEventListener("change", (e) => {
+    if (!state?.model?.id) return;
+    void runAction(() => client.setReasoningEffort(state.model.id, e.target.value));
+  });
+
+  el("btn-setup-configure").addEventListener("click", () => {
+    openModelModal(state?.model?.id || "");
+  });
+
+  function beginTopbarTitleEdit() {
+    if (!state?.session || state.session.temporary) return;
+    const btn = el("btn-session-title");
+    const input = el("topbar-title-input");
+    btn.hidden = true;
+    input.hidden = false;
+    input.value = state.session.title || "";
+    input.focus();
+    input.select();
+
+    let done = false;
+    let composing = false;
+    const onCompStart = () => { composing = true; };
+    const onCompEnd = () => { composing = false; };
+    const finish = async (save) => {
+      if (done) return;
+      done = true;
+      input.removeEventListener("compositionstart", onCompStart);
+      input.removeEventListener("compositionend", onCompEnd);
+      input.removeEventListener("keydown", onKey);
+      input.removeEventListener("blur", onBlur);
+      const nextTitle = input.value.trim();
+      input.hidden = true;
+      btn.hidden = false;
+      if (save && nextTitle && nextTitle !== state.session?.title) {
+        await runAction(() => client.renameSession(state.session.id, nextTitle));
+      }
+    };
+    const onKey = (e) => {
+      if (e.isComposing || composing || e.keyCode === 229) return;
+      if (e.key === "Enter") { e.preventDefault(); void finish(true); }
+      else if (e.key === "Escape") { e.preventDefault(); void finish(false); }
+    };
+    const onBlur = () => void finish(true);
+    input.addEventListener("compositionstart", onCompStart);
+    input.addEventListener("compositionend", onCompEnd);
+    input.addEventListener("keydown", onKey);
+    input.addEventListener("blur", onBlur);
+  }
+  el("btn-session-title").addEventListener("click", beginTopbarTitleEdit);
+
+  // ── Memory Inspector Drawer ───────────────────────────────────────────────
+
+  function toggleMemoryDrawer(nextOpen, tab = null) {
+    memoryDrawerOpen = Boolean(nextOpen);
+    if (tab) memoryTab = tab;
+    el("memory-drawer").hidden = !memoryDrawerOpen;
+    el("btn-topbar-memory").classList.toggle("is-active", memoryDrawerOpen);
+    if (memoryDrawerOpen) {
+      syncMemoryTabs();
+      renderMemoryOverview();
+      if (memoryTab === "session") renderSessionMemoriesTab();
+      else void refreshAllMemories();
+    }
+  }
+
+  function openMemoryDrawerToItem(memId) {
+    memHighlightId = memId || null;
+    memLayerFilter = "all";
+    memSearchQuery = "";
+    el("mem-search-input").value = "";
+    toggleMemoryDrawer(true, "all");
+  }
+
+  function syncMemoryTabs() {
+    el("tab-mem-session").classList.toggle("is-active", memoryTab === "session");
+    el("tab-mem-all").classList.toggle("is-active", memoryTab === "all");
+    el("drawer-session-pane").hidden = memoryTab !== "session";
+    el("drawer-all-pane").hidden = memoryTab !== "all";
+  }
+
+  function renderMemoryOverview() {
+    const box = el("drawer-overview");
+    if (!box || !state) return;
+    el("drawer-char-sub").textContent = state.character?.name || "";
+
+    const counts = state.memorySummary?.counts || {};
+    const persona = state.character?.persona || "";
+    box.replaceChildren();
+    if (persona) {
+      const p = document.createElement("p");
+      p.className = "overview-persona";
+      p.textContent = persona;
+      box.append(p);
+    }
+    const stats = document.createElement("div");
+    stats.className = "overview-stats";
+    const pairs = [
+      ["drawerStatTotal", counts.totalActive || 0],
+      ["drawerStatDeep", counts.deep || 0],
+      ["drawerStatShallow", counts.shallow || 0],
+      ["drawerStatPinned", counts.pinned || 0],
+      ["drawerStatLocal", counts.localOnly || 0],
+    ];
+    for (const [k, val] of pairs) {
+      const span = document.createElement("span");
+      span.textContent = t(k).replace("{n}", String(val));
+      stats.append(span);
+    }
+    box.append(stats);
+  }
+
+  function renderSessionMemoriesTab() {
+    const listEl = el("drawer-session-list");
+    if (!listEl || !state) return;
+
+    if (state.session?.temporary) {
+      const p = document.createElement("p");
+      p.className = "sidebar-empty";
+      p.textContent = t("drawerSessionTemp");
+      listEl.replaceChildren(p);
+      return;
+    }
+
+    const byId = new Map();
+    for (const msg of state.messages || []) {
+      const fb = msg.memoryFeedback;
+      if (!fb) continue;
+      for (const m of fb.usedItems || []) {
+        byId.set(m.id, { ...m, _role: t("memRoleUsed") });
+      }
+      for (const m of fb.writtenItems || []) {
+        byId.set(m.id, { ...m, _role: t("memRoleWritten") });
+      }
+      for (const m of fb.autoExtractedItems || []) {
+        byId.set(m.id, { ...m, _role: t("memRoleAuto") });
+      }
+    }
+
+    if (byId.size === 0) {
+      const p = document.createElement("p");
+      p.className = "sidebar-empty";
+      p.textContent = state.session?.memoryDisabled ? t("drawerSessionOff") : t("drawerSessionEmpty");
+      listEl.replaceChildren(p);
+      return;
+    }
+
+    const cards = Array.from(byId.values()).map((item) => {
+      const card = document.createElement("article");
+      card.className = "mem-card";
+      const text = document.createElement("p");
+      text.className = "mem-card-text";
+      text.textContent = item.content;
+      const foot = document.createElement("div");
+      foot.className = "mem-card-foot";
+      const tags = document.createElement("div");
+      tags.className = "mem-tags";
+      const roleB = document.createElement("span");
+      roleB.className = "mem-badge is-pinned";
+      roleB.textContent = item._role;
+      const layerB = document.createElement("span");
+      layerB.className = "mem-badge";
+      layerB.textContent = item.layer === "deep" ? t("memLayerDeep") : t("memLayerShallow");
+      tags.append(roleB, layerB);
+      if (item.localOnly) {
+        const lb = document.createElement("span");
+        lb.className = "mem-badge is-local";
+        lb.textContent = t("memLocalOnly");
+        tags.append(lb);
+      }
+      const manageBtn = document.createElement("button");
+      manageBtn.type = "button";
+      manageBtn.className = "quiet-btn";
+      manageBtn.textContent = t("editBtn");
+      manageBtn.addEventListener("click", () => openMemoryDrawerToItem(item.id));
+      foot.append(tags, manageBtn);
+      card.append(text, foot);
+      return card;
+    });
+    listEl.replaceChildren(...cards);
+  }
+
+  async function refreshAllMemories() {
+    if (!memoryDrawerOpen || memoryTab !== "all") return;
+    const res = memSearchQuery.trim()
+      ? await client.searchMemories({ query: memSearchQuery.trim(), layer: memLayerFilter, limit: 40 })
+      : await client.listMemories({ layer: memLayerFilter, status: "active", limit: 60, offset: 0 });
+
+    const data = res?.data;
+    if (data?.status === "ok" && Array.isArray(data.items)) {
+      memAllItems = data.items;
+    }
+    renderAllMemoriesList();
+  }
+
+  function renderAllMemoriesList() {
+    const statusEl = el("mem-drawer-status");
+    statusEl.hidden = !memStatusText;
+    statusEl.textContent = memStatusText;
+
+    for (const pill of el("mem-layer-pills").querySelectorAll("[data-layer]")) {
+      pill.classList.toggle("is-active", pill.getAttribute("data-layer") === memLayerFilter);
+    }
+
+    const listEl = el("drawer-all-list");
+    if (!memAllItems.length) {
+      const empty = document.createElement("p");
+      empty.className = "sidebar-empty";
+      empty.textContent = t("drawerAllEmpty");
+      listEl.replaceChildren(empty);
+      return;
+    }
+
+    const cards = memAllItems.map((item) => {
+      const card = document.createElement("article");
+      card.className = "mem-card" + (memHighlightId === item.id ? " is-highlighted" : "");
+      card.dataset.memId = item.id;
+
+      if (memEditingId === item.id) {
+        const form = document.createElement("form");
+        form.style.display = "flex";
+        form.style.flexDirection = "column";
+        form.style.gap = "6px";
+        const ta = document.createElement("textarea");
+        ta.className = "compact-textarea";
+        ta.rows = 3;
+        ta.maxLength = 600;
+        ta.value = item.content;
+
+        const bar = document.createElement("div");
+        bar.className = "mem-add-foot";
+        const sel = document.createElement("select");
+        sel.className = "compact-select";
+        sel.add(new Option(t("memLayerDeep"), "deep"));
+        sel.add(new Option(t("memLayerShallow"), "shallow"));
+        sel.value = item.layer === "shallow" ? "shallow" : "deep";
+
+        const chkWrap = document.createElement("label");
+        chkWrap.className = "inline-check";
+        const chk = document.createElement("input");
+        chk.type = "checkbox";
+        chk.checked = item.allowRemote === false;
+        const chkLbl = document.createElement("span");
+        chkLbl.textContent = t("memLocalOnly");
+        chkWrap.append(chk, chkLbl);
+
+        const sp = document.createElement("div");
+        sp.className = "spacer";
+        const cancelB = document.createElement("button");
+        cancelB.type = "button";
+        cancelB.className = "quiet-btn";
+        cancelB.textContent = t("cancelBtn");
+        cancelB.addEventListener("click", () => {
+          memEditingId = null;
+          renderAllMemoriesList();
+        });
+        const saveB = document.createElement("button");
+        saveB.type = "submit";
+        saveB.className = "primary-btn";
+        saveB.textContent = t("memSave");
+        bar.append(sel, chkWrap, sp, cancelB, saveB);
+        form.append(ta, bar);
+
+        form.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const content = ta.value.trim();
+          if (!content) return;
+          const upd = await client.updateMemory({
+            id: item.id,
+            content,
+            layer: sel.value,
+            allowRemote: !chk.checked,
+          });
+          if (upd?.data?.status === "ok") {
+            memEditingId = null;
+            await refreshAllMemories();
+          } else {
+            memStatusText = upd?.data?.error || upd?.error || "";
+            renderAllMemoriesList();
+          }
+        });
+        card.append(form);
+        return card;
+      }
+
+      const p = document.createElement("p");
+      p.className = "mem-card-text";
+      p.textContent = item.content;
+
+      const foot = document.createElement("div");
+      foot.className = "mem-card-foot";
+      const tags = document.createElement("div");
+      tags.className = "mem-tags";
+
+      const layerB = document.createElement("span");
+      layerB.className = "mem-badge";
+      layerB.textContent = item.layer === "deep" ? t("memLayerDeep") : t("memLayerShallow");
+      tags.append(layerB);
+
+      if (item.pinned) {
+        const pinB = document.createElement("span");
+        pinB.className = "mem-badge is-pinned";
+        pinB.textContent = t("memPinned");
+        tags.append(pinB);
+      }
+      if (item.allowRemote === false) {
+        const locB = document.createElement("span");
+        locB.className = "mem-badge is-local";
+        locB.textContent = t("memLocalOnly");
+        tags.append(locB);
+      }
+      const srcSpan = document.createElement("span");
+      srcSpan.textContent = [
+        t(`source_${item.sourceType}`) || item.sourceType,
+        formatShortTime(item.updatedAt),
+      ].filter(Boolean).join(" · ");
+      tags.append(srcSpan);
+
+      const btns = document.createElement("div");
+      btns.className = "mem-card-btns";
+
+      const editB = document.createElement("button");
+      editB.type = "button";
+      editB.className = "quiet-btn";
+      editB.textContent = t("editBtn");
+      editB.addEventListener("click", () => {
+        memEditingId = item.id;
+        memConfirmDeleteId = null;
+        renderAllMemoriesList();
+      });
+
+      const pinBtn = document.createElement("button");
+      pinBtn.type = "button";
+      pinBtn.className = "quiet-btn";
+      pinBtn.textContent = item.pinned ? t("memUnpin") : t("memPin");
+      pinBtn.addEventListener("click", async () => {
+        await client.updateMemory({ id: item.id, pinned: !item.pinned });
+        await refreshAllMemories();
+      });
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      const confirming = memConfirmDeleteId === item.id;
+      delBtn.className = "quiet-btn" + (confirming ? " is-danger" : "");
+      delBtn.textContent = confirming ? t("menuConfirmDelete") : t("menuDelete");
+      delBtn.addEventListener("click", async () => {
+        if (!confirming) {
+          memConfirmDeleteId = item.id;
+          renderAllMemoriesList();
+          return;
+        }
+        memConfirmDeleteId = null;
+        await client.deleteMemory(item.id);
+        await refreshAllMemories();
+      });
+
+      btns.append(editB, pinBtn, delBtn);
+      foot.append(tags, btns);
+      card.append(p, foot);
+      return card;
+    });
+
+    listEl.replaceChildren(...cards);
+    if (memHighlightId) {
+      const targetEl = listEl.querySelector(`[data-mem-id="${CSS.escape(memHighlightId)}"]`);
+      targetEl?.scrollIntoView({ block: "nearest" });
+      memHighlightId = null;
+    }
+  }
+
+  el("btn-close-drawer").addEventListener("click", () => toggleMemoryDrawer(false));
+  el("btn-drawer-open-ws").addEventListener("click", () => void client.openWorkspace({ view: "memory" }));
+  el("tab-mem-session").addEventListener("click", () => {
+    memoryTab = "session";
+    syncMemoryTabs();
+    renderSessionMemoriesTab();
+  });
+  el("tab-mem-all").addEventListener("click", () => {
+    memoryTab = "all";
+    syncMemoryTabs();
+    void refreshAllMemories();
+  });
+
+  el("mem-search-input").addEventListener("input", (e) => {
+    memSearchQuery = e.target.value || "";
+    clearTimeout(memSearchTimer);
+    memSearchTimer = setTimeout(() => void refreshAllMemories(), 150);
+  });
+
+  el("mem-layer-pills").addEventListener("click", (e) => {
+    const btn = e.target instanceof Element ? e.target.closest("[data-layer]") : null;
+    if (!btn) return;
+    memLayerFilter = btn.getAttribute("data-layer") || "all";
+    memStatusText = "";
+    void refreshAllMemories();
+  });
+
+  el("btn-mem-add-toggle").addEventListener("click", () => {
+    const form = el("mem-add-form");
+    form.hidden = !form.hidden;
+    if (!form.hidden) el("mem-add-content").focus();
+  });
+  el("btn-mem-add-cancel").addEventListener("click", () => {
+    el("mem-add-form").hidden = true;
+  });
+  el("mem-add-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const content = el("mem-add-content").value.trim();
+    if (!content) return;
+    const res = await client.createMemory({
+      content,
+      layer: el("mem-add-layer").value,
+      allowRemote: !el("mem-add-local").checked,
+    });
+    if (res?.data?.status === "ok") {
+      el("mem-add-content").value = "";
+      el("mem-add-local").checked = false;
+      el("mem-add-form").hidden = true;
+      memStatusText = "";
+      await refreshAllMemories();
+    } else {
+      memStatusText = res?.data?.error || res?.error || "";
+      renderAllMemoriesList();
+    }
+  });
+
+  el("btn-mem-consolidate").addEventListener("click", async () => {
+    memStatusText = t("memConsolidating");
+    renderAllMemoriesList();
+    const res = await client.consolidateMemories();
+    if (res?.data?.status === "ok") {
+      memStatusText = t("memConsolidatedDone")
+        .replace("{p}", String(res.data.promotedCount || 0))
+        .replace("{m}", String(res.data.mergedCount || 0))
+        .replace("{a}", String(res.data.archivedCount || 0));
+      await refreshAllMemories();
+    } else {
+      memStatusText = res?.data?.error || res?.error || "";
+      renderAllMemoriesList();
+    }
+  });
+
+  // ── Shared Model Configuration Modal ──────────────────────────────────────
+
+  function showModalFeedback({ status = "", error = "" } = {}) {
+    const st = el("modal-status");
+    const er = el("modal-error");
+    st.hidden = !status;
+    st.textContent = status;
+    er.hidden = !error;
+    er.textContent = error;
+  }
+
+  function populateModalProfile(profileId) {
+    const profiles = state?.models || [];
+    const select = el("modal-profile-select");
+    const opts = profiles.map((p) => {
+      const label = `${p.name || p.model}${p.id === state?.defaultModelId ? ` (${t("modelDefaultTag")})` : ""}`;
+      return new Option(label, p.id);
+    });
+    if (!opts.length || profileId === "") {
+      opts.push(new Option(t("modalNewProfile"), ""));
+    }
+    select.replaceChildren(...opts);
+
+    const target = profileId ? profiles.find((p) => p.id === profileId) : null;
+    modalProfileId = target?.id || "";
+    modalConfirmDelete = false;
+    select.value = modalProfileId;
+
+    el("modal-profile-name").value = target?.name || "";
+    el("modal-base-url").value = target?.baseUrl || "";
+    el("modal-model-id").value = target?.model || "";
+    el("modal-effort").value = target?.effort || "";
+    el("modal-api-key").value = "";
+    el("modal-api-key").placeholder = target?.hasKey ? t("modalKeySavedPlaceholder") : t("modalKeyEmptyPlaceholder");
+    el("modal-key-hint").textContent = target?.hasKey ? t("modalKeySavedHint") : t("modalKeyHint");
+    el("modal-clear-key").checked = false;
+    el("modal-clear-key-wrap").hidden = !target?.hasKey;
+    el("modal-sys-prompt").value = target?.systemPrompt || "";
+    el("modal-discovered-select").hidden = true;
+    el("btn-modal-default-profile").disabled = !modalProfileId || modalProfileId === state?.defaultModelId;
+    el("btn-modal-delete-profile").disabled = !modalProfileId;
+    el("btn-modal-delete-profile").textContent = t("modalDeleteProfile");
+    showModalFeedback();
+  }
+
+  function openModelModal(profileId = null) {
+    modalOpen = true;
+    el("model-modal-backdrop").hidden = false;
+    const initialId = profileId !== null ? profileId : (state?.model?.id || "");
+    populateModalProfile(initialId);
+    el("modal-base-url").focus();
+  }
+
+  function closeModelModal() {
+    modalOpen = false;
+    el("model-modal-backdrop").hidden = true;
+    composerInputEl.focus({ preventScroll: true });
+  }
+
+  function readModalFormInput() {
+    return {
+      id: modalProfileId,
+      name: el("modal-profile-name").value,
+      baseUrl: el("modal-base-url").value,
+      model: el("modal-model-id").value,
+      effort: el("modal-effort").value,
+      apiKey: el("modal-api-key").value,
+      clearKey: el("modal-clear-key").checked,
+      systemPrompt: el("modal-sys-prompt").value,
+    };
+  }
+
+  el("btn-close-model-modal").addEventListener("click", closeModelModal);
+  el("btn-modal-cancel").addEventListener("click", closeModelModal);
+  el("modal-modal-backdrop")?.addEventListener("click", (e) => {
+    if (e.target === el("model-modal-backdrop")) closeModelModal();
+  });
+  el("model-modal-backdrop").addEventListener("mousedown", (e) => {
+    if (e.target === el("model-modal-backdrop")) closeModelModal();
+  });
+
+  el("modal-profile-select").addEventListener("change", (e) => populateModalProfile(e.target.value));
+  el("btn-modal-new-profile").addEventListener("click", () => populateModalProfile(""));
+  el("btn-modal-default-profile").addEventListener("click", async () => {
+    if (!modalProfileId) return;
+    const res = await client.setDefaultModel(modalProfileId);
+    if (res?.error) showModalFeedback({ error: res.error });
+    else populateModalProfile(modalProfileId);
+  });
+  el("btn-modal-delete-profile").addEventListener("click", async () => {
+    if (!modalProfileId) return;
+    if (!modalConfirmDelete) {
+      modalConfirmDelete = true;
+      el("btn-modal-delete-profile").textContent = t("modalConfirmDeleteProfile");
+      return;
+    }
+    const res = await client.deleteModelProfile(modalProfileId);
+    if (res?.error) showModalFeedback({ error: res.error });
+    else populateModalProfile(state?.model?.id || "");
+  });
+
+  el("btn-modal-test").addEventListener("click", async () => {
+    showModalFeedback();
+    const res = await client.testModelConnection(readModalFormInput());
+    if (res?.error) showModalFeedback({ error: res.error });
+    else showModalFeedback({ status: t("modalTestOk").replace("{model}", String(res?.data || "")) });
+  });
+
+  el("btn-modal-discover").addEventListener("click", async () => {
+    showModalFeedback();
+    const input = readModalFormInput();
+    const res = await client.discoverModels(input);
+    if (res?.error) {
+      showModalFeedback({ error: res.error });
+      return;
+    }
+    const list = Array.isArray(res?.data) ? res.data : [];
+    const sel = el("modal-discovered-select");
+    sel.replaceChildren(new Option(t("modalModelId"), ""), ...list.map((m) => new Option(m, m)));
+    sel.hidden = false;
+  });
+
+  el("modal-discovered-select").addEventListener("change", (e) => {
+    if (e.target.value) el("modal-model-id").value = e.target.value;
+  });
+
+  el("studio-model-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    showModalFeedback();
+    const input = readModalFormInput();
+    const res = await client.saveModelProfile(input);
+    if (res?.error) {
+      showModalFeedback({ error: res.error });
+      return;
+    }
+    const savedId = res?.data?.id || input.id || state?.model?.id || "";
+    if (savedId) await client.selectModel(savedId);
+    closeModelModal();
+  });
+
+  // ── Global Click & Keyboard Shortcuts ─────────────────────────────────────
+
+  document.addEventListener("mousedown", (e) => {
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target) return;
+    if (!target.closest(".floating-popover, #btn-model-trigger, #btn-session-menu, .session-row-more")) {
+      closeAllPopovers();
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.isComposing || imeComposing || e.keyCode === 229) return;
+    const mod = adapter.isMac ? e.metaKey : e.ctrlKey;
+
+    if (e.key === "Escape") {
+      if (!el("model-popover").hidden || !el("session-popover").hidden || !el("row-context-popover").hidden) {
+        e.preventDefault();
+        closeAllPopovers();
+        return;
+      }
+      if (modalOpen) {
+        e.preventDefault();
+        closeModelModal();
+        return;
+      }
+      if (memoryDrawerOpen) {
+        e.preventDefault();
+        toggleMemoryDrawer(false);
+        return;
+      }
+      return;
+    }
+
+    if (mod && e.key.toLowerCase() === "n") {
+      e.preventDefault();
+      void startNewChat(Boolean(e.shiftKey));
+      return;
+    }
+    if (mod && (e.key === "\\" || e.key.toLowerCase() === "b")) {
+      e.preventDefault();
+      toggleSidebar();
+      return;
+    }
+    if (mod && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      if (state?.sidebarCollapsed) {
+        void client.setUiPrefs({ sidebarCollapsed: false });
+      }
+      requestAnimationFrame(() => el("sidebar-search").focus());
+      return;
+    }
+    if (mod && e.key.toLowerCase() === "m") {
+      e.preventDefault();
+      toggleMemoryDrawer(!memoryDrawerOpen);
+    }
+  });
+
+  adapter.onFocusComposer(() => {
+    if (!modalOpen) composerInputEl.focus({ preventScroll: true });
+  });
+  adapter.onOpenMemoryDrawer(() => {
+    toggleMemoryDrawer(true, "all");
+  });
+
+  // Boot Studio
+  applyStaticLocale();
+  void client.init().then(() => {
+    composerInputEl.focus({ preventScroll: true });
+  });
+})(globalThis);
