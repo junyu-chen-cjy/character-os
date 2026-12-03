@@ -1,4 +1,14 @@
-# Character OS · Memory v1 交接
+# Character OS · Chat Studio v1 交接
+
+## 2026-12-03 · Chat Studio v1 交付
+
+分支 `feature/character-chat-studio-v1`。接手时 HEAD 为 `6410fc3d`，工作区有 7 个待提交文件，涉及聊天和 Studio 界面收尾、Markdown 回归用例及本地部署。
+
+- Chat Studio 与桌宠聊天共用 ChatService，支持跨窗口会话和流式同步、工具确认、停止生成、编辑分支、置顶和归档。Studio 可切换模型、查看当前会话的记忆来源、管理记忆，并提供与长期记忆隔离的临时聊天。
+- 补齐 Markdown、原生 MathML、代码高亮与复制，以及 Studio 的消息操作和记忆入口。已有定向用例覆盖双窗口、消息回合、流式输出、模型和记忆隔离。本轮只检查 Git 差异、正式包内容与运行健康。
+- 正式 `/Applications/Character OS.app` 中 17 个本分支变更的业务文件与交付版本逐字节一致，沿用 Antigravity 已部署的签名包。签名校验通过，Authority 为 `Character OS Local Development`，CDHash 为 `705c33f9b530c3da555f34bfb63287489230e5c5`，清理后重启健康接口 HTTP 200。
+- 停止临时 Mock SSE 服务，确认端口 `18991` 无监听且验收驱动已退出。只删除绑定该端口的测试模型和带 `[CONFIRM-DEMO]` 标记的聊天。逐项核对其余 1 个模型和 14 个会话，保留一个来源未确认的空白会话。本轮没有找到可确认为 Chat Studio 验收产生的记忆，12 月 2 日的 Memory v1 记录及关联聊天保留。
+- 正式 App 的交互体验、模型连接及完整实机流程由用户亲自验收。交付停在功能分支。
 
 ## 2026-12-02 · Memory v1 功能分支验收
 

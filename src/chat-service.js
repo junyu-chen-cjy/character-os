@@ -456,7 +456,12 @@ function createChatService({
     }
 
     const activeTargetId = currentSessionId || history.selectedId;
-    const existing = history.sessions.find((session) => session.id === activeTargetId);
+    const existing = history.sessions.find((session) => session.id === activeTargetId)
+      || history.sessions.find((session) => !session.messages.length && !session.archived);
+    if (currentSessionId && temporarySessions.has(currentSessionId)) {
+      const prevTemp = temporarySessions.get(currentSessionId);
+      if (prevTemp && !prevTemp.messages.length) temporarySessions.delete(currentSessionId);
+    }
     if (existing && !existing.messages.length && !existing.archived) {
       if (history.selectedId !== existing.id) {
         saveHistory({ ...history, selectedId: existing.id });
@@ -1548,6 +1553,18 @@ function createChatService({
     const activePub = publicProfileWithKeyStatus(activeProfile());
     const identity = memoryCore ? memoryCore.getIdentity() : null;
     const memSummary = memoryCore ? memoryCore.getSummary({ isRemoteEndpoint: false }) : null;
+    let sessionMemories = [];
+    if (memoryCore && targetSession && !targetSession.temporary) {
+      try {
+        const listed = memoryCore.listMemories({ status: "active", limit: 100, isRemoteEndpoint: false });
+        if (listed?.status === "ok" && Array.isArray(listed.items)) {
+          sessionMemories = listed.items
+            .filter((m) => m && m.sourceSessionId === targetSession.id)
+            .map((m) => compactMemoryRef(m, "session"))
+            .filter(Boolean);
+        }
+      } catch {}
+    }
 
     return {
       revision,
@@ -1574,6 +1591,7 @@ function createChatService({
           activity: memSummary.activity,
         }
         : null,
+      sessionMemories,
       selectedId: targetSession?.id || null,
       session: targetSession ? mapSessionMeta(targetSession) : null,
       sessions: [...tempList, ...persistentFiltered],

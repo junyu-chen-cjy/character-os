@@ -248,6 +248,12 @@ const BLACKBOARD_MAP = Object.freeze({
   U: "𝕌", V: "𝕍", W: "𝕎", X: "𝕏", Y: "𝕐", Z: "ℤ",
 });
 
+const CALLIGRAPHIC_MAP = Object.freeze({
+  A: "𝒜", B: "ℬ", C: "𝒞", D: "𝒟", E: "ℰ", F: "ℱ", G: "𝒢", H: "ℋ", I: "ℐ", J: "𝒥",
+  K: "𝒦", L: "ℒ", M: "ℳ", N: "𝒩", O: "𝒪", P: "𝒫", Q: "𝒬", R: "ℛ", S: "𝒮", T: "𝒯",
+  U: "𝒰", V: "𝒱", W: "𝒲", X: "𝒳", Y: "𝒴", Z: "𝒵",
+});
+
 const ACCENT_OVER_MAP = Object.freeze({
   hat: "^", widehat: "^", bar: "¯", overline: "¯", vec: "→", overrightarrow: "→",
   tilde: "~", widetilde: "~", dot: "˙", ddot: "¨", check: "ˇ", acute: "´", grave: "`",
@@ -474,7 +480,12 @@ function readSingleAtom(sc, displayMode, depth) {
       const raw = sc.readRawBraces() ?? "";
       return { xml: `<mstyle mathvariant="bold">${latexFragmentToMathML(raw, displayMode, depth + 1)}</mstyle>`, underOver: false };
     }
-    if (cmd === "mathrm" || cmd === "mathcal" || cmd === "mathsf" || cmd === "mathtt") {
+    if (cmd === "mathcal") {
+      const raw = (sc.readRawBraces() ?? "").trim();
+      const mapped = Array.from(raw).map((c) => CALLIGRAPHIC_MAP[c] || c).join("");
+      return { xml: `<mi>${escapeHtml(mapped)}</mi>`, underOver: false };
+    }
+    if (cmd === "mathrm" || cmd === "mathsf" || cmd === "mathtt") {
       const raw = sc.readRawBraces() ?? "";
       const variant = cmd === "mathtt" ? "monospace" : cmd === "mathsf" ? "sans-serif" : "normal";
       return { xml: `<mstyle mathvariant="${variant}">${latexFragmentToMathML(raw, displayMode, depth + 1)}</mstyle>`, underOver: false };
@@ -604,7 +615,10 @@ function renderLatexToHtml(latex, displayMode = false) {
 
 function installMathRules(md) {
   // Inline math: $...$ (strict currency-safe rules) and \(...\)
-  md.inline.ruler.after("escape", "math_inline", (state, silent) => {
+  // Placed AFTER "backticks" so `$HOME` / `$PATH` inside inline code spans are
+  // never misinterpreted as math, and BEFORE "emphasis" so `_` and `*` inside
+  // formulas are never mangled into <em>.
+  md.inline.ruler.after("backticks", "math_inline", (state, silent) => {
     const src = state.src;
     const start = state.pos;
 

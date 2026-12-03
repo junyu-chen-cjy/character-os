@@ -259,7 +259,7 @@ test("Markdown, native MathML LaTeX, code highlighting, and XSS/link sanitizatio
     "- Item A",
     "- Item B",
     "",
-    "> Quoted note with inline formula $E = mc^2$ and currency $100 to $250.",
+    "> Quoted note with inline formula $E = mc^2$, script $\\mathcal{L}_{ce}$, code `$HOME` + `$PATH`, and currency $100 to $250.",
     "",
     "| Model | Formula |",
     "| --- | --- |",
@@ -284,6 +284,8 @@ test("Markdown, native MathML LaTeX, code highlighting, and XSS/link sanitizatio
   assert.match(html, /<mfrac><mrow><mi>Q<\/mi><msup><mi>K<\/mi><mi>T<\/mi><\/msup><\/mrow><msqrt><msub><mi>d<\/mi><mi>k<\/mi><\/msub><\/msqrt><\/mfrac>/);
   assert.match(html, /<mtable><mtr><mtd><mn>1<\/mn><\/mtd><mtd><mn>2<\/mn><\/mtd><\/mtr>/);
   assert.match(html, /currency \$100 to \$250/);
+  assert.match(html, /<code>\$HOME<\/code> \+ <code>\$PATH<\/code>/);
+  assert.match(html, /<mi>ℒ<\/mi>/);
   assert.match(html, /class="md-codeblock" data-lang="python"/);
   assert.match(html, /data-copy-code="1"/);
   assert.match(html, /class="tok-kw">def<\/span>/);

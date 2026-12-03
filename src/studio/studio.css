@@ -552,9 +552,9 @@ button:disabled {
 .studio-topbar {
   flex: none;
   height: var(--topbar-h);
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
   padding: 0 12px 0 14px;
   border-bottom: 1px solid var(--line);
@@ -578,10 +578,12 @@ button:disabled {
 }
 
 .topbar-left {
+  justify-self: start;
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
+  max-width: 100%;
   -webkit-app-region: no-drag;
 }
 
@@ -657,8 +659,9 @@ button:disabled {
 }
 
 .topbar-center {
-  flex: 1;
+  justify-self: center;
   min-width: 0;
+  max-width: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -666,12 +669,12 @@ button:disabled {
 }
 
 .session-title-trigger {
-  max-width: 380px;
+  max-width: min(380px, 34vw);
   padding: 3px 8px;
   border-radius: 6px;
   color: var(--text-2);
   font-size: 12.5px;
-  font-weight: 450;
+  font-weight: 460;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -714,6 +717,7 @@ button:disabled {
 }
 
 .topbar-right {
+  justify-self: end;
   flex: none;
   display: flex;
   align-items: center;
@@ -862,8 +866,9 @@ button:disabled {
 .user-bubble {
   max-width: min(78%, 560px);
   padding: 10px 15px;
-  border-radius: 14px;
+  border-radius: 16px;
   background: var(--bg-user-bubble);
+  border: 1px solid var(--line);
   color: var(--text-1);
   font-size: 14.5px;
   line-height: 1.62;
@@ -1107,14 +1112,16 @@ button:disabled {
 }
 .math-block {
   margin: 14px 0;
-  padding: 10px 14px;
+  padding: 12px 16px;
   overflow-x: auto;
   text-align: center;
   border-radius: 8px;
+  border: 1px solid var(--line);
   background: var(--bg-subtle);
 }
 math {
-  font-size: 1.04em;
+  font-family: "STIX Two Math", "Cambria Math", "Latin Modern Math", "Apple Symbols", math, serif;
+  font-size: 1.05em;
 }
 
 /* ── Unified Lightweight Tool Call Component ────────────────────────────── */
@@ -1322,7 +1329,8 @@ math {
 .mem-provenance {
   margin-top: 2px;
 }
-.mem-prov-details > summary {
+.mem-prov-details > summary,
+.mem-prov-pill-btn {
   list-style: none;
   display: inline-flex;
   align-items: center;
@@ -1335,14 +1343,24 @@ math {
   font-size: 11.5px;
   cursor: pointer;
   user-select: none;
-  transition: border-color 110ms ease, color 110ms ease;
+  transition: border-color 110ms ease, color 110ms ease, background 110ms ease;
 }
 .mem-prov-details > summary::-webkit-details-marker {
   display: none;
 }
-.mem-prov-details > summary:hover {
+.mem-prov-details > summary:hover,
+.mem-prov-pill-btn:hover {
   border-color: var(--line-strong);
+  background: var(--bg-hover);
   color: var(--text-1);
+}
+.mem-prov-chev {
+  font-size: 11px;
+  color: var(--text-3);
+  transition: transform 120ms ease;
+}
+.mem-prov-details[open] .mem-prov-chev {
+  transform: rotate(90deg);
 }
 .mem-prov-panel {
   margin-top: 6px;
@@ -1412,13 +1430,20 @@ math {
 .msg-action-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 23px;
+  gap: 5px;
+  height: 24px;
   padding: 0 7px;
-  border-radius: 5px;
+  border-radius: 6px;
   font-size: 11.5px;
   color: var(--text-3);
   transition: background 110ms ease, color 110ms ease;
+}
+.msg-action-btn svg {
+  width: 12.5px;
+  height: 12.5px;
+  flex: none;
+  opacity: 0.85;
+  pointer-events: none;
 }
 .msg-action-btn:hover {
   background: var(--bg-hover);
@@ -1590,8 +1615,13 @@ math {
 
 .composer-kbd-hint {
   font-size: 11px;
+  letter-spacing: 0.01em;
   color: var(--text-3);
   user-select: none;
+  transition: opacity 120ms ease;
+}
+.composer-box.has-text .composer-kbd-hint {
+  opacity: 0.55;
 }
 
 .send-circle {

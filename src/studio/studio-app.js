@@ -43,7 +43,7 @@
       memChipOff: "记忆已关",
       memChipTemp: "临时对话 · 记忆隔离",
       memUnavailable: "记忆未启用",
-      kbdHint: "⏎ 发送 · ⇧⏎ 换行",
+      kbdHint: "Enter 发送 · Shift+Enter 换行",
       jumpLatest: "最新消息",
       statusToolsReady: "工具已就绪",
       statusWaiting: "等待模型响应…",
@@ -141,6 +141,8 @@
       memRoleUsed: "本次检索引用",
       memRoleWritten: "工具写入",
       memRoleAuto: "自动提取",
+      memRoleSession: "本对话产生",
+      drawerViewAllBtn: "查看全部 {n} 条记忆 →",
       source_user_explicit: "用户明确陈述",
       source_agent_observed: "Agent 实际结果",
       source_consolidation_summary: "整理总结",
@@ -209,7 +211,7 @@
       memChipOff: "Memory off",
       memChipTemp: "Temporary · Memory isolated",
       memUnavailable: "Memory unavailable",
-      kbdHint: "⏎ Send · ⇧⏎ New line",
+      kbdHint: "Enter to send · Shift+Enter for newline",
       jumpLatest: "Latest",
       statusToolsReady: "Tools ready",
       statusWaiting: "Waiting for response…",
@@ -304,6 +306,8 @@
       memRoleUsed: "Recalled",
       memRoleWritten: "Saved via tool",
       memRoleAuto: "Auto-extracted",
+      memRoleSession: "From this chat",
+      drawerViewAllBtn: "View all {n} memories →",
       source_user_explicit: "User explicit",
       source_agent_observed: "Agent observed",
       source_consolidation_summary: "Consolidated",
@@ -1127,6 +1131,29 @@
       ...writtenItems.map((m) => ({ ...m, _role: t("memRoleWritten") })),
       ...autoItems.map((m) => ({ ...m, _role: t("memRoleAuto") })),
     ];
+    if (detailRecords.length === 0 && savedCount > 0 && Array.isArray(state?.sessionMemories) && state.sessionMemories.length > 0) {
+      for (const m of state.sessionMemories) {
+        detailRecords.push({ ...m, _role: t("memRoleWritten") });
+      }
+    }
+
+    if (detailRecords.length === 0) {
+      const pillBtn = document.createElement("button");
+      pillBtn.type = "button";
+      pillBtn.className = "mem-prov-pill-btn";
+      const lbl = document.createElement("span");
+      lbl.textContent = parts.join(" · ");
+      const chev = document.createElement("span");
+      chev.className = "mem-prov-chev";
+      chev.textContent = "›";
+      pillBtn.append(lbl, chev);
+      pillBtn.addEventListener("click", () => {
+        const hasSessMem = Array.isArray(state?.sessionMemories) && state.sessionMemories.length > 0;
+        toggleMemoryDrawer(true, hasSessMem ? "session" : "all");
+      });
+      wrap.append(pillBtn);
+      return wrap;
+    }
 
     const detailKey = `memprov:${msgId}`;
     const details = document.createElement("details");
@@ -1138,45 +1165,48 @@
     });
 
     const summary = document.createElement("summary");
-    summary.textContent = parts.join(" · ");
+    const summaryLbl = document.createElement("span");
+    summaryLbl.textContent = parts.join(" · ");
+    const summaryChev = document.createElement("span");
+    summaryChev.className = "mem-prov-chev";
+    summaryChev.textContent = "›";
+    summary.append(summaryLbl, summaryChev);
     details.append(summary);
 
-    if (detailRecords.length > 0) {
-      const panel = document.createElement("div");
-      panel.className = "mem-prov-panel";
-      for (const rec of detailRecords) {
-        const row = document.createElement("div");
-        row.className = "mem-prov-row";
+    const panel = document.createElement("div");
+    panel.className = "mem-prov-panel";
+    for (const rec of detailRecords) {
+      const row = document.createElement("div");
+      row.className = "mem-prov-row";
 
-        const left = document.createElement("div");
-        const p = document.createElement("p");
-        p.className = "mem-prov-text";
-        p.textContent = rec.content;
-        const meta = document.createElement("div");
-        meta.className = "mem-prov-meta";
-        const metaBits = [
-          rec._role,
-          rec.layer === "deep" ? t("memLayerDeep") : t("memLayerShallow"),
-          t(`source_${rec.sourceType}`) || rec.sourceType,
-          rec.localOnly ? t("memLocalOnly") : "",
-          rec.updatedAt ? formatShortTime(rec.updatedAt) : "",
-        ].filter(Boolean);
-        meta.textContent = metaBits.join(" · ");
-        left.append(p, meta);
+      const left = document.createElement("div");
+      const p = document.createElement("p");
+      p.className = "mem-prov-text";
+      p.textContent = rec.content;
+      const meta = document.createElement("div");
+      meta.className = "mem-prov-meta";
+      const metaBits = [
+        rec._role,
+        rec.layer === "deep" ? t("memLayerDeep") : t("memLayerShallow"),
+        t(`source_${rec.sourceType}`) || rec.sourceType,
+        rec.localOnly ? t("memLocalOnly") : "",
+        rec.updatedAt ? formatShortTime(rec.updatedAt) : "",
+      ].filter(Boolean);
+      meta.textContent = metaBits.join(" · ");
+      left.append(p, meta);
 
-        const inspectBtn = document.createElement("button");
-        inspectBtn.type = "button";
-        inspectBtn.className = "quiet-btn";
-        inspectBtn.textContent = t("memInspectBtn");
-        inspectBtn.addEventListener("click", () => {
-          openMemoryDrawerToItem(rec.id);
-        });
+      const inspectBtn = document.createElement("button");
+      inspectBtn.type = "button";
+      inspectBtn.className = "quiet-btn";
+      inspectBtn.textContent = t("memInspectBtn");
+      inspectBtn.addEventListener("click", () => {
+        openMemoryDrawerToItem(rec.id);
+      });
 
-        row.append(left, inspectBtn);
-        panel.append(row);
-      }
-      details.append(panel);
+      row.append(left, inspectBtn);
+      panel.append(row);
     }
+    details.append(panel);
 
     wrap.append(details);
     return wrap;
@@ -1270,19 +1300,19 @@
       actions.className = "msg-actions";
       const copyBtn = makeMsgActionBtn(t("copyBtn"), async () => {
         await client.copyText(msg.text);
-        copyBtn.textContent = t("copiedBtn");
-        setTimeout(() => { copyBtn.textContent = t("copyBtn"); }, 1400);
-      });
+        setMsgActionBtnLabel(copyBtn, t("copiedBtn"), "check");
+        setTimeout(() => { setMsgActionBtnLabel(copyBtn, t("copyBtn"), "copy"); }, 1400);
+      }, "copy");
       const editBtn = makeMsgActionBtn(t("editBtn"), () => {
         if (state?.generating) return;
         editingMessageId = msg.id;
         editingDraftText = msg.text;
         renderTranscript(true);
-      });
+      }, "edit");
       const branchBtn = makeMsgActionBtn(t("branchBtn"), () => {
         if (!state?.selectedId) return;
         void runAction(() => client.branchSession(state.selectedId, msg.id));
-      });
+      }, "branch");
       actions.append(copyBtn, editBtn, branchBtn);
       turn.append(actions);
       return turn;
@@ -1352,9 +1382,9 @@
     if (msg.text) {
       const copyBtn = makeMsgActionBtn(t("copyBtn"), async () => {
         await client.copyText(msg.text);
-        copyBtn.textContent = t("copiedBtn");
-        setTimeout(() => { copyBtn.textContent = t("copyBtn"); }, 1400);
-      });
+        setMsgActionBtnLabel(copyBtn, t("copiedBtn"), "check");
+        setTimeout(() => { setMsgActionBtnLabel(copyBtn, t("copyBtn"), "copy"); }, 1400);
+      }, "copy");
       actions.append(copyBtn);
     }
     const regenBtn = makeMsgActionBtn(
@@ -1368,11 +1398,12 @@
           void runAction(() => client.regenerateMessage(state.selectedId, msg.id));
         }
       },
+      "refresh",
     );
     const branchBtn = makeMsgActionBtn(t("branchBtn"), () => {
       if (!state?.selectedId) return;
       void runAction(() => client.branchSession(state.selectedId, msg.id));
-    });
+    }, "branch");
     actions.append(regenBtn, branchBtn);
     if (msg.model) {
       const stamp = document.createElement("span");
@@ -1384,11 +1415,25 @@
     return turn;
   }
 
-  function makeMsgActionBtn(label, onClick) {
+  const ACTION_ICONS = Object.freeze({
+    copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>',
+    check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg>',
+    edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg>',
+    refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 15-6.7L21 8"></path><path d="M21 3v5h-5"></path><path d="M21 12a9 9 0 0 1-15 6.7L3 16"></path><path d="M3 21v-5h5"></path></svg>',
+    branch: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" y1="3" x2="6" y2="15"></line><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle><path d="M18 9a9 9 0 0 1-9 9"></path></svg>',
+  });
+
+  function setMsgActionBtnLabel(btn, label, iconKey = "") {
+    const svg = ACTION_ICONS[iconKey] || "";
+    btn.innerHTML = svg ? `${svg}<span></span>` : "<span></span>";
+    btn.querySelector("span").textContent = label;
+  }
+
+  function makeMsgActionBtn(label, onClick, iconKey = "") {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "msg-action-btn";
-    b.textContent = label;
+    setMsgActionBtnLabel(b, label, iconKey);
     b.addEventListener("click", onClick);
     return b;
   }
@@ -1537,6 +1582,12 @@
 
       const tailNode = transcriptListEl.lastElementChild;
       if (tailNode && tailNode.classList.contains("is-streaming")) {
+        const lastMsg = state.messages?.at(-1);
+        if (lastMsg && lastMsg.status === "streaming") {
+          lastMsg.html = p.html || "";
+          if (typeof p.text === "string") lastMsg.text = p.text;
+          lastMsg.phase = p.phase;
+        }
         const mdEl = tailNode.querySelector(".studio-md");
         if (mdEl) {
           mdEl.innerHTML = p.html || "";
@@ -1578,10 +1629,12 @@
   function syncComposerControls() {
     const isThisGenerating = Boolean(state?.generating && state.generatingSessionId === state.selectedId);
     const anyGenerating = Boolean(state?.generating);
-    el("btn-stop").hidden = !anyGenerating;
+    el("btn-stop").hidden = !isThisGenerating;
     el("btn-stop").disabled = pendingAction;
-    el("btn-send").hidden = anyGenerating;
-    el("btn-send").disabled = pendingAction || !state || !composerInputEl.value.trim();
+    el("btn-send").hidden = isThisGenerating;
+    const hasDraft = Boolean(composerInputEl.value.trim());
+    el("btn-send").disabled = pendingAction || anyGenerating || !state || !hasDraft;
+    el("composer-form")?.classList.toggle("has-text", hasDraft);
 
     const isTemp = Boolean(state?.session?.temporary);
     composerInputEl.placeholder = isTemp ? t("composerTempPlaceholder") : t("composerPlaceholder");
@@ -1753,7 +1806,7 @@
   });
 
   el("btn-stop").addEventListener("click", () => {
-    void runAction(() => client.stopGeneration());
+    void runAction(() => client.stopGeneration(state?.selectedId || undefined));
   });
 
   el("btn-composer-memory").addEventListener("click", () => {
@@ -1930,12 +1983,28 @@
     if (sess && !sess.temporary) {
       const sep2 = document.createElement("div");
       sep2.className = "pop-sep";
+      let confirmingTopDelete = false;
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "pop-item is-danger";
+      delBtn.disabled = Boolean(sess.isGenerating);
+      delBtn.textContent = t("menuDelete");
+      delBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (!confirmingTopDelete) {
+          confirmingTopDelete = true;
+          delBtn.textContent = t("menuConfirmDelete");
+          return;
+        }
+        closeAllPopovers();
+        void runAction(() => client.deleteSession(sess.id));
+      });
       frag.append(
         sep2,
         makeItem(t("menuRename"), () => beginTopbarTitleEdit()),
         makeItem(sess.pinned ? t("menuUnpin") : t("menuPin"), () => void runAction(() => client.pinSession(sess.id, !sess.pinned))),
-        makeItem(sess.archived ? t("menuUnarchive") : t("menuArchive"), () => void runAction(() => client.archiveSession(sess.id, !sess.archived))),
-        makeItem(t("menuDelete"), () => void runAction(() => client.deleteSession(sess.id)), true, sess.isGenerating),
+        makeItem(sess.archived ? t("menuUnarchive") : t("menuArchive"), () => void runAction(() => client.archiveSession(sess.id, !sess.archived)), false, sess.isGenerating),
+        delBtn,
       );
     }
 
@@ -2038,7 +2107,10 @@
 
   el("btn-new-chat").addEventListener("click", () => void startNewChat(false));
   el("btn-topbar-new").addEventListener("click", () => void startNewChat(false));
-  el("btn-temp-chat").addEventListener("click", () => void startNewChat(true));
+  el("btn-temp-chat").addEventListener("click", () => {
+    const isEmptyTemp = Boolean(state?.session?.temporary && !(state?.messages?.length));
+    void startNewChat(!isEmptyTemp);
+  });
   el("btn-collapse-sidebar").addEventListener("click", toggleSidebar);
   el("btn-expand-sidebar").addEventListener("click", toggleSidebar);
   el("sidebar-scrim").addEventListener("click", () => void client.setUiPrefs({ sidebarCollapsed: true }));
@@ -2197,6 +2269,9 @@
     }
 
     const byId = new Map();
+    for (const m of state.sessionMemories || []) {
+      if (m && m.id) byId.set(m.id, { ...m, _role: t("memRoleSession") });
+    }
     for (const msg of state.messages || []) {
       const fb = msg.memoryFeedback;
       if (!fb) continue;
@@ -2212,10 +2287,26 @@
     }
 
     if (byId.size === 0) {
+      const wrap = document.createElement("div");
+      wrap.className = "sidebar-empty";
       const p = document.createElement("p");
-      p.className = "sidebar-empty";
+      p.style.margin = "0 0 10px";
       p.textContent = state.session?.memoryDisabled ? t("drawerSessionOff") : t("drawerSessionEmpty");
-      listEl.replaceChildren(p);
+      wrap.append(p);
+      const totalActive = state.memorySummary?.counts?.totalActive || 0;
+      if (totalActive > 0) {
+        const viewAllBtn = document.createElement("button");
+        viewAllBtn.type = "button";
+        viewAllBtn.className = "quiet-btn is-accent";
+        viewAllBtn.textContent = t("drawerViewAllBtn").replace("{n}", String(totalActive));
+        viewAllBtn.addEventListener("click", () => {
+          memoryTab = "all";
+          syncMemoryTabs();
+          void refreshAllMemories();
+        });
+        wrap.append(viewAllBtn);
+      }
+      listEl.replaceChildren(wrap);
       return;
     }
 

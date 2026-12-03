@@ -269,11 +269,23 @@ function runFastArm64DirBuild(identity) {
   const started = Date.now();
   log("Building arm64 Character OS.app (dir-only, skipping DMG/ZIP)...");
   const builderBin = path.join(ROOT, "node_modules", ".bin", "electron-builder");
+  const localElectronDist = path.join(ROOT, "node_modules", "electron", "dist");
   const args = ["--mac", "dir", "--arm64", "--publish", "never", "-c.mac.notarize=false"];
+  if (fs.existsSync(path.join(localElectronDist, "Electron.app"))) {
+    args.push(`-c.electronDist=${localElectronDist}`);
+  }
   const env = { ...process.env };
   // Explicit config overrides the package's local ad-hoc default. CSC_NAME
   // alone has lower priority than mac.identity in electron-builder v26.
-  if (identity) args.push(`-c.mac.identity=${identity}`, "-c.forceCodeSigning=true");
+  // Skip Apple's remote timestamp server for local certificate builds unless
+  // CHARACTER_OS_SIGN_TIMESTAMP=1 is explicitly set so local deploys never hang
+  // on unreachable timestamp servers while preserving designated requirements.
+  if (identity) {
+    args.push(`-c.mac.identity=${identity}`, "-c.forceCodeSigning=true");
+    if (env.CHARACTER_OS_SIGN_TIMESTAMP !== "1") {
+      args.push("-c.mac.timestamp=none");
+    }
+  }
   const res = spawnSync(builderBin, args, {
     cwd: ROOT,
     env,
