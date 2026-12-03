@@ -461,6 +461,18 @@ test("Dual-window shared session, live streaming sync, tool confirmation, stop, 
   assert.equal(restoredSnap.themePreference, "light");
   assert.equal(restoredSnap.effectiveDark, false);
   assert.equal(restoredSnap.messages.length, 2);
+
+  const resumedClient = h2.createStudioClient();
+  await resumedClient.init();
+  await resumedClient.sendMessage("Verify targeted stop");
+  assert.equal(resumedClient.getState().generating, true);
+  await resumedClient.stopGeneration("another-session");
+  assert.equal(resumedClient.getState().generating, true);
+  await resumedClient.stopGeneration(sharedSessionId);
+  assert.equal(resumedClient.getState().generating, false);
+  assert.equal(resumedClient.getState().messages.at(-1).status, "stopped");
+  assert.equal(fetchCount, 3);
+  assert.equal(toolExecCount, 1);
 });
 
 test("Message edit, branch, pin, archive, and strict side-effect guard on regenerate/retry", async (t) => {
@@ -554,6 +566,13 @@ test("Message edit, branch, pin, archive, and strict side-effect guard on regene
   await new Promise((r) => setTimeout(r, 60));
   assert.equal(client.getState().messages[0].text, "修改后的问题");
   assert.equal(client.getState().messages[1].text, "Edited turn fresh reply.");
+
+  await client.searchSessions("修改后的问题");
+  assert.deepEqual(client.getState().sessions.map((session) => session.id), [branchRes.data.id]);
+  await client.searchSessions("");
+  await client.selectSession(s2.selectedId);
+  assert.equal(client.getState().selectedId, s2.selectedId);
+  assert.equal(client.getState().messages.at(-1).text, s2.messages.at(-1).text);
 
   // Pin & Archive original session
   await client.pinSession(s2.selectedId, true);
