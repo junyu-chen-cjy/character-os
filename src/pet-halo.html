@@ -196,17 +196,16 @@ body { padding: 2px 6px 8px; font-size: var(--fs-sm); }
 .q-bar.empty { opacity: 0.32; }
 .q-bar.empty i { width: 0; }
 
-/* ── entries (3 quick actions) ── */
-.dock { display: flex; gap: 2px; padding: 4px; border-top: 1px solid var(--line); }
+/* ── Quick launch ── */
+.dock { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; padding: 4px; border-top: 1px solid var(--line); }
 .dock-btn {
   position: relative;
   appearance: none;
-  flex: 1 1 auto;
-  display: flex; align-items: center; justify-content: center; gap: 6px;
-  height: 28px; padding: 0 8px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  height: 38px; padding: 0 2px; cursor: pointer;
   border: 0; border-radius: var(--r-md);
   background: transparent; color: var(--text-2);
-  font-size: var(--fs-sm); font-weight: 520; white-space: nowrap;
+  font-size: var(--fs-xs); font-weight: 520; white-space: nowrap;
   transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease), transform 80ms var(--ease);
 }
 .dock-btn:hover { background: var(--hover); color: var(--text); }
@@ -215,7 +214,7 @@ body { padding: 2px 6px 8px; font-size: var(--fs-sm); }
 .dock-btn img, .dock-btn svg { width: 14px; height: 14px; flex: none; }
 .dock-btn img { border-radius: 3px; object-fit: contain; }
 .dock-btn svg { stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.badge { position: absolute; top: 5px; left: 20px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--float-solid); }
+.badge { position: absolute; top: 4px; left: calc(50% + 6px); width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--float-solid); }
 .badge.approval { background: var(--warn); }
 [hidden] { display: none !important; }
 </style>
@@ -225,6 +224,10 @@ body { padding: 2px 6px 8px; font-size: var(--fs-sm); }
     <div id="quotaPanel" class="quotas"></div>
     <button id="haloTelemetry" class="halo-telemetry" type="button" hidden></button>
     <div class="dock" role="toolbar">
+      <button id="btnChatStudio" class="dock-btn" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.7-3.8A7.5 7.5 0 1 1 20 11.5Z"/><path d="M9 10h7m-7 4h5"/></svg>
+        <span>Chat Studio</span>
+      </button>
       <button id="btnCodex" class="dock-btn" type="button">
         <img id="icoCodex" alt="" hidden>
         <svg id="svgCodex" viewBox="0 0 24 24" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>

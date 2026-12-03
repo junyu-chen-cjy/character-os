@@ -1,5 +1,11 @@
 # Character OS · 开发交接
 
+## 2026-12-03 · 桌宠悬停快捷启动
+
+- 悬停面板底部统一排列 Chat Studio、Codex、Antigravity 和工作台。保留四类额度、遥测与状态摘要。入口调用现有窗口 owner 或桌面客户端适配器。点击后先收起悬停面板，再唤起目标。桌宠原有单击和右键入口沿用原路由。
+- 17 项定向测试通过。隔离 Electron 窗口使用已部署包里的悬停页和 IPC，四个按钮均由原生鼠标事件点击并成功进入相应回调。Codex `com.openai.codex` 和独立 Antigravity `com.google.antigravity` 通过正式适配器成功唤起。Chat Studio 和工作台使用隔离目标窗口核对路由。悬停窗口保持非焦点，点击后立即收起。完整的物理鼠标跨 Space 操作留待日常使用复验。
+- 已执行一次 `npm run deploy:mac`，继续使用 `Character OS Local Development`。designated requirement 一致，4 个 Helper 校验通过，CDHash `17f2216d2974b226b77b68bfed13246e2add4d35`，健康接口 HTTP 200。
+
 ## 2026-12-03 · Computer Use v1
 
 分支 `feature/character-computer-use-v1` 从 `e0146952` 建立。实现 checkpoint 为 `9343ef8b`、`c0f850a0` 和 `ef9ae037`。产品路线见 [Character OS 产品路线](docs/project/character-os-roadmap.md)。

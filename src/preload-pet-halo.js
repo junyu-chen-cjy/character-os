@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld("petHaloAPI", {
   setHovering: (hovering) => ipcRenderer.send("pet-halo:hover-surface", { surface: "halo", hovered: !!hovering }),
   reportLayout: (metrics) => ipcRenderer.send("pet-halo:layout", metrics),
   openCommand: () => ipcRenderer.invoke("pet-halo:action", { type: "open-command" }),
+  openChatStudio: () => ipcRenderer.invoke("pet-halo:action", { type: "open-chat-studio" }),
   openWorkspace: (view) => ipcRenderer.invoke("pet-halo:action", { type: "open-workspace", view }),
   launchClient: (clientId) => ipcRenderer.invoke("pet-halo:action", { type: "launch-client", clientId }),
   onState: (cb) => {

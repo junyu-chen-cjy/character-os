@@ -637,20 +637,25 @@ function initPetHalo(ctx) {
     });
 
     handle("pet-halo:action", async (event, payload) => {
-      const type = payload.type;
+      if (!isHaloSender(event) || !event.senderFrame || event.senderFrame !== haloWindow.webContents.mainFrame
+          || !haloVisibleLogical) return { status: "error" };
+      const type = payload?.type;
+      if (type !== "open-workspace" && type !== "open-command" && type !== "open-chat-studio"
+          && !(type === "launch-client" && MAC_AGENT_CLIENTS.some(client => client.id === payload.clientId))) {
+        return { status: "error" };
+      }
+      cancelHoverOpenTimer();
       hoverActive = false;
       stopAutoHidePoll();
-      // Hide the non-focusable halo panel synchronously before opening Command
-      // or Workspace so a delayed 150ms halo.hide() never races with macOS key-window
-      // activation of the newly opened window.
-      if (type === "open-workspace" || type === "open-command") {
-        hideHaloImmediate();
-      } else {
-        hideHaloAnimated();
-      }
+      // Finish the non-key panel's hide before the requested app or window takes focus.
+      hideHaloImmediate();
       if (type === "open-workspace" && typeof ctx.openDashboard === "function") {
         const view = typeof payload.view === "string" ? payload.view : undefined;
         ctx.openDashboard({ source: "halo", ...(view ? { view } : {}) });
+        return { status: "ok" };
+      }
+      if (type === "open-chat-studio" && typeof ctx.openChatStudio === "function") {
+        ctx.openChatStudio();
         return { status: "ok" };
       }
       if (type === "open-command" && typeof ctx.openChat === "function") {
@@ -658,7 +663,7 @@ function initPetHalo(ctx) {
         return { status: "ok" };
       }
       if (type === "launch-client") {
-        return launchAgentClientApp(String(payload.clientId || ""), {
+        return launchAgentClientApp(payload.clientId, {
           t: ctx.t,
           showDashboard: ctx.openDashboard,
           agentRegistry: ctx.agentRegistry,

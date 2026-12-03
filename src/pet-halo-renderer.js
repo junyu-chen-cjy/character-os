@@ -153,6 +153,7 @@
 
   const shellEl = document.getElementById("haloShell");
   const quotaPanelEl = document.getElementById("quotaPanel");
+  const btnChatStudio = document.getElementById("btnChatStudio");
   const btnCodex = document.getElementById("btnCodex");
   const btnAntigravity = document.getElementById("btnAntigravity");
   const btnWorkspace = document.getElementById("btnWorkspace");
@@ -506,6 +507,7 @@
   document.addEventListener("pointerleave", () => window.petHaloAPI.setHovering(false));
 
   quotaPanelEl.addEventListener("click", () => window.petHaloAPI.openWorkspace("quotas"));
+  btnChatStudio.addEventListener("click", () => window.petHaloAPI.openChatStudio());
   btnCodex.addEventListener("click", () => window.petHaloAPI.launchClient("codex"));
   btnAntigravity.addEventListener("click", () => window.petHaloAPI.launchClient("antigravity"));
   btnWorkspace.addEventListener("click", () => window.petHaloAPI.openWorkspace());

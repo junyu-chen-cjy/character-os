@@ -3214,6 +3214,7 @@ const _petHalo = initPetHalo({
   t: (key) => translate(key),
   openDashboard: (options) => showDashboard(options),
   openChat: () => chatWindow.open(),
+  openChatStudio: () => chatStudioWindow.open(),
   onQuotaSurfaceShown: (reason) => quotaRefreshManager?.onUserInspect(reason),
   getPetWindowBounds,
   getHitRectScreen,
