@@ -223,6 +223,7 @@
     ],
     "asarUnpack": [
       "src/agent-integration/**/*",
+      "src/computer-use/native-macos.js",
       "src/antigravity-usage-worker.js",
       "assets/svg/**/*",
       "assets/accessories/**/*",

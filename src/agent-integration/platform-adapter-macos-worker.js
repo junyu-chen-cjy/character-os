@@ -8,7 +8,7 @@ const { execFileSync } = require("node:child_process");
 const koffi = require("koffi");
 const { comparable, cleanModelPickerLabel, matchesModel, normalizeEffort, splitModelLabel } = require("./model-selection");
 
-const cancelFlag = workerData?.cancelBuffer ? new Int32Array(workerData.cancelBuffer) : null;
+let cancelFlag = workerData?.cancelBuffer ? new Int32Array(workerData.cancelBuffer) : null;
 const isCancelled = () => Boolean(cancelFlag && Atomics.load(cancelFlag, 0) !== 0);
 
 const K_UTF8 = 0x08000100;
@@ -39,7 +39,7 @@ function sleepSync(ms) {
   }
 }
 
-function createAxRuntime() {
+function createAxRuntime({ persistent = false } = {}) {
   const foundation = koffi.load("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation");
   const appServices = koffi.load("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices");
   const appKit = koffi.load("/System/Library/Frameworks/AppKit.framework/AppKit");
@@ -95,9 +95,12 @@ function createAxRuntime() {
     return buf.subarray(0, end === -1 ? buf.length : end).toString("utf8").trim();
   }
 
-  const pool = msg(msg(getClass("NSAutoreleasePool"), selector("alloc")), selector("init"));
+  const openPool = () => msg(msg(getClass("NSAutoreleasePool"), selector("alloc")), selector("init"));
+  const drainPool = (pool) => { if (pool) msg(pool, selector("drain")); };
+  const pool = openPool();
   const cfStrings = new Map();
   const cfTrue = msgBoolArg(getClass("NSNumber"), selector("numberWithBool:"), true);
+  if (persistent) retain(cfTrue);
 
   function cfStr(text) {
     if (!cfStrings.has(text)) cfStrings.set(text, createString(null, text, K_UTF8));
@@ -390,7 +393,8 @@ function createAxRuntime() {
   function cleanup() {
     for (const s of cfStrings.values()) release(s);
     cfStrings.clear();
-    if (pool) msg(pool, selector("drain"));
+    if (persistent) release(cfTrue);
+    else drainPool(pool);
   }
 
   return {
@@ -421,6 +425,7 @@ function createAxRuntime() {
     readClipboardText,
     writeClipboardText,
     cleanup,
+    ...(persistent ? { foundation, appServices, objc, CGPoint, CGSize, openPool, drainPool, initialPool: pool } : {}),
   };
 }
 
@@ -1778,4 +1783,35 @@ function run() {
   }
 }
 
-parentPort.postMessage(run());
+if (workerData?.command === "computer-use") {
+  const { initComputerNative } = require("../computer-use/native-macos");
+  const bridge = createAxRuntime({ persistent: true });
+  const native = initComputerNative({
+    ...bridge,
+    bridge,
+    assertRunning() {
+      if (isCancelled()) throw new Error("Desktop operation stopped.");
+    },
+    pause: sleepSync,
+  });
+  bridge.drainPool(bridge.initialPool);
+  parentPort.on("message", ({ command, args, cancelBuffer, close }) => {
+    if (close) {
+      native.dispose();
+      bridge.cleanup();
+      parentPort.close();
+      return;
+    }
+    cancelFlag = new Int32Array(cancelBuffer);
+    const pool = bridge.openPool();
+    try {
+      parentPort.postMessage(native.run(command, args));
+    } catch (error) {
+      parentPort.postMessage({ status: isCancelled() ? "cancelled" : "error", error: error.message });
+    } finally {
+      bridge.drainPool(pool);
+    }
+  });
+} else {
+  parentPort.postMessage(run());
+}

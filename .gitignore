@@ -62,6 +62,7 @@ docs/**
 !docs/investigations/codex-subagent-session-meta.md
 !docs/project/
 !docs/project/agent-runtime-architecture.md
+!docs/project/character-os-roadmap.md
 !docs/project/release-process.md
 !docs/project/theme-state-ui.md
 !docs/plans/

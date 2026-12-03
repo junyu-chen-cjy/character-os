@@ -1,0 +1,648 @@
+"use strict";
+
+const { randomUUID } = require("node:crypto");
+
+const MAX_WINDOWS = 40;
+const MAX_NODES = 56;
+const MAX_DEPTH = 14;
+const FRESH_MS = 60_000;
+const EDITABLE = new Set(["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"]);
+const PRESSABLE = new Set(["AXButton", "AXCheckBox", "AXRadioButton", "AXLink", "AXMenuButton", "AXPopUpButton", "AXDisclosureTriangle", "AXTab"]);
+const KEY_CODES = Object.freeze({
+  a: 0, s: 1, d: 2, f: 3, h: 4, g: 5, z: 6, x: 7, c: 8, v: 9, b: 11,
+  q: 12, w: 13, e: 14, r: 15, y: 16, t: 17, "1": 18, "2": 19, "3": 20, "4": 21,
+  "6": 22, "5": 23, "9": 25, "7": 26, "8": 28, "0": 29, o: 31, u: 32,
+  i: 34, p: 35, enter: 36, l: 37, j: 38, k: 40, n: 45, m: 46,
+  tab: 48, space: 49, backspace: 51, escape: 53, home: 115, pageup: 116,
+  delete: 117, end: 119, pagedown: 121, left: 123, right: 124, down: 125, up: 126,
+});
+const MODIFIERS = Object.freeze({ shift: 1 << 17, control: 1 << 18, option: 1 << 19, command: 1 << 20 });
+
+function error(message) {
+  return { status: "error", error: message };
+}
+
+function sameBounds(a, b, tolerance = 0) {
+  return Boolean(a && b && ["x", "y", "width", "height"].every((key) => Math.abs(a[key] - b[key]) <= tolerance));
+}
+
+function contains(bounds, { x, y }) {
+  return x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height;
+}
+
+function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, assertRunning, pause }) {
+  const { cfStr, release, retain, getAttr, getBool, getFrame, getText, getFrontmostApp, setAttr, performAction, cfTrue } = bridge;
+  const windowsInfo = appServices.func("CGWindowListCopyWindowInfo", "void *", ["uint32_t", "uint32_t"]);
+  const dictionaryGet = foundation.func("void *CFDictionaryGetValue(void *, void *)");
+  const count = foundation.func("long CFArrayGetCount(void *)");
+  const itemAt = foundation.func("void *CFArrayGetValueAtIndex(void *, long)");
+  const getNumber = foundation.func("bool CFNumberGetValue(void *, int, _Out_ double *)");
+  const getCString = foundation.func("bool CFStringGetCString(void *, void *, long, uint32_t)");
+  const getLength = foundation.func("long CFStringGetLength(void *)");
+  const getType = foundation.func("unsigned long CFGetTypeID(void *)");
+  const stringType = foundation.func("unsigned long CFStringGetTypeID()")();
+  const equal = foundation.func("bool CFEqual(void *, void *)");
+  const createString = foundation.func("void *CFStringCreateWithCharacters(void *, const uint16_t *, long)");
+  const copyValues = appServices.func("int AXUIElementCopyAttributeValues(void *, void *, long, long, _Out_ void **)");
+  const countValues = appServices.func("int AXUIElementGetAttributeValueCount(void *, void *, _Out_ long *)");
+  const isSettable = appServices.func("int AXUIElementIsAttributeSettable(void *, void *, _Out_ bool *)");
+  const systemElement = appServices.func("void *AXUIElementCreateSystemWide()");
+  const copyAt = appServices.func("int AXUIElementCopyElementAtPosition(void *, float, float, _Out_ void **)");
+  const setTimeout = appServices.func("int AXUIElementSetMessagingTimeout(void *, float)");
+  const getPid = appServices.func("int AXUIElementGetPid(void *, _Out_ int *)");
+  const getClass = objc.func("void *objc_getClass(const char *)");
+  const selector = objc.func("void *sel_registerName(const char *)");
+  const msg = objc.func("void *objc_msgSend(void *, void *)");
+  const msgIndex = objc.func("void *objc_msgSend(void *, void *, unsigned long)");
+  const msgInt = objc.func("int objc_msgSend(void *, void *)");
+  const msgUInt = objc.func("unsigned long objc_msgSend(void *, void *)");
+  const msgByPid = objc.func("void *objc_msgSend(void *, void *, int)");
+  const activate = objc.func("bool objc_msgSend(void *, void *, unsigned long)");
+  const cgEvent = appServices.func("void *CGEventCreate(void *)");
+  // Register anonymous struct types to avoid duplicate names in the shared bridge.
+  const location = appServices.func("CGEventGetLocation", CGPoint, ["void *"]);
+  const cgMouse = appServices.func("CGEventCreateMouseEvent", "void *", ["void *", "uint32_t", CGPoint, "uint32_t"]);
+  const cgScroll = appServices.func("void *CGEventCreateScrollWheelEvent2(void *, uint32_t, uint32_t, int32_t, int32_t, int32_t)");
+  const cgKey = appServices.func("void *CGEventCreateKeyboardEvent(void *, uint16_t, bool)");
+  const cgFlags = appServices.func("void CGEventSetFlags(void *, uint64_t)");
+  const cgUnicode = appServices.func("void CGEventKeyboardSetUnicodeString(void *, unsigned long, const uint16_t *)");
+  const cgField = appServices.func("void CGEventSetIntegerValueField(void *, uint32_t, int64_t)");
+  const cgPost = appServices.func("void CGEventPost(uint32_t, void *)");
+  const sinceEvent = appServices.func("double CGEventSourceSecondsSinceLastEventType(int32_t, uint32_t)");
+
+  function using(ref, fn) {
+    if (!ref) return null;
+    try { return fn(ref); } finally { release(ref); }
+  }
+
+  function readCFString(ref, limit = 4096) {
+    if (!ref || getType(ref) !== stringType || getLength(ref) > limit) return null;
+    const buffer = Buffer.alloc(4 * limit + 1);
+    if (!getCString(ref, buffer, buffer.length, 0x08000100)) return null;
+    return buffer.subarray(0, buffer.indexOf(0)).toString("utf8");
+  }
+
+  function runningApp(inst) {
+    if (!inst) return null;
+    return {
+      pid: msgInt(inst, selector("processIdentifier")),
+      bundleId: readCFString(msg(inst, selector("bundleIdentifier")), 240) || "",
+      name: readCFString(msg(inst, selector("localizedName")), 180) || "",
+      regular: msgInt(inst, selector("activationPolicy")) === 0,
+    };
+  }
+
+  const getInstance = (pid) => msgByPid(getClass("NSRunningApplication"), selector("runningApplicationWithProcessIdentifier:"), pid);
+  function listApps() {
+    const ws = msg(getClass("NSWorkspace"), selector("sharedWorkspace"));
+    const list = msg(ws, selector("runningApplications"));
+    const activePid = getFrontmostApp()?.pid;
+    const apps = [];
+    for (let index = 0, n = Number(msgUInt(list, selector("count"))); index < n && apps.length < MAX_WINDOWS; index++) {
+      const app = runningApp(msgIndex(list, selector("objectAtIndex:"), index));
+      if (app?.bundleId && app.regular) {
+        const { pid, bundleId, name } = app;
+        apps.push({ pid, bundleId, name, active: pid === activePid });
+      }
+    }
+    return { status: "ok", apps };
+  }
+
+  function dictionaryNumber(dict, key) {
+    const ref = dictionaryGet(dict, cfStr(key));
+    const out = [0];
+    return ref && getNumber(ref, 13, out) ? out[0] : null; // kCFNumberDoubleType
+  }
+
+  function listWindows(bundleId) {
+    return using(windowsInfo(1 | 16, 0), (list) => { // On-screen, excluding desktop elements
+      const windows = [];
+      for (let index = 0; index < count(list) && windows.length < MAX_WINDOWS; index++) {
+        const dict = itemAt(list, index);
+        if (dictionaryNumber(dict, "kCGWindowLayer") !== 0 || dictionaryNumber(dict, "kCGWindowAlpha") === 0) continue;
+        const pid = dictionaryNumber(dict, "kCGWindowOwnerPID");
+        const windowId = dictionaryNumber(dict, "kCGWindowNumber");
+        const app = pid && runningApp(getInstance(pid));
+        if (!app?.bundleId || (bundleId && app.bundleId !== bundleId) || !windowId) continue;
+        const frameDict = dictionaryGet(dict, cfStr("kCGWindowBounds"));
+        if (!frameDict) continue;
+        const bounds = Object.fromEntries([["x", "X"], ["y", "Y"], ["width", "Width"], ["height", "Height"]]
+          .map(([key, field]) => [key, dictionaryNumber(frameDict, field)]));
+        if (!Object.values(bounds).every(Number.isFinite) || bounds.width < 20 || bounds.height < 20) continue;
+        const title = readCFString(dictionaryGet(dict, cfStr("kCGWindowName")), 160) || "";
+        windows.push({ windowId, pid, bundleId: app.bundleId, app: app.name, title, bounds });
+      }
+      return windows;
+    }) ?? [];
+  }
+
+  function children(element, cap) {
+    const out = [0];
+    if (countValues(element, cfStr("AXChildren"), out) !== 0 || !out[0]) return null;
+    const values = [null];
+    return copyValues(element, cfStr("AXChildren"), 0, Math.min(cap, Number(out[0])), values) === 0 ? values[0] : null;
+  }
+
+  function statusOf(element) {
+    const role = getText(element, "AXRole");
+    const subrole = getText(element, "AXSubrole");
+    const secure = /secure|password/i.test(role + " " + subrole);
+    const title = (getText(element, "AXTitle") || getText(element, "AXDescription")
+      || (role === "AXStaticText" ? getText(element, "AXValue") : "")).slice(0, 100);
+    return {
+      role, subrole, title, secure,
+      enabled: getBool(element, "AXEnabled"),
+      focused: getBool(element, "AXFocused"),
+      selected: getBool(element, "AXSelected"),
+      expanded: getBool(element, "AXExpanded"),
+    };
+  }
+
+  function settable(el, attr) {
+    const allowed = [false];
+    return isSettable(el, cfStr(attr), allowed) === 0 && allowed[0];
+  }
+
+  function windowAnchor(window, axApp) {
+    return using(getAttr(axApp, "AXWindows"), (list) => {
+      let match = null;
+      for (let i = 0; i < count(list) && i < 40; i++) {
+        const el = itemAt(list, i);
+        if (!sameBounds(getFrame(el), window.bounds, 2)) continue;
+        if (window.title && getText(el, "AXTitle") !== window.title.trim()) continue;
+        if (match && !equal(match, el)) return null;
+        match = el;
+      }
+      return match ? retain(match) : null;
+    });
+  }
+
+  function cursor() {
+    return using(cgEvent(null), location);
+  }
+
+  function hit(point, window) {
+    return using(systemElement(), (system) => {
+      setTimeout(system, 0.22);
+      const out = [null];
+      if (copyAt(system, point.x, point.y, out) !== 0 || !out[0]) return null;
+      const element = out[0];
+      const pid = [0];
+      if (getPid(element, pid) === 0 && pid[0] === window.pid) return element;
+      release(element);
+      return null;
+    });
+  }
+
+  function belongs(element, anchor) {
+    return equal(element, anchor) || using(getAttr(element, "AXWindow"), (win) => equal(win, anchor));
+  }
+
+  function readValue(el) {
+    return using(getAttr(el, "AXValue"), readCFString);
+  }
+
+  function stateValue(el, state) {
+    if (state.secure) return null;
+    return readValue(el) ?? getBool(el, "AXValue");
+  }
+
+  function collectTree(anchor) {
+    const entries = [];
+    const until = Date.now() + 3400;
+    let truncated = false;
+    function visit(el, indices, parentId) {
+      assertRunning();
+      if (entries.length >= MAX_NODES || indices.length > MAX_DEPTH || Date.now() >= until) {
+        truncated = true;
+        return;
+      }
+      const state = statusOf(el);
+      const id = randomUUID();
+      entries.push({ el: retain(el), indices, id, parentId, state });
+      if (state.secure) return;
+      using(children(el, MAX_NODES - entries.length + 1), (list) => {
+        for (let i = 0, n = count(list); i < n && !truncated; i++) visit(itemAt(list, i), [...indices, i], id);
+      });
+    }
+
+    try {
+      visit(anchor, [], null);
+      return { entries, truncated };
+    } catch (err) {
+      for (const { el } of entries) release(el);
+      throw err;
+    }
+  }
+
+  function atPath(anchor, indices) {
+    let el = retain(anchor);
+    for (const i of indices) {
+      const next = using(children(el, i + 1), (list) => i < count(list) ? retain(itemAt(list, i)) : null);
+      release(el);
+      if (!next) return null;
+      el = next;
+    }
+    return el;
+  }
+
+  function raise(window, axApp, anchor) {
+    assertRunning();
+    const origin = getFrontmostApp()?.pid;
+    if (origin !== window.pid) {
+      const instance = getInstance(window.pid);
+      if (!instance) return false;
+      if (setAttr(axApp, cfStr("AXFrontmost"), cfTrue) !== 0) activate(instance, selector("activateWithOptions:"), 0);
+    }
+    assertRunning();
+    performAction(anchor, cfStr("AXRaise"));
+    for (let i = 0; i < 10; i++) {
+      assertRunning();
+      const focus = getFrontmostApp()?.pid;
+      if (focus !== origin && focus !== window.pid) return false;
+      if (focus === window.pid && using(getAttr(axApp, "AXFocusedWindow"), (el) => equal(el, anchor))) return true;
+      pause(35);
+    }
+    return false;
+  }
+
+  function sendPair(down, up, guard, configure = () => {}) {
+    try {
+      if (!down || !up) throw new Error("macOS could not create input events.");
+      configure(down);
+      configure(up);
+      guard();
+      cgPost(0, down);
+      // Release a pressed mouse button/key even if cancellation arrives here.
+      cgPost(0, up);
+    } finally {
+      if (down) release(down);
+      if (up) release(up);
+    }
+  }
+
+  function post(event, guard) {
+    if (!event) throw new Error("macOS could not create an input event.");
+    using(event, (ref) => { guard(); cgPost(0, ref); });
+  }
+
+  const observedWindows = new Map();
+  const trees = new Map();
+  let prepared;
+
+  function forgetTree(id) {
+    const tree = trees.get(id);
+    if (!tree) return;
+    release(tree.anchor);
+    for (const { el } of tree.entries) release(el);
+    trees.delete(id);
+  }
+
+  function clearPrepared() {
+    if (!prepared) return;
+    for (const el of prepared.hits || []) release(el);
+    if (prepared.focused) release(prepared.focused);
+    prepared = null;
+  }
+
+  function currentWindow(id) {
+    const observed = observedWindows.get(id);
+    if (!observed || Date.now() - observed.at > FRESH_MS) return null;
+    return listWindows(observed.bundleId).find((win) => win.windowId === id && win.pid === observed.pid
+      && win.title === observed.title && sameBounds(win.bounds, observed.bounds)) || null;
+  }
+
+  function guardedWindow(window, fn, { allowMissingAnchor = false } = {}) {
+    if (!bridge.isTrusted()) return error("Accessibility permission is required.");
+    return using(bridge.createApp(window.pid), (app) => {
+      setTimeout(app, 0.2);
+      const anchor = windowAnchor(window, app);
+      if (!anchor && !allowMissingAnchor) return error("The target Accessibility window could not be uniquely verified.");
+      try { return fn(app, anchor); } finally { if (anchor) release(anchor); }
+    }) || error("The target application is no longer available.");
+  }
+
+  function inspect(window, includeText) {
+    return guardedWindow(window, (_app, anchor) => {
+      forgetTree(window.windowId);
+      if (trees.size >= 4) forgetTree(trees.keys().next().value);
+      const { entries, truncated } = collectTree(anchor);
+      trees.set(window.windowId, { anchor: retain(anchor), entries, at: Date.now() });
+      return {
+        status: "ok", window: { ...window, title: includeText ? window.title : "" }, truncated,
+        elements: entries.map(({ id, parentId, state }) => ({
+          id, ...(parentId ? { parent: parentId } : {}), role: state.role,
+          ...(includeText && state.title ? { label: state.title } : {}),
+          ...(state.secure ? { secure: true } : {}),
+          ...(state.enabled === false ? { enabled: false } : {}),
+          ...(state.selected !== null ? { selected: state.selected } : {}),
+          ...(state.expanded !== null ? { expanded: state.expanded } : {}),
+          ...(state.focused ? { focused: true } : {}),
+        })),
+      };
+    });
+  }
+
+  function withElement(window, anchor, id, fn) {
+    const tree = trees.get(window.windowId);
+    const entry = tree?.entries.find((candidate) => candidate.id === id);
+    if (!entry || Date.now() - tree.at > FRESH_MS || !equal(tree.anchor, anchor)) return error("Element expired. Inspect the target window again.");
+    return using(atPath(anchor, entry.indices), (el) => {
+      const state = statusOf(el);
+      if (!equal(el, entry.el) || state.role !== entry.state.role || state.subrole !== entry.state.subrole
+          || state.title !== entry.state.title || state.secure || state.enabled === false) {
+        return error("The target control changed or is unavailable. Inspect it again.");
+      }
+      return fn(el, state);
+    }) || error("The target control is no longer present.");
+  }
+
+  function pointsOf(args) {
+    if (args.x === undefined) return [];
+    const from = { x: args.x, y: args.y };
+    return args.operation === "drag" ? [from, { x: args.toX, y: args.toY }] : [from];
+  }
+
+  function prepare(window, command, args) {
+    clearPrepared();
+    return guardedWindow(window, (app, anchor) => {
+      const label = getText(anchor, "AXTitle").slice(0, 120) || window.title;
+      let control = "";
+      if (args.elementId) {
+        const result = withElement(window, anchor, args.elementId, (_el, state) => {
+          control = state.title || state.role;
+          return { status: "ok" };
+        });
+        if (result.status !== "ok") return result;
+      }
+      const hits = [];
+      let focused;
+      try {
+        for (const point of pointsOf(args)) {
+          if (!contains(window.bounds, point)) return error("The input target is outside the observed window.");
+          const el = hit(point, window);
+          // An obscured target must first be brought forward by an explicit focus action.
+          if (!el) return error("The target point is obscured. Focus the window and observe it again.");
+          hits.push(el);
+          if (!belongs(el, anchor)) return error("The point is over a different window.");
+          const state = statusOf(el);
+          if (state.secure) return error("This is a secure input control.");
+          if (!control) control = state.title || state.role;
+        }
+        if (command === "type_text" || command === "press_keys") {
+          focused = getAttr(app, "AXFocusedUIElement");
+          if (!focused || !belongs(focused, anchor)) return error("Focus a control in the target window first.");
+          const state = statusOf(focused);
+          if (state.secure || (command === "type_text" && !EDITABLE.has(state.role))) {
+            return error("The target is not an available non-secure text control.");
+          }
+          control = state.title || state.role;
+        }
+        prepared = {
+          command, args: JSON.stringify(args), hits, focused, at: Date.now(),
+          valueBefore: command === "type_text" ? readValue(focused) : undefined,
+        };
+        return { status: "ok", target: { app: window.app, title: label, control } };
+      } finally {
+        if (!prepared) {
+          for (const el of hits) release(el);
+          if (focused) release(focused);
+        }
+      }
+    });
+  }
+
+  function stateFingerprint(state, value) {
+    return JSON.stringify([state.focused, state.selected, state.expanded, value]);
+  }
+
+  function nearbyState(el) {
+    return using(getAttr(el, "AXParent"), (parent) => using(children(parent, 12), (list) => {
+      const visible = [];
+      for (let i = 0; i < count(list); i++) {
+        const node = itemAt(list, i);
+        const role = getText(node, "AXRole");
+        if (role === "AXStaticText") {
+          visible.push(getText(node, "AXValue") || getText(node, "AXTitle"));
+        }
+      }
+      return JSON.stringify(visible);
+    }));
+  }
+
+  function verify(check, generic) {
+    for (let i = 0; i < 9; i++) {
+      assertRunning();
+      const evidence = check();
+      if (evidence) return { status: "ok", verification: evidence };
+      pause(35);
+    }
+    return { status: "unverified", error: generic };
+  }
+
+  function elementAction(window, app, anchor, args, bringingForward) {
+    return withElement(window, anchor, args.elementId, (el, state) => {
+      const op = args.operation;
+      if (op === "read_text") {
+        const text = EDITABLE.has(state.role) ? readValue(el) : null;
+        return text === null ? error("Editable text is unavailable or exceeds the read limit.") : { status: "ok", text };
+      }
+      if (!bringingForward()) return error("The target window could not be focused safely.");
+      // Retest the exact native element after switching the active window.
+      return withElement(window, anchor, args.elementId, (live, current) => {
+        const before = stateFingerprint(current, stateValue(live, current));
+        const beforeWindow = getAttr(app, "AXFocusedWindow");
+        const neighborBefore = op === "press" ? nearbyState(live) : null;
+        try {
+          assertRunning();
+          if (getFrontmostApp()?.pid !== window.pid) return error("The target application lost focus.");
+          let result;
+          if (op === "press" && PRESSABLE.has(current.role)) {
+            result = performAction(live, cfStr("AXPress"));
+          } else if (op === "expand") {
+            result = performAction(live, cfStr("AXShowMenu"));
+            if (result !== 0 && current.expanded === false && settable(live, "AXExpanded")) {
+              assertRunning();
+              result = setAttr(live, cfStr("AXExpanded"), cfTrue);
+            }
+          } else if (op === "select" && settable(live, "AXSelected")) {
+            result = setAttr(live, cfStr("AXSelected"), cfTrue);
+          } else if (op === "focus" && settable(live, "AXFocused")) {
+            result = setAttr(live, cfStr("AXFocused"), cfTrue);
+          } else if (op === "set_text" && EDITABLE.has(current.role) && settable(live, "AXValue")) {
+            const text = createString(null, Buffer.from(args.text, "utf16le"), args.text.length);
+            result = using(text, (string) => setAttr(live, cfStr("AXValue"), string));
+          }
+          if (result !== 0) return error("The control does not support this Accessibility action.");
+          return verify(() => {
+            const after = statusOf(live);
+            if (op === "set_text") return readValue(live) === args.text && "exact-text";
+            if (op === "focus") return after.focused && "focused-element";
+            if (op === "select") return after.selected && "selected-element";
+            if (op === "expand" && after.expanded) return "expanded-element";
+            if (after.role && stateFingerprint(after, stateValue(live, after)) !== before) return "control-state-changed";
+            if (neighborBefore && nearbyState(live) !== neighborBefore) return "visible-label-changed";
+            return (using(getAttr(app, "AXFocusedWindow"), (win) => beforeWindow && !equal(win, beforeWindow))
+              || !currentWindow(window.windowId)) && "window-changed";
+          }, "macOS accepted the Accessibility action, but no result was verified. Inspect before acting again.");
+        } finally {
+          if (beforeWindow) release(beforeWindow);
+        }
+      });
+    });
+  }
+
+  function runInput(window, app, anchor, args, command, permit) {
+    const points = pointsOf(args);
+    const guard = () => {
+      assertRunning();
+      if (getFrontmostApp()?.pid !== window.pid) throw new Error("Desktop input stopped because the active app changed.");
+    };
+    for (let i = 0; i < points.length; i++) {
+      if (!using(hit(points[i], window), (el) => equal(el, permit.hits[i]) && belongs(el, anchor))) {
+        return error("The control under the point changed. Observe it again.");
+      }
+    }
+    const userMoved = () => sinceEvent(1, 5) < 0.05; // HID pointer movement
+    const cursorBefore = cursor();
+    if (points.length && userMoved()) return { status: "cancelled", error: "Desktop input stopped while the pointer was moving." };
+    const guardBeforeInput = () => {
+      guard();
+      const now = cursor();
+      if (points.length && now && cursorBefore && Math.hypot(now.x - cursorBefore.x, now.y - cursorBefore.y) > 3) {
+        throw new Error("Desktop input stopped because the pointer moved.");
+      }
+    };
+
+    if (command === "type_text" || command === "press_keys") {
+      function focusMatches() {
+        return using(getAttr(app, "AXFocusedUIElement"), (el) => equal(el, permit.focused) && belongs(el, anchor));
+      }
+      const keyGuard = () => {
+        guard();
+        if (!focusMatches()) throw new Error("Keyboard input stopped because focus changed.");
+      };
+      if (command === "type_text" && readValue(permit.focused) !== permit.valueBefore) {
+        return error("The target text changed before typing.");
+      }
+      if (command === "press_keys") {
+        const flags = (args.modifiers || []).reduce((mask, name) => mask | MODIFIERS[name], 0);
+        sendPair(cgKey(null, KEY_CODES[args.key], true), cgKey(null, KEY_CODES[args.key], false), keyGuard, (ref) => cgFlags(ref, flags));
+      } else {
+        // Unicode keyboard events have a small per-event UTF-16 capacity.
+        const parts = Array.from(args.text);
+        for (let i = 0; i < parts.length; i += 8) {
+          const part = parts.slice(i, i + 8).join("");
+          const bytes = Buffer.from(part, "utf16le");
+          sendPair(cgKey(null, 0, true), cgKey(null, 0, false), keyGuard, (ref) => cgUnicode(ref, part.length, bytes));
+        }
+        return verify(() => {
+          const value = readValue(permit.focused);
+          return focusMatches() && value !== permit.valueBefore && value?.includes(args.text) && "focused-text-changed";
+        }, "Text events were sent, but the inserted text could not be verified.");
+      }
+    } else if (args.operation === "move") {
+      post(cgMouse(null, 5, points[0], 0), guardBeforeInput);
+      return verify(() => {
+        const current = cursor();
+        return current && Math.hypot(current.x - points[0].x, current.y - points[0].y) <= 2 && "pointer-position";
+      }, "The pointer location could not be verified.");
+    } else if (args.operation === "scroll") {
+      // Scroll at the validated location, with a normal pointer move first.
+      post(cgMouse(null, 5, points[0], 0), guardBeforeInput);
+      post(cgScroll(null, 0, 2, args.deltaY, args.deltaX || 0, 0), guard);
+    } else if (args.operation === "drag") {
+      let last = points[0];
+      const down = cgMouse(null, 1, last, 0);
+      const up = cgMouse(null, 2, points[1], 0);
+      let pressed = false;
+      try {
+        if (!down || !up) return error("macOS could not create drag events.");
+        guardBeforeInput();
+        cgPost(0, down);
+        pressed = true;
+        for (let i = 1; i <= 8; i++) {
+          const point = {
+            x: points[0].x + (points[1].x - points[0].x) * i / 8,
+            y: points[0].y + (points[1].y - points[0].y) * i / 8,
+          };
+          if (!using(hit(point, window), (el) => belongs(el, anchor))) throw new Error("The drag path left the verified window.");
+          post(cgMouse(null, 6, point, 0), guard);
+          last = point;
+          pause(12);
+        }
+      } finally {
+        if (pressed) {
+          const releaseEvent = cgMouse(null, 2, last, 0);
+          cgPost(0, releaseEvent || up);
+          if (releaseEvent) release(releaseEvent);
+        }
+        if (down) release(down);
+        if (up) release(up);
+      }
+    } else {
+      const right = args.operation === "right_click";
+      const clicks = args.operation === "double_click" ? 2 : 1;
+      for (let i = 1; i <= clicks; i++) {
+        sendPair(cgMouse(null, right ? 3 : 1, points[0], right ? 1 : 0),
+          cgMouse(null, right ? 4 : 2, points[0], right ? 1 : 0),
+          i === 1 ? guardBeforeInput : guard, (ref) => cgField(ref, 1, i));
+        if (i < clicks) pause(45);
+      }
+    }
+
+    return verify(() => !currentWindow(window.windowId) && "window-changed",
+      "Input events were sent. Inspect the actual UI to verify their effect before another action.");
+  }
+
+  function run(command, args) {
+    assertRunning();
+    if (command === "get_active_app") return { status: "ok", active: getFrontmostApp() };
+    if (command === "get_running_apps") return listApps();
+    if (command === "get_windows") {
+      const windows = listWindows(args.bundleId);
+      for (const win of windows) observedWindows.set(win.windowId, { ...win, at: Date.now() });
+      for (const [id, win] of observedWindows) if (Date.now() - win.at > FRESH_MS) observedWindows.delete(id);
+      return { status: "ok", windows: windows.map(({ title, ...win }) => args.includeTitles ? { ...win, title } : win) };
+    }
+    if (command === "verify_application") {
+      return verify(() => bridge.findRunningApp(args.bundleId) && "application-running", "Launch was requested, but the application was not observed running.");
+    }
+    const window = currentWindow(args.windowId);
+    if (!window) return error("Window changed or expired. Get a fresh window list.");
+    if (command === "capture_target") return { status: "ok", bounds: window.bounds };
+    if (command === "inspect_ui") return inspect(window, args.includeText);
+    if (command === "prepare_action") return prepare(window, args.command, args.actionArgs);
+    return guardedWindow(window, (app, anchor) => {
+      const permit = prepared;
+      if (window.pid === process.pid) return error("Character OS controls require direct user input.");
+      if (!permit || permit.command !== command || permit.args !== JSON.stringify(args) || Date.now() - permit.at > FRESH_MS) {
+        clearPrepared();
+        return error("Desktop approval expired. Observe the target again.");
+      }
+      const bringForward = () => {
+        const current = getFrontmostApp()?.pid;
+        if (!current || (command !== "focus_window" && current !== window.pid && current !== process.pid)) return false;
+        return raise(window, app, anchor);
+      };
+      try {
+        if (command === "focus_window") return bringForward()
+          ? { status: "ok", verification: "frontmost-window" } : error("The exact window did not come to the foreground.");
+        if (command === "ui_element") return elementAction(window, app, anchor, args, bringForward);
+        if (!bringForward()) return error("Desktop input stopped because the target lost focus.");
+        return runInput(window, app, anchor, args, command, permit);
+      } finally {
+        clearPrepared();
+      }
+    });
+  }
+
+  function dispose() {
+    clearPrepared();
+    for (const id of trees.keys()) forgetTree(id);
+  }
+
+  return { run, dispose };
+}
+
+module.exports = { initComputerNative, KEY_CODES, MODIFIERS };
