@@ -786,7 +786,6 @@ function createChatService({
     }
 
     if (request.computerUse) {
-      detail = status === "error" ? "Computer Use request failed." : detail;
       // Keep the response available in both active UI surfaces during this app
       // session. Exclude potentially private desktop data from disk and replay.
       if (computerReplies.size >= 24) computerReplies.delete(computerReplies.keys().next().value);
@@ -1222,11 +1221,13 @@ function createChatService({
         finish(
           request,
           "error",
-          error instanceof ChatError
-            ? error.message
-            : timeout.aborted
-              ? "The model request timed out."
-              : "Could not reach the model endpoint.",
+          timeout.aborted
+            ? "The model request timed out."
+            : request.computerUse && error?.code !== "IMAGE_INPUT_REJECTED"
+              ? "Computer Use request failed."
+              : error instanceof ChatError
+                ? error.message
+                : "Could not reach the model endpoint.",
         );
       },
     );

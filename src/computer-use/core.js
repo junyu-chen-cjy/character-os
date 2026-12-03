@@ -27,7 +27,11 @@ const definitions = {
   get_running_apps: ["List currently running GUI apps and their bundle IDs. Agent sessions use list_agent_sessions.", object({})],
   get_active_app: ["Identify the foreground macOS application.", object({})],
   get_windows: ["List currently visible windows and their bounds. Optionally filter by an exact bundle ID. Observe the target with this tool before any other window tool.", object({ bundleId: BUNDLE })],
-  inspect_ui: ["Inspect the live Accessibility tree of a visible window. Returns short-lived element IDs and control state. Window contents require user confirmation.", object(target, ["windowId"])],
+  inspect_ui: ["Inspect the live Accessibility tree of a visible window. Optionally look for controls by label substring or AX role. Returns short-lived element IDs and control state. Window contents require user confirmation.", object({
+    ...target,
+    query: { type: "string", minLength: 1, maxLength: 100 },
+    role: { type: "string", pattern: "^AX[A-Za-z]+$", maxLength: 64 },
+  }, ["windowId"])],
   ui_element: ["Read or operate an Accessibility element from inspect_ui. Prefer this to coordinates. Use set_text to replace existing editable text. A control press can have external effects.", object({
     ...target, elementId: ELEMENT, operation: choice("press", "expand", "select", "focus", "read_text", "set_text"), text: TEXT,
   }, ["windowId", "elementId", "operation"])],
@@ -202,6 +206,13 @@ function createComputerUse({ adapter, getPreferences, onScopeStart = () => {}, o
       if (NATIVE_PREPARE.has(name)) {
         const result = await native.run("prepare_action", { windowId: args.windowId, command: name, actionArgs: args },
           AbortSignal.any([controller.signal, signal, AbortSignal.timeout(OP_TIMEOUT_MS)].filter(Boolean)));
+        if (result.status === "cancelled") close();
+        if (result.status !== "ok") return result;
+        label = result.target;
+      } else if (window) {
+        const result = await native.run("describe_window", { windowId: args.windowId },
+          AbortSignal.any([controller.signal, signal, AbortSignal.timeout(OP_TIMEOUT_MS)].filter(Boolean)));
+        if (result.status === "cancelled") close();
         if (result.status !== "ok") return result;
         label = result.target;
       }
@@ -232,12 +243,17 @@ function createComputerUse({ adapter, getPreferences, onScopeStart = () => {}, o
         || ["read_text", "read"].includes(args.operation);
       onStage(observing ? "observing" : "operating");
       if (name === "get_screen") captures++;
-      const result = await native.run(name, {
-        ...args,
-        ...(name === "get_windows" ? { includeTitles: !remote } : {}),
-        ...(name === "inspect_ui" ? { includeText: true } : {}),
-      }, runSignal);
-      if (result.status === "cancelled" || runSignal.aborted) {
+      let result;
+      try {
+        result = await native.run(name, {
+          ...args,
+          ...(name === "get_windows" ? { includeTitles: !remote } : {}),
+          ...(name === "inspect_ui" ? { includeText: true } : {}),
+        }, runSignal);
+      } catch (err) {
+        if (!runSignal.aborted) throw err;
+      }
+      if (runSignal.aborted || result.status === "cancelled") {
         close();
         return { status: "cancelled", error: "Computer Use stopped." };
       }

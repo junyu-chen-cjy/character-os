@@ -135,6 +135,7 @@
       "category": "public.app-category.developer-tools",
       "extendInfo": {
         "LSUIElement": true,
+        "NSScreenCaptureUsageDescription": "Character OS captures the window, region, or display you approve during a Computer Use chat.",
         "NSAppleEventsUsageDescription": "Character OS uses Apple Events only when you explicitly launch or delegate tasks to desktop coding agents.",
         "NSDesktopFolderUsageDescription": "Character OS searches files in your Desktop folder only when you use the file search tool.",
         "NSDocumentsFolderUsageDescription": "Character OS searches files in your Documents folder only when you use the file search tool.",

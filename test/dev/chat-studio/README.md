@@ -21,3 +21,10 @@ swiftc -module-cache-path /tmp/character-studio-swift-cache test/dev/chat-studio
 The Swift driver accepts `click X Y`, `scroll X Y DELTA`, `key KEYCODE`, `paste TEXT` and `resize PID X Y WIDTH HEIGHT`. Paste uses the system clipboard and preserves its previous plain-text value. The Python driver uses PyObjC Quartz and also supports `capture WINDOW_ID OUTPUT_PATH`. macOS Accessibility permission is needed for input, and Screen Recording permission is needed for capture. Use synthetic text and a dedicated desktop session when posting input.
 
 The packaging allowlist excludes these development tools and the compiled driver.
+
+### macOS Computer Use fixture
+
+`computer-use-fixture.swift` creates an isolated AppKit window with a counter and text field.
+Compile it inside a temporary app bundle with identifier `ai.junyuchen.characteros.fixture` and set its executable to the compiled fixture. Launch that bundle with `open -n -a <fixture-app> --args <temporary-directory>/fixture.json`. The fixture uses this file for synthetic state assertions.
+
+Run `ELECTRON_RUN_AS_NODE=1 "/Applications/Character OS.app/Contents/MacOS/Character OS" test/dev/chat-studio/computer-use-smoke.cjs <temporary-directory>` from the repo. The signed executable needs the existing Accessibility permission. The screenshot case additionally needs Screen Recording. The test checks the actual target window and uses the production ChatService and native worker against a local scripted SSE endpoint. The Node entry uses `sips` to check the captured JPEG dimensions. The optional `actions` argument runs only the approved action case. Restart the fixture before another run so the counter starts at zero.

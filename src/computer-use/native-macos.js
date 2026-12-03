@@ -57,7 +57,6 @@ function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, as
   const msgInt = objc.func("int objc_msgSend(void *, void *)");
   const msgUInt = objc.func("unsigned long objc_msgSend(void *, void *)");
   const msgByPid = objc.func("void *objc_msgSend(void *, void *, int)");
-  const activate = objc.func("bool objc_msgSend(void *, void *, unsigned long)");
   const cgEvent = appServices.func("void *CGEventCreate(void *)");
   // Register anonymous struct types to avoid duplicate names in the shared bridge.
   const location = appServices.func("CGEventGetLocation", CGPoint, ["void *"]);
@@ -114,6 +113,26 @@ function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, as
     return ref && getNumber(ref, 13, out) ? out[0] : null; // kCFNumberDoubleType
   }
 
+  function windowBounds(dict) {
+    const frame = dictionaryGet(dict, cfStr("kCGWindowBounds"));
+    if (!frame) return null;
+    const bounds = Object.fromEntries([["x", "X"], ["y", "Y"], ["width", "Width"], ["height", "Height"]]
+      .map(([key, field]) => [key, dictionaryNumber(frame, field)]));
+    return Object.values(bounds).every(Number.isFinite) ? bounds : null;
+  }
+
+  function frontWindowAt(point) {
+    return using(windowsInfo(1 | 16, 0), (list) => {
+      for (let index = 0; index < count(list); index++) {
+        const dict = itemAt(list, index);
+        if (dictionaryNumber(dict, "kCGWindowAlpha") === 0) continue;
+        const bounds = windowBounds(dict);
+        if (bounds && contains(bounds, point)) return dictionaryNumber(dict, "kCGWindowNumber");
+      }
+      return null;
+    });
+  }
+
   function listWindows(bundleId) {
     return using(windowsInfo(1 | 16, 0), (list) => { // On-screen, excluding desktop elements
       const windows = [];
@@ -124,11 +143,8 @@ function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, as
         const windowId = dictionaryNumber(dict, "kCGWindowNumber");
         const app = pid && runningApp(getInstance(pid));
         if (!app?.bundleId || (bundleId && app.bundleId !== bundleId) || !windowId) continue;
-        const frameDict = dictionaryGet(dict, cfStr("kCGWindowBounds"));
-        if (!frameDict) continue;
-        const bounds = Object.fromEntries([["x", "X"], ["y", "Y"], ["width", "Width"], ["height", "Height"]]
-          .map(([key, field]) => [key, dictionaryNumber(frameDict, field)]));
-        if (!Object.values(bounds).every(Number.isFinite) || bounds.width < 20 || bounds.height < 20) continue;
+        const bounds = windowBounds(dict);
+        if (!bounds || bounds.width < 20 || bounds.height < 20) continue;
         const title = readCFString(dictionaryGet(dict, cfStr("kCGWindowName")), 160) || "";
         windows.push({ windowId, pid, bundleId: app.bundleId, app: app.name, title, bounds });
       }
@@ -207,22 +223,33 @@ function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, as
     return readValue(el) ?? getBool(el, "AXValue");
   }
 
-  function collectTree(anchor) {
+  function collectTree(anchor, { query, role }) {
     const entries = [];
     const until = Date.now() + 3400;
+    const labelQuery = query?.toLocaleLowerCase();
+    let visited = 0;
     let truncated = false;
     function visit(el, indices, parentId) {
       assertRunning();
-      if (entries.length >= MAX_NODES || indices.length > MAX_DEPTH || Date.now() >= until) {
+      if (indices.length > MAX_DEPTH) { truncated = true; return; }
+      if (entries.length >= MAX_NODES || visited++ >= 200 || Date.now() >= until) {
         truncated = true;
         return;
       }
       const state = statusOf(el);
-      const id = randomUUID();
-      entries.push({ el: retain(el), indices, id, parentId, state });
+      let ancestor = parentId;
+      if ((!role || state.role === role) && (!labelQuery || state.title.toLocaleLowerCase().includes(labelQuery))) {
+        const id = randomUUID();
+        entries.push({ el: retain(el), indices, id, parentId, state });
+        ancestor = id;
+      }
       if (state.secure) return;
-      using(children(el, MAX_NODES - entries.length + 1), (list) => {
-        for (let i = 0, n = count(list); i < n && !truncated; i++) visit(itemAt(list, i), [...indices, i], id);
+      using(children(el, 60), (list) => {
+        const n = count(list);
+        for (let i = 0; i < n && visited < 200 && entries.length < MAX_NODES && Date.now() < until; i++) {
+          visit(itemAt(list, i), [...indices, i], ancestor);
+        }
+        if (n === 60 || visited >= 200 || entries.length >= MAX_NODES || Date.now() >= until) truncated = true;
       });
     }
 
@@ -250,9 +277,9 @@ function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, as
     assertRunning();
     const origin = getFrontmostApp()?.pid;
     if (origin !== window.pid) {
-      const instance = getInstance(window.pid);
-      if (!instance) return false;
-      if (setAttr(axApp, cfStr("AXFrontmost"), cfTrue) !== 0) activate(instance, selector("activateWithOptions:"), 0);
+      const running = bridge.findRunningApp(window.bundleId);
+      if (running?.pid !== window.pid) return false;
+      bridge.activateRunningApp(running, window.bundleId, axApp);
     }
     assertRunning();
     performAction(anchor, cfStr("AXRaise"));
@@ -300,7 +327,7 @@ function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, as
 
   function clearPrepared() {
     if (!prepared) return;
-    for (const el of prepared.hits || []) release(el);
+    for (const el of prepared.hits || []) if (el) release(el);
     if (prepared.focused) release(prepared.focused);
     prepared = null;
   }
@@ -322,11 +349,12 @@ function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, as
     }) || error("The target application is no longer available.");
   }
 
-  function inspect(window, includeText) {
+  function inspect(window, args) {
+    const { includeText } = args;
     return guardedWindow(window, (_app, anchor) => {
       forgetTree(window.windowId);
       if (trees.size >= 4) forgetTree(trees.keys().next().value);
-      const { entries, truncated } = collectTree(anchor);
+      const { entries, truncated } = collectTree(anchor, args);
       trees.set(window.windowId, { anchor: retain(anchor), entries, at: Date.now() });
       return {
         status: "ok", window: { ...window, title: includeText ? window.title : "" }, truncated,
@@ -366,7 +394,7 @@ function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, as
   function prepare(window, command, args) {
     clearPrepared();
     return guardedWindow(window, (app, anchor) => {
-      const label = getText(anchor, "AXTitle").slice(0, 120) || window.title;
+      const label = (anchor ? getText(anchor, "AXTitle").slice(0, 120) : "") || window.title;
       let control = "";
       if (args.elementId) {
         const result = withElement(window, anchor, args.elementId, (_el, state) => {
@@ -382,7 +410,14 @@ function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, as
           if (!contains(window.bounds, point)) return error("The input target is outside the observed window.");
           const el = hit(point, window);
           // An obscured target must first be brought forward by an explicit focus action.
-          if (!el) return error("The target point is obscured. Focus the window and observe it again.");
+          if (!el || !anchor) {
+            if (el) release(el);
+            if (getFrontmostApp()?.pid !== window.pid || frontWindowAt(point) !== window.windowId) {
+              return error("The target point is obscured. Focus the window and observe it again.");
+            }
+            hits.push(null);
+            continue;
+          }
           hits.push(el);
           if (!belongs(el, anchor)) return error("The point is over a different window.");
           const state = statusOf(el);
@@ -399,17 +434,17 @@ function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, as
           control = state.title || state.role;
         }
         prepared = {
-          command, args: JSON.stringify(args), hits, focused, at: Date.now(),
+          command, args: JSON.stringify(args), hits, focused, at: Date.now(), origin: getFrontmostApp()?.pid,
           valueBefore: command === "type_text" ? readValue(focused) : undefined,
         };
         return { status: "ok", target: { app: window.app, title: label, control } };
       } finally {
         if (!prepared) {
-          for (const el of hits) release(el);
+          for (const el of hits) if (el) release(el);
           if (focused) release(focused);
         }
       }
-    });
+    }, { allowMissingAnchor: command === "computer_mouse" });
   }
 
   function stateFingerprint(state, value) {
@@ -498,8 +533,12 @@ function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, as
       assertRunning();
       if (getFrontmostApp()?.pid !== window.pid) throw new Error("Desktop input stopped because the active app changed.");
     };
+    function matchesPoint(point, expected) {
+      if (!expected || !anchor) return frontWindowAt(point) === window.windowId;
+      return using(hit(point, window), (el) => equal(el, expected) && belongs(el, anchor));
+    }
     for (let i = 0; i < points.length; i++) {
-      if (!using(hit(points[i], window), (el) => equal(el, permit.hits[i]) && belongs(el, anchor))) {
+      if (!matchesPoint(points[i], permit.hits[i])) {
         return error("The control under the point changed. Observe it again.");
       }
     }
@@ -566,7 +605,7 @@ function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, as
             x: points[0].x + (points[1].x - points[0].x) * i / 8,
             y: points[0].y + (points[1].y - points[0].y) * i / 8,
           };
-          if (!using(hit(point, window), (el) => belongs(el, anchor))) throw new Error("The drag path left the verified window.");
+          if (frontWindowAt(point) !== window.windowId) throw new Error("The drag path left the verified window.");
           post(cgMouse(null, 6, point, 0), guard);
           last = point;
           pause(12);
@@ -611,7 +650,12 @@ function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, as
     const window = currentWindow(args.windowId);
     if (!window) return error("Window changed or expired. Get a fresh window list.");
     if (command === "capture_target") return { status: "ok", bounds: window.bounds };
-    if (command === "inspect_ui") return inspect(window, args.includeText);
+    if (command === "describe_window") {
+      const name = window.title || (bridge.isTrusted() ? guardedWindow(window, (_app, anchor) =>
+        ({ status: "ok", title: getText(anchor, "AXTitle").slice(0, 120) })).title : "");
+      return { status: "ok", target: { app: window.app, title: name } };
+    }
+    if (command === "inspect_ui") return inspect(window, args);
     if (command === "prepare_action") return prepare(window, args.command, args.actionArgs);
     return guardedWindow(window, (app, anchor) => {
       const permit = prepared;
@@ -622,8 +666,9 @@ function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, as
       }
       const bringForward = () => {
         const current = getFrontmostApp()?.pid;
-        if (!current || (command !== "focus_window" && current !== window.pid && current !== process.pid)) return false;
-        return raise(window, app, anchor);
+        if (!current || (current !== window.pid && current !== process.pid
+          && (command !== "focus_window" || current !== permit.origin))) return false;
+        return anchor ? raise(window, app, anchor) : current === window.pid;
       };
       try {
         if (command === "focus_window") return bringForward()
@@ -634,7 +679,7 @@ function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, as
       } finally {
         clearPrepared();
       }
-    });
+    }, { allowMissingAnchor: command === "computer_mouse" });
   }
 
   function dispose() {

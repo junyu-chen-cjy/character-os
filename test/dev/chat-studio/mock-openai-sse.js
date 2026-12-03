@@ -172,6 +172,10 @@ const server = http.createServer((req, res) => {
   res.end("Not found");
 });
 
-server.listen(PORT, "127.0.0.1", () => {
-  console.log(`MOCK_SSE_READY http://127.0.0.1:${server.address().port}/v1`);
-});
+if (require.main === module) {
+  server.listen(PORT, "127.0.0.1", () => {
+    console.log(`MOCK_SSE_READY http://127.0.0.1:${server.address().port}/v1`);
+  });
+}
+
+module.exports = { writeSse };

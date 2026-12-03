@@ -164,6 +164,11 @@ async function requestReply({ endpoint, model, reasoningEffort, apiKey, messages
     } else {
       await response.body?.cancel();
     }
+    if ([400, 415, 422].includes(response.status) && messages.some((message) =>
+      Array.isArray(message.content) && message.content.some((part) => part?.type === "image_url")
+    )) {
+      throw new ChatError("The model endpoint rejected the image request. Check image input support in the model profile.", { code: "IMAGE_INPUT_REJECTED" });
+    }
     if (hasTools && (response.status === 400 || response.status === 422 || response.status === 501)) {
       throw new ChatError(
         `The model endpoint returned HTTP ${response.status} when tool calling was enabled.`,
