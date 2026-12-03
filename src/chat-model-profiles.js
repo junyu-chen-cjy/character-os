@@ -52,7 +52,7 @@ function loadProfiles(saved) {
   throw new ChatError("The model settings file is invalid.");
 }
 
-function publicProfile({ id, name, baseUrl, model, systemPrompt, effort, encryptedKey }) {
+function publicProfile({ id, name, baseUrl, model, systemPrompt, effort, encryptedKey, imageInput }) {
   return {
     id,
     name,
@@ -61,12 +61,13 @@ function publicProfile({ id, name, baseUrl, model, systemPrompt, effort, encrypt
     systemPrompt,
     effort,
     hasKey: Boolean(encryptedKey),
+    imageInput: imageInput === true,
     supportedEfforts: getSupportedReasoningEfforts({ baseUrl, model, effort }),
   };
 }
 
 function validateModelProfile(input, existing, encryptKey) {
-  const { systemPrompt, apiKey, clearKey } = input;
+  const { systemPrompt, apiKey, clearKey, imageInput } = input;
   const baseUrl = typeof input.baseUrl === "string" ? input.baseUrl.trim() : "";
   const model = typeof input.model === "string" ? input.model.trim() : "";
   const name = typeof input.name === "string" ? (input.name.trim() || model).slice(0, 100) : model.slice(0, 100);
@@ -74,13 +75,16 @@ function validateModelProfile(input, existing, encryptKey) {
   if (!baseUrl || baseUrl.length > 2048 || !model || model.length > 512 || !EFFORTS.has(effort)
       || typeof systemPrompt !== "string" || systemPrompt.length > 16000
       || typeof apiKey !== "string" || apiKey.length > 4096 || /[^\x21-\x7e]/.test(apiKey)
-      || typeof clearKey !== "boolean") {
+      || typeof clearKey !== "boolean" || (imageInput !== undefined && typeof imageInput !== "boolean")) {
     throw new ChatError("Enter a Base URL and Model ID and check the other fields.");
   }
   const endpoint = parseEndpoint(baseUrl);
   const sameEndpoint = existing?.baseUrl && parseEndpoint(existing.baseUrl) === endpoint;
   const encryptedKey = apiKey ? encryptKey(apiKey) : (sameEndpoint && !clearKey ? existing.encryptedKey : "");
-  return { id: existing?.id || randomUUID(), name, baseUrl, model, systemPrompt, effort, encryptedKey };
+  return {
+    id: existing?.id || randomUUID(), name, baseUrl, model, systemPrompt, effort, encryptedKey,
+    imageInput: imageInput === undefined ? Boolean(sameEndpoint && existing.model === model && existing.imageInput === true) : imageInput,
+  };
 }
 
 async function discoverCompatibleModels({ baseUrl, apiKey, fetchFn = fetch }) {

@@ -4923,12 +4923,30 @@ function buildMemoryWorkingContext() {
   }
 }
 
+const computerUseStopShortcut = "Command+Alt+Shift+Escape";
+let ownsComputerUseShortcut = false;
+const computerUse = require("./computer-use/core").createComputerUse({
+  adapter: isMac ? require("./computer-use/platform-macos").createMacComputerUseAdapter({
+    screen, nativeImage, clipboard, systemPreferences, platformAdapter,
+  }) : null,
+  getPreferences: () => _settingsController.getSnapshot(),
+  onScopeStart(stop) {
+    try { ownsComputerUseShortcut = globalShortcut.register(computerUseStopShortcut, stop); } catch {}
+  },
+  onScopeEnd() {
+    if (!ownsComputerUseShortcut) return;
+    globalShortcut.unregister(computerUseStopShortcut);
+    ownsComputerUseShortcut = false;
+  },
+});
+
 const chatService = require("./chat-service").createChatService({
   app,
   safeStorage,
   shell,
   getLang: () => lang,
   toolsRegistry: personalAgentTools,
+  computerUse,
   telemetry,
   memoryCore,
   memoryExtractor,
@@ -5401,6 +5419,13 @@ const settingsSizePreviewSession = createSettingsSizePreviewSession({
 });
 
 const settingsIpcRuntime = registerSettingsIpc({
+  getComputerUsePermissions: () => computerUse.permissions(),
+  async openComputerUsePermission(kind) {
+    if (kind === "accessibility") return platformAdapter.openAccessibilitySettings();
+    await shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture");
+    return { status: "ok" };
+  },
+  stopComputerUse: () => chatService.stopComputerUse(),
   productSettings: {
     isAgentAvailable: isProductAgent,
     openModelSettings: () => chatWindow.openModelSettings(),

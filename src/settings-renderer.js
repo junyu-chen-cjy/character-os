@@ -270,6 +270,46 @@ core.tabs.models = { render(parent) {
   ]);
 } };
 
+function renderComputerUse(parent) {
+  if (!core.i18n.IS_MAC) return;
+  const permissionRows = ["accessibility", "screenRecording"].map((kind) => {
+    const row = helpers.buildSettingRow({
+      labelKey: kind === "accessibility" ? "computerUseAccessibility" : "computerUseScreenRecording",
+    });
+    const status = document.createElement("span");
+    status.className = "row-desc";
+    status.setAttribute("role", "status");
+    row.controlElement.append(status);
+    const button = helpers.buildButton({ labelKey: "computerUseOpenSettings", tone: "quiet" });
+    helpers.attachActivation(button, () => window.settingsAPI.openComputerUsePermission(kind));
+    row.controlElement.append(button);
+    return { row: row.element, status, kind };
+  });
+  const refresh = async () => {
+    const permissions = await window.settingsAPI.getComputerUsePermissions();
+    for (const { kind, status } of permissionRows) {
+      status.textContent = t(permissions[kind] === true ? "computerUseGranted" : "computerUseMissing");
+    }
+    return { status: "ok" };
+  };
+  const stop = helpers.buildSettingRow({
+    labelKey: "computerUseStop",
+    descriptionKey: "computerUseStopDesc",
+  });
+  const refreshButton = helpers.buildButton({ labelKey: "computerUseCheck", tone: "quiet" });
+  helpers.attachActivation(refreshButton, refresh);
+  const stopButton = helpers.buildButton({ labelKey: "computerUseStop", tone: "neutral" });
+  helpers.attachActivation(stopButton, () => window.settingsAPI.stopComputerUse());
+  stop.controlElement.append(refreshButton, stopButton);
+  section(parent, "computerUseTitle", [
+    switchRow("computerUseEnabled", "computerUseEnabled", { descKey: "computerUseEnabledDesc" }),
+    switchRow("computerUseRemoteImages", "computerUseRemoteImages", { descKey: "computerUseRemoteImagesDesc" }),
+    ...permissionRows.map(({ row }) => row),
+    stop.element,
+  ]);
+  void refresh().catch(() => {});
+}
+
 core.tabs.agents = { render(parent) {
   pageHeader(parent, "productAgents", "productAgentsSubtitle");
   section(parent, "productAgents", agents.map(buildAgentRow));
@@ -278,6 +318,7 @@ core.tabs.agents = { render(parent) {
     ...(core.readers.readAgentIntegrationInstalled("codex") ? [buildCodexModeRow()] : []),
   ]);
   renderPermissions(parent, { includeCodexLink: false });
+  renderComputerUse(parent);
 } };
 
 core.tabs.data = { render(parent) {

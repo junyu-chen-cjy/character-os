@@ -102,6 +102,12 @@
       toolStatusDone: "已完成",
       toolStatusError: "失败",
       toolStatusCancelled: "已取消",
+      modalImageInput: "模型支持图像输入",
+      computerObserving: "正在观察",
+      computerOperating: "正在操作",
+      computerDone: "操作成功",
+      computerStopped: "已停止",
+      computerUnverified: "结果待验证",
       // Memory Provenance & Drawer
       memProvUsed: "参考了 {n} 条记忆",
       memProvWritten: "写入 {n} 条记忆",
@@ -268,6 +274,12 @@
       toolStatusDone: "Done",
       toolStatusError: "Failed",
       toolStatusCancelled: "Cancelled",
+      modalImageInput: "Model supports image input",
+      computerObserving: "Observing",
+      computerOperating: "Operating",
+      computerDone: "Succeeded",
+      computerStopped: "Stopped",
+      computerUnverified: "Result unverified",
       memProvUsed: "Used {n} memor{ies}",
       memProvWritten: "Saved {n} memor{ies}",
       memProvAuto: "Auto-extracted {n} memor{ies}",
@@ -642,6 +654,7 @@
     el("modal-effort").options[0].textContent = t("modalProviderDefault");
     el("lbl-modal-key").textContent = t("modalApiKey");
     el("lbl-modal-clear-key").textContent = t("modalClearKey");
+    el("lbl-modal-image-input").textContent = t("modalImageInput");
     el("lbl-modal-sysprompt").textContent = t("modalSysPrompt");
     el("btn-modal-cancel").textContent = t("cancelBtn");
     el("btn-modal-save").textContent = t("modalSave");
@@ -843,6 +856,13 @@
   function describeToolHeadline(step) {
     const dict = isZh() ? TOOL_LABELS_ZH : TOOL_LABELS_EN;
     const baseName = dict[step.tool] || step.tool || "Tool";
+    if (step.computerUse) {
+      const key = {
+        confirming: "statusConfirming", cancelled: "computerStopped", done: "computerDone",
+        error: "toolStatusError", unverified: "computerUnverified",
+      }[step.status] || (step.stage === "operating" ? "computerOperating" : "computerObserving");
+      return `${baseName} · ${t(key)}`;
+    }
 
     if (step.tool === "system" && step.code === "tools-unsupported") {
       return t("toolUnsupported");
@@ -2642,6 +2662,7 @@
     el("modal-key-hint").textContent = target?.hasKey ? t("modalKeySavedHint") : t("modalKeyHint");
     el("modal-clear-key").checked = false;
     el("modal-clear-key-wrap").hidden = !target?.hasKey;
+    el("modal-image-input").checked = target?.imageInput === true;
     el("modal-sys-prompt").value = target?.systemPrompt || "";
     el("modal-discovered-select").hidden = true;
     el("btn-modal-default-profile").disabled = !modalProfileId || modalProfileId === state?.defaultModelId;
@@ -2674,6 +2695,7 @@
       apiKey: el("modal-api-key").value,
       clearKey: el("modal-clear-key").checked,
       systemPrompt: el("modal-sys-prompt").value,
+      imageInput: el("modal-image-input").checked,
     };
   }
 

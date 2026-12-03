@@ -90,6 +90,7 @@ function createMacComputerUseAdapter({ screen, nativeImage, clipboard, systemPre
     let native;
     async function run(command, args, signal) {
       signal?.throwIfAborted();
+      if (command === "get_computer_environment") return { status: "ok", platform: "macOS", release: os.release(), architecture: process.arch, permissions: permissions() };
       if (command === "get_displays") return { status: "ok", coordinateSpace: "macOS global logical points, top-left origin", displays: displays() };
       if (command === "computer_clipboard") {
         if (args.operation === "write") {

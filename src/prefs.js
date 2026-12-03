@@ -397,6 +397,8 @@ const SCHEMA = {
   // Companion Chat Panel: auto-expand from compact bar to full conversation
   // immediately upon sending a message (can be turned off in Settings).
   showPetTelemetry: { type: "boolean", default: true },
+  computerUseEnabled: { type: "boolean", default: false },
+  computerUseRemoteImages: { type: "boolean", default: false },
   chatAutoExpandOnSend: { type: "boolean", default: true },
   // #1275: controls the pet body (render + hit windows). Default ON keeps
   // it above normal windows and macOS fullscreen apps. OFF lets windows cover

@@ -22,6 +22,7 @@ const choice = (...values) => ({ type: "string", enum: values });
 const target = { windowId: WINDOW };
 const region = object({ x: COORD, y: COORD, width: SIZE, height: SIZE }, ["x", "y", "width", "height"]);
 const definitions = {
+  get_computer_environment: ["Get the computer platform, OS release, architecture and desktop permission status.", object({})],
   get_displays: ["Get displays and global macOS logical coordinate mapping.", object({})],
   get_running_apps: ["List currently running GUI apps and their bundle IDs. Agent sessions use list_agent_sessions.", object({})],
   get_active_app: ["Identify the foreground macOS application.", object({})],
@@ -48,7 +49,7 @@ const definitions = {
   })],
 };
 
-const METADATA = new Set(["get_displays", "get_running_apps", "get_active_app", "get_windows"]);
+const METADATA = new Set(["get_computer_environment", "get_displays", "get_running_apps", "get_active_app", "get_windows"]);
 const NATIVE_PREPARE = new Set(["focus_window", "ui_element", "computer_mouse", "press_keys", "type_text"]);
 const formError = (message) => ({ status: "error", error: message });
 
@@ -255,7 +256,6 @@ function createComputerUse({ adapter, getPreferences, onScopeStart = () => {}, o
     return {
       prepare, execute, close, revoke,
       enabled: policy().enabled,
-      canUseImages: imageInput === true && (!remote || policy().remoteImages),
       canSendImages: () => !closed && policy().enabled && (!remote || policy().remoteImages),
     };
   }

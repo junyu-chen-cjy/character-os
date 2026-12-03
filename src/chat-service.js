@@ -93,7 +93,7 @@ function buildReadOnlyRegistry(toolsRegistry) {
   if (!toolsRegistry || typeof toolsRegistry !== "object") return {};
   const filtered = {};
   for (const [name, tool] of Object.entries(toolsRegistry)) {
-    if (!SIDE_EFFECT_TOOLS.has(name)) {
+    if (!SIDE_EFFECT_TOOLS.has(name) && !tool.noReplay) {
       filtered[name] = tool;
     }
   }
@@ -128,6 +128,12 @@ function summarizeStepForUi(step) {
   if (step.error) out.error = redactTokenStrings(String(step.error)).slice(0, 300);
   if (step.preservedSideEffect) out.preservedSideEffect = true;
   if (step.status === "confirming" && step.confirmation) out.confirmation = step.confirmation;
+
+  if (step.computerUse) {
+    out.computerUse = true;
+    if (step.result?.verification) out.safeResult = { verification: step.result.verification };
+    return out;
+  }
 
   if (step.args && typeof step.args === "object" && Object.keys(step.args).length > 0) {
     out.safeArgs = sanitizeToolValue(step.args);
@@ -257,6 +263,7 @@ function createChatService({
   shell,
   getLang,
   toolsRegistry,
+  computerUse,
   telemetry,
   memoryCore = null,
   memoryExtractor = null,
@@ -266,6 +273,7 @@ function createChatService({
   onSendStarted = null,
   debugLog = null,
 } = {}) {
+  const computerReplies = new Map();
   const hasToolsRegistry = Boolean(toolsRegistry && typeof toolsRegistry === "object" && Object.keys(toolsRegistry).length > 0);
   let history = null;
   let settings = null;
@@ -770,21 +778,37 @@ function createChatService({
     }
     pendingConfirmations.clear();
 
+    request.desktop?.close();
     const session = findSession(request.sessionId);
     if (!session) {
       notifyChanged("stream-finished");
       return;
     }
 
+    if (request.computerUse) {
+      detail = status === "error" ? "Computer Use request failed." : detail;
+      // Keep the response available in both active UI surfaces during this app
+      // session. Exclude potentially private desktop data from disk and replay.
+      if (computerReplies.size >= 24) computerReplies.delete(computerReplies.keys().next().value);
+    }
     const savedSteps = Array.isArray(request.steps) && request.steps.length
-      ? request.steps.map((s) => (s.status === "confirming" ? { ...s, status: "cancelled" } : s))
+      ? request.steps.map((s) => {
+        if (request.computerUse) {
+          const { id, tool, status: stepStatus, stage, computerUse } = s;
+          return { id, tool, stage, computerUse, status: ["confirming", "running"].includes(stepStatus) ? "cancelled" : stepStatus };
+        }
+        return s.status === "confirming" ? { ...s, status: "cancelled" } : s;
+      })
       : undefined;
     const memoryFeedback = summarizeMemoryFeedback(request);
     const assistantMsgId = createMsgId();
     const assistant = {
       id: assistantMsgId,
       role: "assistant",
-      text: request.text,
+      text: request.computerUse
+        ? (/^zh/i.test(getLang?.() || "") ? "电脑操作回复仅在当前应用进程中可见。" : "Computer Use reply was available for this app session.")
+        : request.text,
+      ...(request.computerUse ? { computerUse: true } : {}),
       createdAt: Date.now(),
       model: request.modelConfig?.model || "",
       ...(request.modelConfig?.reasoningEffort ? { effort: request.modelConfig.reasoningEffort } : {}),
@@ -796,6 +820,7 @@ function createChatService({
       ...(memoryFeedback ? { memoryFeedback } : {}),
     };
 
+    if (request.computerUse) computerReplies.set(assistantMsgId, request.text || assistant.text);
     try {
       updateSessionRecord({
         ...session,
@@ -811,6 +836,7 @@ function createChatService({
     if (
       status === "done"
       && !request.regenerate
+      && !request.computerUse
       && !request.isTemporary
       && !request.chatMemoryDisabled
       && !session.memoryDisabled
@@ -921,7 +947,7 @@ function createChatService({
     const isRemoteEndpoint = !isLocalEndpointUrl(endpoint);
 
     const messages = contextMessages
-      .filter((item) => item.text && !(isRemoteEndpoint && item.localOnly))
+      .filter((item) => item.text && !item.computerUse && !(isRemoteEndpoint && item.localOnly))
       .map((item) => ({ role: item.role, content: item.text }));
     const latestUserText = messages.findLast((m) => m.role === "user")?.content || "";
     const isTemporary = Boolean(session.temporary);
@@ -996,6 +1022,14 @@ function createChatService({
         rounds: 0,
       },
     };
+    if (computerUse && !regenerate) {
+      request.desktop = computerUse.beginTurn({
+        endpoint,
+        imageInput: profile.imageInput,
+        language: getLang?.(),
+        stop: () => stop({ sessionId: session.id }),
+      });
+    }
     active = request;
     lastStreamMetrics = request.metrics;
     notice = "";
@@ -1085,7 +1119,7 @@ function createChatService({
     });
 
     const effectiveRegistry = !regenerate
-      ? toolsRegistry
+      ? { ...toolsRegistry, ...(request.desktop?.enabled ? computerUse.tools : {}) }
       : (allowReadOnlyTools ? buildReadOnlyRegistry(toolsRegistry) : null);
     const useAgentTurn = Boolean(
       effectiveRegistry
@@ -1120,6 +1154,8 @@ function createChatService({
           isRemoteEndpoint,
           chatMemoryDisabled,
           workingContext,
+          computerUse: request.desktop,
+          onComputerUse: () => { request.computerUse = true; },
         },
         registry: effectiveRegistry,
         signal: combinedSignal,
@@ -1175,14 +1211,14 @@ function createChatService({
       })();
 
     void runPromise.then(
-      () => {
+      (result) => {
         request.metrics.completedAt = Date.now();
         try { debugLog?.("stream-finished", request.metrics); } catch {}
-        finish(request, "done");
+        finish(request, result?.computerUseStopped ? "stopped" : "done");
       },
       (error) => {
         request.metrics.completedAt = Date.now();
-        try { debugLog?.("stream-error", { ...request.metrics, error: error?.message || "" }); } catch {}
+        try { debugLog?.("stream-error", { ...request.metrics, error: request.computerUse ? "Computer Use request failed." : error?.message || "" }); } catch {}
         finish(
           request,
           "error",
@@ -1304,7 +1340,7 @@ function createChatService({
 
     // Never auto-repeat already completed side-effect tools!
     const completedSideEffects = (replacedAssistant?.steps || []).filter(
-      (s) => s && s.status === "done" && SIDE_EFFECT_TOOLS.has(s.tool),
+      (s) => s && ((s.status === "done" && SIDE_EFFECT_TOOLS.has(s.tool)) || s.computerUse),
     );
     const canUseReadOnlyTools = Boolean(
       allowReadOnlyTools
@@ -1402,12 +1438,13 @@ function createChatService({
     const session = history.sessions.find((item) => item.id === history.selectedId);
     const messages = (session?.messages || []).map((message) => {
       if (message.role !== "assistant") return message;
-      if (!renderedCache.has(message)) renderedCache.set(message, markdownRenderer.render(message.text));
+      const text = computerReplies.get(getMessageId(message)) ?? message.text;
+      if (!renderedCache.has(message) && !message.computerUse) renderedCache.set(message, markdownRenderer.render(text));
       return {
         id: getMessageId(message),
         role: "assistant",
-        html: renderedCache.get(message),
-        text: message.text,
+        html: renderedCache.get(message) ?? markdownRenderer.render(text),
+        text,
         status: message.status,
         detail: message.detail,
         ...(Array.isArray(message.steps) && message.steps.length ? { steps: message.steps } : {}),
@@ -1491,12 +1528,13 @@ function createChatService({
           localOnly: Boolean(message.localOnly),
         };
       }
-      if (!renderedCache.has(message)) renderedCache.set(message, markdownRenderer.render(message.text));
+      const text = computerReplies.get(getMessageId(message)) ?? message.text;
+      if (!renderedCache.has(message) && !message.computerUse) renderedCache.set(message, markdownRenderer.render(text));
       return {
         id: msgId,
         role: "assistant",
-        html: renderedCache.get(message),
-        text: message.text,
+        html: renderedCache.get(message) ?? markdownRenderer.render(text),
+        text,
         createdAt: message.createdAt || null,
         model: message.model || "",
         effort: message.effort || "",
@@ -1632,6 +1670,7 @@ function createChatService({
     regenerate,
     editUserMessage,
     stop,
+    stopComputerUse: () => { if (active?.computerUse) stop({ sessionId: active.sessionId }); },
     confirmTool,
     openFileFromUi,
     openLink,

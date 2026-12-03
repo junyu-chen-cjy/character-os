@@ -10,12 +10,14 @@ const PRODUCT_SETTINGS_CHANNELS = new Set([
   "settings:get-startup-render-state", "settings:list-themes", "settings:list-agents",
   "settings:begin-size-preview", "settings:preview-size", "settings:end-size-preview",
   "settings:get-size-context",
+  "settings:computer-use-permissions", "settings:computer-use-open-permission", "settings:computer-use-stop",
   "settings:memory-get", "settings:memory-save-identity", "settings:memory-save-settings",
   "settings:memory-consolidate", "settings:memory-export", "settings:memory-open-workspace",
 ]);
 const PRODUCT_SETTINGS_KEYS = new Set([
   "lang", "openAtLogin", "soundMuted", "size", "keepSizeAcrossDisplays",
   "petAlwaysOnTop", "fullscreenAutoHide", "destructiveActionReminder", "permissionBubblesEnabled",
+  "computerUseEnabled", "computerUseRemoteImages",
 ]);
 const PRODUCT_AGENT_COMMANDS = new Set([
   "installAgentIntegration", "uninstallAgentIntegration", "setAgentFlag", "setAgentPermissionMode",
@@ -494,6 +496,24 @@ function registerSettingsIpc(options = {}) {
   }
 
   handle("settings:get-snapshot", () => settingsController.getSnapshot());
+  handle("settings:computer-use-permissions", (event) => {
+    const rejected = rejectUntrustedSettingsEvent(event);
+    return rejected || options.getComputerUsePermissions?.() || { supported: false };
+  });
+  handle("settings:computer-use-open-permission", (event, kind) => {
+    const rejected = rejectUntrustedSettingsEvent(event);
+    if (rejected) return rejected;
+    if (options.getComputerUsePermissions?.().supported !== true || !["accessibility", "screenRecording"].includes(kind)) {
+      return { status: "error", message: "This macOS permission is unavailable." };
+    }
+    return options.openComputerUsePermission(kind);
+  });
+  handle("settings:computer-use-stop", (event) => {
+    const rejected = rejectUntrustedSettingsEvent(event);
+    if (rejected) return rejected;
+    options.stopComputerUse?.();
+    return { status: "ok" };
+  });
   handle("settings:memory-get", (event) => {
     const rejected = rejectUntrustedSettingsEvent(event);
     if (rejected) return rejected;
@@ -716,7 +736,7 @@ function registerSettingsIpc(options = {}) {
     const rejected = rejectUntrustedSettingsEvent(event);
     return rejected || roamFenceSettings.clearFence();
   });
-  handle("settings:update", (event, payload) => {
+  handle("settings:update", async (event, payload) => {
     if (!payload || typeof payload !== "object") {
       return { status: "error", message: "settings:update payload must be { key, value }" };
     }
@@ -749,7 +769,11 @@ function registerSettingsIpc(options = {}) {
         message: "mobile permission preview is gated; use the setMobilePermissionPreviewEnabled command",
       };
     }
-    return settingsController.applyUpdate(payload.key, payload.value);
+    const result = await settingsController.applyUpdate(payload.key, payload.value);
+    if (result?.status === "ok" && payload.value === false && ["computerUseEnabled", "computerUseRemoteImages"].includes(payload.key)) {
+      options.stopComputerUse?.();
+    }
+    return result;
   });
   handle("settings:begin-size-preview", () => settingsSizePreviewSession.begin());
   handle("settings:preview-size", (_event, value) => {

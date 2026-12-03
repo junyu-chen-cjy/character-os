@@ -43,6 +43,15 @@ const STRINGS = {
     clearKey: "Remove saved key",
     systemPrompt: "System Prompt",
     systemPromptPlaceholder: "Optional system instructions",
+    modelImageInput: "Model supports image input",
+    computerObserving: "Observing",
+    computerOperating: "Operating",
+    computerConfirming: "Waiting for confirmation",
+    computerDone: "Succeeded",
+    computerError: "Failed",
+    computerStopped: "Stopped",
+    computerUnverified: "Result unverified",
+    computerApprove: "Approve",
     cancel: "Cancel",
     save: "Save",
     unreachable: "Could not reach the command window.",
@@ -144,6 +153,15 @@ const STRINGS = {
     clearKey: "移除已保存密钥",
     systemPrompt: "系统提示词",
     systemPromptPlaceholder: "可选的全局指令",
+    modelImageInput: "模型支持图像输入",
+    computerObserving: "正在观察",
+    computerOperating: "正在操作",
+    computerConfirming: "等待确认",
+    computerDone: "操作成功",
+    computerError: "操作失败",
+    computerStopped: "已停止",
+    computerUnverified: "结果待验证",
+    computerApprove: "批准",
     cancel: "取消",
     save: "保存",
     unreachable: "无法连接指令窗口。",
@@ -245,6 +263,15 @@ const STRINGS = {
     clearKey: "移除已儲存金鑰",
     systemPrompt: "系統提示詞",
     systemPromptPlaceholder: "可選的全域指令",
+    modelImageInput: "模型支援影像輸入",
+    computerObserving: "正在觀察",
+    computerOperating: "正在操作",
+    computerConfirming: "等待確認",
+    computerDone: "操作成功",
+    computerError: "操作失敗",
+    computerStopped: "已停止",
+    computerUnverified: "結果待驗證",
+    computerApprove: "核准",
     cancel: "取消",
     save: "儲存",
     unreachable: "無法連接指令視窗。",
@@ -377,6 +404,7 @@ function applyLocaleChrome() {
   el("lbl-model-id").textContent = t("modelId");
   el("lbl-api-key").textContent = t("apiKey");
   el("lbl-clear-key").textContent = t("clearKey");
+  el("lbl-model-image-input").textContent = t("modelImageInput");
   el("lbl-system-prompt").textContent = t("systemPrompt");
   el("system-prompt").placeholder = t("systemPromptPlaceholder");
   el("cancel-settings").textContent = t("cancel");
@@ -530,6 +558,13 @@ function isPristine() {
 }
 
 function stepHeadline(step) {
+  if (step.computerUse) {
+    const key = {
+      confirming: "computerConfirming", cancelled: "computerStopped", done: "computerDone",
+      error: "computerError", unverified: "computerUnverified",
+    }[step.status] || (step.stage === "operating" ? "computerOperating" : "computerObserving");
+    return t(key);
+  }
   if (step.tool === "system" && step.code === "tools-unsupported") return t("stepToolsUnsupported");
   if (step.status === "confirming") {
     if (step.confirmation?.action === "interrupt") return t("stop");
@@ -740,7 +775,7 @@ function renderStepsBlock(steps) {
       const okBtn = document.createElement("button");
       okBtn.type = "button";
       okBtn.className = "ui-btn primary";
-      okBtn.textContent = t(editable ? "stepConfirmSend"
+      okBtn.textContent = t(c.action === "computer_use" ? "computerApprove" : editable ? "stepConfirmSend"
         : c.action === "create_project" ? "confirmCreate"
           : c.action === "interrupt" ? "stop"
             : c.action === "share_telemetry_project_names" ? "shareProjectNames"
@@ -1241,6 +1276,7 @@ function editProfile(id) {
   el("key-hint").textContent = profile.hasKey ? t("keySavedHint") : t("keyHint");
   el("clear-key").checked = false;
   el("clear-key-row").hidden = !profile.hasKey;
+  el("model-image-input").checked = profile.imageInput === true;
   el("system-prompt").value = profile.systemPrompt || "";
   el("remove-profile").hidden = !editingProfileId;
   el("make-default-profile").hidden = !editingProfileId || editingProfileId === state.defaultModelId;
@@ -1560,6 +1596,7 @@ function profileInput() {
     apiKey: el("api-key").value,
     clearKey: el("clear-key").checked,
     systemPrompt: el("system-prompt").value,
+    imageInput: el("model-image-input").checked,
   };
 }
 
