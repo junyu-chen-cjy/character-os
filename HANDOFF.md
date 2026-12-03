@@ -1,4 +1,14 @@
-# Character OS · Chat Studio v1 交接
+# Character OS · 开发交接
+
+## 2026-12-03 · Computer Use v1
+
+分支 `feature/character-computer-use-v1` 从 `e0146952` 建立。实现 checkpoint 为 `9343ef8b`、`c0f850a0` 和 `ef9ae037`。产品路线见 [Character OS 产品路线](docs/project/character-os-roadmap.md)。
+
+- **能力**。桌宠聊天和 Chat Studio 共用 Computer Use Core。macOS 适配器按需枚举显示器、前台应用和可见窗口，查询位置与缩放，读取或筛选 Accessibility 树，操作控件，对目标窗口使用鼠标、键盘和纯文本剪贴板，按范围截取窗口、区域或显示器。打开文件与目录沿用文件工具，Codex 和 Antigravity 优先走原生 Agent 工具。返回结果区分已验证和待验证。
+- **权限**。Settings → AI 编程工具 → 电脑操作默认关闭，可查看辅助功能和屏幕录制状态。读取界面、查看截图和可能产生副作用的操作通过聊天确认。可从任一聊天或 Settings 停止，也可在操作期间使用 ⌘⌥⇧Esc（快捷键可注册时）。每轮最多 12 步、2 分钟、2 张截图。应用或指针变化会在目标复核时中断可能冲突的输入。聊天历史只保留操作状态，桌面结果和对应回复仅在当前应用进程可见。
+- **模型**。文本模型使用结构化 Accessibility 信息。截图需勾选模型配置的「模型支持图像输入」，远程端点还需打开「允许向远程模型发送截图」。每张截图的确认卡列出范围和目的端点。模型必须兼容 OpenAI 风格的工具调用和图像消息。localhost 按端点归类为回环连接，用户配置的网关是否继续转发由该网关决定。
+- **实机**。使用签名的 Character OS 二进制、隔离 AppKit 窗口及本地 Mock SSE。实际核实前台应用和窗口枚举、目标 Accessibility 树、920×534 的 Retina 窗口截图。生产 ChatService 的拒绝、停止均未点击。批准动作在组合自动化中遇到前台切换和测试端点重用问题，未取得修复后整轮通过记录。使用现有激活路径修复后，独立实机验证了精确前台窗口、按钮计数从 0 到 1，以及键入并回读中英文。344 项定向测试及原 Chat Studio SSE 冒烟通过，覆盖原生 Agent、权限、历史隔离和图像消息。未实测真实远程视觉端点、多显示器、最小化窗口和每种快捷键。
+- **部署**。已用 `npm run deploy:mac` 签名部署至 `/Applications/Character OS.app`，签名为 `Character OS Local Development`，designated requirement 一致，4 个 Helper 校验通过，CDHash `8f05b17446c00277c90ecdc3c93393a0a43c0302`，健康接口 HTTP 200。正式包中 20 个本轮变更的业务文件与代码一致。聊天、模型配置校验值一致，原有 4 条记忆相关记录、9,847 条用量和 4,288 条生成记录全部核对匹配。保留在功能分支，等待用户体验验收。
 
 ## 2026-12-03 · Chat Studio v1 交付
 
