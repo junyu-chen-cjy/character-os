@@ -169,18 +169,18 @@ function createPlatformAdapter({
     return null;
   }
 
-  async function launchApp({ bundleId, appPath, signal }) {
+  async function launchApp({ bundleId, appPath, signal, background = false }) {
     if (!isMac) return { status: "unsupported" };
     const args = bundleId ? ["-b", bundleId] : (appPath ? [appPath] : []);
     if (!args.length) return { status: "error", error: "No application target specified." };
     try {
-      await execFileFn("/usr/bin/open", args, { timeout: 6000, ...(signal ? { signal } : {}) });
+      await execFileFn("/usr/bin/open", background ? ["-g", ...args] : args, { timeout: 6000, ...(signal ? { signal } : {}) });
       return { status: "ok" };
     } catch (err) {
       // If bundleId failed (e.g. Spotlight database stale), retry by explicit appPath.
       if (!signal?.aborted && bundleId && appPath && existsSync(appPath)) {
         try {
-          await execFileFn("/usr/bin/open", [appPath], { timeout: 6000 });
+          await execFileFn("/usr/bin/open", background ? ["-g", appPath] : [appPath], { timeout: 6000 });
           return { status: "ok" };
         } catch {}
       }

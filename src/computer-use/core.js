@@ -155,7 +155,7 @@ function createComputerUse({ adapter, getPreferences, onScopeStart = () => {}, o
       controller.abort();
       clearTimeout(timer);
       native?.close();
-      if (startedAt !== undefined) onScopeEnd();
+      if (startedAt !== undefined) onScopeEnd(stop);
     }
 
     function revoke() {
@@ -272,6 +272,7 @@ function createComputerUse({ adapter, getPreferences, onScopeStart = () => {}, o
     return {
       prepare, execute, close, revoke,
       enabled: policy().enabled,
+      canCapture: () => imageInput === true && (!remote || policy().remoteImages),
       canSendImages: () => !closed && policy().enabled && (!remote || policy().remoteImages),
     };
   }

@@ -225,6 +225,10 @@
     "asarUnpack": [
       "src/agent-integration/**/*",
       "src/computer-use/native-macos.js",
+      "src/computer-use/ax-walk-macos.js",
+      "src/computer-use/task-native-macos.js",
+      "node_modules/@trycua/**/*",
+      "node_modules/@ubjs/**/*",
       "src/antigravity-usage-worker.js",
       "assets/svg/**/*",
       "assets/accessories/**/*",
@@ -254,6 +258,7 @@
   },
   "dependencies": {
     "@larksuiteoapi/node-sdk": "^1.71.1",
+    "@trycua/cua-driver": "0.73.0",
     "htmlparser2": "^12.0.0",
     "jsonc-parser": "^3.3.1",
     "koffi": "2.16.3",

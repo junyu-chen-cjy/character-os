@@ -1,6 +1,8 @@
 "use strict";
 
 const { randomUUID } = require("node:crypto");
+const koffi = require("koffi");
+const { createTaskNative } = require("./task-native-macos");
 
 const MAX_WINDOWS = 40;
 const MAX_NODES = 56;
@@ -133,12 +135,12 @@ function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, as
     });
   }
 
-  function listWindows(bundleId) {
-    return using(windowsInfo(1 | 16, 0), (list) => { // On-screen, excluding desktop elements
+  function listWindows(bundleId, includeHidden = false) {
+    return using(windowsInfo((includeHidden ? 0 : 1) | 16, 0), (list) => { // Exclude desktop elements
       const windows = [];
       for (let index = 0; index < count(list) && windows.length < MAX_WINDOWS; index++) {
         const dict = itemAt(list, index);
-        if (dictionaryNumber(dict, "kCGWindowLayer") !== 0 || dictionaryNumber(dict, "kCGWindowAlpha") === 0) continue;
+        if (dictionaryNumber(dict, "kCGWindowLayer") !== 0 || (!includeHidden && dictionaryNumber(dict, "kCGWindowAlpha") === 0)) continue;
         const pid = dictionaryNumber(dict, "kCGWindowOwnerPID");
         const windowId = dictionaryNumber(dict, "kCGWindowNumber");
         const app = pid && runningApp(getInstance(pid));
@@ -634,8 +636,18 @@ function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, as
       "Input events were sent. Inspect the actual UI to verify their effect before another action.");
   }
 
+  const taskNative = createTaskNative({
+    bridge, appServices, foundation, objc, using, equal, getType, readCFString,
+    createString, children, count, itemAt, setTimeout,
+    cgKey, cgFlags, cgUnicode, assertRunning, pause, sinceEvent, koffi,
+  });
+
   function run(command, args) {
     assertRunning();
+    if (command === "qq_draft" || command === "textedit_task") {
+      if (!bridge.isTrusted()) return error("Accessibility permission is required.");
+      return command === "qq_draft" ? taskNative.qqDraft(args) : taskNative.textedit(args);
+    }
     if (command === "get_active_app") return { status: "ok", active: getFrontmostApp() };
     if (command === "get_running_apps") return listApps();
     if (command === "get_windows") {
@@ -683,6 +695,7 @@ function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, as
   }
 
   function dispose() {
+    taskNative.dispose();
     clearPrepared();
     for (const id of trees.keys()) forgetTree(id);
   }
