@@ -2171,3 +2171,15 @@ math {
     animation-duration: 0ms !important;
   }
 }
+
+
+.computer-task-progress {
+  padding: 7px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.computer-task-progress > summary { cursor: pointer; }
+.computer-task-progress ol { margin: 0; padding-inline-start: 18px; }
+.computer-task-progress p { margin: 6px 0 0; }

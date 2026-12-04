@@ -4926,20 +4926,40 @@ function buildMemoryWorkingContext() {
 
 const computerUseStopShortcut = "Command+Alt+Shift+Escape";
 let ownsComputerUseShortcut = false;
-const computerUse = require("./computer-use/core").createComputerUse({
-  adapter: isMac ? require("./computer-use/platform-macos").createMacComputerUseAdapter({
-    screen, nativeImage, clipboard, systemPreferences, platformAdapter,
-  }) : null,
-  getPreferences: () => _settingsController.getSnapshot(),
+let computerUseShortcutOwner = null;
+const computerUseLifecycle = {
   onScopeStart(stop) {
-    try { ownsComputerUseShortcut = globalShortcut.register(computerUseStopShortcut, stop); } catch {}
+    computerUseShortcutOwner = stop;
+    if (ownsComputerUseShortcut) return;
+    try {
+      ownsComputerUseShortcut = globalShortcut.register(computerUseStopShortcut, () => computerUseShortcutOwner?.());
+    } catch {}
   },
-  onScopeEnd() {
+  onScopeEnd(stop) {
+    if (computerUseShortcutOwner !== stop) return;
+    computerUseShortcutOwner = null;
     if (!ownsComputerUseShortcut) return;
     globalShortcut.unregister(computerUseStopShortcut);
     ownsComputerUseShortcut = false;
   },
+};
+const nativeComputerAdapter = isMac ? require("./computer-use/platform-macos").createMacComputerUseAdapter({
+  screen, nativeImage, clipboard, systemPreferences, platformAdapter,
+}) : null;
+const computerUse = require("./computer-use/core").createComputerUse({
+  adapter: nativeComputerAdapter,
+  getPreferences: () => _settingsController.getSnapshot(),
+  ...computerUseLifecycle,
 });
+const computerTasks = isMac ? require("./computer-use/task-engine").createComputerTaskEngine({
+  driver: require("./computer-use/cua-driver").createCuaDriver({
+    nativeAdapter: nativeComputerAdapter,
+    launchApp: platformAdapter.launchApp,
+  }),
+  isEnabled: () => _settingsController.getSnapshot().computerUseEnabled === true,
+  permission: () => computerUse.permissions(),
+  ...computerUseLifecycle,
+}) : null;
 
 const chatService = require("./chat-service").createChatService({
   app,
@@ -4948,6 +4968,7 @@ const chatService = require("./chat-service").createChatService({
   getLang: () => lang,
   toolsRegistry: personalAgentTools,
   computerUse,
+  computerTasks,
   telemetry,
   memoryCore,
   memoryExtractor,

@@ -264,6 +264,7 @@ function createChatService({
   getLang,
   toolsRegistry,
   computerUse,
+  computerTasks,
   telemetry,
   memoryCore = null,
   memoryExtractor = null,
@@ -808,6 +809,7 @@ function createChatService({
         ? (/^zh/i.test(getLang?.() || "") ? "电脑操作回复仅在当前应用进程中可见。" : "Computer Use reply was available for this app session.")
         : request.text,
       ...(request.computerUse ? { computerUse: true } : {}),
+      ...(request.computerTask ? { computerTask: request.computerTask } : {}),
       createdAt: Date.now(),
       model: request.modelConfig?.model || "",
       ...(request.modelConfig?.reasoningEffort ? { effort: request.modelConfig.reasoningEffort } : {}),
@@ -890,6 +892,7 @@ function createChatService({
     }
     pendingConfirmations.clear();
     request.controller.abort();
+    if (request.computerTask) request.computerTask = { ...request.computerTask, stage: "cancelled", reason: "stopped" };
     finish(request, "stopped", "Generation stopped.");
   }
 
@@ -946,9 +949,11 @@ function createChatService({
     const isRemoteEndpoint = !isLocalEndpointUrl(endpoint);
 
     const messages = contextMessages
-      .filter((item) => item.text && !item.computerUse && !(isRemoteEndpoint && item.localOnly))
+      .filter((item, index) => item.text && !item.computerUse && !(isRemoteEndpoint && item.localOnly)
+        && !(item.role === "user" && contextMessages[index + 1]?.computerTask))
       .map((item) => ({ role: item.role, content: item.text }));
     const latestUserText = messages.findLast((m) => m.role === "user")?.content || "";
+    const desktopIntent = !regenerate && computerTasks?.resolve(latestUserText);
     const isTemporary = Boolean(session.temporary);
     const chatMemoryDisabled = isTemporary || session.memoryDisabled === true;
 
@@ -961,7 +966,7 @@ function createChatService({
     let memoryContextPrompt = "";
     let memoryUsedCount = 0;
     let memoryUsedItems = [];
-    if (memoryCore) {
+    if (memoryCore && !desktopIntent) {
       try {
         characterIdentityPrompt = memoryCore.buildIdentityPrompt();
         if (!chatMemoryDisabled && !regenerate && latestUserText) {
@@ -989,6 +994,7 @@ function createChatService({
     const request = {
       sessionId: session.id,
       userText: latestUserText,
+      computerUse: Boolean(desktopIntent),
       regenerate,
       isTemporary,
       chatMemoryDisabled,
@@ -1021,7 +1027,7 @@ function createChatService({
         rounds: 0,
       },
     };
-    if (computerUse && !regenerate) {
+    if (computerUse && !regenerate && !desktopIntent) {
       request.desktop = computerUse.beginTurn({
         endpoint,
         imageInput: profile.imageInput,
@@ -1117,8 +1123,10 @@ function createChatService({
       retry: regenerate,
     });
 
+    const desktopTools = request.desktop?.enabled ? Object.fromEntries(Object.entries(computerUse.tools)
+      .filter(([name]) => name !== "get_screen" || request.desktop.canCapture())) : {};
     const effectiveRegistry = !regenerate
-      ? { ...toolsRegistry, ...(request.desktop?.enabled ? computerUse.tools : {}) }
+      ? { ...toolsRegistry, ...desktopTools }
       : (allowReadOnlyTools ? buildReadOnlyRegistry(toolsRegistry) : null);
     const useAgentTurn = Boolean(
       effectiveRegistry
@@ -1138,7 +1146,43 @@ function createChatService({
 
     const effectiveUserSystemPrompt = [profile.systemPrompt, preservedNotice].filter(Boolean).join("\n\n");
 
-    const runPromise = useAgentTurn
+    function awaitToolConfirmation(stepId, sig) {
+      return new Promise((resolve) => {
+        if (sig?.aborted) { resolve(false); return; }
+        const cancel = () => done(false);
+        function done(decision) {
+          sig?.removeEventListener("abort", cancel);
+          pendingConfirmations.delete(stepId);
+          resolve(decision);
+        }
+        pendingConfirmations.set(stepId, done);
+        sig?.addEventListener("abort", cancel, { once: true });
+      });
+    }
+
+    const runPromise = desktopIntent
+      ? computerTasks.run({
+        intent: desktopIntent, goal: latestUserText, language: getLang?.(), endpoint,
+        model: profile.model, reasoningEffort: profile.effort, apiKey, signal: combinedSignal,
+        telemetry: requestObserver, stop: () => stop({ sessionId: session.id }),
+        onProgress(task) {
+          if (active !== request) return;
+          request.computerTask = task;
+          request.metrics.rounds = task.modelRequests;
+          request.phase = task.stage === "awaiting-authorization" ? "confirming" : "tool-running";
+          if (task.stage !== "awaiting-authorization") request.steps = [];
+          notifyChanged("step-updated", { sessionId: session.id, surface, stepsCount: request.steps.length });
+        },
+        requestConfirmation(confirmation, confirmSignal) {
+          if (active !== request || confirmSignal.aborted) return false;
+          const id = `desktop-${randomUUID()}`;
+          request.steps = [{ id, tool: "computer_task", status: "confirming", computerUse: true, confirmation }];
+          try { onStepActivity?.({ sessionId: session.id, needsConfirm: true, stepsCount: 1, surface }); } catch {}
+          notifyChanged("step-updated", { sessionId: session.id, surface, needsConfirm: true, stepsCount: 1 });
+          return awaitToolConfirmation(id, confirmSignal);
+        },
+      })
+      : useAgentTurn
       ? runAgentTurn({
         endpoint,
         model: profile.model,
@@ -1176,17 +1220,7 @@ function createChatService({
           }
           notifyChanged("step-updated", { sessionId: session.id, needsConfirm, stepsCount: request.steps.length, surface });
         },
-        requestConfirmation(stepId, _confirm, sig) {
-          return new Promise((resolve) => {
-            if (sig?.aborted) { resolve(false); return; }
-            const done = (val) => {
-              pendingConfirmations.delete(stepId);
-              resolve(val);
-            };
-            pendingConfirmations.set(stepId, done);
-            if (sig) sig.addEventListener("abort", () => done(false), { once: true });
-          });
-        },
+        requestConfirmation: (stepId, _confirm, sig) => awaitToolConfirmation(stepId, sig),
       })
       : (() => {
         const system = [
@@ -1213,6 +1247,12 @@ function createChatService({
       (result) => {
         request.metrics.completedAt = Date.now();
         try { debugLog?.("stream-finished", request.metrics); } catch {}
+        if (desktopIntent && result) {
+          request.text = result.text;
+          request.computerTask = result.task;
+          finish(request, result.stage === "verified" ? "done" : result.stage === "cancelled" ? "stopped" : "error");
+          return;
+        }
         finish(request, result?.computerUseStopped ? "stopped" : "done");
       },
       (error) => {
@@ -1345,6 +1385,7 @@ function createChatService({
     );
     const canUseReadOnlyTools = Boolean(
       allowReadOnlyTools
+      && !replacedAssistant?.computerTask
       && completedSideEffects.length === 0
       && (mode === "retry" || replacedAssistant?.status === "error" || replacedAssistant?.status === "stopped" || !replacedAssistant),
     );
@@ -1449,6 +1490,7 @@ function createChatService({
         status: message.status,
         detail: message.detail,
         ...(Array.isArray(message.steps) && message.steps.length ? { steps: message.steps } : {}),
+        ...(message.computerTask ? { computerTask: message.computerTask } : {}),
         ...(message.memoryFeedback ? { memoryFeedback: message.memoryFeedback } : {}),
       };
     });
@@ -1461,6 +1503,7 @@ function createChatService({
         status: "streaming",
         phase: active.phase,
         ...(Array.isArray(active.steps) && active.steps.length ? { steps: active.steps } : {}),
+        ...(active.computerTask ? { computerTask: active.computerTask } : {}),
         ...(liveMemFeedback ? { memoryFeedback: liveMemFeedback } : {}),
       });
     }
@@ -1544,6 +1587,7 @@ function createChatService({
         status: message.status || "done",
         detail: message.detail || "",
         ...(Array.isArray(message.steps) && message.steps.length ? { steps: message.steps } : {}),
+        ...(message.computerTask ? { computerTask: message.computerTask } : {}),
         ...(message.memoryFeedback ? { memoryFeedback: message.memoryFeedback } : {}),
       };
     });
@@ -1561,6 +1605,7 @@ function createChatService({
         status: "streaming",
         phase: active.phase,
         ...(Array.isArray(active.steps) && active.steps.length ? { steps: active.steps } : {}),
+        ...(active.computerTask ? { computerTask: active.computerTask } : {}),
         ...(liveMemFeedback ? { memoryFeedback: liveMemFeedback } : {}),
       });
     }

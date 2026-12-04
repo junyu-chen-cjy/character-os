@@ -1244,6 +1244,41 @@
     return "";
   }
 
+  const COMPUTER_TASK_STAGES = {
+    planning: ["正在规划", "Planning"], "awaiting-authorization": ["等待授权", "Waiting for approval"],
+    executing: ["正在操作", "Operating"], verifying: ["正在验证", "Verifying"],
+    paused: ["已暂停", "Paused"], partial: ["部分完成", "Partially completed"],
+    failed: ["失败", "Failed"], verified: ["已完成并验证", "Completed and verified"], cancelled: ["已停止", "Stopped"],
+  };
+
+  function buildComputerTaskProgress(task) {
+    const zh = isZh();
+    const row = document.createElement(task.log?.length ? "details" : "div");
+    row.className = "tool-detail computer-task-progress";
+    const label = document.createElement(task.log?.length ? "summary" : "div");
+    label.className = "tool-detail-head";
+    const stage = COMPUTER_TASK_STAGES[task.stage]?.[zh ? 0 : 1] || task.stage;
+    label.textContent = `${task.app} · ${stage}${task.actionTarget ? ` · ${task.actions}/${task.actionTarget}` : ""}`;
+    row.append(label);
+    if (task.log?.length) {
+      const body = document.createElement("div");
+      body.className = "tool-detail-body";
+      const list = document.createElement("ol");
+      for (const entry of task.log) {
+        const item = document.createElement("li");
+        item.textContent = `${entry.action} · ${entry.verification}`;
+        list.append(item);
+      }
+      const counts = document.createElement("p");
+      const seconds = (task.elapsedMs / 1000).toFixed(1);
+      counts.textContent = zh ? `${task.modelRequests} 次模型请求 · ${task.observations} 次回读 · ${seconds} 秒`
+        : `${task.modelRequests} model requests · ${task.observations} readbacks · ${seconds} s`;
+      body.append(list, counts);
+      row.append(body);
+    }
+    return row;
+  }
+
   function buildMessageTurnElement(msg, isLastAssistant) {
     const turn = document.createElement("article");
     turn.dataset.msgId = msg.id || "";
@@ -1350,6 +1385,8 @@
       turn.append(rCap);
     }
 
+    if (msg.computerTask) turn.append(buildComputerTaskProgress(msg.computerTask));
+
     if (Array.isArray(msg.steps) && msg.steps.length > 0) {
       const stack = document.createElement("div");
       stack.className = "tool-stack";
@@ -1366,7 +1403,7 @@
     turn.append(mdBody);
 
     if (msg.status === "streaming") {
-      const phaseNote = streamingPhaseText(msg.phase, Boolean(msg.html), Boolean(msg.steps?.length));
+      const phaseNote = msg.computerTask ? "" : streamingPhaseText(msg.phase, Boolean(msg.html), Boolean(msg.steps?.length));
       if (phaseNote) {
         const line = document.createElement("div");
         line.className = "streaming-status-line";
@@ -1488,6 +1525,7 @@
       m.html || m.text,
       m.detail,
       m.steps,
+      m.computerTask,
       m.memoryFeedback,
       m.reasoningDurationMs,
       idx === lastAssistantIdx,
@@ -1512,6 +1550,7 @@
         firstDiff === nextKeys.length - 1
         && nextKeys.length === renderedMsgKeys.length
         && tail?.status === "streaming"
+        && !tail.computerTask
         && tailNode?.classList.contains("is-streaming")
         && !tail.steps?.some((s) => s.status === "confirming")
       ) {

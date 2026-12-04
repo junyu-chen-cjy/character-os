@@ -849,6 +849,21 @@ function buildMemoryFeedbackBar(feedback) {
   return bar;
 }
 
+function updateComputerTaskNote(row, task) {
+  const existing = row.querySelector(".computer-task-note");
+  if (!task) { existing?.remove(); return; }
+  const status = {
+    planning: "computerObserving", "awaiting-authorization": "computerConfirming",
+    executing: "computerOperating", verifying: "computerObserving",
+    cancelled: "computerStopped", failed: "computerError", partial: "computerUnverified",
+    paused: "computerUnverified", verified: "computerDone",
+  }[task.stage] || "computerObserving";
+  const note = existing || document.createElement("p");
+  note.className = "reply-detail computer-task-note";
+  note.textContent = `${task.app} · ${t(status)}${task.actionTarget ? ` · ${task.actions}/${task.actionTarget}` : ""}`;
+  if (!existing) row.prepend(note);
+}
+
 function buildMessageElement(message, isLast) {
   const row = document.createElement("article");
   row.className = message.role === "assistant" ? "message assistant" : "message user";
@@ -857,6 +872,7 @@ function buildMessageElement(message, isLast) {
     return row;
   }
   if (message.status === "streaming") row.classList.add("streaming");
+  updateComputerTaskNote(row, message.computerTask);
   if (Array.isArray(message.steps) && message.steps.length) {
     row.append(renderStepsBlock(message.steps));
   }
@@ -929,6 +945,7 @@ function selectionIntersectsTail(start) {
 }
 
 function syncStreamingTailInPlace(row, nextTail, prevTail) {
+  updateComputerTaskNote(row, nextTail.computerTask);
   const stepsChanged = JSON.stringify(nextTail.steps || null) !== JSON.stringify(prevTail?.steps || null);
   if (stepsChanged) {
     const existingSteps = row.querySelector(".steps");
