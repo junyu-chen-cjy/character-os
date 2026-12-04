@@ -4944,23 +4944,13 @@ const computerUseLifecycle = {
   },
 };
 const nativeComputerAdapter = isMac ? require("./computer-use/platform-macos").createMacComputerUseAdapter({
-  screen, nativeImage, clipboard, systemPreferences, platformAdapter,
+  screen, nativeImage, systemPreferences, platformAdapter,
 }) : null;
 const computerUse = require("./computer-use/core").createComputerUse({
   adapter: nativeComputerAdapter,
   getPreferences: () => _settingsController.getSnapshot(),
   ...computerUseLifecycle,
 });
-const computerTasks = isMac ? require("./computer-use/task-engine").createComputerTaskEngine({
-  driver: require("./computer-use/cua-driver").createCuaDriver({
-    nativeAdapter: nativeComputerAdapter,
-    launchApp: platformAdapter.launchApp,
-  }),
-  isEnabled: () => _settingsController.getSnapshot().computerUseEnabled === true,
-  permission: () => computerUse.permissions(),
-  ...computerUseLifecycle,
-}) : null;
-
 const chatService = require("./chat-service").createChatService({
   app,
   safeStorage,
@@ -4968,7 +4958,6 @@ const chatService = require("./chat-service").createChatService({
   getLang: () => lang,
   toolsRegistry: personalAgentTools,
   computerUse,
-  computerTasks,
   telemetry,
   memoryCore,
   memoryExtractor,

@@ -92,6 +92,7 @@ async function runAgentTurn({
   onDelta,
   onReasoning,
   onToolCallDelta,
+  onRequest,
   onRoundStart,
   onStep,
   requestConfirmation,
@@ -100,7 +101,7 @@ async function runAgentTurn({
 }) {
   const toolSchemas = buildToolSchemas(registry);
   const systemParts = [];
-  if (toolSchemas.length > 0) systemParts.push(AGENT_SYSTEM_PROMPT);
+  if (toolSchemas.length > 0 && !turnContext.computerUse) systemParts.push(AGENT_SYSTEM_PROMPT);
   if (characterIdentityPrompt && characterIdentityPrompt.trim()) systemParts.push(characterIdentityPrompt.trim());
   if (userSystemPrompt && userSystemPrompt.trim()) systemParts.push(userSystemPrompt.trim());
   if (memoryContextPrompt && memoryContextPrompt.trim()) systemParts.push(memoryContextPrompt.trim());
@@ -111,6 +112,8 @@ async function runAgentTurn({
   ];
 
   const steps = [];
+  const seenWireIds = new Set();
+  const originalRequest = messages.findLast((m) => m.role === "user")?.content || "";
   let accumulatedText = "";
   let toolsEnabled = toolSchemas.length > 0;
   let toolsUnsupported = false;
@@ -158,6 +161,7 @@ async function runAgentTurn({
         onReasoning,
         onToolCallDelta,
         telemetry,
+        onRequest,
       });
     } catch (error) {
       if (toolsEnabled && error instanceof ChatError && error.code === "TOOLS_UNSUPPORTED" && loop === 0) {
@@ -180,6 +184,7 @@ async function runAgentTurn({
           onReasoning,
           telemetry,
           telemetryRetry: true,
+          onRequest,
         });
       } else {
         throw error;
@@ -193,7 +198,12 @@ async function runAgentTurn({
 
     const toolCalls = Array.isArray(result?.toolCalls) ? result.toolCalls : [];
     if (!toolCalls.length) {
-      return { text: accumulatedText, steps, toolsUnsupported };
+      return { text: accumulatedText, finalText: turnText || result?.content || "", steps, toolsUnsupported };
+    }
+
+    for (const call of toolCalls) {
+      if (!call.id || seenWireIds.has(call.id)) throw new ChatError("The model returned an invalid or repeated tool call ID.");
+      seenWireIds.add(call.id);
     }
 
     // Separate intermediate assistant narration from final reply cleanly if needed.
@@ -213,10 +223,10 @@ async function runAgentTurn({
       if (signal?.aborted) {
         throw new ChatError("Generation stopped.", { code: "ABORTED" });
       }
-      const wireId = call.id || `step-${randomUUID()}`;
+      const wireId = call.id;
       const toolName = call.function?.name || "";
       const tool = Object.hasOwn(registry, toolName) ? registry[toolName] : null;
-      const stepId = tool?.computerUse ? `desktop-${randomUUID()}` : wireId;
+      const stepId = `step-${randomUUID()}`;
 
       if (computerUseData && !tool?.computerUse) {
         const errPayload = { status: "error", error: "Other tools are unavailable after reading private desktop content in this turn." };
@@ -256,10 +266,11 @@ async function runAgentTurn({
       try {
         // Optional confirmation gate before executing mutating / external actions.
         if (typeof tool.prepareConfirmation === "function") {
-          const confirmation = await tool.prepareConfirmation(args, { ...turnContext, signal });
+          const confirmation = await tool.prepareConfirmation(args, { ...turnContext, signal, originalRequest });
+          signal?.throwIfAborted();
           if (!confirmation?.confirm && confirmation?.proceed !== true) {
             toolResult = confirmation || { status: "error", error: "Could not prepare confirmation." };
-            emitStep({ id: stepId, tool: toolName, status: ["error", "cancelled", "unverified"].includes(toolResult.status) ? toolResult.status : "done", args, result: toolResult, error: toolResult.error });
+            emitStep({ id: stepId, tool: toolName, status: ["error", "cancelled", "unverified", "unsupported", "not_executed", "partial"].includes(toolResult.status) ? toolResult.status : "done", args, result: toolResult, error: toolResult.error });
             loopMessages.push({
               role: "tool",
               tool_call_id: wireId,
@@ -298,6 +309,7 @@ async function runAgentTurn({
                 tool_call_id: wireId,
                 content: serializeToolOutput(toolResult),
               });
+              if (tool.computerUse) return { text: accumulatedText, steps, computerUseStopped: true };
               continue;
             }
             approvedConfirmation = { ...confirmation.confirm };
@@ -320,6 +332,7 @@ async function runAgentTurn({
           }
         }
 
+        signal?.throwIfAborted();
         const timeoutMs = Number.isFinite(tool.timeoutMs) ? tool.timeoutMs : toolTimeoutMs;
         const { signal: toolSignal, timeoutSignal } = buildCombinedSignal(signal, timeoutMs);
         try {
@@ -327,10 +340,10 @@ async function runAgentTurn({
             ...turnContext,
             signal: toolSignal,
             confirmation: approvedConfirmation,
-            originalRequest: messages.findLast(m => m.role === "user")?.content || "",
+            originalRequest,
             onStage: (info) => {
               const nextStage = typeof info === "string" ? info : info?.stage;
-              if (!nextStage) return;
+              if (!nextStage || toolSignal.aborted) return;
               emitStep({ id: stepId, tool: toolName, status: "running", stage: nextStage, args });
             },
           });
@@ -349,6 +362,7 @@ async function runAgentTurn({
         toolResult = { status: "error", error: err?.message || `Tool "${toolName}" failed.` };
       }
 
+      if (signal?.aborted) throw new ChatError("Generation stopped.", { code: "ABORTED" });
       if (tool.computerUse && toolResult?.status === "ok") {
         if (["inspect_ui", "get_screen", "computer_clipboard"].includes(toolName) || args.operation === "read_text"
           || (toolName === "get_windows" && toolResult.windows?.some((window) => window.title))) computerUseData = true;
@@ -363,7 +377,7 @@ async function runAgentTurn({
           }
         }
       }
-      const finalStatus = ["error", "cancelled", "unverified"].includes(toolResult?.status) ? toolResult.status : "done";
+      const finalStatus = ["error", "cancelled", "unverified", "unsupported", "not_executed", "partial"].includes(toolResult?.status) ? toolResult.status : "done";
       emitStep({
         id: stepId,
         tool: toolName,

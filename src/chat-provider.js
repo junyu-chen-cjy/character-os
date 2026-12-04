@@ -134,7 +134,7 @@ async function streamReply(options) {
   }
 }
 
-async function requestReply({ endpoint, model, reasoningEffort, apiKey, messages, tools, toolChoice, signal, onDelta, onReasoning, onToolCallDelta }, telemetry, { withUsage, deepseek }) {
+async function requestReply({ endpoint, model, reasoningEffort, apiKey, messages, tools, toolChoice, signal, onDelta, onReasoning, onToolCallDelta, onRequest }, telemetry, { withUsage, deepseek }) {
   const hasTools = Array.isArray(tools) && tools.length > 0;
   const payload = {
     model,
@@ -144,6 +144,7 @@ async function requestReply({ endpoint, model, reasoningEffort, apiKey, messages
     ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
     ...(hasTools ? { tools, tool_choice: toolChoice || "auto" } : {}),
   };
+  try { onRequest?.(payload); } catch {}
   const response = await fetch(endpoint, {
     method: "POST",
     redirect: "error",
@@ -215,13 +216,22 @@ async function requestReply({ endpoint, model, reasoningEffort, apiKey, messages
 
   function mergeToolCallDelta(delta) {
     if (!delta || typeof delta !== "object") return;
-    const index = Number.isInteger(delta.index) ? delta.index : toolCallsByIndex.size;
+    const known = typeof delta.id === "string" && delta.id
+      ? [...toolCallsByIndex].find(([, item]) => item.id === delta.id)?.[0]
+      : undefined;
+    const index = Number.isInteger(delta.index) ? delta.index
+      : known ?? (delta.id || !toolCallsByIndex.size ? toolCallsByIndex.size
+        : toolCallsByIndex.size === 1 ? toolCallsByIndex.keys().next().value : -1);
+    if (index < 0 || index >= 32 || (known !== undefined && known !== index)) throw new ChatError("The model returned an ambiguous tool call index.");
     let entry = toolCallsByIndex.get(index);
     if (!entry) {
       entry = { id: "", name: "", arguments: "" };
       toolCallsByIndex.set(index, entry);
     }
-    if (typeof delta.id === "string" && delta.id) entry.id = delta.id;
+    if (typeof delta.id === "string" && delta.id) {
+      if (entry.id && entry.id !== delta.id) throw new ChatError("The model changed the ID of a streaming tool call.");
+      entry.id = delta.id;
+    }
     const fn = delta.function;
     if (fn && typeof fn === "object") {
       if (typeof fn.name === "string" && fn.name) entry.name += fn.name;

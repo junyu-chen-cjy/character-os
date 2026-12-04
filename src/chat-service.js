@@ -16,6 +16,7 @@ const {
   testCompatibleConnection,
 } = require("./chat-model-profiles");
 const { runAgentTurn } = require("./personal-agent-core");
+const { desktopIntent: classifyDesktop } = require("./computer-use/request-scope");
 const { createCharacterObserver } = require("./telemetry/character-api");
 const { isLocalEndpointUrl } = require("./memory/schema");
 
@@ -39,6 +40,57 @@ const SIDE_EFFECT_TOOLS = new Set([
 ]);
 
 const SECRET_KEY_RE = /^(?:api[_-]?key|access[_-]?key|secret(?:[_-]?access[_-]?key|[_-]?key)?|access[_-]?token|refresh[_-]?token|auth[_-]?token|api[_-]?token|private[_-]?key|client[_-]?secret|password|passwd|cookie|authorization|proxy[_-]?authorization|encryptedkey)$/i;
+
+function isToolTurn(message) {
+  return Boolean(message?.computerUse || message?.computerTask || message?.steps?.length);
+}
+
+function summarizeDesktopOutcome(intent, result, zh) {
+  const steps = result.steps || [];
+  const done = (tool, predicate = () => true) => steps.some((step) => step.tool === tool && step.status === "done" && predicate(step));
+  const observed = done("inspect_ui");
+  const wanted = [
+    !intent.open || done("open_application"),
+    !intent.newDocument || done("press_keys", (s) => s.args?.key === "n"),
+    !intent.type || done("type_text") || done("ui_element", (s) => s.args?.operation === "set_text"),
+    !intent.click || done("ui_element", (s) => s.args?.operation === "press"),
+    !intent.scroll || done("computer_mouse"),
+    !intent.focus || done("focus_window"),
+    !intent.apps || done("get_running_apps"), !intent.front || done("get_active_app"),
+    !intent.windows || done("get_windows") || observed,
+    !intent.system || done("get_computer_environment"), !intent.display || done("get_displays"),
+    !intent.read || intent.apps || intent.front || intent.display || intent.system || (intent.windows && done("get_windows")) || observed,
+    !intent.screenshot || done("get_screen"),
+    !intent.shortcut || done("press_keys") || (intent.focus && done("focus_window")),
+  ];
+  if (steps.some((s) => s.status === "cancelled")) return { status: "stopped", text: zh ? "本轮已取消，后续操作未执行。" : "This turn was cancelled. The remaining actions did not run." };
+  if (!steps.length && result.text && !Array.isArray(result.steps)) return { status: "done", text: result.text };
+  const ok = steps.filter((s) => s.status === "done");
+  const verified = steps.length && wanted.every(Boolean);
+  if (verified) {
+    const lines = [];
+    const opened = steps.find((step) => step.tool === "open_application" && step.status === "done");
+    if (opened) lines.push(zh ? "已打开 " + (opened.result.app || opened.result.bundleId) + "。" : "Opened " + (opened.result.app || opened.result.bundleId) + ".");
+    if (intent.newDocument) lines.push(zh ? "已新建空白文稿。" : "Created a blank document.");
+    if (intent.type) lines.push(zh ? "已输入指定文字，并从目标编辑器精确读回验证。" : "Entered the requested text and verified the exact value in the editor.");
+    const displayValues = new Set(steps.filter((s) => s.status === "done" && s.tool === "inspect_ui")
+      .flatMap((s) => s.result.elements.filter((el) => el.role === "AXStaticText" && el.label).map((el) => el.label.replace(/[\u200e\u200f]/g, ""))));
+    if (displayValues.size === 1) lines.push(zh ? "当前显示值为 " + [...displayValues][0] + "。" : "The current display reads " + [...displayValues][0] + ".");
+    const listed = steps.find((step) => step.tool === "get_running_apps" && step.status === "done");
+    if (listed) lines.push(zh ? "正在运行的应用包括 " + listed.result.apps.map((app) => app.name || app.bundleId).join("、") + "。"
+      : "Running apps include " + listed.result.apps.map((app) => app.name || app.bundleId).join(", ") + ".");
+    if (intent.read && /显示值|顯示值|读数|讀數|display (?:value|reading)/i.test(intent.text) && displayValues.size !== 1) {
+      return { status: "error", text: [...lines, zh ? "未能从窗口确认唯一的显示值。" : "A unique display value could not be verified."].join("\n") };
+    }
+    return { status: "done", text: lines.join("\n") || result.finalText || (zh ? "已完成并验证请求的基础操作。" : "The requested basic operations were verified.") };
+  }
+  const last = steps.findLast((s) => s.status !== "done");
+  const prefix = last?.status === "unverified"
+    ? (zh ? "已发出操作，结果未能验证。" : "The action was issued and its result could not be verified.")
+    : ok.length ? (zh ? "任务部分完成。" : "The task was partially completed.")
+      : (zh ? "未执行所请求的操作。" : "The requested operation did not run.");
+  return { status: "error", text: [prefix, last?.error, result.loopLimitReached && (zh ? "已达到基础操作预算。" : "The basic operation budget was reached.")].filter(Boolean).join(" ") };
+}
 
 function createMsgId() {
   return `msg_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
@@ -264,7 +316,6 @@ function createChatService({
   getLang,
   toolsRegistry,
   computerUse,
-  computerTasks,
   telemetry,
   memoryCore = null,
   memoryExtractor = null,
@@ -892,7 +943,7 @@ function createChatService({
     }
     pendingConfirmations.clear();
     request.controller.abort();
-    if (request.computerTask) request.computerTask = { ...request.computerTask, stage: "cancelled", reason: "stopped" };
+    if (request.computerUse) request.text = /^zh/i.test(getLang?.() || "") ? "本轮已停止，后续电脑操作未执行。" : "This turn was stopped. No further desktop operations ran.";
     finish(request, "stopped", "Generation stopped.");
   }
 
@@ -948,17 +999,25 @@ function createChatService({
   }) {
     const isRemoteEndpoint = !isLocalEndpointUrl(endpoint);
 
-    const messages = contextMessages
-      .filter((item, index) => item.text && !item.computerUse && !(isRemoteEndpoint && item.localOnly)
-        && !(item.role === "user" && contextMessages[index + 1]?.computerTask))
+    const current = contextMessages.findLast((item) => item.role === "user");
+    const latestUserText = current?.text || "";
+    const desktopIntent = classifyDesktop(latestUserText);
+    const messages = (desktopIntent ? [current] : contextMessages
+      .filter((item, index) => {
+        if (item.role === "assistant") return !isToolTurn(item);
+        if (item === current) return true;
+        // Remove the goal together with its tool reply, including legacy v1
+        // failures/cancellations. An unmatched historical goal is not a command.
+        const reply = contextMessages[index + 1];
+        return reply?.role === "assistant" && !isToolTurn(reply);
+      }))
+      .filter((item) => item?.text && (item === current || !(isRemoteEndpoint && item.localOnly)))
       .map((item) => ({ role: item.role, content: item.text }));
-    const latestUserText = messages.findLast((m) => m.role === "user")?.content || "";
-    const desktopIntent = !regenerate && computerTasks?.resolve(latestUserText);
     const isTemporary = Boolean(session.temporary);
     const chatMemoryDisabled = isTemporary || session.memoryDisabled === true;
 
     let workingContext = null;
-    if (typeof getWorkingContext === "function") {
+    if (!desktopIntent && typeof getWorkingContext === "function") {
       try { workingContext = getWorkingContext(); } catch { workingContext = null; }
     }
 
@@ -1027,8 +1086,10 @@ function createChatService({
         rounds: 0,
       },
     };
-    if (computerUse && !regenerate && !desktopIntent) {
+    if (computerUse && !regenerate && desktopIntent) {
       request.desktop = computerUse.beginTurn({
+        goal: latestUserText,
+        intent: desktopIntent,
         endpoint,
         imageInput: profile.imageInput,
         language: getLang?.(),
@@ -1080,7 +1141,7 @@ function createChatService({
       if (loop > 0) setPhase("waiting", { immediate: true });
     };
     const onDelta = (delta) => {
-      if (active !== request) return;
+      if (active !== request || desktopIntent) return;
       const now = Date.now();
       const isFirstDelta = !request.text;
       const prevPhase = request.phase;
@@ -1093,7 +1154,7 @@ function createChatService({
         request.metrics.deltaSamples.push({ at: now, len: delta.length, total: request.text.length + delta.length });
       }
       request.phase = "answering";
-      request.text += delta;
+      if (!desktopIntent) request.text += delta;
       if (isFirstDelta) {
         try { onFirstVisibleDelta?.({ sessionId: session.id, surface }); } catch {}
         emit({ type: "first-delta-meta", sessionId: session.id, surface });
@@ -1124,9 +1185,9 @@ function createChatService({
     });
 
     const desktopTools = request.desktop?.enabled ? Object.fromEntries(Object.entries(computerUse.tools)
-      .filter(([name]) => name !== "get_screen" || request.desktop.canCapture())) : {};
-    const effectiveRegistry = !regenerate
-      ? { ...toolsRegistry, ...desktopTools }
+      .filter(([name]) => request.desktop.offers(name))) : {};
+    const effectiveRegistry = desktopIntent ? desktopTools : !regenerate
+      ? toolsRegistry
       : (allowReadOnlyTools ? buildReadOnlyRegistry(toolsRegistry) : null);
     const useAgentTurn = Boolean(
       effectiveRegistry
@@ -1144,7 +1205,9 @@ function createChatService({
         ? "Only regenerate the text reply. You have no tools in this retry. Do not claim that a task was sent, repeated, or completed."
         : "");
 
-    const effectiveUserSystemPrompt = [profile.systemPrompt, preservedNotice].filter(Boolean).join("\n\n");
+    const effectiveUserSystemPrompt = desktopIntent
+      ? "Use these basic desktop tools only for the current user request. Use the exact named app, exact user text and current window. For a new document call press_keys with command+n; then inspect_ui using the verified windowId returned by that call, and set_text on the editable area. For an app display value inspect AXStaticText if needed. End after the requested observations or actions. Report results from tools, including anything unverified or unfinished. Do not repeat an uncertain or refused action."
+      : [profile.systemPrompt, preservedNotice].filter(Boolean).join("\n\n");
 
     function awaitToolConfirmation(stepId, sig) {
       return new Promise((resolve) => {
@@ -1160,28 +1223,23 @@ function createChatService({
       });
     }
 
-    const runPromise = desktopIntent
-      ? computerTasks.run({
-        intent: desktopIntent, goal: latestUserText, language: getLang?.(), endpoint,
-        model: profile.model, reasoningEffort: profile.effort, apiKey, signal: combinedSignal,
-        telemetry: requestObserver, stop: () => stop({ sessionId: session.id }),
-        onProgress(task) {
-          if (active !== request) return;
-          request.computerTask = task;
-          request.metrics.rounds = task.modelRequests;
-          request.phase = task.stage === "awaiting-authorization" ? "confirming" : "tool-running";
-          if (task.stage !== "awaiting-authorization") request.steps = [];
-          notifyChanged("step-updated", { sessionId: session.id, surface, stepsCount: request.steps.length });
-        },
-        requestConfirmation(confirmation, confirmSignal) {
-          if (active !== request || confirmSignal.aborted) return false;
-          const id = `desktop-${randomUUID()}`;
-          request.steps = [{ id, tool: "computer_task", status: "confirming", computerUse: true, confirmation }];
-          try { onStepActivity?.({ sessionId: session.id, needsConfirm: true, stepsCount: 1, surface }); } catch {}
-          notifyChanged("step-updated", { sessionId: session.id, surface, needsConfirm: true, stepsCount: 1 });
-          return awaitToolConfirmation(id, confirmSignal);
-        },
-      })
+    const zh = /^zh/i.test(getLang?.() || "");
+    const auditRequest = process.env.CHARACTER_OS_CHAT_REQUEST_AUDIT === "1" ? (payload) => {
+      const wireMessages = payload.messages;
+      const ids = wireMessages.flatMap((m) => (m.tool_calls || []).map((call) => call.id));
+      const results = wireMessages.filter((m) => m.role === "tool").map((m) => m.tool_call_id);
+      process.stderr.write("[chat-request-audit] " + JSON.stringify({
+        turn: current?.id, desktop: Boolean(desktopIntent), users: wireMessages.filter((m) => m.role === "user" && typeof m.content === "string").length,
+        current: wireMessages.findLast((m) => m.role === "user" && typeof m.content === "string")?.content === latestUserText,
+        toolCalls: ids.length, toolResults: results.length, paired: ids.length === results.length && ids.every((id, index) => id === results[index]),
+        tools: payload.tools?.length || 0,
+      }) + "\n");
+    } : undefined;
+    const desktopUnavailable = desktopIntent && !useAgentTurn;
+    const runPromise = desktopUnavailable
+      ? Promise.resolve({ text: desktopIntent.complex
+        ? (zh ? "这项任务需要多步骤 GUI 自动化。Character OS 当前支持单个应用内明确的基础操作。你可以明确要求委托给具备电脑操作能力的 Codex 环境。" : "This request needs multi-step GUI automation. Character OS supports explicit basic operations in one app. You can explicitly delegate to a Codex environment with Computer Use.")
+        : (zh ? "本轮没有执行电脑操作。请检查设置中的电脑操作开关，或发送一条新的基础操作指令。" : "No desktop operation ran. Check the Computer Use setting or send a new basic operation request.") })
       : useAgentTurn
       ? runAgentTurn({
         endpoint,
@@ -1201,6 +1259,8 @@ function createChatService({
           onComputerUse: () => { request.computerUse = true; },
         },
         registry: effectiveRegistry,
+        ...(desktopIntent ? { maxLoops: 7 } : {}),
+        onRequest: auditRequest,
         signal: combinedSignal,
         onDelta,
         onReasoning,
@@ -1235,6 +1295,7 @@ function createChatService({
           reasoningEffort: profile.effort,
           apiKey,
           messages: plainMessages,
+          onRequest: auditRequest,
           signal: combinedSignal,
           onDelta,
           onReasoning,
@@ -1248,9 +1309,10 @@ function createChatService({
         request.metrics.completedAt = Date.now();
         try { debugLog?.("stream-finished", request.metrics); } catch {}
         if (desktopIntent && result) {
-          request.text = result.text;
-          request.computerTask = result.task;
-          finish(request, result.stage === "verified" ? "done" : result.stage === "cancelled" ? "stopped" : "error");
+          if (active !== request) return;
+          const outcome = summarizeDesktopOutcome(desktopIntent, result, zh);
+          request.text = outcome.text;
+          finish(request, outcome.status);
           return;
         }
         finish(request, result?.computerUseStopped ? "stopped" : "done");

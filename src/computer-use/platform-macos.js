@@ -6,6 +6,7 @@ const path = require("node:path");
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const { Worker } = require("node:worker_threads");
+const { listInstalledApps } = require("./cua-driver");
 
 const execFileAsync = promisify(execFile);
 const workerPath = path.join(__dirname, "../agent-integration/platform-adapter-macos-worker.js")
@@ -62,13 +63,7 @@ function openNativeSession() {
   return { run, close };
 }
 
-function inside(outer, inner) {
-  return inner.x >= outer.x && inner.y >= outer.y
-    && inner.x + inner.width <= outer.x + outer.width
-    && inner.y + inner.height <= outer.y + outer.height;
-}
-
-function createMacComputerUseAdapter({ screen, nativeImage, clipboard, systemPreferences, platformAdapter, openSession = openNativeSession, capture = execFileAsync }) {
+function createMacComputerUseAdapter({ screen, nativeImage, systemPreferences, platformAdapter, openSession = openNativeSession, capture = execFileAsync, catalog = listInstalledApps }) {
   function permissions() {
     return {
       supported: true,
@@ -90,20 +85,26 @@ function createMacComputerUseAdapter({ screen, nativeImage, clipboard, systemPre
     let native;
     async function run(command, args, signal) {
       signal?.throwIfAborted();
-      if (command === "get_computer_environment") return { status: "ok", platform: "macOS", release: os.release(), architecture: process.arch, permissions: permissions() };
+      if (command === "get_computer_environment") return { status: "ok", platform: "macOS", release: os.version(), architecture: process.arch, permissions: permissions() };
       if (command === "get_displays") return { status: "ok", coordinateSpace: "macOS global logical points, top-left origin", displays: displays() };
-      if (command === "computer_clipboard") {
-        if (args.operation === "write") {
-          clipboard.writeText(args.text);
-          return clipboard.readText() === args.text
-            ? { status: "ok", verification: "clipboard-matched" }
-            : { status: "error", error: "Clipboard changed before verification." };
-        }
-        const text = clipboard.readText();
-        return { status: "ok", text: text.slice(0, 4000), truncated: text.length > 4000 };
-      }
       if (draining) return { status: "error", error: "The previous desktop operation is still stopping." };
       native ??= openSession();
+      if (command === "get_application_catalog") {
+        const installed = await catalog(signal).catch(() => {
+          signal?.throwIfAborted();
+          return [];
+        });
+        const running = (await native.run("get_running_apps", {}, signal)).apps || [];
+        const apps = new Map();
+        for (const app of [...installed, ...running]) {
+          const key = app.bundleId.toLowerCase();
+          const previous = apps.get(key);
+          const localized = { "com.apple.calculator": "计算器", "com.apple.textedit": "文本编辑", "com.apple.finder": "访达",
+            "com.apple.systempreferences": "系统设置", "com.apple.systemsettings": "系统设置" }[key];
+          apps.set(key, { ...previous, ...app, aliases: [...new Set([...(previous?.aliases || []), previous?.name, localized].filter(Boolean))] });
+        }
+        return { status: "ok", apps: [...apps.values()] };
+      }
       if (command === "open_application") {
         const launched = await platformAdapter.launchApp({ bundleId: args.bundleId, signal });
         signal?.throwIfAborted();
@@ -113,34 +114,20 @@ function createMacComputerUseAdapter({ screen, nativeImage, clipboard, systemPre
       if (command !== "get_screen") return native.run(command, args, signal);
       if (!permissions().screenRecording) return { status: "error", error: "Screen Recording permission is required." };
 
-      const window = args.windowId ? await native.run("capture_target", args, signal) : null;
-      if (window && window.status !== "ok") return window;
-      const displayList = displays();
-      const display = args.displayId === undefined
-        ? displayList.find((item) => item.primary)
-        : displayList.find((item) => item.id === args.displayId);
-      const region = args.region || (!window ? display?.bounds : null);
-      if (!window && (!display || !region || !inside(display.bounds, region))) {
-        return { status: "error", error: "Select a region contained in the specified display." };
-      }
-      const bounds = window ? window.bounds : region;
-      if (bounds.width * bounds.height > 12_000_000) return { status: "error", error: "Capture a smaller region." };
+      if (!args.windowId) return { status: "not_executed", error: "A verified window is required." };
+      const window = await native.run("capture_target", args, signal);
+      if (window.status !== "ok") return window;
+      const { bounds } = window;
+      if (bounds.width * bounds.height > 12_000_000) return { status: "not_executed", error: "The target window exceeds the capture budget." };
 
       const directory = await fs.mkdtemp(path.join(os.tmpdir(), "character-os-capture-"));
       try {
         const file = path.join(directory, "capture.jpg");
-        const target = window
-          ? ["-l" + args.windowId, "-o", "-a"]
-          : ["-R" + [region.x, region.y, region.width, region.height].join(",")];
-        await capture("/usr/sbin/screencapture", ["-x", "-t", "jpg", ...target, file], { signal, timeout: 4500 });
+        await capture("/usr/sbin/screencapture", ["-x", "-t", "jpg", "-l" + args.windowId, "-o", "-a", file], { signal, timeout: 4500 });
         signal?.throwIfAborted();
-        if (window) {
-          const current = await native.run("capture_target", args, signal);
-          if (current.status !== "ok" || JSON.stringify(current.bounds) !== JSON.stringify(window.bounds)) {
-            return { status: "error", error: "Window changed during capture. Observe it again." };
-          }
-        } else if (JSON.stringify(displays()) !== JSON.stringify(displayList)) {
-          return { status: "error", error: "Display configuration changed during capture." };
+        const current = await native.run("capture_target", args, signal);
+        if (current.status !== "ok" || JSON.stringify(current.bounds) !== JSON.stringify(bounds)) {
+          return { status: "error", error: "Window changed during capture. Observe it again." };
         }
         const original = nativeImage.createFromPath(file);
         const { width, height } = original.getSize();
@@ -151,7 +138,7 @@ function createMacComputerUseAdapter({ screen, nativeImage, clipboard, systemPre
         if (jpeg.length > MAX_CAPTURE_BYTES) jpeg = image.toJPEG(45);
         if (jpeg.length > MAX_CAPTURE_BYTES) return { status: "error", error: "Screenshot exceeds the image budget. Capture a smaller region." };
         return {
-          status: "ok", scope: window ? "window" : args.region ? "region" : "display",
+          status: "ok", scope: "window",
           bounds, sourcePixels: { width, height }, imagePixels: image.getSize(),
           image: { mimeType: "image/jpeg", base64: jpeg.toString("base64") },
         };

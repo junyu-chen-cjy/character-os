@@ -2,14 +2,16 @@
 
 const { randomUUID } = require("node:crypto");
 const koffi = require("koffi");
-const { createTaskNative } = require("./task-native-macos");
+const { createNewDocument } = require("./task-native-macos");
+const { createAxWalk } = require("./ax-walk-macos");
 
 const MAX_WINDOWS = 40;
-const MAX_NODES = 56;
-const MAX_DEPTH = 14;
+const MAX_NODES = 65;
+const MAX_DEPTH = 28;
+const MAX_VISITED = 600;
 const FRESH_MS = 60_000;
-const EDITABLE = new Set(["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"]);
-const PRESSABLE = new Set(["AXButton", "AXCheckBox", "AXRadioButton", "AXLink", "AXMenuButton", "AXPopUpButton", "AXDisclosureTriangle", "AXTab"]);
+const EDITABLE = new Set(["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField", "AXTextEntryArea"]);
+const PRESSABLE = new Set(["AXButton", "AXCheckBox", "AXRadioButton", "AXLink", "AXMenuButton", "AXPopUpButton", "AXDisclosureTriangle", "AXTab", "AXRow", "AXCell"]);
 const KEY_CODES = Object.freeze({
   a: 0, s: 1, d: 2, f: 3, h: 4, g: 5, z: 6, x: 7, c: 8, v: 9, b: 11,
   q: 12, w: 13, e: 14, r: 15, y: 16, t: 17, "1": 18, "2": 19, "3": 20, "4": 21,
@@ -36,6 +38,7 @@ function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, as
   const { cfStr, release, retain, getAttr, getBool, getFrame, getText, getFrontmostApp, setAttr, performAction, cfTrue } = bridge;
   const windowsInfo = appServices.func("CGWindowListCopyWindowInfo", "void *", ["uint32_t", "uint32_t"]);
   const dictionaryGet = foundation.func("void *CFDictionaryGetValue(void *, void *)");
+  const arrayType = foundation.func("unsigned long CFArrayGetTypeID()")();
   const count = foundation.func("long CFArrayGetCount(void *)");
   const itemAt = foundation.func("void *CFArrayGetValueAtIndex(void *, long)");
   const getNumber = foundation.func("bool CFNumberGetValue(void *, int, _Out_ double *)");
@@ -51,6 +54,8 @@ function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, as
   const systemElement = appServices.func("void *AXUIElementCreateSystemWide()");
   const copyAt = appServices.func("int AXUIElementCopyElementAtPosition(void *, float, float, _Out_ void **)");
   const setTimeout = appServices.func("int AXUIElementSetMessagingTimeout(void *, float)");
+  let axWindowNumber;
+  try { axWindowNumber = appServices.func("int _AXUIElementGetWindow(void *, _Out_ uint32_t *)"); } catch {}
   const getPid = appServices.func("int AXUIElementGetPid(void *, _Out_ int *)");
   const getClass = objc.func("void *objc_getClass(const char *)");
   const selector = objc.func("void *sel_registerName(const char *)");
@@ -58,16 +63,16 @@ function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, as
   const msgIndex = objc.func("void *objc_msgSend(void *, void *, unsigned long)");
   const msgInt = objc.func("int objc_msgSend(void *, void *)");
   const msgUInt = objc.func("unsigned long objc_msgSend(void *, void *)");
+  const msgBoolArg = objc.func("void *objc_msgSend(void *, void *, bool)");
   const msgByPid = objc.func("void *objc_msgSend(void *, void *, int)");
   const cgEvent = appServices.func("void *CGEventCreate(void *)");
   // Register anonymous struct types to avoid duplicate names in the shared bridge.
   const location = appServices.func("CGEventGetLocation", CGPoint, ["void *"]);
-  const cgMouse = appServices.func("CGEventCreateMouseEvent", "void *", ["void *", "uint32_t", CGPoint, "uint32_t"]);
+  const setEventLocation = appServices.func("CGEventSetLocation", "void", ["void *", CGPoint]);
   const cgScroll = appServices.func("void *CGEventCreateScrollWheelEvent2(void *, uint32_t, uint32_t, int32_t, int32_t, int32_t)");
   const cgKey = appServices.func("void *CGEventCreateKeyboardEvent(void *, uint16_t, bool)");
   const cgFlags = appServices.func("void CGEventSetFlags(void *, uint64_t)");
   const cgUnicode = appServices.func("void CGEventKeyboardSetUnicodeString(void *, unsigned long, const uint16_t *)");
-  const cgField = appServices.func("void CGEventSetIntegerValueField(void *, uint32_t, int64_t)");
   const cgPost = appServices.func("void CGEventPost(uint32_t, void *)");
   const sinceEvent = appServices.func("double CGEventSourceSecondsSinceLastEventType(int32_t, uint32_t)");
 
@@ -181,18 +186,29 @@ function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, as
     return isSettable(el, cfStr(attr), allowed) === 0 && allowed[0];
   }
 
+  function windowNumber(element) {
+    const id = [0];
+    return axWindowNumber?.(element, id) === 0 ? id[0] : null;
+  }
+
+  const walk = createAxWalk({
+    children: (el, cap) => using(children(el, cap), (list) => Array.from({ length: Number(count(list)) }, (_, i) => retain(itemAt(list, i)))) || [],
+    arrayItems: (list, cap) => getType(list) === arrayType
+      ? Array.from({ length: Math.min(Number(count(list)), cap) }, (_, i) => itemAt(list, i)) : [],
+    getAttr, getText, getBool, equal, retain, release, pause, check: assertRunning,
+    setTrue: (el, attr) => setAttr(el, cfStr(attr), cfTrue),
+  });
+
   function windowAnchor(window, axApp) {
-    return using(getAttr(axApp, "AXWindows"), (list) => {
-      let match = null;
-      for (let i = 0; i < count(list) && i < 40; i++) {
-        const el = itemAt(list, i);
-        if (!sameBounds(getFrame(el), window.bounds, 2)) continue;
-        if (window.title && getText(el, "AXTitle") !== window.title.trim()) continue;
-        if (match && !equal(match, el)) return null;
-        match = el;
-      }
-      return match ? retain(match) : null;
-    });
+    const roots = walk.topLevel(axApp);
+    try {
+      const candidates = roots.filter((el) => ["AXWindow", "AXSheet", "AXDialog"].includes(getText(el, "AXRole")));
+      const exact = candidates.filter((el) => windowNumber(el) === window.windowId);
+      if (exact.length === 1) return retain(exact[0]);
+      const byFrame = candidates.filter((el) => !windowNumber(el)
+        && sameBounds(getFrame(el), window.bounds, 2) && (!window.title || getText(el, "AXTitle") === window.title.trim()));
+      return byFrame.length === 1 ? retain(byFrame[0]) : null;
+    } finally { roots.forEach(release); }
   }
 
   function cursor() {
@@ -225,33 +241,42 @@ function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, as
     return readValue(el) ?? getBool(el, "AXValue");
   }
 
-  function collectTree(anchor, { query, role }) {
+  function collectTree(anchor, { query, role, settings = [], privateContent = false }) {
     const entries = [];
     const until = Date.now() + 3400;
     const labelQuery = query?.toLocaleLowerCase();
     let visited = 0;
     let truncated = false;
-    function visit(el, indices, parentId) {
+    function visit(el, indices, parentId, inWeb = false) {
       assertRunning();
       if (indices.length > MAX_DEPTH) { truncated = true; return; }
-      if (entries.length >= MAX_NODES || visited++ >= 200 || Date.now() >= until) {
+      if (entries.length >= MAX_NODES || visited++ >= MAX_VISITED || Date.now() >= until) {
         truncated = true;
         return;
       }
       const state = statusOf(el);
+      if (state.secure) return;
+      const web = inWeb || state.role === "AXWebArea";
+      let publicLabel = "";
+      if (!privateContent && !web) {
+        if (settings.length && settings.includes(state.title.toLowerCase())) publicLabel = state.title;
+        else if (!settings.length && (PRESSABLE.has(state.role) || state.role === "AXMenuItem") && state.role !== "AXRow" && state.role !== "AXCell") publicLabel = state.title;
+        else if (!settings.length && state.role === "AXStaticText" && /^[\u200e\u200f\s−+.,%\d-]{1,36}$/.test(state.title) && /\d/.test(state.title)) publicLabel = state.title;
+      }
       let ancestor = parentId;
-      if ((!role || state.role === role) && (!labelQuery || state.title.toLocaleLowerCase().includes(labelQuery))) {
+      const useful = EDITABLE.has(state.role) || PRESSABLE.has(state.role) || Boolean(publicLabel)
+        || ["AXWebArea", "AXDialog", "AXSheet", "AXScrollArea"].includes(state.role);
+      if (useful && (!role || state.role === role) && (!labelQuery || publicLabel.toLocaleLowerCase().includes(labelQuery))) {
         const id = randomUUID();
-        entries.push({ el: retain(el), indices, id, parentId, state });
+        entries.push({ el: retain(el), indices, id, parentId, state, publicLabel });
         ancestor = id;
       }
-      if (state.secure) return;
       using(children(el, 60), (list) => {
         const n = count(list);
-        for (let i = 0; i < n && visited < 200 && entries.length < MAX_NODES && Date.now() < until; i++) {
-          visit(itemAt(list, i), [...indices, i], ancestor);
+        for (let i = 0; i < n && visited < MAX_VISITED && entries.length < MAX_NODES && Date.now() < until; i++) {
+          visit(itemAt(list, i), [...indices, i], ancestor, web);
         }
-        if (n === 60 || visited >= 200 || entries.length >= MAX_NODES || Date.now() >= until) truncated = true;
+        if (n === 60 || visited >= MAX_VISITED || entries.length >= MAX_NODES || Date.now() >= until) truncated = true;
       });
     }
 
@@ -284,6 +309,7 @@ function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, as
       bridge.activateRunningApp(running, window.bundleId, axApp);
     }
     assertRunning();
+    if (getBool(anchor, "AXMinimized") === true) setAttr(anchor, cfStr("AXMinimized"), msgBoolArg(getClass("NSNumber"), selector("numberWithBool:"), false));
     performAction(anchor, cfStr("AXRaise"));
     for (let i = 0; i < 10; i++) {
       assertRunning();
@@ -334,11 +360,11 @@ function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, as
     prepared = null;
   }
 
-  function currentWindow(id) {
+  function currentWindow(id, requireStableBounds = false) {
     const observed = observedWindows.get(id);
     if (!observed || Date.now() - observed.at > FRESH_MS) return null;
-    return listWindows(observed.bundleId).find((win) => win.windowId === id && win.pid === observed.pid
-      && win.title === observed.title && sameBounds(win.bounds, observed.bounds)) || null;
+    return listWindows(observed.bundleId, true).find((win) => win.windowId === id && win.pid === observed.pid
+      && (!requireStableBounds || (win.title === observed.title && sameBounds(win.bounds, observed.bounds)))) || null;
   }
 
   function guardedWindow(window, fn, { allowMissingAnchor = false } = {}) {
@@ -352,17 +378,21 @@ function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, as
   }
 
   function inspect(window, args) {
-    const { includeText } = args;
-    return guardedWindow(window, (_app, anchor) => {
+    return guardedWindow(window, (app, anchor) => {
+      if (args.privateContent) return { status: "not_executed", error: "Private application contents are outside basic Computer Use." };
+      if (using(getAttr(app, "AXManualAccessibility"), () => true)) {
+        walk.ensureWebContent(app, anchor, { stamp: window.pid + ":" + window.windowId, chromium: true });
+      }
       forgetTree(window.windowId);
       if (trees.size >= 4) forgetTree(trees.keys().next().value);
       const { entries, truncated } = collectTree(anchor, args);
       trees.set(window.windowId, { anchor: retain(anchor), entries, at: Date.now() });
       return {
-        status: "ok", window: { ...window, title: includeText ? window.title : "" }, truncated,
-        elements: entries.map(({ id, parentId, state }) => ({
+        status: "ok", windowId: window.windowId, truncated,
+        elements: entries.map(({ id, parentId, state, publicLabel }) => ({
           id, ...(parentId ? { parent: parentId } : {}), role: state.role,
-          ...(includeText && state.title ? { label: state.title } : {}),
+          ...(publicLabel ? { label: publicLabel } : {}),
+          ...(EDITABLE.has(state.role) ? { editable: true } : {}),
           ...(state.secure ? { secure: true } : {}),
           ...(state.enabled === false ? { enabled: false } : {}),
           ...(state.selected !== null ? { selected: state.selected } : {}),
@@ -389,18 +419,18 @@ function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, as
 
   function pointsOf(args) {
     if (args.x === undefined) return [];
-    const from = { x: args.x, y: args.y };
-    return args.operation === "drag" ? [from, { x: args.toX, y: args.toY }] : [from];
+    return [{ x: args.x, y: args.y }];
   }
 
   function prepare(window, command, args) {
     clearPrepared();
     return guardedWindow(window, (app, anchor) => {
-      const label = (anchor ? getText(anchor, "AXTitle").slice(0, 120) : "") || window.title;
       let control = "";
+      let role;
       if (args.elementId) {
         const result = withElement(window, anchor, args.elementId, (_el, state) => {
           control = state.title || state.role;
+          role = state.role;
           return { status: "ok" };
         });
         if (result.status !== "ok") return result;
@@ -426,11 +456,11 @@ function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, as
           if (state.secure) return error("This is a secure input control.");
           if (!control) control = state.title || state.role;
         }
-        if (command === "type_text" || command === "press_keys") {
+        if (command === "type_text" || (command === "press_keys" && args.key === "a")) {
           focused = getAttr(app, "AXFocusedUIElement");
           if (!focused || !belongs(focused, anchor)) return error("Focus a control in the target window first.");
           const state = statusOf(focused);
-          if (state.secure || (command === "type_text" && !EDITABLE.has(state.role))) {
+          if (state.secure || !EDITABLE.has(state.role)) {
             return error("The target is not an available non-secure text control.");
           }
           control = state.title || state.role;
@@ -439,7 +469,7 @@ function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, as
           command, args: JSON.stringify(args), hits, focused, at: Date.now(), origin: getFrontmostApp()?.pid,
           valueBefore: command === "type_text" ? readValue(focused) : undefined,
         };
-        return { status: "ok", target: { app: window.app, title: label, control } };
+        return { status: "ok", target: { control, role } };
       } finally {
         if (!prepared) {
           for (const el of hits) if (el) release(el);
@@ -477,55 +507,36 @@ function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, as
     return { status: "unverified", error: generic };
   }
 
-  function elementAction(window, app, anchor, args, bringingForward) {
+  function elementAction(window, app, anchor, args) {
     return withElement(window, anchor, args.elementId, (el, state) => {
-      const op = args.operation;
-      if (op === "read_text") {
-        const text = EDITABLE.has(state.role) ? readValue(el) : null;
-        return text === null ? error("Editable text is unavailable or exceeds the read limit.") : { status: "ok", text };
+      assertRunning();
+      if (args.operation === "set_text") {
+        if (!EDITABLE.has(state.role) || !settable(el, "AXValue")) return error("The exact Accessibility control is not writable.");
+        const before = readValue(el);
+        if (before === null || (before !== "" && !args.replace)) return error("The editor is not empty. Request replacement explicitly.");
+        const text = createString(null, Buffer.from(args.text, "utf16le"), args.text.length);
+        if (using(text, (value) => setAttr(el, cfStr("AXValue"), value)) !== 0) return error("macOS did not confirm writing to the editor.");
+        return verify(() => readValue(el) === args.text && "exact-text", "Text was written and exact readback could not be verified.");
       }
-      if (!bringingForward()) return error("The target window could not be focused safely.");
-      // Retest the exact native element after switching the active window.
-      return withElement(window, anchor, args.elementId, (live, current) => {
-        const before = stateFingerprint(current, stateValue(live, current));
-        const beforeWindow = getAttr(app, "AXFocusedWindow");
-        const neighborBefore = op === "press" ? nearbyState(live) : null;
-        try {
+      if (!PRESSABLE.has(state.role)) return error("This is not a supported Accessibility control.");
+      const before = stateFingerprint(state, stateValue(el, state));
+      const nearby = nearbyState(el);
+      const beforeWindow = getAttr(app, "AXFocusedWindow");
+      try {
+        assertRunning();
+        let result = performAction(el, cfStr("AXPress"));
+        if (result === -25206 && ["AXRow", "AXCell"].includes(state.role) && settable(el, "AXSelected")) {
           assertRunning();
-          if (getFrontmostApp()?.pid !== window.pid) return error("The target application lost focus.");
-          let result;
-          if (op === "press" && PRESSABLE.has(current.role)) {
-            result = performAction(live, cfStr("AXPress"));
-          } else if (op === "expand") {
-            result = performAction(live, cfStr("AXShowMenu"));
-            if (result !== 0 && current.expanded === false && settable(live, "AXExpanded")) {
-              assertRunning();
-              result = setAttr(live, cfStr("AXExpanded"), cfTrue);
-            }
-          } else if (op === "select" && settable(live, "AXSelected")) {
-            result = setAttr(live, cfStr("AXSelected"), cfTrue);
-          } else if (op === "focus" && settable(live, "AXFocused")) {
-            result = setAttr(live, cfStr("AXFocused"), cfTrue);
-          } else if (op === "set_text" && EDITABLE.has(current.role) && settable(live, "AXValue")) {
-            const text = createString(null, Buffer.from(args.text, "utf16le"), args.text.length);
-            result = using(text, (string) => setAttr(live, cfStr("AXValue"), string));
-          }
-          if (result !== 0) return error("The control does not support this Accessibility action.");
-          return verify(() => {
-            const after = statusOf(live);
-            if (op === "set_text") return readValue(live) === args.text && "exact-text";
-            if (op === "focus") return after.focused && "focused-element";
-            if (op === "select") return after.selected && "selected-element";
-            if (op === "expand" && after.expanded) return "expanded-element";
-            if (after.role && stateFingerprint(after, stateValue(live, after)) !== before) return "control-state-changed";
-            if (neighborBefore && nearbyState(live) !== neighborBefore) return "visible-label-changed";
-            return (using(getAttr(app, "AXFocusedWindow"), (win) => beforeWindow && !equal(win, beforeWindow))
-              || !currentWindow(window.windowId)) && "window-changed";
-          }, "macOS accepted the Accessibility action, but no result was verified. Inspect before acting again.");
-        } finally {
-          if (beforeWindow) release(beforeWindow);
+          result = setAttr(el, cfStr("AXSelected"), cfTrue);
         }
-      });
+        if (result !== 0) return error("macOS did not confirm the exact Accessibility action.");
+        return verify(() => {
+          const after = statusOf(el);
+          if (after.role && stateFingerprint(after, stateValue(el, after)) !== before) return "control-state-changed";
+          if (nearby && nearbyState(el) !== nearby) return "visible-label-changed";
+          return using(getAttr(app, "AXFocusedWindow"), (current) => beforeWindow && !equal(current, beforeWindow)) && "window-changed";
+        }, "The control was pressed and its effect could not be verified.");
+      } finally { if (beforeWindow) release(beforeWindow); }
     });
   }
 
@@ -557,13 +568,15 @@ function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, as
 
     if (command === "type_text" || command === "press_keys") {
       function focusMatches() {
-        return using(getAttr(app, "AXFocusedUIElement"), (el) => equal(el, permit.focused) && belongs(el, anchor));
+        if (!permit.focused) return using(getAttr(app, "AXFocusedWindow"), (el) => equal(el, anchor));
+        return using(getAttr(app, "AXFocusedUIElement"), (el) => equal(el, permit.focused) && belongs(el, anchor)
+          && !statusOf(el).secure);
       }
       const keyGuard = () => {
         guard();
         if (!focusMatches()) throw new Error("Keyboard input stopped because focus changed.");
       };
-      if (command === "type_text" && readValue(permit.focused) !== permit.valueBefore) {
+      if (command === "type_text" && (permit.valueBefore !== "" || readValue(permit.focused) !== "")) {
         return error("The target text changed before typing.");
       }
       if (command === "press_keys") {
@@ -579,94 +592,75 @@ function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, as
         }
         return verify(() => {
           const value = readValue(permit.focused);
-          return focusMatches() && value !== permit.valueBefore && value?.includes(args.text) && "focused-text-changed";
+          return focusMatches() && value === args.text && "focused-text-changed";
         }, "Text events were sent, but the inserted text could not be verified.");
       }
-    } else if (args.operation === "move") {
-      post(cgMouse(null, 5, points[0], 0), guardBeforeInput);
       return verify(() => {
-        const current = cursor();
-        return current && Math.hypot(current.x - points[0].x, current.y - points[0].y) <= 2 && "pointer-position";
-      }, "The pointer location could not be verified.");
-    } else if (args.operation === "scroll") {
-      // Scroll at the validated location, with a normal pointer move first.
-      post(cgMouse(null, 5, points[0], 0), guardBeforeInput);
-      post(cgScroll(null, 0, 2, args.deltaY, args.deltaX || 0, 0), guard);
-    } else if (args.operation === "drag") {
-      let last = points[0];
-      const down = cgMouse(null, 1, last, 0);
-      const up = cgMouse(null, 2, points[1], 0);
-      let pressed = false;
-      try {
-        if (!down || !up) return error("macOS could not create drag events.");
-        guardBeforeInput();
-        cgPost(0, down);
-        pressed = true;
-        for (let i = 1; i <= 8; i++) {
-          const point = {
-            x: points[0].x + (points[1].x - points[0].x) * i / 8,
-            y: points[0].y + (points[1].y - points[0].y) * i / 8,
-          };
-          if (frontWindowAt(point) !== window.windowId) throw new Error("The drag path left the verified window.");
-          post(cgMouse(null, 6, point, 0), guard);
-          last = point;
-          pause(12);
-        }
-      } finally {
-        if (pressed) {
-          const releaseEvent = cgMouse(null, 2, last, 0);
-          cgPost(0, releaseEvent || up);
-          if (releaseEvent) release(releaseEvent);
-        }
-        if (down) release(down);
-        if (up) release(up);
-      }
-    } else {
-      const right = args.operation === "right_click";
-      const clicks = args.operation === "double_click" ? 2 : 1;
-      for (let i = 1; i <= clicks; i++) {
-        sendPair(cgMouse(null, right ? 3 : 1, points[0], right ? 1 : 0),
-          cgMouse(null, right ? 4 : 2, points[0], right ? 1 : 0),
-          i === 1 ? guardBeforeInput : guard, (ref) => cgField(ref, 1, i));
-        if (i < clicks) pause(45);
-      }
+        if (args.key === "m") return getBool(anchor, "AXMinimized") === true && "window-minimized";
+        if (args.key === "a") return using(getAttr(permit.focused, "AXSelectedText"), (selected) => {
+          const value = readValue(permit.focused);
+          return value?.length && readCFString(selected) === value && "all-text-selected";
+        });
+        return !using(getAttr(app, "AXFocusedWindow"), (win) => equal(win, anchor)) && "window-changed";
+      }, "The shortcut was issued and its effect could not be verified.");
     }
 
-    return verify(() => !currentWindow(window.windowId) && "window-changed",
-      "Input events were sent. Inspect the actual UI to verify their effect before another action.");
+    if (command !== "computer_mouse" || args.operation !== "scroll") return error("Unsupported input operation.");
+    const point = points[0];
+    const before = using(hit(point, window), (el) => nearbyState(el));
+    const event = cgScroll(null, 0, 2, args.deltaY, args.deltaX || 0, 0);
+    using(event, (ref) => {
+      guardBeforeInput();
+      if (!matchesPoint(point, permit.hits[0])) throw new Error("The scroll target changed.");
+      setEventLocation(ref, point);
+      cgPost(0, ref);
+    });
+    return verify(() => before && using(hit(point, window), (el) => nearbyState(el) !== before) && "visible-content-changed",
+      "A scroll event was issued and movement could not be verified.");
   }
 
-  const taskNative = createTaskNative({
-    bridge, appServices, foundation, objc, using, equal, getType, readCFString,
-    createString, children, count, itemAt, setTimeout,
-    cgKey, cgFlags, cgUnicode, assertRunning, pause, sinceEvent, koffi,
+  const newDocument = createNewDocument({
+    bridge, walk, using, equal, children, count, itemAt,
+    messagingTimeout: setTimeout, windowNumber, check: assertRunning, pause,
   });
 
   function run(command, args) {
     assertRunning();
-    if (command === "qq_draft" || command === "textedit_task") {
+    if (command === "new_document") {
       if (!bridge.isTrusted()) return error("Accessibility permission is required.");
-      return command === "qq_draft" ? taskNative.qqDraft(args) : taskNative.textedit(args);
+      const result = newDocument(args);
+      if (result.status !== "ok") return result;
+      for (let attempt = 0; attempt < 10; attempt++) {
+        assertRunning();
+        const window = listWindows(args.bundleId, true).find((item) => item.windowId === result.windowId && item.pid === result.pid);
+        if (window) {
+          observedWindows.set(window.windowId, { ...window, at: Date.now() });
+          const { title, ...identity } = window;
+          return { ...result, window: identity };
+        }
+        pause(45);
+      }
+      return result;
     }
     if (command === "get_active_app") return { status: "ok", active: getFrontmostApp() };
     if (command === "get_running_apps") return listApps();
     if (command === "get_windows") {
-      const windows = listWindows(args.bundleId);
+      const windows = listWindows(args.bundleId, Boolean(args.bundleId));
       for (const win of windows) observedWindows.set(win.windowId, { ...win, at: Date.now() });
       for (const [id, win] of observedWindows) if (Date.now() - win.at > FRESH_MS) observedWindows.delete(id);
       return { status: "ok", windows: windows.map(({ title, ...win }) => args.includeTitles ? { ...win, title } : win) };
     }
     if (command === "verify_application") {
-      return verify(() => bridge.findRunningApp(args.bundleId) && "application-running", "Launch was requested, but the application was not observed running.");
+      let pid;
+      const result = verify(() => {
+        pid = bridge.findRunningApp(args.bundleId)?.pid;
+        return pid && (!args.pid || args.pid === pid) && "application-running";
+      }, "Launch was requested, and the authorized application process could not be verified.");
+      return result.status === "ok" ? { ...result, pid } : result;
     }
-    const window = currentWindow(args.windowId);
+    const window = currentWindow(args.windowId, command === "capture_target" || command === "computer_mouse" || args.command === "computer_mouse");
     if (!window) return error("Window changed or expired. Get a fresh window list.");
     if (command === "capture_target") return { status: "ok", bounds: window.bounds };
-    if (command === "describe_window") {
-      const name = window.title || (bridge.isTrusted() ? guardedWindow(window, (_app, anchor) =>
-        ({ status: "ok", title: getText(anchor, "AXTitle").slice(0, 120) })).title : "");
-      return { status: "ok", target: { app: window.app, title: name } };
-    }
     if (command === "inspect_ui") return inspect(window, args);
     if (command === "prepare_action") return prepare(window, args.command, args.actionArgs);
     return guardedWindow(window, (app, anchor) => {
@@ -685,7 +679,7 @@ function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, as
       try {
         if (command === "focus_window") return bringForward()
           ? { status: "ok", verification: "frontmost-window" } : error("The exact window did not come to the foreground.");
-        if (command === "ui_element") return elementAction(window, app, anchor, args, bringForward);
+        if (command === "ui_element") return elementAction(window, app, anchor, args);
         if (!bringForward()) return error("Desktop input stopped because the target lost focus.");
         return runInput(window, app, anchor, args, command, permit);
       } finally {
@@ -695,7 +689,6 @@ function initComputerNative({ foundation, appServices, objc, CGPoint, bridge, as
   }
 
   function dispose() {
-    taskNative.dispose();
     clearPrepared();
     for (const id of trees.keys()) forgetTree(id);
   }

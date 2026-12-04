@@ -108,6 +108,8 @@
       computerDone: "操作成功",
       computerStopped: "已停止",
       computerUnverified: "结果待验证",
+      computerUnsupported: "当前不支持",
+      computerNotExecuted: "未执行",
       // Memory Provenance & Drawer
       memProvUsed: "参考了 {n} 条记忆",
       memProvWritten: "写入 {n} 条记忆",
@@ -280,6 +282,8 @@
       computerDone: "Succeeded",
       computerStopped: "Stopped",
       computerUnverified: "Result unverified",
+      computerUnsupported: "Unsupported operation",
+      computerNotExecuted: "Not executed",
       memProvUsed: "Used {n} memor{ies}",
       memProvWritten: "Saved {n} memor{ies}",
       memProvAuto: "Auto-extracted {n} memor{ies}",
@@ -859,7 +863,8 @@
     if (step.computerUse) {
       const key = {
         confirming: "statusConfirming", cancelled: "computerStopped", done: "computerDone",
-        error: "toolStatusError", unverified: "computerUnverified",
+        error: "toolStatusError", unverified: "computerUnverified", partial: "computerUnverified",
+        unsupported: "computerUnsupported", not_executed: "computerNotExecuted",
       }[step.status] || (step.stage === "operating" ? "computerOperating" : "computerObserving");
       return `${baseName} · ${t(key)}`;
     }
@@ -1390,8 +1395,23 @@
     if (Array.isArray(msg.steps) && msg.steps.length > 0) {
       const stack = document.createElement("div");
       stack.className = "tool-stack";
-      for (const s of msg.steps) {
-        stack.append(buildToolStepElement(s, msg.id || "stream"));
+      const history = msg.steps.filter((s) => s.computerUse && s.status !== "confirming");
+      if (history.length) {
+        const detail = document.createElement("details");
+        detail.className = "tool-detail computer-task-progress";
+        const label = document.createElement("summary");
+        label.className = "tool-detail-head";
+        const latest = history.at(-1);
+        label.textContent = describeToolHeadline(latest) + " · " + (isZh() ? history.length + " 条记录" : history.length + " events");
+        detail.append(label);
+        const body = document.createElement("div");
+        body.className = "tool-detail-body";
+        for (const step of history) body.append(buildToolStepElement(step, msg.id || "stream"));
+        detail.append(body);
+        stack.append(detail);
+      }
+      for (const step of msg.steps) {
+        if (!step.computerUse || step.status === "confirming") stack.append(buildToolStepElement(step, msg.id || "stream"));
       }
       turn.append(stack);
     }

@@ -414,9 +414,10 @@ test("Dual-window shared session, live streaming sync, tool confirmation, stop, 
   assert.equal(confirmingStudio.messages.at(-1).steps[0].status, "confirming");
   assert.equal(confirmingCompanion.messages.at(-1).steps[0].status, "confirming");
 
+  assert.notEqual(confirmingStudio.messages.at(-1).steps[0].id, "step_confirm_1");
   // Approve tool in Chat Studio -> resolves for both windows and runs tool exactly once!
   await studioClient.confirmTool({
-    stepId: "step_confirm_1",
+    stepId: confirmingStudio.messages.at(-1).steps[0].id,
     approved: true,
     message: "Check tests now",
     sessionKey: "codex:s1",
