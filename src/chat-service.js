@@ -2,7 +2,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { randomUUID } = require("node:crypto");
+const { createHash, randomUUID } = require("node:crypto");
 const { atomicWriteJson } = require("./quota-credential-store");
 const { ChatError, parseEndpoint, streamReply } = require("./chat-provider");
 const {
@@ -15,6 +15,7 @@ const {
   discoverCompatibleModels,
   testCompatibleConnection,
 } = require("./chat-model-profiles");
+const { buildChatMessages, planDecision, taskFollowUp } = require("./chat-context");
 const { runAgentTurn } = require("./personal-agent-core");
 const { desktopIntent: classifyDesktop } = require("./computer-use/request-scope");
 const { createCharacterObserver } = require("./telemetry/character-api");
@@ -41,10 +42,6 @@ const SIDE_EFFECT_TOOLS = new Set([
 ]);
 
 const SECRET_KEY_RE = /^(?:api[_-]?key|access[_-]?key|secret(?:[_-]?access[_-]?key|[_-]?key)?|access[_-]?token|refresh[_-]?token|auth[_-]?token|api[_-]?token|private[_-]?key|client[_-]?secret|password|passwd|cookie|authorization|proxy[_-]?authorization|encryptedkey)$/i;
-
-function isToolTurn(message) {
-  return Boolean(message?.computerUse || message?.computerTask || message?.steps?.length);
-}
 
 function summarizeDesktopOutcome(intent, result, zh) {
   const steps = result.steps || [];
@@ -322,6 +319,7 @@ function createChatService({
   memoryExtractor = null,
   getWorkingContext = null,
   getDelegatedTask = null,
+  listDelegatedTasks = null,
   onFirstVisibleDelta = null,
   onStepActivity = null,
   onSendStarted = null,
@@ -401,7 +399,20 @@ function createChatService({
     }
   }
 
-  function withDelegationProgress(steps) {
+  function currentPlan(session) {
+    const plan = session?.pendingPlan;
+    if (!plan || plan.sessionId !== session.id || plan.branchId !== session.id || plan.expiresAt <= Date.now()) return null;
+    const lastUser = session.messages.findLast(m => m.role === "user" && !m.planDecision);
+    return lastUser && getMessageId(lastUser) === plan.userMessageId ? plan : null;
+  }
+
+  function withDelegationProgress(steps, session, message) {
+    const plan = message?.planId ? currentPlan(session) : null;
+    if (plan?.id === message?.planId && plan) {
+      steps = steps.map(step => step.id === plan.stepId ? { ...step, status: "confirming", confirmation: {
+        ...plan.confirmation, planId: plan.id, chatSessionId: plan.sessionId,
+      } } : step);
+    }
     if (!getDelegatedTask) return steps;
     return steps.map(step => {
       if (!step.taskId) return step;
@@ -644,9 +655,13 @@ function createChatService({
       if (foundIdx < 0) throw new ChatError("Target message not found in conversation.");
       cutoffIdx = foundIdx;
     }
-    const clonedMessages = source.messages.slice(0, cutoffIdx + 1).map((m) => ({
+    const branchMessages = source.messages.slice(0, cutoffIdx + 1);
+    const branchIds = new Map(branchMessages.map(m => [getMessageId(m), createMsgId()]));
+    const clonedMessages = branchMessages.map((m) => ({
       ...m,
-      id: createMsgId(),
+      id: branchIds.get(getMessageId(m)),
+      replyTo: branchIds.get(m.replyTo),
+      planId: undefined,
       ...(Array.isArray(m.steps) ? { steps: m.steps.map((s) => ({ ...s })) } : {}),
       ...(m.memoryFeedback ? { memoryFeedback: JSON.parse(JSON.stringify(m.memoryFeedback)) } : {}),
     }));
@@ -861,7 +876,9 @@ function createChatService({
           const { id, tool, status: stepStatus, stage, computerUse } = s;
           return { id, tool, stage, computerUse, status: ["confirming", "running"].includes(stepStatus) ? "cancelled" : stepStatus };
         }
-        return s.status === "confirming" ? { ...s, status: "cancelled" } : s;
+        if (s.status !== "confirming") return s;
+        const { confirmation: _confirmation, ...step } = s;
+        return { ...step, status: request.parkedPlan?.stepId === s.id ? "pending" : "cancelled" };
       })
       : undefined;
     const memoryFeedback = summarizeMemoryFeedback(request);
@@ -869,6 +886,9 @@ function createChatService({
     const assistant = {
       id: assistantMsgId,
       role: "assistant",
+      ...(request.userMessageId ? { replyTo: request.userMessageId } : {}),
+      ...(request.parkedPlan ? { planId: request.parkedPlan.id } : {}),
+      ...(request.localAction ? { planDecision: true, localOnly: true } : {}),
       text: request.computerUse
         ? (/^zh/i.test(getLang?.() || "") ? "电脑操作回复仅在当前应用进程中可见。" : "Computer Use reply was available for this app session.")
         : request.text,
@@ -889,6 +909,7 @@ function createChatService({
     try {
       updateSessionRecord({
         ...session,
+        ...(request.parkedPlan ? { pendingPlan: request.parkedPlan } : {}),
         updatedAt: Date.now(),
         messages: [...session.messages, assistant],
       });
@@ -902,6 +923,9 @@ function createChatService({
       status === "done"
       && !request.regenerate
       && !request.computerUse
+      && !request.parkedPlan
+      && !request.isolatedTask
+      && !request.localAction
       && !request.isTemporary
       && !request.chatMemoryDisabled
       && !session.memoryDisabled
@@ -948,7 +972,13 @@ function createChatService({
   }
 
   function stop(options = {}) {
-    if (!active) return;
+    if (!active) {
+      if (!options.sessionId) return;
+      const session = findSession(options.sessionId);
+      const plan = currentPlan(session);
+      if (plan) resolvePlan(session, plan, { approved: false });
+      return;
+    }
     if (options?.sessionId && active.sessionId !== options.sessionId) return;
     const request = active;
     for (const [, resolver] of pendingConfirmations) {
@@ -960,7 +990,186 @@ function createChatService({
     finish(request, "stopped", "Generation stopped.");
   }
 
+  const isChinese = () => /^zh/i.test(resolveLang());
+
+  function localMessage(role, text, fields = {}) {
+    return { id: createMsgId(), role, text, createdAt: Date.now(), localOnly: true, ...fields };
+  }
+
+  function progressText(task) {
+    const names = {
+      started: ["已接收并开始执行", "Received and started"],
+      awaiting_approval: ["需要在 Agent 中批准", "Awaiting approval in the agent"],
+      completed: ["已明确完成", "Completed"],
+      failed: ["执行失败", "Failed"],
+      interrupted: ["已中断", "Interrupted"],
+      quota_exhausted: ["额度已耗尽", "Quota exhausted"],
+      reply_observed: ["已收到回复，完成状态未知", "Reply received; completion unknown"],
+      unknown: ["执行状态未知", "Execution status unknown"],
+      unconfirmed: ["投递未确认", "Delivery unconfirmed"],
+      delivered: ["已投递，尚未观察到执行", "Submitted; execution not yet observed"],
+    };
+    return [task.client === "codex" ? "Codex" : "Antigravity", names[task.stage]?.[isChinese() ? 0 : 1] || task.stage].join(" · ");
+  }
+
+  function locateTaskOrigin(task) {
+    const origin = task.chatOrigin;
+    if (origin) {
+      const session = findSession(origin.sessionId);
+      return origin.branchId === session?.id && session.messages.some(m => m.role === "user" && getMessageId(m) === origin.userMessageId)
+        ? session : null;
+    }
+    // Legacy records can be recovered only when one original chat names the exact ledger ID.
+    const matches = [...history.sessions, ...temporarySessions.values()].filter(s => !s.parentSessionId
+      && s.messages.some(m => m.steps?.some(step => step.taskId === task.taskId)));
+    return matches.length === 1 ? matches[0] : null;
+  }
+
+  function publishDelegation(task) {
+    if (!task?.taskId) return;
+    ensureLoaded();
+    const session = locateTaskOrigin(task);
+    if (!session) return;
+    const seen = new Set(session.messages.filter(m => m.agentEvent?.taskId === task.taskId).map(m => m.agentEvent.key));
+    const events = [];
+    const add = (key, text) => {
+      if (seen.has(key)) return;
+      const agentEvent = { taskId: task.taskId, key, client: task.client };
+      events.push(localMessage("assistant", text, { agentEvent, status: "done" }));
+    };
+    if (["started", "awaiting_approval", "completed", "failed", "interrupted", "quota_exhausted", "unknown"].includes(task.stage)) {
+      add(task.stage, progressText(task));
+    }
+    if (task.result) {
+      const digest = createHash("sha256").update(task.result).digest("hex");
+      add("reply:" + digest, `${progressText(task.stage === "completed" ? task : { ...task, stage: "reply_observed" })}
+
+${task.result.slice(0, 64000)}`);
+    }
+    if (task.handoffStatus) {
+      const label = {
+        dispatching: ["已开始接续投递", "Handoff dispatch started"],
+        delivered: ["接续任务已投递", "Handoff submitted"],
+        failed: ["接续投递失败", "Handoff failed"],
+        paused: ["接续暂停", "Handoff paused"],
+        unconfirmed: ["接续投递未确认", "Handoff delivery unconfirmed"],
+      }[task.handoffStatus];
+      if (label) add("handoff:" + task.handoffStatus, [label[isChinese() ? 0 : 1], task.handoffError].filter(Boolean).join(" · "));
+    }
+    if (task.supervisionStoppedAt != null) {
+      add("stopped", isChinese() ? "已停止监督此任务。" : "Task supervision stopped.");
+    }
+    if (!events.length) return false;
+    updateSessionInPlace({ ...session, messages: [...session.messages, ...events] });
+    emit({ type: "changed", reason: "delegation-updated", sessionId: session.id });
+    return true;
+  }
+
+  function answerTaskFollowUp(session, { client }) {
+    if (!session || !listDelegatedTasks || !getDelegatedTask) return "";
+    const task = listDelegatedTasks().map(row => getDelegatedTask(row.taskId)).find(item =>
+      item && (!client || item.client === client) && locateTaskOrigin(item)?.id === session.id);
+    if (!task) return client ? (isChinese() ? "本聊天没有该 Agent 的可核实任务记录。" : "This chat has no verified record for that agent.") : "";
+    return [progressText(task), task.result?.slice(0, 64000)].filter(Boolean).join("\n\n");
+  }
+
+  function appendLocalExchange(session, text, response) {
+    const target = session || newSession();
+    const user = localMessage("user", text, { planDecision: true });
+    const assistant = localMessage("assistant", response, { planDecision: true, replyTo: user.id, status: "done" });
+    const updated = { ...target, updatedAt: Date.now(), messages: [...target.messages, user, assistant] };
+    updateSessionRecord(updated, { selectPersistent: !updated.temporary });
+    notifyChanged("local-reply", { sessionId: updated.id });
+    return updated;
+  }
+
+  function respondToPlan(session, decision, text) {
+    const plan = currentPlan(session);
+    if (!plan || (decision === "approve" && !plan.confirmation.sessionKey)) {
+      return appendLocalExchange(session, text, isChinese()
+        ? "没有可直接确认的计划。请说明要执行的操作，或在确认卡选择目标。"
+        : "There is no unambiguous plan to confirm. Describe the operation or select its target on the card.");
+    }
+    return resolvePlan(session, plan, { approved: decision === "approve" }, text);
+  }
+
+  function resolvePlan(session, plan, payload, decisionText) {
+    if (active) throw new ChatError("Stop the current reply before resolving a plan.");
+    const confirmation = { ...plan.confirmation };
+    if (payload.approved) {
+      const key = payload.sessionKey || confirmation.sessionKey;
+      if (confirmation.choices?.length) {
+        const target = confirmation.choices.find(choice => choice.sessionKey === key);
+        if (!target || (confirmation.handoff && key !== confirmation.sessionKey)) {
+          throw new ChatError("Choose the approved target on the confirmation card.");
+        }
+        Object.assign(confirmation, target);
+      }
+      if (!confirmation.sessionKey || !toolsRegistry?.send_agent_message) throw new ChatError("The plan has no executable target.");
+      if (typeof payload.message === "string") confirmation.message = payload.message.trim();
+      if (!confirmation.message || confirmation.message.length > 8000) throw new ChatError("Enter an instruction of up to 8,000 characters.");
+      for (const field of ["model", "effort"]) {
+        if (typeof payload[field] === "string") confirmation[field] = payload[field].trim().slice(0, 120);
+      }
+    }
+
+    const updated = {
+      ...session, pendingPlan: undefined, updatedAt: Date.now(),
+      messages: session.messages.map(message => message.planId === plan.id
+        ? { ...message, steps: message.steps.map(step => step.id === plan.stepId
+          ? { ...step, status: payload.approved ? "done" : "cancelled", stage: payload.approved ? "confirmed" : "cancelled" } : step) }
+        : message),
+    };
+    if (decisionText) updated.messages.push(localMessage("user", decisionText, { planDecision: true }));
+    if (!payload.approved) {
+      updated.messages.push(localMessage("assistant", isChinese() ? "委托计划已取消。" : "Delegation plan cancelled.",
+        { planDecision: true, status: "done" }));
+    }
+    // Consume the plan before any external action. A stale click and a typed
+    // approval can arrive together, but only the first sees an active plan.
+    updateSessionInPlace(updated);
+    if (!payload.approved) {
+      notifyChanged("plan-cancelled", { sessionId: session.id });
+      return updated;
+    }
+
+    const controller = new AbortController();
+    const step = { id: createMsgId(), tool: "send_agent_message", status: "running", stage: "locating" };
+    const request = { sessionId: session.id, userMessageId: plan.userMessageId, localAction: true, controller,
+      phase: "tool-running", text: "", steps: [step] };
+    active = request;
+    notifyChanged("plan-approved", { sessionId: session.id });
+    const tool = toolsRegistry.send_agent_message;
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(tool.timeoutMs || 42000)]);
+    const chatOrigin = { sessionId: session.id, branchId: session.id, userMessageId: plan.userMessageId, planId: plan.id };
+    void Promise.resolve().then(() => tool.execute({}, {
+      confirmation, originalRequest: plan.goal, signal, chatOrigin,
+      onStage(info) {
+        if (active !== request || signal.aborted) return;
+        request.steps = [{ ...step, stage: info.stage }];
+        notifyChanged("step-updated", { sessionId: session.id });
+      },
+    })).then(result => {
+      if (active !== request) return;
+      request.steps = [summarizeStepForUi({ ...step, status: result.status === "ok" ? "done" : "error", result })];
+      const queued = result.transport === "codex-queue";
+      request.text = result.status === "ok"
+        ? (isChinese()
+          ? (queued ? "消息已进入 Codex 队列。原聊天将显示后续观测到的状态和回复。" : "消息已提交。原聊天将显示后续观测到的状态和回复。")
+          : (queued ? "The message is queued in Codex. Observed progress and replies will appear here." : "The message was submitted. Observed progress and replies will appear here."))
+        : (result.error || (isChinese() ? "投递未确认。" : "Delivery could not be confirmed."));
+      finish(request, result.status === "ok" ? "done" : "error");
+    }).catch(() => finish(request, "error", isChinese() ? "未能确认投递结果。" : "Delivery could not be verified."));
+    return updated;
+  }
+
   function confirmTool(payload) {
+    if (typeof payload?.planId === "string") {
+      const session = findSession(payload.sessionId);
+      const plan = currentPlan(session);
+      if (!plan || plan.id !== payload.planId || plan.stepId !== payload.stepId) return;
+      return resolvePlan(session, plan, payload)?.id;
+    }
     const stepId = typeof payload?.stepId === "string" ? payload.stepId : "";
     const approved = payload?.approved === true;
     const resolver = pendingConfirmations.get(stepId);
@@ -1018,17 +1227,7 @@ function createChatService({
     const delegationIntent = /\b(?:codex|antigravity)\b/i.test(latestUserText)
       && /委托|委派|发给|發給|发送|發送|交给|交給|让|讓|\b(?:delegate|send|tell|assign|ask)\b/i.test(latestUserText);
     const isolatedTask = desktopIntent || delegationIntent;
-    const messages = (isolatedTask ? [current] : contextMessages
-      .filter((item, index) => {
-        if (item.role === "assistant") return !isToolTurn(item);
-        if (item === current) return true;
-        // Remove the goal together with its tool reply, including legacy v1
-        // failures/cancellations. An unmatched historical goal is not a command.
-        const reply = contextMessages[index + 1];
-        return reply?.role === "assistant" && !isToolTurn(reply);
-      }))
-      .filter((item) => item?.text && (item === current || !(isRemoteEndpoint && item.localOnly)))
-      .map((item) => ({ role: item.role, content: item.text }));
+    const messages = buildChatMessages(contextMessages, current, { isolated: isolatedTask, remote: isRemoteEndpoint });
     const isTemporary = Boolean(session.temporary);
     const chatMemoryDisabled = isTemporary || session.memoryDisabled === true;
 
@@ -1069,6 +1268,8 @@ function createChatService({
     const request = {
       sessionId: session.id,
       userText: latestUserText,
+      userMessageId: getMessageId(current),
+      isolatedTask: Boolean(isolatedTask),
       computerUse: Boolean(desktopIntent),
       regenerate,
       isTemporary,
@@ -1245,7 +1446,7 @@ function createChatService({
       const ids = wireMessages.flatMap((m) => (m.tool_calls || []).map((call) => call.id));
       const results = wireMessages.filter((m) => m.role === "tool").map((m) => m.tool_call_id);
       process.stderr.write("[chat-request-audit] " + JSON.stringify({
-        turn: current?.id, desktop: Boolean(desktopIntent), users: wireMessages.filter((m) => m.role === "user" && typeof m.content === "string").length,
+        roles: wireMessages.map(m => m.role), tail: wireMessages.at(-1)?.role, memory: Boolean(memoryContextPrompt), desktop: Boolean(desktopIntent), users: wireMessages.filter((m) => m.role === "user" && typeof m.content === "string").length,
         current: wireMessages.findLast((m) => m.role === "user" && typeof m.content === "string")?.content === latestUserText,
         toolCalls: ids.length, toolResults: results.length, paired: ids.length === results.length && ids.every((id, index) => id === results[index]),
         tools: payload.tools?.length || 0,
@@ -1296,6 +1497,14 @@ function createChatService({
           }
           notifyChanged("step-updated", { sessionId: session.id, needsConfirm, stepsCount: request.steps.length, surface });
         },
+        parkDelegation: ({ stepId, confirmation, originalRequest }) => {
+          if (active !== request) return;
+          const createdAt = Date.now();
+          request.parkedPlan = {
+            id: randomUUID(), sessionId: session.id, branchId: session.id, userMessageId: request.userMessageId,
+            stepId, goal: originalRequest, createdAt, expiresAt: createdAt + 15 * 60_000, confirmation,
+          };
+        },
         requestConfirmation: (stepId, _confirm, sig) => awaitToolConfirmation(stepId, sig),
       })
       : (() => {
@@ -1330,6 +1539,10 @@ function createChatService({
           request.text = outcome.text;
           finish(request, outcome.status);
           return;
+        }
+        if (result?.delegationParked) {
+          request.text = zh ? "委托方案已准备，请核对目标和指令后批准。"
+            : "The delegation is ready. Review the target and instructions before approving.";
         }
         finish(request, result?.computerUseStopped ? "stopped" : "done");
       },
@@ -1370,26 +1583,37 @@ function createChatService({
       throw new ChatError("Enter a message of up to 32,000 characters.");
     }
 
+    const requestedSessionId = opts.sessionId || history.selectedId;
+    const existing = requestedSessionId ? findSession(requestedSessionId) : null;
+    if (opts.sessionId && !existing) throw new ChatError("Chat not found.");
+    const decision = planDecision(text);
+    if (decision) return respondToPlan(existing, decision, text.trim());
+    const followUp = taskFollowUp(text);
+    if (followUp) {
+      const response = answerTaskFollowUp(existing, followUp);
+      if (response) return appendLocalExchange(existing, text.trim(), response);
+    }
+
     const profile = activeProfile();
     if (!profile.baseUrl || !profile.model) throw new ChatError("Configure your model before sending.");
     const endpoint = parseEndpoint(profile.baseUrl);
     const apiKey = decryptKey(profile);
     const isRemoteEndpoint = !isLocalEndpointUrl(endpoint);
 
-    const requestedSessionId = opts.sessionId || history.selectedId;
-    const previous = (requestedSessionId ? findSession(requestedSessionId) : null)
-      || newSession({ temporary: Boolean(opts.temporary), memoryDisabled: Boolean(opts.memoryDisabled) });
+    const previous = existing || newSession({ temporary: Boolean(opts.temporary), memoryDisabled: Boolean(opts.memoryDisabled) });
 
     const message = {
       id: createMsgId(),
       role: "user",
       text: text.trim(),
       createdAt: Date.now(),
+      ...(classifyDesktop(text) ? { executionIntent: "desktop" } : {}),
       ...(!isRemoteEndpoint ? { localOnly: true } : {}),
     };
     const contextMessages = [...previous.messages, message];
     const updatedSession = {
       ...previous,
+      pendingPlan: undefined,
       archived: false,
       updatedAt: Date.now(),
       messages: contextMessages,
@@ -1429,7 +1653,7 @@ function createChatService({
     let replacedAssistant = null;
 
     if (messageId) {
-      const targetIdx = session.messages.findIndex((m) => getMessageId(m) === messageId);
+      const targetIdx = session.messages.findIndex((m) => getMessageId(m) === messageId && !m.agentEvent && !m.planDecision);
       if (targetIdx < 0) throw new ChatError("Target message was not found.");
       if (session.messages[targetIdx].role === "assistant") {
         replacedAssistant = session.messages[targetIdx];
@@ -1446,7 +1670,7 @@ function createChatService({
         }
       }
     } else {
-      userIdx = session.messages.findLastIndex((m) => m.role === "user");
+      userIdx = session.messages.findLastIndex((m) => m.role === "user" && !m.planDecision);
       if (userIdx >= 0 && session.messages[userIdx + 1]?.role === "assistant") {
         replacedAssistant = session.messages[userIdx + 1];
       }
@@ -1471,6 +1695,7 @@ function createChatService({
     const contextMessages = session.messages.slice(0, userIdx + 1);
     const updatedSession = {
       ...session,
+      pendingPlan: undefined,
       updatedAt: Date.now(),
       messages: contextMessages,
     };
@@ -1508,7 +1733,7 @@ function createChatService({
 
     const original = session.messages[idx];
     const editedMsg = {
-      id: getMessageId(original),
+      id: createMsgId(),
       role: "user",
       text: text.trim(),
       createdAt: original.createdAt || Date.now(),
@@ -1521,6 +1746,7 @@ function createChatService({
       : session.title;
     const updatedSession = {
       ...session,
+      pendingPlan: undefined,
       updatedAt: Date.now(),
       title: nextTitle,
       messages: contextMessages,
@@ -1567,7 +1793,8 @@ function createChatService({
         text,
         status: message.status,
         detail: message.detail,
-        ...(Array.isArray(message.steps) && message.steps.length ? { steps: withDelegationProgress(message.steps) } : {}),
+        ...(Array.isArray(message.steps) && message.steps.length ? { steps: withDelegationProgress(message.steps, session, message) } : {}),
+        ...(message.agentEvent ? { agentEvent: true } : {}),
         ...(message.computerTask ? { computerTask: message.computerTask } : {}),
         ...(message.memoryFeedback ? { memoryFeedback: message.memoryFeedback } : {}),
       };
@@ -1664,7 +1891,8 @@ function createChatService({
         localOnly: Boolean(message.localOnly),
         status: message.status || "done",
         detail: message.detail || "",
-        ...(Array.isArray(message.steps) && message.steps.length ? { steps: withDelegationProgress(message.steps) } : {}),
+        ...(Array.isArray(message.steps) && message.steps.length ? { steps: withDelegationProgress(message.steps, targetSession, message) } : {}),
+        ...(message.agentEvent ? { agentEvent: true } : {}),
         ...(message.computerTask ? { computerTask: message.computerTask } : {}),
         ...(message.memoryFeedback ? { memoryFeedback: message.memoryFeedback } : {}),
       };
@@ -1809,7 +2037,15 @@ function createChatService({
     buildCompanionSnapshot,
     buildStudioSnapshot,
     getMemoryCore: () => memoryCore,
-    notifyDelegationChanged: () => emit({ type: "changed", reason: "delegation-updated" }),
+    notifyDelegationChanged: task => {
+      try { if (publishDelegation(task)) return; } catch {}
+      emit({ type: "changed", reason: "delegation-updated", sessionId: task?.chatOrigin?.sessionId });
+    },
+    replayDelegationEvents() {
+      for (const { taskId } of listDelegatedTasks?.() || []) {
+        try { publishDelegation(getDelegatedTask?.(taskId)); } catch {}
+      }
+    },
     getLastStreamMetrics: () => lastStreamMetrics,
     isGenerating: () => Boolean(active),
     getGeneratingSessionId: () => active?.sessionId || null,

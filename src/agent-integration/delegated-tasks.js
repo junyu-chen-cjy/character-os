@@ -36,7 +36,7 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
     const next = rows.slice();
     next[i] = { ...rows[i], ...fields };
     save(next);
-    onChange();
+    onChange(next[i]);
   }
   async function captureBaseline(session) {
     if (!uuid.test(session.rawSessionId || "")) return [];
@@ -70,7 +70,7 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
     return t;
   }
   function list() {
-    return load().slice().reverse().map(({ priorIds, priorTurnIds, prompt, request, result, authorization, handoff, ...meta }) => ({
+    return load().slice().reverse().map(({ priorIds, priorTurnIds, prompt, request, result, authorization, handoff, chatOrigin, ...meta }) => ({
       ...meta, hasResult: Boolean(result),
       supervisionActive: meta.supervisionStoppedAt == null
         && (isPending(meta) || hasPendingHandoff({ ...meta, handoff, result })),
@@ -112,18 +112,24 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
         && live.updatedAt >= (turn.answerAt || turn.startedAt) && stage === "reply_observed") stage = "completed";
     update(task.taskId, { sessionId: id, sessionKey: live?.key || `${task.client}:${id}`,
       title: live?.title || task.title, turnId: turn.turnId, stage,
-      result: turn.answer || current.result, error: turn.error || (stage === "failed" ? "Client reported turn failure." : "") });
+      result: turn.answer || current.result,
+      ...(current.handoff && ["failed", "interrupted", "quota_exhausted"].includes(stage)
+        ? { handoffStatus: "paused", handoffError: "The first task did not complete." } : {}),
+      error: turn.error || (stage === "failed" ? "Client reported turn failure." : "") });
   }
-  function refresh(sessions, recent = []) {
+  function refresh(sessions, recent = [], { since = -Infinity } = {}) {
     if (refreshing) return refreshing;
     refreshing = (async () => {
-      for (const t of load().filter(t => (!inFlightStages.has(t.stage) || now() - t.sentAt > 35_000) && isPending(t) && t.supervisionStoppedAt == null)) {
+      for (const t of pending({ since }).filter(t => isPending(t) && (!inFlightStages.has(t.stage) || now() - t.sentAt > 35_000))) {
         await reconcileOne(t, sessions, recent);
       }
     })().finally(() => { refreshing = null; });
     return refreshing;
   }
-  const pending = () => load().filter(t => (isPending(t) || hasPendingHandoff(t)) && t.supervisionStoppedAt == null);
+  function pending({ since = -Infinity } = {}) {
+    return load().filter(t => t.sentAt >= since && (isPending(t) || hasPendingHandoff(t)) && t.supervisionStoppedAt == null)
+      .sort((a, b) => b.sentAt - a.sentAt);
+  }
   function claimHandoff(taskId) {
     const task = load().find(t => t.taskId === taskId);
     if (!task || !hasPendingHandoff(task) || task.supervisionStoppedAt != null || !task.result) return null;

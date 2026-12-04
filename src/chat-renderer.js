@@ -743,7 +743,10 @@ function renderStepsBlock(steps) {
         next.className = "confirm-msg";
         const { target, instruction, sessionTitle } = c.handoff;
         next.textContent = [target.client, target.cwd, sessionTitle || target.sessionKey, instruction,
-          document.documentElement.lang.startsWith("zh") ? "第一项核实完成后，发送以上指令及 Git 分支、提交和完成状态。"
+          c.handoff.shareReply
+            ? (document.documentElement.lang.startsWith("zh") ? "第一项核实完成后，向第二个 Agent 发送以上指令和本次实际回复（最多 12,000 字符）。"
+              : "After verified completion, share the actual reply (up to 12,000 characters) with the second agent for this instruction.")
+            : document.documentElement.lang.startsWith("zh") ? "第一项核实完成后，发送以上指令及 Git 分支、提交和完成状态。"
             : "After verified completion, send this instruction with the Git branch, commit and completion status."].join("\n");
         meta.append(next);
       }
@@ -777,7 +780,7 @@ function renderStepsBlock(steps) {
       cancelBtn.textContent = t("cancel");
       cancelBtn.addEventListener("click", () => {
         if (typeof window.chat.confirmTool === "function") {
-          void window.chat.confirmTool({ stepId: step.id, approved: false });
+          void window.chat.confirmTool({ stepId: step.id, planId: c.planId, sessionId: c.chatSessionId, approved: false });
         }
       });
 
@@ -802,7 +805,7 @@ function renderStepsBlock(steps) {
       validate();
       okBtn.addEventListener("click", () => {
         if (typeof window.chat.confirmTool === "function") {
-          void window.chat.confirmTool({ stepId: step.id, approved: true, message: editable ? preview.value : undefined, sessionKey: selector.value, model: model.value, effort: effort.value });
+          void window.chat.confirmTool({ stepId: step.id, planId: c.planId, sessionId: c.chatSessionId, approved: true, message: editable ? preview.value : undefined, sessionKey: selector.value, model: model.value, effort: effort.value });
         }
       });
 

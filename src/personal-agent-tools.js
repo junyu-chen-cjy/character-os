@@ -561,9 +561,13 @@ function createAgentTools({
     };
   }
 
-  async function prepareSendConfirmation(args = {}) {
+  async function prepareSendConfirmation(args = {}, { originalRequest } = {}) {
     if (agentRegistry && typeof agentRegistry.prepareDelegation === "function") {
       let handoff;
+      if (!args.handoff && /codex/i.test(originalRequest || "") && /antigravity/i.test(originalRequest || "")
+          && /接续|交给|交給|然后|然後|润色|潤色|handoff|then/i.test(originalRequest || "")) {
+        return { status: "error", error: "Prepare both approved targets together using the handoff field." };
+      }
       if (args.handoff) {
         const next = args.handoff;
         if (!args.client || !next.client || next.client === args.client || !next.message?.trim()
@@ -574,10 +578,10 @@ function createAgentTools({
           client: next.client, project: next.project, sessionKey: next.session_key,
           createNewSession: Boolean(next.create_new_session), message: next.message,
         });
-        if (!preparedNext?.confirm?.cwd) return { status: "error", error: "The handoff target and local project must first be verified." };
+        if (!preparedNext?.confirm?.sessionKey) return { status: "error", error: "The exact handoff target must first be verified." };
         const target = preparedNext.confirm;
         handoff = { target: require("./agent-integration/delegation-handoff").exactTarget(target),
-          instruction: target.message, sessionTitle: target.sessionTitle };
+          instruction: target.message, sessionTitle: target.sessionTitle, shareReply: next.include_reply === true };
       }
       const prepared = await agentRegistry.prepareDelegation({
         client: args.client,
@@ -590,9 +594,9 @@ function createAgentTools({
         createNewSession: Boolean(args.create_new_session),
       });
       if (handoff) {
-        if (!prepared?.confirm || prepared.confirm.cwd !== handoff.target.cwd
+        if (!prepared?.confirm || (!handoff.shareReply && (!prepared.confirm.cwd || prepared.confirm.cwd !== handoff.target.cwd))
             || (!args.session_key && !args.session_id && !args.create_new_session)) {
-          return { status: "error", error: "Choose exact targets within the same verified local project for both steps." };
+          return { status: "error", error: "Choose exact targets for both steps. For a text handoff, explicitly authorize sharing the first reply." };
         }
         prepared.confirm.handoff = handoff;
       }
@@ -642,7 +646,7 @@ function createAgentTools({
     };
   }
 
-  async function sendAgentMessage(args = {}, { signal, confirmation, originalRequest, onStage } = {}) {
+  async function sendAgentMessage(args = {}, { signal, confirmation, originalRequest, onStage, chatOrigin } = {}) {
     if (agentRegistry && typeof agentRegistry.delegateMessage === "function") {
       if (confirmation?.action !== "send_agent_message" || !confirmation.sessionKey) {
         return { status: "error", error: "A confirmed desktop session is required." };
@@ -656,7 +660,10 @@ function createAgentTools({
         message: confirmation.message,
         originalRequest,
         signal,
-        taskDetails: confirmation.handoff ? { handoff: confirmation.handoff } : undefined,
+        taskDetails: {
+          ...(chatOrigin ? { chatOrigin } : {}),
+          ...(confirmation.handoff ? { handoff: confirmation.handoff } : {}),
+        },
         onStage,
         selection: { model: confirmation.model, effort: confirmation.effort },
         expectedTarget: {
@@ -787,12 +794,13 @@ function createAgentTools({
           message: { type: "string", description: "Exact instruction text to send to the Agent." },
           handoff: {
             type: "object", additionalProperties: false, required: ["client", "message"],
-            description: "Only when explicitly requested: one follow-up after verified completion in the same local project. Shares Git checkpoint, completion status and approved instruction.",
+            description: "Only when explicitly requested: one follow-up after verified completion. Set include_reply=true when the user asks a second Agent to polish, transform or otherwise use the first Agent’s reply.",
             properties: {
               client: { type: "string", enum: ["codex", "antigravity"] },
               session_key: { type: "string" },
               project: { type: "string" },
               create_new_session: { type: "boolean" },
+              include_reply: { type: "boolean", description: "With explicit approval, transfer just the first task’s actual reply as input." },
               message: { type: "string" },
             },
           },

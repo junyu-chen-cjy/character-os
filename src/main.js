@@ -3181,11 +3181,11 @@ const { createDelegatedTasks } = require("./agent-integration/delegated-tasks");
 const { readAntigravityLocalConversationIds } = require("./agent-integration/antigravity-adapter");
 const taskStore = createDelegatedTasks({
   file: path.join(app.getPath("userData"), "chat", "delegations.json"),
-  onChange: () => chatService.notifyDelegationChanged(),
+  onChange: task => chatService.notifyDelegationChanged(task),
 });
 const agentRegistry = createAgentRegistry({
   taskStore,
-  onDispatch: () => scheduleTaskObservation(),
+  onDispatch: () => scheduleTaskObservation({ expedite: true }),
   getAntigravityConversationIds: () => readAntigravityLocalConversationIds(undefined, Infinity),
   platformAdapter,
   adapters: [codexAdapter, antigravityAdapter],
@@ -4845,43 +4845,53 @@ const { createFileTools } = require("./personal-agent-files");
 const { createAgentTools } = require("./personal-agent-tools");
 
 let taskPollTimer;
+let taskPollInFlight = false;
 let taskPollActive = true;
-function pendingTasks() {
-  return taskStore.pending();
+const taskObservationWindow = 24 * 60 * 60_000;
+function pendingTasks(since = -Infinity) {
+  return taskStore.pending({ since });
 }
 
-async function refreshDelegatedTasks() {
-  if (!pendingTasks().length) return;
+async function refreshDelegatedTasks({ background = false } = {}) {
+  const since = Date.now() - taskObservationWindow;
+  const observation = background ? { since } : {};
+  if (!pendingTasks(observation.since).length) return;
   const snap = await agentRegistry.refresh();
-  await taskStore.refresh(snap.sessions, readAntigravityLocalConversationIds(undefined, Infinity));
-  await require("./agent-integration/delegation-handoff").advanceHandoffs({ taskStore, registry: agentRegistry });
+  await taskStore.refresh(snap.sessions, readAntigravityLocalConversationIds(undefined, Infinity), observation);
+  await require("./agent-integration/delegation-handoff").advanceHandoffs({ taskStore, registry: agentRegistry, since });
 }
 
-// No permanent poller. Follow recent delegations until client evidence arrives.
-// Older unconfirmed records remain queryable on demand after sleep or restart.
-function scheduleTaskObservation() {
-  if (!taskPollActive || taskPollTimer) return;
-  const latest = pendingTasks()[0];
-  if (!latest || Date.now() - latest.sentAt > 24 * 60 * 60_000) return;
+// Older unfinished records remain available for manual checks without blocking new work.
+function scheduleTaskObservation({ expedite = false, initial = false } = {}) {
+  if (!taskPollActive || taskPollInFlight || (taskPollTimer && !expedite)) return;
+  clearTimeout(taskPollTimer);
+  taskPollTimer = null;
+  const latest = pendingTasks(Date.now() - taskObservationWindow)[0];
+  if (!latest) return;
   taskPollTimer = setTimeout(async () => {
-    try { await refreshDelegatedTasks(); } catch (err) { console.warn("Task observation unavailable:", err.code || "read-error"); }
+    taskPollTimer = null;
+    taskPollInFlight = true;
+    try { await refreshDelegatedTasks({ background: true }); } catch (err) { console.warn("Task observation unavailable:", err.code || "read-error"); }
     finally {
-      taskPollTimer = null;
+      taskPollInFlight = false;
       scheduleTaskObservation();
     }
-  }, Date.now() - latest.sentAt < 120_000 ? 6000 : 60_000);
+  }, initial ? 0 : Date.now() - latest.sentAt < 120_000 ? 6000 : 60_000);
   taskPollTimer.unref();
 }
 function stopTaskSupervision(taskId) {
   const stopped = taskStore.stop(taskId);
-  if (stopped && !pendingTasks().length) {
+  if (stopped && !pendingTasks(Date.now() - taskObservationWindow).length) {
     clearTimeout(taskPollTimer);
     taskPollTimer = null;
   }
   return stopped;
 }
 app.once("before-quit", () => { taskPollActive = false; clearTimeout(taskPollTimer); });
-app.whenReady().then(scheduleTaskObservation).catch(() => {});
+app.whenReady().then(() => {
+  chatService.replayDelegationEvents();
+  scheduleTaskObservation({ initial: true });
+}).catch(() => {});
 
 const localAgentTools = createAgentTools({
   agentRegistry,
@@ -4976,6 +4986,7 @@ const chatService = require("./chat-service").createChatService({
   memoryExtractor,
   getWorkingContext: buildMemoryWorkingContext,
   getDelegatedTask: taskStore.get,
+  listDelegatedTasks: taskStore.list,
 });
 
 const chatStudioWindow = require("./chat-studio-window").createChatStudioWindow({

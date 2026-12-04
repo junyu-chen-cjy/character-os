@@ -418,24 +418,21 @@ test("Dual-window shared session, live streaming sync, tool confirmation, stop, 
   // Approve tool in Chat Studio -> resolves for both windows and runs tool exactly once!
   await studioClient.confirmTool({
     stepId: confirmingStudio.messages.at(-1).steps[0].id,
+    planId: confirmingStudio.messages.at(-1).steps[0].confirmation.planId,
+    sessionId: sharedSessionId,
     approved: true,
     message: "Check tests now",
     sessionKey: "codex:s1",
   });
   await new Promise((r) => setTimeout(r, 40));
   assert.equal(toolExecCount, 1, "Tool must execute only once across dual windows");
-  assert.equal(fetchCount, 2, "Second LLM round started once");
-
-  controllers[2].enqueue(Buffer.from(sseFrame({ choices: [{ delta: { content: "任务已提交至 Codex。" }, finish_reason: "stop" }] })));
-  controllers[2].enqueue(Buffer.from("data: [DONE]\n\n"));
-  controllers[2].close();
-  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(fetchCount, 1, "Approval executes locally without a new model round");
 
   const doneStudio = studioClient.getState();
   const doneCompanion = (await h.invokeCompanion("get")).state;
   assert.equal(doneStudio.generating, false);
   assert.equal(doneCompanion.generating, false);
-  assert.match(doneStudio.messages.at(-1).text, /任务已提交至 Codex/);
+  assert.match(doneStudio.messages.at(-1).text, /消息已提交/);
   assert.equal(doneCompanion.messages.at(-1).text, doneStudio.messages.at(-1).text);
 
   // 3. Resize, fullscreen, minimize, close Studio, and verify persistence after restart!
@@ -461,7 +458,7 @@ test("Dual-window shared session, live streaming sync, tool confirmation, stop, 
   assert.equal(restoredSnap.sidebarCollapsed, true);
   assert.equal(restoredSnap.themePreference, "light");
   assert.equal(restoredSnap.effectiveDark, false);
-  assert.equal(restoredSnap.messages.length, 2);
+  assert.equal(restoredSnap.messages.length, 3);
 
   const resumedClient = h2.createStudioClient();
   await resumedClient.init();
@@ -472,7 +469,7 @@ test("Dual-window shared session, live streaming sync, tool confirmation, stop, 
   await resumedClient.stopGeneration(sharedSessionId);
   assert.equal(resumedClient.getState().generating, false);
   assert.equal(resumedClient.getState().messages.at(-1).status, "stopped");
-  assert.equal(fetchCount, 3);
+  assert.equal(fetchCount, 2);
   assert.equal(toolExecCount, 1);
 });
 
@@ -742,4 +739,81 @@ test("Pet context menu exposes Open Chat Studio without altering Open Chat or Op
   assert.equal(studioCalls, 1);
   assert.equal(chatCalls, 1);
   assert.equal(dashCalls, 1);
+});
+
+test("delegation plans consume approval once and publish durable replies to their exact chat", async t => {
+  const dir = makeTempDir(t);
+  const ledger = new Map();
+  const wire = [];
+  let sends = 0;
+  t.mock.method(globalThis, "fetch", async (_url, options) => {
+    const request = JSON.parse(options.body);
+    wire.push(request.messages.map(({ role, content }) => [role, content]));
+    const delta = request.messages.at(-1).content.startsWith("Send to Codex")
+      ? { tool_calls: [{ index: 0, id: "same-wire-id", function: {
+        name: "send_agent_message", arguments: '{"message":"exact test instruction"}',
+      } }] }
+      : { content: "Plain chat reply." };
+    return new Response(streamFromFrames([{ choices: [{ delta, finish_reason: "stop" }] }]),
+      { headers: { "content-type": "text/event-stream" } });
+  });
+  const options = {
+    app: { getPath: () => dir }, getLang: () => "en",
+    getDelegatedTask: id => ledger.get(id), listDelegatedTasks: () => [...ledger.values()].reverse(),
+    toolsRegistry: { send_agent_message: {
+      name: "send_agent_message", parameters: { type: "object" },
+      prepareConfirmation: async ({ message }) => ({ confirm: {
+        action: "send_agent_message", sessionKey: "codex:exact", client: "codex", message,
+      } }),
+      execute: async (_args, { chatOrigin, confirmation }) => {
+        assert.equal(confirmation.message, "exact test instruction");
+        sends++;
+        const taskId = "test-task-" + sends;
+        ledger.set(taskId, { taskId, client: "codex", chatOrigin, stage: "delivered" });
+        return { status: "ok", deliveryStatus: "delivered", taskId };
+      },
+    } },
+  };
+  const snapshot = chat => chat.buildStudioSnapshot({ markdownRenderer: { render: x => x }, renderedCache: new WeakMap() });
+  const waitForLocal = async chat => {
+    for (let i = 0; chat.isGenerating() && i < 50; i++) await new Promise(r => setTimeout(r, 5));
+    assert.equal(chat.isGenerating(), false);
+  };
+  const chat = createChatService(options);
+  chat.saveModel({ baseUrl: "http://127.0.0.1:11434/v1", model: "test", systemPrompt: "", apiKey: "", clearKey: false });
+  chat.send("What is a tree?");
+  await waitForLocal(chat);
+  chat.send("按上一轮的约定，K9 指什么？请只回答物品名称。");
+  await waitForLocal(chat);
+  assert.deepEqual(wire[1].slice(-3).map(x => x[0]), ["user", "assistant", "user"]);
+  const { id } = chat.send("Send to Codex now.");
+  await waitForLocal(chat);
+  const pending = snapshot(chat).messages.at(-1).steps[0];
+  assert.equal(pending.status, "confirming");
+  const reopened = createChatService(options);
+  reopened.confirmTool({ planId: pending.confirmation.planId, sessionId: "foreign", stepId: pending.id, approved: true });
+  assert.equal(sends, 0);
+  reopened.send("确认", { sessionId: id });
+  await waitForLocal(reopened);
+  assert.equal(sends, 1);
+  assert.equal(wire.length, 3);
+  reopened.confirmTool({ planId: pending.confirmation.planId, sessionId: id, stepId: pending.id, approved: true });
+
+  const task = ledger.get("test-task-1");
+  Object.assign(task, { stage: "completed", result: "Unique native reply." });
+  reopened.notifyDelegationChanged(task);
+  reopened.notifyDelegationChanged(task);
+  const restored = createChatService(options);
+  restored.replayDelegationEvents();
+  assert.equal(snapshot(restored).messages.filter(m => m.text.includes(task.result)).length, 1);
+  restored.send("刚才 Codex 回复了什么", { sessionId: id });
+  assert.match(snapshot(restored).messages.at(-1).text, /Unique native reply/);
+  assert.equal(wire.length, 3);
+
+  restored.send("Send to Codex again.", { sessionId: id });
+  await waitForLocal(restored);
+  restored.send("取消", { sessionId: id });
+  restored.send("确认", { sessionId: id });
+  assert.equal(sends, 1);
+  assert.match(snapshot(restored).messages.at(-1).text, /no unambiguous plan/i);
 });

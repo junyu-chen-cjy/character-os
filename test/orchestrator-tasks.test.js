@@ -109,3 +109,72 @@ test("Codex persisted interrupted status needs exact terminal evidence", async (
   assert.equal(completed.status, "completed");
   assert.equal(completed.answer, "Exact reply.");
 });
+
+test("text handoff sends the exact current reply within the approved scope and preserves chat provenance", async () => {
+  const { advanceHandoffs } = require("../src/agent-integration/delegation-handoff");
+  const store = createDelegatedTasks();
+  const chatOrigin = { sessionId: "chat-a", branchId: "chat-a", userMessageId: "user-1", planId: "plan-a" };
+  const task = store.begin({ key: "codex:one", clientId: "codex", cwd: "/first" }, "primary", "two steps", [], {
+    chatOrigin,
+    handoff: { target: { client: "antigravity", sessionKey: "antigravity:two" }, instruction: "Polish this.", shareReply: true },
+  });
+  const observed = [];
+  const options = { taskStore: store, getCheckpoint: () => assert.fail("No Git data authorized"),
+    registry: { delegateMessage: async payload => { observed.push(payload); return { stage: "delivered", taskId: "child" }; } } };
+  store.update(task.taskId, { stage: "unknown", result: "Interim content" });
+  await advanceHandoffs(options);
+  assert.equal(observed.length, 0);
+  store.update(task.taskId, { stage: "completed", result: "The actual final text." });
+  await advanceHandoffs(options);
+  assert.equal(observed.length, 1);
+  assert.equal(observed[0].sessionKey, "antigravity:two");
+  assert.equal(JSON.parse(observed[0].message.split("\n\n").at(-1)), "The actual final text.");
+  assert.doesNotMatch(observed[0].message, /Interim content|\/first|Git checkpoint/);
+  assert.deepEqual(observed[0].taskDetails, { parentTaskId: task.taskId, chatOrigin });
+});
+
+test("historical tool turns and local reports stay paired outside the provider dialogue", () => {
+  const { buildChatMessages } = require("../src/chat-context");
+  const current = { role: "user", text: "What did it reply?" };
+  const messages = [
+    { id: "a", role: "user", text: "Normal previous question" },
+    { role: "assistant", text: "Out-of-band status", agentEvent: { taskId: "native" } },
+    { role: "assistant", text: "Normal previous reply", replyTo: "a" },
+    { id: "b", role: "user", text: "Inspect the window of an application." },
+    { role: "assistant", text: "Desktop result", steps: [{ computerUse: true }], replyTo: "b" },
+    { id: "c", role: "user", text: "Old delegate intent" },
+    { role: "assistant", text: "A tool-confirmation plan", steps: [{}], replyTo: "c" },
+    current,
+  ];
+  assert.deepEqual(buildChatMessages(messages, current, { remote: true }), [
+    { role: "user", content: "Normal previous question" },
+    { role: "assistant", content: "Normal previous reply" },
+    { role: "user", content: current.text },
+  ]);
+  assert.deepEqual(buildChatMessages(messages, current, { remote: true, isolated: true }),
+    [{ role: "user", content: current.text }]);
+});
+
+test("old unresolved tasks remain queryable without blocking fresh background observation", async () => {
+  const oldId = "360b9d68-f03c-4e82-af19-7539a0cc66bb";
+  const newId = "83d37561-ad88-4371-b021-0f3257df29cd";
+  let now = 1795820000000;
+  const read = [];
+  const store = createDelegatedTasks({ now: () => now, readTurns: { codex: async id => {
+    read.push(id);
+    return [{ startedAt: now, turnId: "fresh", prompt: "Fresh", status: "completed", answer: "Done." }];
+  } } });
+  const begin = id => store.begin({ key: `codex:${id}`, rawSessionId: id, clientId: "codex" }, "Fresh", "", []);
+  const old = begin(oldId);
+  store.update(old.taskId, { stage: "unconfirmed" });
+  now += 100_000_000;
+  const fresh = begin(newId);
+  store.update(fresh.taskId, { stage: "delivered" });
+  const since = now - 86_400_000;
+  assert.equal(store.pending()[0].taskId, fresh.taskId);
+  assert.deepEqual(store.pending({ since }).map(x => x.taskId), [fresh.taskId]);
+  await store.refresh([], [], { since });
+  assert.deepEqual(read, [newId]);
+  assert.equal(store.get(fresh.taskId).stage, "completed");
+  assert.equal(store.get(old.taskId).stage, "unconfirmed");
+});

@@ -34,7 +34,7 @@ function desktopIntent(goal) {
   const front = /前台|当前应用|目前應用|frontmost|active app|foreground app/i.test(text);
   const display = /显示器|顯示器|屏幕尺寸|screen (?:size|resolution)|\bdisplays\b|\bmonitors\b/i.test(text);
   const windows = /窗口|視窗|\bwindow(?:s)?\b/i.test(text);
-  const read = /读取|讀取|查看|看看|显示值|顯示值|辅助功能树|介面|界面|\b(?:read|inspect|observe)\b|display value/i.test(text);
+  const read = /读取|讀取|查询|查詢|查看|看看|显示值|顯示值|辅助功能树|介面|界面|\b(?:read|inspect|observe)\b|display value/i.test(text);
   const screenshot = /截图|截圖|\bscreenshot\b|screen capture/i.test(text);
   const click = /点击|點擊|点按|按下|导航到|導航至|\bclick\b|\bnavigate to\b/i.test(text);
   const type = /输入|鍵入|键入|輸入|填写|\b(?:type|enter|insert|replace|input)\b/i.test(text);
