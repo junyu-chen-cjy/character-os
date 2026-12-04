@@ -49,7 +49,7 @@ function projectNameFromPath(cwd) {
 
 // Read-only scan of ~/.gemini/antigravity/conversations/*.db mtime for resumable metadata.
 // Does NOT open locked SQLite databases or probe undocumented local servers.
-function readAntigravityLocalConversationIds(homeDir = os.homedir()) {
+function readAntigravityLocalConversationIds(homeDir = os.homedir(), limit = 12) {
   const dir = path.join(homeDir, ".gemini", "antigravity", "conversations");
   const out = [];
   try {
@@ -65,7 +65,7 @@ function readAntigravityLocalConversationIds(homeDir = os.homedir()) {
     }
     out.sort((a, b) => b.updatedAt - a.updatedAt);
   } catch {}
-  return out.slice(0, 12);
+  return out.slice(0, limit);
 }
 
 function createAntigravityAdapter({
@@ -326,7 +326,7 @@ function createAntigravityAdapter({
     return axRes;
   }
 
-  async function deliverMessage({ session, message, selection, restoreApp, createNewSession = false, projectCwd = "", onStage }) {
+  async function deliverMessage({ session, message, selection, restoreApp, createNewSession = false, projectCwd = "", onStage, signal }) {
     if (selection?.effort && !normalizeEffort(selection.effort)) {
       return { status: "error", deliveryStatus: "model_not_verified", error: "Unsupported reasoning effort label." };
     }
@@ -335,6 +335,7 @@ function createAntigravityAdapter({
       onStage({ stage: "switching_model" });
     }
     const outcome = await platformAdapter.deliverDesktopMessage({
+      signal,
       bundleId: ANTIGRAVITY_BUNDLE_ID,
       clientType: "antigravity",
       targetId: createNewSession ? undefined : session?.axSessionId,

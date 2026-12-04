@@ -898,7 +898,23 @@
     }
     if (step.tool === "send_agent_message") {
       if (step.status === "running" && step.stage) return `${baseName} (${step.stage})`;
-      if (step.clientLabel) return `${baseName} · ${step.clientLabel}`;
+      const labels = {
+        delivered: ["已投递", "Submitted"],
+        unconfirmed: ["投递未确认", "Delivery unconfirmed"],
+        started: ["执行中", "Running"],
+        awaiting_approval: ["待批准", "Awaiting approval"],
+        reply_observed: ["已收到回复", "Reply received"],
+        completed: ["已完成", "Completed"],
+        failed: ["失败", "Failed"],
+        interrupted: ["已中断", "Interrupted"],
+        quota_exhausted: ["额度耗尽", "Quota exhausted"],
+        supervision_stopped: ["监督已停止", "Supervision stopped"],
+        unknown: ["状态未知", "Status unknown"],
+      };
+      const progress = labels[step.taskProgress]?.[isZh() ? 0 : 1];
+      const handoff = labels[step.handoffProgress]?.[isZh() ? 0 : 1];
+      if (step.clientLabel) return [baseName, step.clientLabel, progress,
+        handoff && (isZh() ? `接续 ${handoff}` : `Handoff ${handoff}`)].filter(Boolean).join(" · ");
     }
     return baseName;
   }
@@ -1042,6 +1058,15 @@
         sheet.append(selector);
       }
 
+      if (c.handoff) {
+        const next = document.createElement("div");
+        next.className = "confirm-target-line";
+        const { target, instruction, sessionTitle } = c.handoff;
+        next.textContent = [target.client, target.cwd, sessionTitle || target.sessionKey, instruction,
+          document.documentElement.lang.startsWith("zh") ? "第一项核实完成后，发送以上指令及 Git 分支、提交和完成状态。"
+            : "After verified completion, send this instruction with the Git branch, commit and completion status."].join(" · ");
+        sheet.append(next);
+      }
       const editable = c.action === "send_agent_message";
       const modelInput = document.createElement("input");
       const effortInput = document.createElement("input");

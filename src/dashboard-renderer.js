@@ -76,6 +76,15 @@ const WS_STRINGS = {
     taskReplyObserved: "Reply received",
     taskUnconfirmed: "Submission unconfirmed",
     taskInterrupted: "Interrupted",
+    taskQuotaExhausted: "Quota exhausted",
+    taskStopSupervision: "Stop supervision",
+    taskSupervisionStopped: "Supervision stopped",
+    taskDetails: "Task details",
+    taskUnknown: "Execution status unknown",
+    taskGoal: "Goal",
+    taskInstruction: "Instruction",
+    taskReport: "Work report",
+    taskHandoff: "Handoff",
     taskDispatching: "Submitting",
     quotaRefreshAll: "Refresh all quotas",
     quotaRefreshingAll: "Refreshing…",
@@ -200,6 +209,15 @@ const WS_STRINGS = {
     taskReplyObserved: "已收到回复",
     taskUnconfirmed: "投递待核实",
     taskInterrupted: "已中断",
+    taskQuotaExhausted: "额度已耗尽",
+    taskStopSupervision: "停止监督",
+    taskSupervisionStopped: "监督已停止",
+    taskDetails: "任务详情",
+    taskUnknown: "执行状态未知",
+    taskGoal: "目标",
+    taskInstruction: "指令",
+    taskReport: "工作报告",
+    taskHandoff: "接续",
     taskDispatching: "正在提交",
     quotaRefreshAll: "刷新全部额度",
     quotaRefreshingAll: "刷新中…",
@@ -2908,6 +2926,8 @@ function formatDelegationStage(stage) {
   switch (stage) {
     case "reply_observed": return { text: wt("taskReplyObserved"), isWarn: false };
     case "unconfirmed": return { text: wt("taskUnconfirmed"), isWarn: true };
+    case "unknown": return { text: wt("taskUnknown"), isWarn: true };
+    case "quota_exhausted": return { text: wt("taskQuotaExhausted"), isWarn: true };
     case "interrupted": return { text: wt("taskInterrupted"), isWarn: true };
     case "dispatching": return { text: wt("taskDispatching"), isWarn: false };
     case "located": return { text: wt("stageLocated"), isWarn: false };
@@ -3093,6 +3113,8 @@ function getDeduplicatedRegistrySessions(hookSessions) {
   });
 }
 
+const expandedDelegatedTasks = new Set();
+
 function appendDelegatedTasks(fragment) {
   const tasks = workspaceCtx?.delegatedTasks || [];
   if (!tasks.length) return;
@@ -3107,9 +3129,50 @@ function appendDelegatedTasks(fragment) {
     body.className = "main";
     body.append(createText("div", "session-title", [task.client, task.project, task.title].filter(Boolean).join(" · ")));
     const state = formatDelegationStage(task.stage);
-    body.append(createText("div", "meta", [state?.text || task.stage, new Date(task.sentAt).toLocaleString()].join(" · ")));
+    body.append(createText("div", "meta", [state?.text || task.stage,
+      task.supervisionStoppedAt != null ? wt("taskSupervisionStopped") : "",
+      new Date(task.sentAt).toLocaleString()].filter(Boolean).join(" · ")));
     if (task.resultPreview || task.error) body.append(createText("div", "meta", task.resultPreview || task.error));
+    const details = document.createElement("details");
+    details.append(createText("summary", "meta", wt("taskDetails")));
+    const loadDetails = async () => {
+      if (details.childElementCount > 1) return;
+      const data = await window.dashboardAPI?.workspaceAction({ type: "task-details", taskId: task.taskId }).catch(() => null);
+      if (data?.status !== "ok" || details.childElementCount > 1) return;
+      for (const [label, value] of [
+        ["taskGoal", data.request], ["taskInstruction", data.prompt], ["taskReport", data.result || data.error],
+        ["taskHandoff", [data.handoffStatus, data.parentTaskId, data.nextTaskId, data.handoffError].filter(Boolean).join(" · ")],
+      ]) {
+        if (!value) continue;
+        const text = createText("div", "meta", value);
+        text.style.whiteSpace = "pre-wrap";
+        text.style.overflowWrap = "anywhere";
+        details.append(createText("strong", "meta", wt(label)), text);
+      }
+    };
+    if (expandedDelegatedTasks.has(task.taskId)) {
+      details.open = true;
+      void loadDetails();
+    }
+    details.addEventListener("toggle", () => {
+      if (!details.open) {
+        expandedDelegatedTasks.delete(task.taskId);
+        return;
+      }
+      expandedDelegatedTasks.add(task.taskId);
+      void loadDetails();
+    });
+    body.append(details);
     row.append(body);
+    if (task.supervisionActive) {
+      const stop = createText("button", "secondary-btn", wt("taskStopSupervision"));
+      stop.type = "button";
+      stop.addEventListener("click", () => {
+        void window.dashboardAPI?.workspaceAction({ type: "stop-task-supervision", taskId: task.taskId })
+          .then(async () => { await reloadWorkspaceContext(); render(); }).catch(() => {});
+      });
+      row.append(stop);
+    }
     if (workspaceCtx.agentRegistry?.sessions.some(s => s.key === task.sessionKey && s.canFocus && !s.isBlankDraft)) {
       const focus = createText("button", "secondary-btn", wt("focusSession"));
       focus.type = "button";

@@ -7,6 +7,7 @@ const { execFile, spawn } = require("node:child_process");
 const { findCodexBinary } = require("../codex-app-server-quota");
 
 const { promisify } = require("node:util");
+const { isPersistedCodexTranscript } = require("../codex-session-persistence");
 const { CODEX_THREAD_ID_RE } = require("../codex-thread-id");
 const { comparable, matchesModel, normalizeEffort } = require("./model-selection");
 const { isCodexDesktopOriginator } = require("../../hooks/codex-originator");
@@ -194,20 +195,69 @@ async function readCodexSessionModel(threadId) {
   return { model: info.model, effort: info.effort || "", source: "app-server-thread-read" };
 }
 
-async function readCodexTurns(threadId, limit = 3) {
+async function readCodexTurnEnd(threadId, wantedIds) {
+  const { result } = await queryCodexMetadata("thread/read", { threadId, includeTurns: false });
+  const thread = result?.thread;
+  const markers = new Map();
+  if (thread?.id !== threadId || !isPersistedCodexTranscript(thread.path, threadId)) return markers;
+
+  let handle;
+  try {
+    const filename = await fs.promises.realpath(thread.path);
+    if (!isPersistedCodexTranscript(filename, threadId)) return markers;
+    handle = await fs.promises.open(filename, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+    const info = await handle.stat();
+    if (!info.isFile()) return markers;
+    const length = Math.min(info.size, 512 * 1024);
+    const buffer = Buffer.alloc(length);
+    const { bytesRead } = await handle.read(buffer, 0, length, info.size - length);
+    const lines = buffer.toString("utf8", 0, bytesRead).split("\n");
+    if (info.size > length) lines.shift();
+    for (const line of lines) {
+      let row;
+      try { row = JSON.parse(line); } catch { continue; }
+      const event = row?.payload;
+      if (row?.type !== "event_msg" || !wantedIds.has(event?.turn_id)) continue;
+      if (event.type === "turn_aborted" || event.type === "task_complete") markers.set(event.turn_id, event);
+    }
+  } catch {
+    // Without the matching terminal event, leave persisted interrupted status provisional.
+  } finally {
+    await handle?.close();
+  }
+  return markers;
+}
+
+async function readCodexTurns(threadId, limit = 3, {
+  query = queryCodexMetadata,
+  readEnd = readCodexTurnEnd,
+} = {}) {
   if (!CODEX_THREAD_ID_RE.test(threadId)) throw new Error("Invalid Codex thread ID.");
-  const reply = await queryCodexMetadata("thread/turns/list", {
+  const reply = await query("thread/turns/list", {
     threadId, limit, sortDirection: "desc", itemsView: "full",
   });
   if (reply.status !== "ok" || !Array.isArray(reply.result?.data)) throw new Error("Codex turn history unavailable.");
+  // A fresh stdio app-server reports an active, partly persisted turn as interrupted.
+  const interrupted = new Set(reply.result.data.filter(turn => turn.status === "interrupted").map(turn => turn.id));
+  const markers = interrupted.size ? await readEnd(threadId, interrupted) : new Map();
   return reply.result.data.map(turn => {
     const items = turn.items || [];
     const user = items.find(i => i.type === "userMessage");
     const answer = items.findLast(i => i.type === "agentMessage" && (!i.phase || i.phase === "final_answer"));
+    const errorCode = turn.error?.codexErrorInfo;
+    const marker = markers.get(turn.id);
+    let status = turn.status;
+    if (status === "interrupted") {
+      status = marker?.type === "task_complete" ? "completed" : marker ? "interrupted" : "unknown";
+    }
+    if (status === "failed" && (errorCode === "usageLimitExceeded" || errorCode === "quotaExceeded")) {
+      status = "quota_exhausted";
+    }
     return {
-      turnId: turn.id, status: turn.status, startedAt: Number(turn.startedAt) * 1000,
+      turnId: turn.id, status, startedAt: Number(turn.startedAt) * 1000,
+      error: turn.error?.message || "",
       prompt: (user?.content || []).filter(c => c.type === "text").map(c => c.text).join("\n"),
-      answer: (answer?.text || "").slice(0, 4000),
+      answer: answer?.text || (typeof marker?.last_agent_message === "string" ? marker.last_agent_message : ""),
     };
   });
 }
@@ -580,7 +630,7 @@ function createCodexAdapter({
     }
   }
 
-  async function deliverMessage({ session, message, selection, verifyOnly = false, restoreApp, createNewSession = false, projectCwd = "", onStage }) {
+  async function deliverMessage({ session, message, selection, verifyOnly = false, restoreApp, createNewSession = false, projectCwd = "", onStage, signal }) {
     const hasThreadUuid = !createNewSession && Boolean(session?.rawSessionId && CODEX_THREAD_ID_RE.test(session.rawSessionId));
     const canQueue = !createNewSession && session?.kind === "desktop" && hasThreadUuid && (session.source?.startsWith("app-server") || session.source === "hook");
     const explicit = Boolean(selection?.model || selection?.effort);
@@ -649,7 +699,8 @@ function createCodexAdapter({
       if (alreadyMatches) {
         if (typeof onStage === "function") onStage({ stage: "locating" });
         try {
-          await executeFile(findCodexBinary(), ["queue", `--thread=${session.rawSessionId}`, `--message=${message}`], { timeout: 8000 });
+          signal?.throwIfAborted();
+          await executeFile(findCodexBinary(), ["queue", `--thread=${session.rawSessionId}`, `--message=${message}`], { timeout: 8000, ...(signal ? { signal } : {}) });
           return {
             status: "ok",
             deliveryStatus: "delivered",
@@ -659,9 +710,7 @@ function createCodexAdapter({
             ...(explicit && threadInfo?.model ? { selectedModel: { model: modelChoice?.name || threadInfo.model, effort: threadInfo.effort || effort } } : {}),
           };
         } catch {
-          if (!explicit) {
-            return { status: "error", deliveryStatus: "queue_unconfirmed", error: "Codex queue acknowledgement unavailable. Inspect the thread before retrying." };
-          }
+          return { status: "error", deliveryStatus: "queue_unconfirmed", error: "Codex queue acknowledgement unavailable. Inspect the thread before retrying." };
         }
       }
     }
@@ -686,12 +735,14 @@ function createCodexAdapter({
           }
         }
       }
+      signal?.throwIfAborted();
       const opened = await platformAdapter.openUrl(`codex://threads/${targetId}`);
       if (opened?.status !== "ok") return { status: "error", deliveryStatus: "session_mismatch", error: "Could not open the exact Codex desktop thread." };
     }
     if (explicit && typeof onStage === "function") onStage({ stage: "switching_model" });
 
     return platformAdapter.deliverDesktopMessage({
+      signal,
       bundleId: CODEX_BUNDLE_ID,
       clientType: "codex",
       expectedProject: session?.projectName,

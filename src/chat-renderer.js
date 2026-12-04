@@ -738,6 +738,15 @@ function renderStepsBlock(steps) {
         selector.value = c.sessionKey || "";
         meta.append(selector);
       }
+      if (c.handoff) {
+        const next = document.createElement("div");
+        next.className = "confirm-msg";
+        const { target, instruction, sessionTitle } = c.handoff;
+        next.textContent = [target.client, target.cwd, sessionTitle || target.sessionKey, instruction,
+          document.documentElement.lang.startsWith("zh") ? "第一项核实完成后，发送以上指令及 Git 分支、提交和完成状态。"
+            : "After verified completion, send this instruction with the Git branch, commit and completion status."].join("\n");
+        meta.append(next);
+      }
       const editable = c.action === "send_agent_message";
       const model = document.createElement("input");
       const effort = document.createElement("input");

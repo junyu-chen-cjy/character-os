@@ -1,5 +1,15 @@
 # Character OS · 开发交接
 
+## 2026-12-05 · Character Intelligence 6.1 · Agent Orchestrator v2
+
+从实际 HEAD `50f4668d` 建立 `feature/character-intelligence-v1`。沿用桌宠聊天和 Chat Studio 的确认、Agent Registry、原生投递、Task Store、Quota 和 Workspace。
+
+- **双向通信。** 保留客户端、项目、会话和模型档位查询、按会话投递及注册项目内的新建会话。投递前记录已存在的回合 ID 和已知会话 ID，投递后通过精确会话、时间和指令关联新回合。Codex 使用 App Server 回合及同一回合的本机 rollout 终态证据。Antigravity 使用本地 transcript 和已知 hook 证据，单独显示「已收到回复」。额度与失败只报告明确的客户端证据。
+- **实机。** Codex 向同一个已核实的历史测试会话发送两条不同的只读测试指令。App Server 最终读回两个不同的新 turn、两条精确回复及 `completed`。轮询初期的 `interrupted` 后来被改写为完成，因此无对应 rollout 终态事件时先显示未知。Antigravity 第一轮因应用无法前置而在输入前中止，前置后在已核实的空草稿中提交一条测试指令，从新会话的 step 0 读取精确回复。该次结果只有回复证据。实机检查使用真实适配器和本地数据源，没有通过正式 Chat Studio 对话同时操作两个客户端。
+- **监督与接续。** 应用主进程按近期任务进行轻量观察，不调用 LLM 查询状态。Workspace 可以停止监督、查看完整本地工作报告及接续链接。Chat Studio 显示关联任务的当前状态。一个明确的跨客户端请求可在同一张确认卡预览两项任务。仅在同项目、第一项取得回复并明确完成后，接续才会带已批准的后续指令、项目路径、分支、Git 提交和完成状态发送。接续占用先写入 Task Store，结果不明时保留记录以避免重投。源报告全文不参与自动接续。
+- **授权与验证。** 每个聊天请求最多弹一次委托确认，明确目标锁定在确认范围内。聊天停止会传到尚在等待的投递和原生操作。停止监督会阻止尚未开始的自动接续，客户端中的任务仍使用客户端的独立停止能力。定向测试覆盖拒绝、跨客户端确认隔离、并发接续去重、监督停止、旧回合过滤及 Codex 暂态。跨客户端授权接续只在替身上验证。Antigravity 新注册项目内建会话、额度耗尽、补充输入和正式窗口里的完整接续尚未实机验证。Antigravity 无可靠终态时保留回复状态。
+- **部署。** 34 项定向测试通过。一次 `npm run deploy:mac` 成功，沿用 Character OS Local Development，designated requirement 一致，4 个 Helper 验证通过，CDHash `0ea5fddbb9e537a976da0e4ba695e512e5f5142b`，健康接口 HTTP 200。安装包 16 个变更源码与工作区逐字节一致。
+
 ## 2026-12-05 · Computer Use 稳定化与范围收缩
 
 - 当前分支 \`feature/character-computer-use-v2\`，本轮实际起点为 \`a0ff2f16\`。产品转向人格、长期记忆、目标理解、资源调度和跨 AI 生态的 Agent 协调。复杂 GUI 优先委托给具备所需能力的外部 Agent。待用户验收后继续 Character Intelligence。本轮没有开启 Character Intelligence 或 Agent Orchestrator v2 开发。

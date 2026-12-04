@@ -30,6 +30,7 @@ function createAgentRegistry({
   platformAdapter,
   adapters = [],
   taskStore = null,
+  getAntigravityConversationIds,
   onDispatch = () => {},
   getHookSnapshot = () => ({ sessions: [] }),
   getPendingPermissions = () => [],
@@ -600,10 +601,10 @@ function createAgentRegistry({
       currentModel: session.currentModel || null,
     });
     const target = option(resolved.session);
-    const choices = [target, ...snap.sessions.filter(session => session.key !== target.sessionKey
+    const choices = [target, ...(args.sessionKey || args.sessionId || resolved.createNewSession ? [] : snap.sessions.filter(session => session.key !== target.sessionKey
       && session.kind === "desktop" && session.canDelegate
       && !["running", "awaiting_approval"].includes(session.status)
-      && snap.clients.some(client => client.id === session.clientId && client.running)).slice(0, 11).map(option)];
+      && snap.clients.some(client => client.id === session.clientId && client.running)).slice(0, 11).map(option))];
     return { confirm: {
       ...target,
       action: "send_agent_message",
@@ -623,6 +624,7 @@ function createAgentRegistry({
   }
 
   async function delegateMessage(args = {}) {
+    args.signal?.throwIfAborted();
     const isNewSessionHint = Boolean(args.createNewSession || (typeof args.sessionKey === "string" && /^[^:]+:new-session:/.test(args.sessionKey)));
     const snap = await refresh({ force: true });
     const resolved = resolveSessionTarget(snap, { ...args, createNewSession: isNewSessionHint });
@@ -670,6 +672,7 @@ function createAgentRegistry({
 
     return enqueueClient(resolved.client.id, async () => {
       const executeTransaction = async () => {
+        args.signal?.throwIfAborted();
         const ts = now();
         let task;
         let outcome;
@@ -700,8 +703,18 @@ function createAgentRegistry({
         });
 
         try {
-          task = taskStore?.begin(resolved.session, resolved.message, args.originalRequest || resolved.message,
-            snap.sessions.filter(s => s.clientId === resolved.client.id).map(s => s.rawSessionId).filter(Boolean));
+          const priorTurnIds = await taskStore?.captureBaseline?.(resolved.session);
+          args.signal?.throwIfAborted();
+          const knownIds = snap.sessions.filter(s => s.clientId === resolved.client.id).map(s => s.rawSessionId).filter(Boolean);
+          if (resolved.client.id === "antigravity" && !resolved.session.rawSessionId) {
+            knownIds.push(...(getAntigravityConversationIds?.() || []).map(row => row.id));
+          }
+          task = taskStore?.begin(resolved.session, resolved.message, args.originalRequest || resolved.message, knownIds, {
+            priorTurnIds,
+            authorization: { client: resolved.client.id, sessionKey: resolved.session.key,
+              cwd: resolved.session.cwd, model: args.selection?.model, effort: args.selection?.effort },
+            ...(args.taskDetails || {}),
+          });
           outcome = await adapter.deliverMessage({
             session: resolved.session,
             message: resolved.message,
@@ -710,6 +723,7 @@ function createAgentRegistry({
             createNewSession: Boolean(resolved.createNewSession),
             projectCwd: args.cwd || resolved.session.cwd || "",
             onStage: reportStage,
+            signal: args.signal,
           });
         } catch (err) {
           outcome = { status: "error", error: task ? "Delivery unconfirmed. Inspect the client before retrying." : err.message };

@@ -32,6 +32,7 @@ const SIDE_EFFECT_TOOLS = new Set([
   "focus_agent_session",
   "launch_agent",
   "cancel_agent_task",
+  "stop_task_supervision",
   "open_file",
   "remember",
   "update_memory",
@@ -320,6 +321,7 @@ function createChatService({
   memoryCore = null,
   memoryExtractor = null,
   getWorkingContext = null,
+  getDelegatedTask = null,
   onFirstVisibleDelta = null,
   onStepActivity = null,
   onSendStarted = null,
@@ -397,6 +399,17 @@ function createChatService({
     for (const listener of listeners) {
       try { listener(event); } catch {}
     }
+  }
+
+  function withDelegationProgress(steps) {
+    if (!getDelegatedTask) return steps;
+    return steps.map(step => {
+      if (!step.taskId) return step;
+      let task;
+      try { task = getDelegatedTask(step.taskId); } catch { return step; }
+      return task ? { ...step, taskProgress: task.supervisionStoppedAt == null ? task.stage : "supervision_stopped",
+        ...(task.handoffStatus ? { handoffProgress: task.handoffStatus } : {}) } : step;
+    });
   }
 
   function notifyChanged(reason = "updated", extra = {}) {
@@ -1002,7 +1015,10 @@ function createChatService({
     const current = contextMessages.findLast((item) => item.role === "user");
     const latestUserText = current?.text || "";
     const desktopIntent = classifyDesktop(latestUserText);
-    const messages = (desktopIntent ? [current] : contextMessages
+    const delegationIntent = /\b(?:codex|antigravity)\b/i.test(latestUserText)
+      && /委托|委派|发给|發給|发送|發送|交给|交給|让|讓|\b(?:delegate|send|tell|assign|ask)\b/i.test(latestUserText);
+    const isolatedTask = desktopIntent || delegationIntent;
+    const messages = (isolatedTask ? [current] : contextMessages
       .filter((item, index) => {
         if (item.role === "assistant") return !isToolTurn(item);
         if (item === current) return true;
@@ -1017,7 +1033,7 @@ function createChatService({
     const chatMemoryDisabled = isTemporary || session.memoryDisabled === true;
 
     let workingContext = null;
-    if (!desktopIntent && typeof getWorkingContext === "function") {
+    if (!isolatedTask && typeof getWorkingContext === "function") {
       try { workingContext = getWorkingContext(); } catch { workingContext = null; }
     }
 
@@ -1028,7 +1044,7 @@ function createChatService({
     if (memoryCore && !desktopIntent) {
       try {
         characterIdentityPrompt = memoryCore.buildIdentityPrompt();
-        if (!chatMemoryDisabled && !regenerate && latestUserText) {
+        if (!isolatedTask && !chatMemoryDisabled && !regenerate && latestUserText) {
           const recalled = memoryCore.retrieveForContext({
             query: latestUserText,
             recentMessages: messages,
@@ -1551,7 +1567,7 @@ function createChatService({
         text,
         status: message.status,
         detail: message.detail,
-        ...(Array.isArray(message.steps) && message.steps.length ? { steps: message.steps } : {}),
+        ...(Array.isArray(message.steps) && message.steps.length ? { steps: withDelegationProgress(message.steps) } : {}),
         ...(message.computerTask ? { computerTask: message.computerTask } : {}),
         ...(message.memoryFeedback ? { memoryFeedback: message.memoryFeedback } : {}),
       };
@@ -1564,7 +1580,7 @@ function createChatService({
         html: markdownRenderer.render(active.text),
         status: "streaming",
         phase: active.phase,
-        ...(Array.isArray(active.steps) && active.steps.length ? { steps: active.steps } : {}),
+        ...(Array.isArray(active.steps) && active.steps.length ? { steps: withDelegationProgress(active.steps) } : {}),
         ...(active.computerTask ? { computerTask: active.computerTask } : {}),
         ...(liveMemFeedback ? { memoryFeedback: liveMemFeedback } : {}),
       });
@@ -1648,7 +1664,7 @@ function createChatService({
         localOnly: Boolean(message.localOnly),
         status: message.status || "done",
         detail: message.detail || "",
-        ...(Array.isArray(message.steps) && message.steps.length ? { steps: message.steps } : {}),
+        ...(Array.isArray(message.steps) && message.steps.length ? { steps: withDelegationProgress(message.steps) } : {}),
         ...(message.computerTask ? { computerTask: message.computerTask } : {}),
         ...(message.memoryFeedback ? { memoryFeedback: message.memoryFeedback } : {}),
       };
@@ -1666,7 +1682,7 @@ function createChatService({
         reasoningDurationMs: active.reasoningDurationMs || (active.reasoningStartedAt ? Math.max(0, Date.now() - active.reasoningStartedAt) : 0),
         status: "streaming",
         phase: active.phase,
-        ...(Array.isArray(active.steps) && active.steps.length ? { steps: active.steps } : {}),
+        ...(Array.isArray(active.steps) && active.steps.length ? { steps: withDelegationProgress(active.steps) } : {}),
         ...(active.computerTask ? { computerTask: active.computerTask } : {}),
         ...(liveMemFeedback ? { memoryFeedback: liveMemFeedback } : {}),
       });
@@ -1793,6 +1809,7 @@ function createChatService({
     buildCompanionSnapshot,
     buildStudioSnapshot,
     getMemoryCore: () => memoryCore,
+    notifyDelegationChanged: () => emit({ type: "changed", reason: "delegation-updated" }),
     getLastStreamMetrics: () => lastStreamMetrics,
     isGenerating: () => Boolean(active),
     getGeneratingSessionId: () => active?.sessionId || null,

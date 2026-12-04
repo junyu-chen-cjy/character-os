@@ -3179,10 +3179,14 @@ const antigravityAdapter = createAntigravityAdapter({
 });
 const { createDelegatedTasks } = require("./agent-integration/delegated-tasks");
 const { readAntigravityLocalConversationIds } = require("./agent-integration/antigravity-adapter");
-const taskStore = createDelegatedTasks({ file: path.join(app.getPath("userData"), "chat", "delegations.json") });
+const taskStore = createDelegatedTasks({
+  file: path.join(app.getPath("userData"), "chat", "delegations.json"),
+  onChange: () => chatService.notifyDelegationChanged(),
+});
 const agentRegistry = createAgentRegistry({
   taskStore,
   onDispatch: () => scheduleTaskObservation(),
+  getAntigravityConversationIds: () => readAntigravityLocalConversationIds(undefined, Infinity),
   platformAdapter,
   adapters: [codexAdapter, antigravityAdapter],
   getHookSnapshot: () => (_state ? _state.buildSessionSnapshot() : { sessions: [] }),
@@ -4843,13 +4847,14 @@ const { createAgentTools } = require("./personal-agent-tools");
 let taskPollTimer;
 let taskPollActive = true;
 function pendingTasks() {
-  return taskStore.list().filter(t => !["completed", "failed", "interrupted", "reply_observed"].includes(t.stage));
+  return taskStore.pending();
 }
 
 async function refreshDelegatedTasks() {
   if (!pendingTasks().length) return;
   const snap = await agentRegistry.refresh();
-  await taskStore.refresh(snap.sessions, readAntigravityLocalConversationIds());
+  await taskStore.refresh(snap.sessions, readAntigravityLocalConversationIds(undefined, Infinity));
+  await require("./agent-integration/delegation-handoff").advanceHandoffs({ taskStore, registry: agentRegistry });
 }
 
 // No permanent poller. Follow recent delegations until client evidence arrives.
@@ -4866,6 +4871,14 @@ function scheduleTaskObservation() {
     }
   }, Date.now() - latest.sentAt < 120_000 ? 6000 : 60_000);
   taskPollTimer.unref();
+}
+function stopTaskSupervision(taskId) {
+  const stopped = taskStore.stop(taskId);
+  if (stopped && !pendingTasks().length) {
+    clearTimeout(taskPollTimer);
+    taskPollTimer = null;
+  }
+  return stopped;
 }
 app.once("before-quit", () => { taskPollActive = false; clearTimeout(taskPollTimer); });
 app.whenReady().then(scheduleTaskObservation).catch(() => {});
@@ -4886,7 +4899,7 @@ const localAgentTools = createAgentTools({
 const personalAgentTools = {
   ...require("./orchestrator-tools").createOrchestratorTools({
     registry: agentRegistry, platform: platformAdapter, adapters: { codex: codexAdapter, antigravity: antigravityAdapter },
-    taskStore, refreshTasks: refreshDelegatedTasks,
+    taskStore, refreshTasks: refreshDelegatedTasks, stopTaskSupervision, getQuota: localAgentTools.get_quota.execute,
   }),
   ...createFileTools({
     openPathFn: (targetPath) => shell.openPath(targetPath),
@@ -4962,6 +4975,7 @@ const chatService = require("./chat-service").createChatService({
   memoryCore,
   memoryExtractor,
   getWorkingContext: buildMemoryWorkingContext,
+  getDelegatedTask: taskStore.get,
 });
 
 const chatStudioWindow = require("./chat-studio-window").createChatStudioWindow({
@@ -5809,6 +5823,15 @@ async function runWorkspaceActionFromDashboard(payload) {
       showDashboard,
       agentRegistry,
     });
+  }
+  if (type === "task-details") {
+    const task = taskStore.get(String(payload.taskId || ""));
+    if (!task) return { status: "error" };
+    const { request, prompt, result, error, authorization, parentTaskId, nextTaskId, handoffStatus, handoffError } = task;
+    return { status: "ok", request, prompt, result, error, authorization, parentTaskId, nextTaskId, handoffStatus, handoffError };
+  }
+  if (type === "stop-task-supervision") {
+    return { status: stopTaskSupervision(String(payload.taskId || "")) ? "ok" : "error" };
   }
   if (type === "focus-registry-session") {
     return agentRegistry.focusTarget({

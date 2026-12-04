@@ -15,10 +15,10 @@ function tool(name, description, properties, required, execute, prepareConfirmat
 }
 function summary(s) {
   return { session_key: s.key, title: s.title, client: s.clientId, project: s.projectName, cwd: s.cwd,
-    status: s.status, updatedAt: s.updatedAt, canDelegate: s.canDelegate, kind: s.kind };
+    status: s.status, currentModel: s.currentModel || null, updatedAt: s.updatedAt, canDelegate: s.canDelegate, kind: s.kind };
 }
 
-function createOrchestratorTools({ registry, platform, adapters, taskStore, refreshTasks,
+function createOrchestratorTools({ registry, platform, adapters, taskStore, refreshTasks, stopTaskSupervision, getQuota,
   projectRoot = path.join(os.homedir(), "Projects") }) {
   const snapshot = () => registry.refresh();
   const canonical = async dir => {
@@ -70,14 +70,44 @@ function createOrchestratorTools({ registry, platform, adapters, taskStore, refr
     return platform.createProjectDraft(adapter.bundleId, args.client, sameName[0].name, await canonical(sameName[0].cwd));
   }
   const sessionFor = async key => (await snapshot()).sessions.find(s => s.key === key);
-  const operations = [
-    tool("list_agents", "List installed desktop clients, online state and supported controls. Filter by client for its capabilities.",
-      { client }, [], async a => ({ clients: (await snapshot()).clients.filter(c => !a.client || c.id === a.client).map(c => ({
+  async function capabilities(clientId) {
+    const [snap, quota] = await Promise.all([snapshot(), getQuota?.({ service: clientId })]);
+    return snap.clients.filter(c => !clientId || c.id === clientId).map(c => {
+      const adapter = adapters[c.id];
+      const sessions = snap.sessions.filter(s => s.clientId === c.id);
+      return {
         id: c.id, name: c.name, installed: c.installed, running: c.running, status: c.status,
-        controls: c.installed && platform.isMac ? ["launch", "search_sessions", "focus", "new_draft_in_registered_project",
-          "confirmed_send", "scoped_turn_history", ...(c.id === "codex" ? ["open_local_folder", "queue_by_thread_uuid"] : [])] : [],
-        cancellation: c.id === "codex" && hasSharedCodexDaemon() ? "confirmed, exact turn on shared daemon" : "Use the client's native Stop control",
-      })) })),
+        workStatus: sessions.some(s => s.status === "awaiting_approval") ? "awaiting_approval"
+          : sessions.some(s => s.status === "running") ? "running" : "unknown",
+        modelDiscovery: Boolean(adapter?.listModels),
+        quotaPools: (quota?.services || []).filter(pool => pool.id === c.id || pool.id.startsWith(c.id + "-")),
+        controls: c.installed && platform.isMac && adapter ? [
+          "launch", "search_sessions", "focus", "new_draft_in_registered_project", "confirmed_send",
+          ...(adapter.openProject ? ["open_local_folder"] : []),
+          ...(["codex", "antigravity"].includes(c.id) ? ["scoped_turn_history"] : []),
+        ] : [],
+        taskTypes: adapter ? ["coding", "project_status"] : [],
+        cancellation: c.id === "codex" && hasSharedCodexDaemon() ? "confirmed, exact turn on shared daemon" : "native client control",
+      };
+    });
+  }
+  const operations = [
+    tool("list_agents", "List installed client capabilities and observed quota pools. Use list_agent_models for available model and reasoning options.",
+      { client }, [], async a => ({ clients: await capabilities(a.client) })),
+    tool("recommend_agent", "Recommend a connected client from native status and fresh quota evidence. Accepts an explicit user preference. Does not dispatch.",
+      { client }, [], async a => {
+        const clients = (await capabilities()).filter(c => c.running && c.controls.includes("confirmed_send"));
+        const ranked = clients.map(c => {
+          const available = c.quotaPools.some(p => {
+            const windows = [p.shortWindow, p.weeklyWindow].filter(w => w?.status === "ok");
+            return windows.length && windows.every(w => w.remainingPercent > 0);
+          });
+          const busy = ["running", "awaiting_approval"].includes(c.workStatus);
+          return { ...c, busy, hasObservedQuota: available };
+        }).sort((x, y) => Number(y.id === a.client) - Number(x.id === a.client)
+          || Number(x.busy) - Number(y.busy) || Number(y.hasObservedQuota) - Number(x.hasObservedQuota));
+        return { recommended: ranked.find(c => !a.client || c.id === a.client) || null, alternatives: ranked.map(({ id }) => id) };
+      }),
     tool("list_agent_models", "Background-only model inspection (NEVER activates Antigravity during Prepare). For Codex, returns official app-server model/list and thread selection. For Antigravity, reads live current model via background AX plus any previously observed available/unavailable models (setting requiresExecutionVerification=true when live menu verification will happen post-confirmation).",
       { client, session_key: string }, ["client"], async a => {
         if (!Object.hasOwn(adapters, a.client) || !adapters[a.client].listModels) return failure("Unknown client or no model discovery support.");
@@ -116,7 +146,8 @@ function createOrchestratorTools({ registry, platform, adapters, taskStore, refr
       { session_key: string }, ["session_key"], (_a, ctx) => ({ excerpt: ctx.confirmation.message }), async a => {
         const s = await sessionFor(a.session_key);
         if (!s?.rawSessionId || s.kind !== "desktop") return failure("No verified desktop transcript ID.");
-        const read = s.clientId === "codex" ? readCodexTurns : readAntigravityTurns;
+        const read = { codex: readCodexTurns, antigravity: readAntigravityTurns }[s.clientId];
+        if (!read) return failure("No verified transcript reader for this client.");
         const turns = await read(s.rawSessionId, 2);
         const message = turns.reverse().map(t => [t.prompt.slice(0, 400), t.answer.slice(0, 800)].filter(Boolean).join("\n")).join("\n\n");
         if (!message) return failure("No readable conversation text.");
@@ -137,17 +168,27 @@ function createOrchestratorTools({ registry, platform, adapters, taskStore, refr
         return { confirm: { action: "interrupt", client: task.client, sessionTitle: task.title, project: task.project,
           sessionId: task.sessionId, turnId: task.turnId, message: task.taskId } };
       }),
+    tool("stop_task_supervision", "Stop observing an exact task and cancel its pending handoff. The native client may continue executing.",
+      { task_id: string }, ["task_id"], a => stopTaskSupervision?.(a.task_id)
+        ? { status: "ok", taskId: a.task_id, supervision: "stopped" }
+        : failure("No active supervision for this task.")),
     tool("list_delegated_tasks", "List locally recorded delegations and their observed status; no task prompt or reply text.",
       { client }, [], async a => { await refreshTasks(); return { tasks: taskStore.list().filter(t => !a.client || t.client === a.client).slice(0, 30) }; }),
-    tool("get_task_result", "Get the exact recorded task outcome. A reply excerpt is previewed locally before sharing it with the model.",
-      { task_id: string }, ["task_id"], (a, ctx) => ({ taskId: a.task_id, stage: ctx.confirmation.stage, result: ctx.confirmation.message }),
+    tool("get_task_result", "Get the exact task outcome and a user-approved page of its work report. For the complete local report, use the Workspace record.",
+      { task_id: string, offset: { type: "integer", minimum: 0 } }, ["task_id"], (a, ctx) => ({
+        taskId: a.task_id, stage: ctx.confirmation.stage, result: ctx.confirmation.message,
+        nextOffset: ctx.confirmation.nextOffset,
+      }),
       async a => {
         await refreshTasks();
         const task = taskStore.get(a.task_id);
         if (!task) return failure("Unknown task ID.");
         if (!task.result) return { status: "observed", taskId: task.taskId, stage: task.stage, error: task.error, result: null };
+        const offset = a.offset || 0;
+        const message = task.result.slice(offset, offset + 2400);
+        if (!message) return failure("Offset is outside the report.");
         return { confirm: { action: "share_excerpt", client: task.client, sessionTitle: task.title,
-          stage: task.stage, message: task.result.slice(0, 2400) } };
+          stage: task.stage, message, nextOffset: offset + message.length < task.result.length ? offset + message.length : null } };
       }),
   ];
   return Object.fromEntries(operations.map(t => [t.name, t]));

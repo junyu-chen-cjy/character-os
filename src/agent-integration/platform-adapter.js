@@ -35,8 +35,12 @@ function resolveMacAppBundleFromExecPath(execPath = process.execPath) {
   };
 }
 
-function runMacWorker(workerData, timeoutMs = 12_000) {
+function runMacWorker(workerData, timeoutMs = 12_000, signal) {
   return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve({ status: "error", deliveryStatus: "cancelled", error: "Desktop delivery cancelled before execution." });
+      return;
+    }
     const cancelBuffer = typeof SharedArrayBuffer === "function" ? new SharedArrayBuffer(4) : null;
     const cancelFlag = cancelBuffer ? new Int32Array(cancelBuffer) : null;
     let worker;
@@ -53,6 +57,7 @@ function runMacWorker(workerData, timeoutMs = 12_000) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener("abort", cancel);
       // Never call worker.terminate() while koffi native FFI (_Out_ void **) may
       // still be unwinding on the worker thread — doing so triggers napi_fatal_error
       // and crashes Electron. Signal cooperative cancellation and let the worker exit.
@@ -64,10 +69,13 @@ function runMacWorker(workerData, timeoutMs = 12_000) {
       }
       resolve(value);
     };
+    const cancel = () => { if (cancelFlag) Atomics.store(cancelFlag, 0, 1); };
     const timer = setTimeout(() => {
       finish({ status: "error", deliveryStatus: "timeout", workerStatus: "timeout", error: "Desktop UI operation timed out." }, { timedOut: true });
     }, timeoutMs);
     if (typeof timer.unref === "function") timer.unref();
+    signal?.addEventListener("abort", cancel, { once: true });
+    if (signal?.aborted) cancel();
     worker.once("message", (value) => finish(value));
     worker.once("error", (err) => finish({ status: "error", workerStatus: "unavailable", error: err?.message || "Worker error." }));
     worker.once("exit", (code) => finish({ status: "error", workerStatus: "unavailable", error: `Worker exited (${code}).` }));
@@ -240,6 +248,7 @@ function createPlatformAdapter({
     selection,
     verifyOnly = false,
     allowTitleMatch = false,
+    signal,
   }) {
     if (!isMac) {
       return { status: "error", deliveryStatus: "unsupported_platform", error: "Desktop delegation requires macOS." };
@@ -261,7 +270,7 @@ function createPlatformAdapter({
       selection,
       verifyOnly,
       allowTitleMatch,
-    }, 34_000);
+    }, 34_000, signal);
   }
 
   return {

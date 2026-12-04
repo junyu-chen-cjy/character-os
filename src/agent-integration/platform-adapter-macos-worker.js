@@ -1487,6 +1487,10 @@ function deliverMessage(ax, {
         : { status: "error", error: "Model selection or target changed." };
     }
 
+    if (isCancelled()) {
+      for (const w of wins) ax.release(w.el);
+      return { status: "error", deliveryStatus: "cancelled", error: "Stopped before writing the message." };
+    }
     // 2. Locate and focus the exact composer AXTextArea inside the verified window.
     const composer = findComposerElement(ax, primary.el, clientType);
     if (!composer) {
@@ -1529,6 +1533,7 @@ function deliverMessage(ax, {
       // Accept an exact confirmed draft without touching the clipboard.
       const expectedText = normalizeLabel(message);
       const preText = composerText(ax, composer);
+      const alreadyInConversation = checkConversationContainsSnippet(ax, primary.el, message);
       if (preText && preText !== expectedText) {
         return { status: "error", deliveryStatus: "draft_not_empty", error: "Composer contains a different draft." };
       }
@@ -1541,6 +1546,7 @@ function deliverMessage(ax, {
         ax.writeClipboardText(message);
         clipboardTouched = true;
         sleepSync(50);
+        if (isCancelled()) return { status: "error", deliveryStatus: "cancelled", error: "Stopped before pasting the message." };
         ax.sendKey(KEYCODE_V, K_CG_EVENT_FLAG_MASK_COMMAND);
         for (let i = 0; i < 10 && !isCancelled(); i++) {
           sleepSync(90);
@@ -1578,6 +1584,7 @@ function deliverMessage(ax, {
           || composerText(ax, composer) !== expectedText) {
         return { status: "error", deliveryStatus: "draft_changed", error: "Target or model changed before submission." };
       }
+      if (isCancelled()) return { status: "error", deliveryStatus: "cancelled", error: "Stopped before submission." };
       ax.sendKey(KEYCODE_RETURN, 0);
       let composerCleared = false;
       let verifiedInConversation = false;
@@ -1585,11 +1592,11 @@ function deliverMessage(ax, {
         sleepSync(160);
         const postVal = composerText(ax, composer);
         composerCleared = !postVal;
-        verifiedInConversation = checkConversationContainsSnippet(ax, primary.el, message);
+        verifiedInConversation = !alreadyInConversation && checkConversationContainsSnippet(ax, primary.el, message);
         if (composerCleared && verifiedInConversation) break;
       }
 
-      if (!verifiedInConversation) {
+      if (!verifiedInConversation || !composerCleared) {
         return {
           status: "error",
           deliveryStatus: "submit_not_verified",

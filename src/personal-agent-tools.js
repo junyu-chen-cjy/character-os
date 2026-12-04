@@ -563,6 +563,22 @@ function createAgentTools({
 
   async function prepareSendConfirmation(args = {}) {
     if (agentRegistry && typeof agentRegistry.prepareDelegation === "function") {
+      let handoff;
+      if (args.handoff) {
+        const next = args.handoff;
+        if (!args.client || !next.client || next.client === args.client || !next.message?.trim()
+            || (!next.session_key && !next.create_new_session)) {
+          return { status: "error", error: "Specify a different client, an exact second target and the follow-up instruction." };
+        }
+        const preparedNext = await agentRegistry.prepareDelegation({
+          client: next.client, project: next.project, sessionKey: next.session_key,
+          createNewSession: Boolean(next.create_new_session), message: next.message,
+        });
+        if (!preparedNext?.confirm?.cwd) return { status: "error", error: "The handoff target and local project must first be verified." };
+        const target = preparedNext.confirm;
+        handoff = { target: require("./agent-integration/delegation-handoff").exactTarget(target),
+          instruction: target.message, sessionTitle: target.sessionTitle };
+      }
       const prepared = await agentRegistry.prepareDelegation({
         client: args.client,
         sessionId: args.session_id,
@@ -573,6 +589,13 @@ function createAgentTools({
         effort: args.effort,
         createNewSession: Boolean(args.create_new_session),
       });
+      if (handoff) {
+        if (!prepared?.confirm || prepared.confirm.cwd !== handoff.target.cwd
+            || (!args.session_key && !args.session_id && !args.create_new_session)) {
+          return { status: "error", error: "Choose exact targets within the same verified local project for both steps." };
+        }
+        prepared.confirm.handoff = handoff;
+      }
       if (prepared?.needsDisambiguation) {
         const choices = prepared.candidates.filter(c => (!args.client || c.client === args.client)
           && (!args.project || [c.project, c.cwd].some(v => v?.toLowerCase() === args.project.toLowerCase()))
@@ -632,6 +655,8 @@ function createAgentTools({
         createNewSession: Boolean(confirmation.isNewSession),
         message: confirmation.message,
         originalRequest,
+        signal,
+        taskDetails: confirmation.handoff ? { handoff: confirmation.handoff } : undefined,
         onStage,
         selection: { model: confirmation.model, effort: confirmation.effort },
         expectedTarget: {
@@ -760,6 +785,17 @@ function createAgentTools({
           project: { type: "string", description: "Target registered project name or directory path (required with create_new_session=true, or used to narrow down sessions)." },
           create_new_session: { type: "boolean", description: "Set true with `client` and registered `project` to create a fresh blank chat and send the task inside ONE post-confirmation transaction (NEVER call create_agent_session before confirmation)." },
           message: { type: "string", description: "Exact instruction text to send to the Agent." },
+          handoff: {
+            type: "object", additionalProperties: false, required: ["client", "message"],
+            description: "Only when explicitly requested: one follow-up after verified completion in the same local project. Shares Git checkpoint, completion status and approved instruction.",
+            properties: {
+              client: { type: "string", enum: ["codex", "antigravity"] },
+              session_key: { type: "string" },
+              project: { type: "string" },
+              create_new_session: { type: "boolean" },
+              message: { type: "string" },
+            },
+          },
           model: { type: "string", description: "Exact model ID or name requested. Omit to retain the target's selection." },
           effort: { type: "string", description: "Requested reasoning effort, e.g. low, medium, high, xhigh, thinking. Omit to retain current or use the selected model's client setting." },
         },

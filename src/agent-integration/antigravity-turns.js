@@ -34,7 +34,8 @@ async function readAntigravityTurns(id, limit = 3, root = path.join(os.homedir()
       const turn = turns.at(-1);
       if (turn && step.type === "PLANNER_RESPONSE" && step.source === "MODEL"
           && step.status === "DONE" && !step.tool_calls?.length && typeof step.content === "string") {
-        turn.answer = step.content.slice(0, 4000);
+        turn.answer = step.content;
+        turn.answerAt = Date.parse(step.created_at);
         turn.status = "reply_observed";
       }
     }

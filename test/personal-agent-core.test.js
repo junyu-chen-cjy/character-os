@@ -237,3 +237,33 @@ it("passes the selected profile's optional reasoning effort to the model request
   assert.equal(payload.model, "local-model");
   assert.equal(payload.reasoningEffort, "medium");
 });
+
+it("shows one delegation confirmation per request and scopes the next request to its own client", async () => {
+  const sent = [];
+  const confirmations = [];
+  const registry = {
+    send_agent_message: {
+      name: "send_agent_message",
+      description: "Send a message",
+      parameters: { type: "object" },
+      prepareConfirmation: async args => ({ confirm: { action: "send_agent_message", client: args.client, message: args.message } }),
+      execute: async (_args, ctx) => { sent.push(ctx.confirmation); return { status: "ok" }; },
+    },
+  };
+  async function turn(client, approve) {
+    let round = 0;
+    const args = JSON.stringify({ client, message: "only " + client });
+    await runAgentTurn({
+      endpoint: "http://127.0.0.1/v1/chat/completions", model: "test", apiKey: "", registry,
+      messages: [{ role: "user", content: "Send to " + client }],
+      requestConfirmation: async (_id, confirmation) => { confirmations.push(confirmation.client); return approve; },
+      streamReplyFn: async () => round++ ? { content: "Done.", toolCalls: [] } : { content: "", toolCalls:
+        ["first", "duplicate"].map(id => ({ id, function: { name: "send_agent_message", arguments: args } })) },
+    });
+  }
+  await turn("codex", false);
+  await turn("antigravity", true);
+  assert.deepEqual(confirmations, ["codex", "antigravity"]);
+  assert.deepEqual(sent.map(({ client, message }) => ({ client, message })),
+    [{ client: "antigravity", message: "only antigravity" }]);
+});
