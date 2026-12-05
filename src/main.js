@@ -3184,6 +3184,7 @@ const { readAntigravityLocalConversationIds } = require("./agent-integration/ant
 const taskStore = createDelegatedTasks({
   file: path.join(app.getPath("userData"), "chat", "delegations.json"),
   onChange: task => {
+    if (task.kind === "decision") return;
     if (task.kind !== "runtime-settings") chatService.notifyDelegationChanged(task);
     characterRuntime?.taskChanged(task);
   },
@@ -4920,13 +4921,30 @@ app.whenReady().then(() => {
   powerMonitor.on("resume", characterRuntime.resume);
 }).catch(error => console.warn("[character-runtime] startup failed:", error.code || error.name));
 
+const orchestratorTools = require("./orchestrator-tools").createOrchestratorTools({
+  registry: agentRegistry, platform: platformAdapter, adapters: { codex: codexAdapter, antigravity: antigravityAdapter },
+  taskStore, refreshTasks: refreshDelegatedTasks, stopTaskSupervision, getQuota: localAgentTools.get_quota.execute,
+});
+const decisionContext = require("./decision-context").createDecisionContext({
+  registry: agentRegistry,
+  capabilities: async () => (await orchestratorTools.list_agents.execute({})).clients,
+  models: orchestratorTools.list_agent_models.execute,
+  store: taskStore,
+  getCharacterModel: () => {
+    const profile = chatService.activeProfile();
+    return { model: profile.model, effort: profile.effort || null, source: "selected Character OS profile" };
+  },
+  getPerformance: () => telemetry.query.generation({ period: "7d",
+    group_by: "model_effort", include_live: false, limit: 8 }).ttft?.items || [],
+});
 const personalAgentTools = {
   ...require("./character-runtime-tools").createRuntimeTools({
     runtime: characterRuntime, store: taskStore, registry: agentRegistry, getLang: () => lang,
   }),
-  ...require("./orchestrator-tools").createOrchestratorTools({
-    registry: agentRegistry, platform: platformAdapter, adapters: { codex: codexAdapter, antigravity: antigravityAdapter },
-    taskStore, refreshTasks: refreshDelegatedTasks, stopTaskSupervision, getQuota: localAgentTools.get_quota.execute,
+  ...orchestratorTools,
+  ...require("./decision-tools").createDecisionTools({
+    context: decisionContext, store: taskStore, registry: agentRegistry, delegate: localAgentTools.send_agent_message.execute,
+    nudge: () => characterRuntime.nudge({ delegation: true }), getLang: () => lang,
   }),
   ...createFileTools({
     openPathFn: (targetPath) => shell.openPath(targetPath),
@@ -5866,7 +5884,14 @@ async function runWorkspaceActionFromDashboard(payload) {
     const task = taskStore.get(String(payload.taskId || ""));
     if (!task) return { status: "error" };
     const { request, prompt, result, error, authorization, parentTaskId, nextTaskId, handoffStatus, handoffError, condition, budget, history } = task;
-    return { status: "ok", request, prompt, result, error, authorization, parentTaskId, nextTaskId, handoffStatus, handoffError, condition, budget, history };
+    const decision = taskStore.get(task.decisionId || task.handoff?.decisionId);
+    const decisionSummary = decision?.kind === "decision" ? {
+      id: decision.taskId, goal: decision.goal, policy: decision.policy, sources: decision.sources,
+      selected: decision.selected && { client: decision.selected.client, model: decision.selected.model, effort: decision.selected.effort,
+        quota: decision.selected.quotaState, modelEvidence: decision.selected.modelState },
+      success: decision.success, confidence: decision.confidence,
+    } : null;
+    return { status: "ok", request, prompt, result, error, authorization, parentTaskId, nextTaskId, handoffStatus, handoffError, condition, budget, history, decision: decisionSummary };
   }
   if (type === "stop-task-supervision") {
     return { status: stopTaskSupervision(String(payload.taskId || "")) ? "ok" : "error" };

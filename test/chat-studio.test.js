@@ -854,3 +854,50 @@ test("Studio parks and approves a Runtime plan through the shared confirmation e
   chat.confirmTool({ stepId: plan.stepId, planId: plan.id, sessionId: session.id, approved: true });
   assert.equal(store.list().length, 1);
 });
+
+test("decision requests strip old tool history and park the exact decision for local approval", async t => {
+  const dir = makeTempDir(t);
+  const wire = [];
+  let executed = 0;
+  t.mock.method(globalThis, "fetch", async (_url, options) => {
+    const request = JSON.parse(options.body);
+    wire.push(request);
+    const delta = request.messages.at(-1).content.startsWith("制定")
+      ? { tool_calls: [{ index: 0, id: "decision-call", function: {
+        name: "prepare_decision_plan", arguments: '{"instruction":"Approved instruction."}',
+      } }] }
+      : { content: "Ordinary response." };
+    return new Response(streamFromFrames([{ choices: [{ delta, finish_reason: "stop" }] }]),
+      { headers: { "content-type": "text/event-stream" } });
+  });
+  const toolsRegistry = { prepare_decision_plan: {
+    name: "prepare_decision_plan", persistedConfirmation: true, parameters: { type: "object" },
+    prepareConfirmation: async ({ instruction }) => ({
+      confirm: { action: "decision_plan", message: "Exact scope", decisionChange: { instruction } },
+    }),
+    execute: async (_a, { confirmation, chatOrigin }) => {
+      executed++;
+      assert.equal(confirmation.decisionChange.instruction, "Approved instruction.");
+      assert.ok(chatOrigin.planId);
+      return { status: "ok", message: "Submitted.", decisionId: "decision-1" };
+    },
+  } };
+  const chat = createChatService({ app: { getPath: () => dir }, toolsRegistry, getLang: () => "en" });
+  chat.saveModel({ baseUrl: "http://127.0.0.1:11434/v1", model: "fixture", apiKey: "", systemPrompt: "", clearKey: false });
+  async function idle() {
+    for (let i = 0; chat.isGenerating() && i < 50; i++) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.equal(chat.isGenerating(), false);
+  }
+  const session = chat.send("An ordinary previous goal.");
+  await idle();
+  chat.send("制定一个结构化计划。", { sessionId: session.id });
+  await idle();
+  const plan = chat.findSession(session.id).pendingPlan;
+  assert.equal(plan.toolName, "prepare_decision_plan");
+  assert.equal(wire[1].max_tokens, 1800);
+  assert.deepEqual(wire[1].messages.filter(m => m.role === "user").map(m => m.content), ["制定一个结构化计划。"]);
+  chat.send("确认", { sessionId: session.id });
+  await idle();
+  assert.equal(executed, 1);
+  assert.equal(wire.length, 2);
+});

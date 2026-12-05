@@ -646,7 +646,7 @@ function createAgentTools({
     };
   }
 
-  async function sendAgentMessage(args = {}, { signal, confirmation, originalRequest, onStage, chatOrigin } = {}) {
+  async function sendAgentMessage(args = {}, { signal, confirmation, originalRequest, onStage, chatOrigin, decisionId } = {}) {
     if (agentRegistry && typeof agentRegistry.delegateMessage === "function") {
       if (confirmation?.action !== "send_agent_message" || !confirmation.sessionKey) {
         return { status: "error", error: "A confirmed desktop session is required." };
@@ -662,6 +662,7 @@ function createAgentTools({
         signal,
         taskDetails: {
           ...(chatOrigin ? { chatOrigin } : {}),
+          ...(decisionId ? { decisionId } : {}),
           ...(confirmation.handoff ? { handoff: confirmation.handoff } : {}),
         },
         onStage,

@@ -16,6 +16,7 @@ const {
   testCompatibleConnection,
 } = require("./chat-model-profiles");
 const { buildChatMessages, planDecision, taskFollowUp } = require("./chat-context");
+const { isDecisionRequest, LIMITS: DECISION_LIMITS } = require("./decision-context");
 const { runAgentTurn } = require("./personal-agent-core");
 const { desktopIntent: classifyDesktop } = require("./computer-use/request-scope");
 const { createCharacterObserver } = require("./telemetry/character-api");
@@ -197,6 +198,8 @@ function summarizeStepForUi(step) {
   const r = step.result;
   if (r && typeof r === "object") {
     out.safeResult = sanitizeToolValue(r);
+    if (r.decisionId) out.decisionId = r.decisionId;
+    if (r.taskId && step.tool === "prepare_decision_plan") out.taskId = r.taskId;
     if (step.tool === "search_files" && Array.isArray(r.results)) {
       out.totalFound = Number(r.totalFound) || r.results.length;
       out.files = r.results.slice(0, 8).map((f) => ({
@@ -1035,7 +1038,7 @@ function createChatService({
   }
 
   function publishDelegation(task) {
-    if (!task?.taskId || task.kind === "runtime-settings") return;
+    if (!task?.taskId || task.kind === "runtime-settings" || task.kind === "decision") return;
     ensureLoaded();
     const session = locateTaskOrigin(task);
     if (!session) return;
@@ -1069,6 +1072,7 @@ function createChatService({
           failed: ["接续投递失败", "Handoff failed"],
           paused: ["接续暂停", "Handoff paused"],
           unconfirmed: ["接续投递未确认", "Handoff delivery unconfirmed"],
+          revoked: ["接续授权已撤销", "Handoff authorization revoked"],
         }[task.handoffStatus];
         if (label) add("handoff:" + task.handoffStatus, [label[isChinese() ? 0 : 1], task.handoffError].filter(Boolean).join(" · "));
       }
@@ -1076,7 +1080,20 @@ function createChatService({
     if (task.supervisionStoppedAt != null) {
       add("stopped", isChinese() ? "已停止监督此任务。" : "Task supervision stopped.");
     }
-    if (!events.length) return false;
+    let sharedHandoff = false;
+    const handoffOrigin = task.handoff?.chatOrigin;
+    if (task.handoff?.decisionId && handoffOrigin?.sessionId !== session.id) {
+      const target = locateTaskOrigin({ chatOrigin: handoffOrigin });
+      if (target) {
+        const updates = events.filter(m => m.agentEvent.key.startsWith("handoff:") &&
+          !target.messages.some(old => old.agentEvent?.taskId === task.taskId && old.agentEvent.key === m.agentEvent.key));
+        if (updates.length) {
+          updateSessionInPlace({ ...target, messages: [...target.messages, ...updates.map(m => ({ ...m, id: createMsgId() }))] });
+          sharedHandoff = true;
+        }
+      }
+    }
+    if (!events.length) return sharedHandoff;
     updateSessionInPlace({ ...session, messages: [...session.messages, ...events] });
     emit({ type: "changed", reason: "delegation-updated", sessionId: session.id });
     return true;
@@ -1149,6 +1166,7 @@ function createChatService({
     // approval can arrive together, but only the first sees an active plan.
     updateSessionInPlace(updated);
     if (!payload.approved) {
+      tool.onPlanClosed?.(confirmation, "User cancelled the plan.");
       notifyChanged("plan-cancelled", { sessionId: session.id });
       return updated;
     }
@@ -1247,13 +1265,19 @@ function createChatService({
     const desktopIntent = classifyDesktop(latestUserText);
     const delegationIntent = /\b(?:codex|antigravity)\b/i.test(latestUserText)
       && /委托|委派|发给|發給|发送|發送|交给|交給|让|讓|\b(?:delegate|send|tell|assign|ask)\b/i.test(latestUserText);
-    const isolatedTask = desktopIntent || delegationIntent;
+    const decisionIntent = !desktopIntent && isDecisionRequest(latestUserText);
+    const explicitPlanTool = /prepare_agent_followup/i.test(latestUserText) ? "prepare_agent_followup"
+      : /prepare_decision_plan/i.test(latestUserText) || /(?:制定|生成|创建|建立).{0,20}(?:可批准|确认卡|執行計畫|执行计划|结构化计划)/i.test(latestUserText)
+        ? "prepare_decision_plan" : undefined;
+    const requiredDecisionTool = decisionIntent && !regenerate && !/只推荐|仅推荐|recommendation only/i.test(latestUserText)
+      ? explicitPlanTool : undefined;
+    const isolatedTask = desktopIntent || delegationIntent || decisionIntent;
     const messages = buildChatMessages(contextMessages, current, { isolated: isolatedTask, remote: isRemoteEndpoint });
     const isTemporary = Boolean(session.temporary);
     const chatMemoryDisabled = isTemporary || session.memoryDisabled === true;
 
     let workingContext = null;
-    if (!isolatedTask && typeof getWorkingContext === "function") {
+    if ((!isolatedTask || decisionIntent) && typeof getWorkingContext === "function") {
       try { workingContext = getWorkingContext(); } catch { workingContext = null; }
     }
 
@@ -1264,7 +1288,7 @@ function createChatService({
     if (memoryCore && !desktopIntent) {
       try {
         characterIdentityPrompt = memoryCore.buildIdentityPrompt();
-        if (!isolatedTask && !chatMemoryDisabled && !regenerate && latestUserText) {
+        if ((!isolatedTask || decisionIntent) && !chatMemoryDisabled && !regenerate && latestUserText) {
           const recalled = memoryCore.retrieveForContext({
             query: latestUserText,
             recentMessages: messages,
@@ -1424,8 +1448,12 @@ function createChatService({
 
     const desktopTools = request.desktop?.enabled ? Object.fromEntries(Object.entries(computerUse.tools)
       .filter(([name]) => request.desktop.offers(name))) : {};
+    const decisionTools = new Set(["get_decision_context", "recommend_agent", "prepare_decision_plan", "prepare_agent_followup",
+      "revoke_decision_authorization", "set_decision_preference", "list_decisions", "list_delegated_tasks",
+      "search_agent_sessions", "list_agent_sessions", "list_agents", "get_agent_status", "list_agent_models", "list_projects", "get_task_result",
+      "get_work_summary", "get_quota", "search_memory", "list_memory", "control_runtime", "list_runtime_tasks", "send_agent_message"]);
     const effectiveRegistry = desktopIntent ? desktopTools : !regenerate
-      ? toolsRegistry
+      ? (decisionIntent ? Object.fromEntries(Object.entries(toolsRegistry || {}).filter(([key]) => decisionTools.has(key))) : toolsRegistry)
       : (allowReadOnlyTools ? buildReadOnlyRegistry(toolsRegistry) : null);
     const useAgentTurn = Boolean(
       effectiveRegistry
@@ -1467,7 +1495,7 @@ function createChatService({
       const ids = wireMessages.flatMap((m) => (m.tool_calls || []).map((call) => call.id));
       const results = wireMessages.filter((m) => m.role === "tool").map((m) => m.tool_call_id);
       process.stderr.write("[chat-request-audit] " + JSON.stringify({
-        roles: wireMessages.map(m => m.role), tail: wireMessages.at(-1)?.role, memory: Boolean(memoryContextPrompt), desktop: Boolean(desktopIntent), users: wireMessages.filter((m) => m.role === "user" && typeof m.content === "string").length,
+        roles: wireMessages.map(m => m.role), outputLimit: payload.max_tokens, tail: wireMessages.at(-1)?.role, memory: Boolean(memoryContextPrompt), desktop: Boolean(desktopIntent), users: wireMessages.filter((m) => m.role === "user" && typeof m.content === "string").length,
         current: wireMessages.findLast((m) => m.role === "user" && typeof m.content === "string")?.content === latestUserText,
         toolCalls: ids.length, toolResults: results.length, paired: ids.length === results.length && ids.every((id, index) => id === results[index]),
         tools: payload.tools?.length || 0,
@@ -1498,6 +1526,7 @@ function createChatService({
         },
         registry: effectiveRegistry,
         ...(desktopIntent ? { maxLoops: 7 } : {}),
+        ...(decisionIntent ? { decisionBudget: DECISION_LIMITS, requiredDecisionTool, maxLoops: DECISION_LIMITS.planningRounds } : {}),
         onRequest: auditRequest,
         signal: combinedSignal,
         onDelta,
@@ -1561,9 +1590,18 @@ function createChatService({
           finish(request, outcome.status);
           return;
         }
+        if (result?.decisionPlanMissing) {
+          request.text += (request.text ? "\n\n" : "") + (zh ? "本轮未建立可批准计划。" : "No approval plan was created.");
+        }
+        if (result?.decisionLimitReached) {
+          request.text += (request.text ? "\n\n" : "") + (zh ? "本轮规划预算已达上限。没有新的获批投递。"
+            : "The planning budget was reached. No new dispatch was approved.");
+        }
         if (result?.delegationParked) {
           const local = request.parkedPlan?.confirmation.action === "runtime_task_change";
-          request.text = local ? (zh ? "任务方案已准备，请核对触发条件和权限后批准。" : "Review and approve the task schedule and scope.")
+          const decision = request.parkedPlan?.confirmation.action.startsWith("decision_");
+          request.text = decision ? (zh ? "决策方案已准备。请核对目标、依据和授权范围。" : "Review the decision, evidence and permission scope.")
+            : local ? (zh ? "任务方案已准备，请核对触发条件和权限后批准。" : "Review and approve the task schedule and scope.")
             : zh ? "委托方案已准备，请核对目标和指令后批准。"
               : "The delegation is ready. Review the target and instructions before approving.";
         }
@@ -1643,6 +1681,8 @@ function createChatService({
       title: previous.title || deriveAutoSessionTitle(message.text),
     };
     updateSessionRecord(updatedSession, { selectPersistent: !updatedSession.temporary });
+    const superseded = previous.pendingPlan;
+    if (superseded) toolsRegistry?.[superseded.toolName]?.onPlanClosed?.(superseded.confirmation, "Superseded by a new message.");
     return startGeneration({
       session: updatedSession,
       contextMessages,

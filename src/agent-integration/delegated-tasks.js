@@ -17,7 +17,7 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
     if (tasks) return tasks;
     try {
       const data = file ? JSON.parse(fs.readFileSync(file, "utf8")) : [];
-      if (!Array.isArray(data) || data.some(t => !t?.taskId || !(readTurns[t.client] || t.kind === "runtime" || t.kind === "runtime-settings"))) throw new Error("Invalid task ledger.");
+      if (!Array.isArray(data) || data.some(t => !t?.taskId || !(readTurns[t.client] || t.kind === "runtime" || t.kind === "runtime-settings" || t.kind === "decision"))) throw new Error("Invalid task ledger.");
       tasks = data;
     } catch (e) {
       if (e.code !== "ENOENT") throw e;
@@ -69,10 +69,10 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
     return { turnId, priorTurnIds: turns.map(turn => turn.turnId) };
   }
   const isPending = task => !terminal.has(task.stage);
-  const hasPendingHandoff = task => task.stage === "completed" && task.result && task.handoff && !task.handoffStatus;
+  const hasPendingHandoff = task => task.stage === "completed" && task.handoff && (task.result || task.handoff.decisionId) && !task.handoffStatus;
   function stop(taskId) {
     const task = load().find(t => t.taskId === taskId);
-    if (!task || (!isPending(task) && !hasPendingHandoff(task)) || task.supervisionStoppedAt != null) return false;
+    if (!task || task.kind || (!isPending(task) && !hasPendingHandoff(task)) || task.supervisionStoppedAt != null) return false;
     update(taskId, { supervisionStoppedAt: now() });
     return true;
   }
@@ -96,7 +96,7 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
     return t;
   }
   function list() {
-    return load().filter(t => t.kind !== "runtime-settings").reverse().map(({ priorIds, priorTurnIds, prompt, request, result, authorization, handoff, chatOrigin, history, action, condition, ...meta }) => ({
+    return load().filter(t => t.kind !== "runtime-settings" && t.kind !== "decision").reverse().map(({ priorIds, priorTurnIds, prompt, request, result, authorization, handoff, chatOrigin, history, action, condition, ...meta }) => ({
       ...meta, hasResult: Boolean(result),
       ...(condition ? { condition } : {}),
       ...(action ? { actionType: action.type } : {}),
@@ -171,16 +171,35 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
     return refreshing;
   }
   function pending({ since = -Infinity } = {}) {
-    return load().filter(t => t.kind !== "runtime" && t.kind !== "runtime-settings" && !t.watchPaused && (t.watchOnly ? t.authorization.expiresAt > now() : t.sentAt >= since) && (isPending(t) || hasPendingHandoff(t)) && t.supervisionStoppedAt == null)
+    const recent = task => task.watchOnly ? task.authorization.expiresAt > now()
+      : task.sentAt >= since || (task.handoff?.decisionId && !task.handoffStatus && task.handoffExpiresAt > now());
+    return load().filter(task => !task.kind && !task.watchPaused && recent(task)
+      && (isPending(task) || hasPendingHandoff(task)) && task.supervisionStoppedAt == null)
       .sort((a, b) => b.sentAt - a.sentAt);
   }
   function claimHandoff(taskId) {
     const task = load().find(t => t.taskId === taskId);
-    if (!task || (task.handoffExpiresAt && task.handoffExpiresAt <= now()) || !hasPendingHandoff(task) || task.supervisionStoppedAt != null || !task.result) return null;
+    if (!task || task.supervisionStoppedAt != null || task.watchPaused || (task.handoffExpiresAt && task.handoffExpiresAt <= now()) || !hasPendingHandoff(task) || !task.result) return null;
     update(taskId, { handoffStatus: "dispatching" });
     return task;
   }
-  return { begin, captureBaseline, captureWatch, update, list, refresh, pending, stop, claimHandoff, get, append, runtimeSettings };
+  function attachHandoff(id, handoff, expiresAt) {
+    const task = get(id);
+    const replaceRevoked = task?.handoff?.decisionId && task.handoffStatus === "revoked" && !task.nextTaskId;
+    if (!task || !task.client || task.kind || (task.handoff && !replaceRevoked) || task.supervisionStoppedAt != null
+        || task.watchPaused || (terminal.has(task.stage) && task.stage !== "completed") || expiresAt <= now()) return false;
+    update(id, { handoff, handoffExpiresAt: expiresAt, handoffStatus: "", handoffError: "", nextTaskId: null });
+    return true;
+  }
+  function revokeHandoff(id, decisionId) {
+    const task = get(id);
+    if (!decisionId || task?.handoff?.decisionId !== decisionId || (task.handoffStatus && task.handoffStatus !== "paused") || task.nextTaskId) return false;
+    update(id, { handoffStatus: "revoked", handoffError: "Authorization revoked." });
+    return true;
+  }
+  const listDecisions = () => load().filter(t => t.kind === "decision").reverse();
+  return { begin, captureBaseline, captureWatch, update, list, refresh, pending, stop, claimHandoff, attachHandoff,
+    revokeHandoff, listDecisions, get, append, runtimeSettings };
 }
 
 module.exports = { createDelegatedTasks };

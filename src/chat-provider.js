@@ -134,7 +134,7 @@ async function streamReply(options) {
   }
 }
 
-async function requestReply({ endpoint, model, reasoningEffort, apiKey, messages, tools, toolChoice, signal, onDelta, onReasoning, onToolCallDelta, onRequest }, telemetry, { withUsage, deepseek }) {
+async function requestReply({ endpoint, model, reasoningEffort, apiKey, messages, tools, toolChoice, maxOutputTokens, signal, onDelta, onReasoning, onToolCallDelta, onRequest }, telemetry, { withUsage, deepseek }) {
   const hasTools = Array.isArray(tools) && tools.length > 0;
   const payload = {
     model,
@@ -142,6 +142,7 @@ async function requestReply({ endpoint, model, reasoningEffort, apiKey, messages
     stream: true,
     ...(withUsage ? { stream_options: { include_usage: true } } : {}),
     ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+    ...(Number.isInteger(maxOutputTokens) ? { max_tokens: maxOutputTokens } : {}),
     ...(hasTools ? { tools, tool_choice: toolChoice || "auto" } : {}),
   };
   try { onRequest?.(payload); } catch {}
