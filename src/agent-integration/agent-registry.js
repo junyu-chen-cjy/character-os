@@ -734,7 +734,12 @@ function createAgentRegistry({
           const uncertain = ["submit_not_verified", "queue_unconfirmed", "timeout"].includes(outcome?.deliveryStatus) || !outcome?.deliveryStatus;
           deliveryUncertain = uncertain;
           const stage = outcome?.deliveryStatus === "delivered" ? "delivered" : uncertain ? "unconfirmed" : "failed";
-          taskStore.update(task.taskId, { stage, error: outcome?.error || "" });
+          taskStore.update(task.taskId, { stage, error: outcome?.error || "",
+            deliveryStatus: outcome?.deliveryStatus || "unknown", deliveryTransport: outcome?.transport || null,
+            ...(outcome?.selectedModel?.model ? { observedExecution: {
+              model: outcome.selectedModel.model, effort: outcome.selectedModel.effort || null, modelSource: "native_selection",
+            } } : {}),
+          });
           onDispatch();
         }
         if (outcome && outcome.status === "ok" && outcome.deliveryStatus === "delivered") {

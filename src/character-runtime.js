@@ -146,9 +146,9 @@ function createCharacterRuntime({
     try { notify?.(body); } catch { log("native notification failed"); }
   }
 
-  function taskChanged(task) {
+  function taskChanged(task, previous) {
     if (!running || !task) return;
-    if (task.kind !== "runtime" && task.kind !== "runtime-settings"
+    if (task.kind !== "runtime" && task.kind !== "runtime-settings" && task.stage !== previous?.stage
         && ["completed", "failed", "interrupted", "awaiting_approval", "quota_exhausted"].includes(task.stage)) {
       nativeNotice(task.taskId + ":" + task.stage, { type: task.stage, text: task.client });
     }

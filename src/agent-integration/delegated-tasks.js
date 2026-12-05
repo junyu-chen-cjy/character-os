@@ -52,7 +52,7 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
     const next = rows.slice();
     next[i] = { ...rows[i], ...fields };
     save(next);
-    onChange(next[i]);
+    onChange(next[i], rows[i]);
   }
   async function captureBaseline(session) {
     if (!uuid.test(session.rawSessionId || "")) return [];
@@ -96,7 +96,7 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
     return t;
   }
   function list() {
-    return load().filter(t => t.kind !== "runtime-settings" && t.kind !== "decision").reverse().map(({ priorIds, priorTurnIds, prompt, request, result, authorization, handoff, chatOrigin, history, action, condition, ...meta }) => ({
+    return load().filter(t => t.kind !== "runtime-settings" && t.kind !== "decision").reverse().map(({ priorIds, priorTurnIds, prompt, request, result, authorization, handoff, chatOrigin, history, action, condition, experienceFeedback, observedExecution, ...meta }) => ({
       ...meta, hasResult: Boolean(result),
       ...(condition ? { condition } : {}),
       ...(action ? { actionType: action.type } : {}),
@@ -116,7 +116,7 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
     for (const id of [...new Set(candidates)].filter(id => uuid.test(id))) {
       if (signal.aborted) return;
       let turns;
-      try { turns = await readTurns[task.client](id, 12); } catch { continue; }
+      try { turns = await readTurns[task.client](id, 12, ...(task.client === "codex" ? [{ observeExecution: true }] : [])); } catch { continue; }
       if (signal.aborted) return;
       for (const [index, turn] of turns.entries()) {
         const matched = task.turnId ? turn.turnId === task.turnId : (
@@ -141,9 +141,18 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
     }
     if (latest && task.client === "antigravity" && live?.lastEvent === "Stop"
         && live.updatedAt >= (turn.answerAt || turn.startedAt) && stage === "reply_observed") stage = "completed";
+    const observedExecution = {
+      model: turn.modelAmbiguous ? null : turn.model || current.observedExecution?.model || null,
+      modelSource: turn.modelAmbiguous ? null : turn.model ? "native_turn" : current.observedExecution?.modelSource || null,
+      effort: turn.effort || current.observedExecution?.effort || null,
+      startedAt: Number.isFinite(turn.startedAt) ? turn.startedAt : null,
+      completedAt: Number.isFinite(turn.completedAt) ? turn.completedAt
+        : stage === "completed" && task.client === "antigravity" && Number.isFinite(live?.updatedAt) ? live.updatedAt : null,
+      usage: turn.usage || null,
+    };
     update(task.taskId, { sessionId: id, sessionKey: live?.key || `${task.client}:${id}`,
-      title: live?.title || task.title, turnId: turn.turnId, stage,
-      result: turn.answer || current.result,
+      title: live?.title || task.title, turnId: turn.turnId, stage, result: turn.answer || current.result,
+      ...(JSON.stringify(observedExecution) !== JSON.stringify(current.observedExecution) ? { observedExecution } : {}),
       ...(current.handoff && ["failed", "interrupted", "quota_exhausted"].includes(stage)
         ? { handoffStatus: "paused", handoffError: "The first task did not complete." } : {}),
       error: turn.error || (stage === "failed" ? "Client reported turn failure." : "") });

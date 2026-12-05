@@ -58,9 +58,9 @@ function createDecisionTools({ context, store, registry, delegate, nudge, getLan
     const { client, session, model, effort, modelState, pools, quotaState, exclusions, preferences, status, limits } = c;
     return { client, session, model, effort, modelState, pools, quotaState, exclusions, preferences, status, limits };
   }
-  async function routeWithEvidence(args) {
+  async function routeWithEvidence(args, ctx = {}) {
     const facts = await context.collect(args, { inspectModels: true });
-    return { facts, routing: context.rank(facts, args) };
+    return { facts, routing: context.rank(facts, args, { useExperience: !ctx.chatMemoryDisabled }) };
   }
   function record({ facts, routing, goal, ctx, details = {} }) {
     const createdAt = now();
@@ -69,6 +69,7 @@ function createDecisionTools({ context, store, registry, delegate, nudge, getLan
       stage: "proposed", approvalExpiresAt: createdAt + 15 * 60_000, goal: text(goal, 32000, "Goal"),
       policy: routing.policy, selected: routing.selected ? compact(routing.selected) : null,
       candidates: facts.candidates.map(compact), sources: facts.sources, performance: facts.performance,
+      taskType: facts.taskType, experienceRefs: routing.experienceRefs || [],
       observedAt: facts.observedAt, constraints: LIMITS, confidence: routing.confidence, ...details,
     });
   }
@@ -95,15 +96,19 @@ function createDecisionTools({ context, store, registry, delegate, nudge, getLan
 
   add("recommend_agent", "Rank exact available desktop executors from native state, model evidence, quota and user preferences. Honor an explicit client/model/effort; return alternatives with reasons if unavailable. This never dispatches.",
     route, [], async (args, ctx) => {
-      const { facts, routing } = await routeWithEvidence(args);
+      const { facts, routing } = await routeWithEvidence(args, ctx);
       const saved = record({ facts, routing, goal: ctx.originalRequest || "Executor recommendation", ctx, details: { stage: "recommendation" } });
-      return { decisionId: saved.taskId, ...routing,
+      const { experienceRefs, ...publicRouting } = routing;
+      return { decisionId: saved.taskId, ...publicRouting,
+        ...(ctx.isRemoteEndpoint === false ? { experienceRefs } : {}), experienceReferenceCount: experienceRefs.length,
         candidates: facts.candidates.map(compact), performance: facts.performance, observedAt: facts.observedAt };
     });
 
   async function prepareExact(selected, args, instruction) {
     const prepared = await registry.prepareDelegation({
-      client: selected.client, sessionKey: selected.session.key, message: instruction, model: args.model, effort: args.effort,
+      client: selected.client, sessionKey: selected.session.key, message: instruction,
+      model: args.model || (selected.applyModel ? selected.model : undefined),
+      effort: args.effort || (selected.applyModel ? selected.effort : undefined),
     });
     if (prepared?.confirm?.sessionKey !== selected.session.key || prepared.confirm.client !== selected.client) {
       throw new Error(prepared?.error || "The exact selected destination could not be verified.");
@@ -112,7 +117,7 @@ function createDecisionTools({ context, store, registry, delegate, nudge, getLan
     return { target: exactTarget(confirmation), card: confirmation };
   }
 
-  function preview({ goal, selected, instruction, success, replyContains, dependency, dataScope, handoff }) {
+  function preview({ goal, selected, instruction, success, replyContains, dependency, dataScope, handoff, experienceRefs }) {
     const actor = [selected.client, selected.model, selected.effort, selected.session.key].filter(Boolean).join(" · ");
     const observed = [selected.session.status, selected.quotaState, selected.modelState].join(" · ");
     return [
@@ -125,6 +130,8 @@ function createDecisionTools({ context, store, registry, delegate, nudge, getLan
         : (handoff ? "Source report must contain " : "Report must contain ")) + JSON.stringify(replyContains) : "",
       (zh() ? "数据范围 " : "Data scope ") + dataScope,
       (zh() ? "依据 " : "Observed evidence ") + observed,
+      experienceRefs?.length ? (zh() ? "本地经验依据 " : "Local experience evidence ") +
+        experienceRefs.map(ref => ref.id).join(" · ") : "",
       zh() ? "最多一次投递 · 授权 30 分钟 · 后台模型请求 0 次 · 失败或未知时暂停"
         : "One dispatch maximum · 30-minute authorization · zero background model requests · pause on failure or uncertainty",
       handoff ? (zh() ? "仅在前置回合明确完成后投递。" : "Dispatch only after verified prerequisite completion.") : "",
@@ -160,7 +167,7 @@ function createDecisionTools({ context, store, registry, delegate, nudge, getLan
         const success = text(args.success_condition, 500, "Success condition");
         const replyContains = text(args.reply_contains, 120, "Reply marker", false);
         const link = args.replaces_decision_id ? replanSource(args.replaces_decision_id) : {};
-        const { facts, routing } = await routeWithEvidence(args);
+        const { facts, routing } = await routeWithEvidence(args, ctx);
         if (!routing.selected) return { ...failure("No eligible exact target. Check live exclusions or ask the user."), candidates: facts.candidates.map(compact) };
         const { card } = await prepareExact(routing.selected, args, instruction);
         const decision = record({ facts, routing, goal: ctx.originalRequest, ctx, details: {
@@ -169,7 +176,7 @@ function createDecisionTools({ context, store, registry, delegate, nudge, getLan
         } });
         return { confirm: { action: "decision_plan", client: card.client, sessionTitle: card.sessionTitle, cwd: card.cwd,
           message: preview({ goal: decision.goal, selected: routing.selected, instruction, success, replyContains,
-            dataScope: zh() ? "只发送上面这段指令" : "Only the instruction shown above" }),
+            dataScope: zh() ? "只发送上面这段指令" : "Only the instruction shown above", experienceRefs: decision.experienceRefs }),
           decisionChange: { id: decision.taskId, nativeConfirmation: card } } };
       } catch (e) { return failure(e.message); }
     }, closed);
@@ -203,7 +210,7 @@ function createDecisionTools({ context, store, registry, delegate, nudge, getLan
         const instruction = text(args.instruction, 6500, "Instruction");
         const success = text(args.success_condition, 500, "Success condition");
         const replyContains = text(args.reply_contains, 120, "Reply marker", false);
-        const { facts, routing } = await routeWithEvidence(args);
+        const { facts, routing } = await routeWithEvidence(args, ctx);
         if (!routing.selected || routing.selected.session.key === parent.sessionKey) {
           return failure("Choose a different exact available destination for the continuation.");
         }
@@ -216,7 +223,7 @@ function createDecisionTools({ context, store, registry, delegate, nudge, getLan
         return { confirm: { action: "decision_followup", client: card.client, sessionTitle: card.sessionTitle, cwd: card.cwd,
           message: preview({ goal: recorded.goal, selected: routing.selected, instruction, success, replyContains, dependency: parent.taskId,
             dataScope: shareReply ? (zh() ? "以上指令和原任务的实际回复" : "Instruction and the exact source reply")
-              : (zh() ? "只发送以上指令" : "Only the instruction shown above"), handoff: true }),
+              : (zh() ? "只发送以上指令" : "Only the instruction shown above"), handoff: true, experienceRefs: recorded.experienceRefs }),
           decisionChange: { id: recorded.taskId, target } } };
       } catch (e) { return failure(e.message); }
     }, closed);
@@ -244,6 +251,8 @@ function createDecisionTools({ context, store, registry, delegate, nudge, getLan
       .slice(0, args.decision_id ? 1 : 4).map(d => ({
         id: d.taskId, goal: d.goal, policy: d.policy, observedAt: d.observedAt, selected: d.selected, candidates: d.candidates,
         sources: d.sources, performance: d.performance, confidence: d.confidence, steps: d.steps,
+        experienceReferenceCount: d.experienceRefs?.length || 0,
+        ...(ctx.isRemoteEndpoint === false && !ctx.chatMemoryDisabled ? { experienceRefs: d.experienceRefs || [] } : {}),
         authorization: d.stage === "armed" || d.planId ? { planId: d.planId, expiresAt: d.expiresAt || null } : "not approved",
         execution: outcome(d), sourceTaskId: d.sourceTaskId, executionTaskId: d.executionTaskId, replanReason: d.replanReason,
       })) }));

@@ -20,10 +20,12 @@ async function readAntigravityTurns(id, limit = 3, root = path.join(os.homedir()
     const lines = buffer.toString("utf8", 0, bytesRead).split("\n");
     if (size > length) lines.shift();
     const turns = [];
+    let modelSteps = new Map();
     for (const line of lines) {
       let step;
       try { step = JSON.parse(line); } catch { continue; }
       if (step.type === "USER_INPUT" && step.source === "USER_EXPLICIT") {
+        modelSteps = new Map();
         const content = typeof step.content === "string" ? step.content : "";
         const request = /<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/.exec(content);
         turns.push({
@@ -32,6 +34,20 @@ async function readAntigravityTurns(id, limit = 3, root = path.join(os.homedir()
         });
       }
       const turn = turns.at(-1);
+      if (turn && step.type === "PLANNER_RESPONSE" && step.source === "MODEL" && step.status === "DONE") {
+        modelSteps.set(step.step_index, step);
+        const steps = [...modelSteps.values()];
+        const models = new Set(steps.map(row => row.model).filter(value => typeof value === "string" && value));
+        turn.model = models.size === 1 && steps.every(row => row.model) ? [...models][0] : null;
+        turn.modelAmbiguous = models.size > 1;
+        if (steps.every(row => Number.isInteger(row.step_index)
+            && Number.isSafeInteger(row.input_tokens) && row.input_tokens >= 0
+            && Number.isSafeInteger(row.output_tokens) && row.output_tokens >= 0)) {
+          turn.usage = { scope: "observed_model_steps", source: "antigravity-transcript", steps: steps.length,
+            input: steps.reduce((sum, row) => sum + row.input_tokens, 0),
+            output: steps.reduce((sum, row) => sum + row.output_tokens, 0) };
+        } else turn.usage = null;
+      }
       if (turn && step.type === "PLANNER_RESPONSE" && step.source === "MODEL"
           && step.status === "DONE" && !step.tool_calls?.length && typeof step.content === "string") {
         turn.answer = step.content;

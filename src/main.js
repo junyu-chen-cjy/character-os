@@ -3183,10 +3183,13 @@ const { createDelegatedTasks } = require("./agent-integration/delegated-tasks");
 const { readAntigravityLocalConversationIds } = require("./agent-integration/antigravity-adapter");
 const taskStore = createDelegatedTasks({
   file: path.join(app.getPath("userData"), "chat", "delegations.json"),
-  onChange: task => {
+  onChange: (task, previous) => {
     if (task.kind === "decision") return;
     if (task.kind !== "runtime-settings") chatService.notifyDelegationChanged(task);
-    characterRuntime?.taskChanged(task);
+    characterRuntime?.taskChanged(task, previous);
+    try { experienceCore?.taskChanged(task, previous); } catch (error) {
+      console.warn("[experience] evidence update failed:", error.code || error.name);
+    }
   },
 });
 const agentRegistry = createAgentRegistry({
@@ -4925,6 +4928,9 @@ const orchestratorTools = require("./orchestrator-tools").createOrchestratorTool
   registry: agentRegistry, platform: platformAdapter, adapters: { codex: codexAdapter, antigravity: antigravityAdapter },
   taskStore, refreshTasks: refreshDelegatedTasks, stopTaskSupervision, getQuota: localAgentTools.get_quota.execute,
 });
+const experienceCore = require("./experience-core").createExperienceCore({ memory: memoryCore, store: taskStore });
+app.whenReady().then(() => experienceCore.syncAll())
+  .catch(error => console.warn("[experience] startup sync failed:", error.code || error.name));
 const decisionContext = require("./decision-context").createDecisionContext({
   registry: agentRegistry,
   capabilities: async () => (await orchestratorTools.list_agents.execute({})).clients,
@@ -4934,10 +4940,14 @@ const decisionContext = require("./decision-context").createDecisionContext({
     const profile = chatService.activeProfile();
     return { model: profile.model, effort: profile.effort || null, source: "selected Character OS profile" };
   },
+  getExperienceRanker: experienceCore.ranker,
   getPerformance: () => telemetry.query.generation({ period: "7d",
     group_by: "model_effort", include_live: false, limit: 8 }).ttft?.items || [],
 });
 const personalAgentTools = {
+  ...require("./experience-tools").createExperienceTools({
+    experience: experienceCore, memory: memoryCore, store: taskStore, getLang: () => lang,
+  }),
   ...require("./character-runtime-tools").createRuntimeTools({
     runtime: characterRuntime, store: taskStore, registry: agentRegistry, getLang: () => lang,
   }),
@@ -5889,9 +5899,9 @@ async function runWorkspaceActionFromDashboard(payload) {
       id: decision.taskId, goal: decision.goal, policy: decision.policy, sources: decision.sources,
       selected: decision.selected && { client: decision.selected.client, model: decision.selected.model, effort: decision.selected.effort,
         quota: decision.selected.quotaState, modelEvidence: decision.selected.modelState },
-      success: decision.success, confidence: decision.confidence,
+      success: decision.success, confidence: decision.confidence, experienceRefs: decision.experienceRefs || [],
     } : null;
-    return { status: "ok", request, prompt, result, error, authorization, parentTaskId, nextTaskId, handoffStatus, handoffError, condition, budget, history, decision: decisionSummary };
+    return { status: "ok", request, prompt, result, error, authorization, parentTaskId, nextTaskId, handoffStatus, handoffError, condition, budget, history, decision: decisionSummary, experience: experienceCore.evidence(task) };
   }
   if (type === "stop-task-supervision") {
     return { status: stopTaskSupervision(String(payload.taskId || "")) ? "ok" : "error" };

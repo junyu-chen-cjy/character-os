@@ -152,7 +152,7 @@ function createMemoryCore({
     return { status: "ok", settings: updated };
   }
 
-  function isSuppressed({ content, hash, subjectKey }) {
+  function isSuppressed({ content, hash, subjectKey, exactOnly = false }) {
     // Explicit user remember intentionally overrides earlier suppression.
     const suppressions = store.listSuppressions();
     if (!suppressions.length) return null;
@@ -162,7 +162,7 @@ function createMemoryCore({
       if (subjectKey && sup.subjectKey && sup.subjectKey === subjectKey) {
         return sup;
       }
-      if (Array.isArray(sup.tokens) && sup.tokens.length >= 2 && candidateTokens.size >= 2) {
+      if (!exactOnly && !sup.subjectKey?.startsWith("experience-v1/") && Array.isArray(sup.tokens) && sup.tokens.length >= 2 && candidateTokens.size >= 2) {
         let overlap = 0;
         for (const tok of sup.tokens) {
           if (candidateTokens.has(tok)) overlap += 1;
@@ -251,7 +251,12 @@ function createMemoryCore({
     const characterId = getCharacterId();
 
     const deliberateWrite = userExplicit && !input.autoExtracted;
-    const suppressed = !deliberateWrite && isSuppressed({ content, hash, subjectKey });
+    // Managed experience cards have stable subjects. Do not merge them with
+    // another cohort or suppress a different cohort with similar counters.
+    const managed = ref => ref?.startsWith("experience-v1/");
+    const sameDomain = m => managed(sourceEventRef) || managed(m.sourceEventRef)
+      ? sourceEventRef === m.sourceEventRef : true;
+    const suppressed = !deliberateWrite && isSuppressed({ content, hash, subjectKey, exactOnly: managed(sourceEventRef) });
     if (suppressed) {
       return {
         status: "ok",
@@ -262,7 +267,7 @@ function createMemoryCore({
     }
 
     // 1. Exact duplicate check
-    const exactMatches = store.findActiveByHash(hash, characterId);
+    const exactMatches = store.findActiveByHash(hash, characterId).filter(sameDomain);
     if (exactMatches.length > 0) {
       const existing = exactMatches[0];
       if (input.isRemoteEndpoint && !existing.allowRemote) return { status: "error", code: "local_only_memory" };
@@ -324,7 +329,7 @@ function createMemoryCore({
 
     // 2. Conflict / near-duplicate detection
     const activeMemories = store.listMemories({ characterId, includeNonActive: false });
-    const conflict = findConflictTarget(activeMemories, { subjectKey, category, content, entities, projectName });
+    const conflict = findConflictTarget(activeMemories.filter(sameDomain), { subjectKey, category, content, entities, projectName });
 
     if (conflict) {
       const existing = conflict.target;
@@ -598,6 +603,8 @@ function createMemoryCore({
       pinned: nextPinned,
       allowRemote: nextAllowRemote,
       expiresAt: nextExpiresAt,
+      evidenceCount: reason === "experience_evidence_sync" && Number.isSafeInteger(patch.evidenceCount)
+        ? Math.max(1, patch.evidenceCount) : existing.evidenceCount,
       version: nextVersion,
       updatedAt: ts,
       lastConfirmedAt: userExplicit ? ts : existing.lastConfirmedAt,

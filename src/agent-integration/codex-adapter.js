@@ -217,8 +217,13 @@ async function readCodexTurnEnd(threadId, wantedIds) {
       let row;
       try { row = JSON.parse(line); } catch { continue; }
       const event = row?.payload;
-      if (row?.type !== "event_msg" || !wantedIds.has(event?.turn_id)) continue;
-      if (event.type === "turn_aborted" || event.type === "task_complete") markers.set(event.turn_id, event);
+      if (!wantedIds.has(event?.turn_id)) continue;
+      if (row.type === "turn_context") {
+        markers.set(event.turn_id, { ...markers.get(event.turn_id), model: event.model,
+          effort: event.reasoning_effort ?? event.effort });
+      } else if (row.type === "event_msg" && (event.type === "turn_aborted" || event.type === "task_complete")) {
+        markers.set(event.turn_id, { ...markers.get(event.turn_id), ...event });
+      }
     }
   } catch {
     // Without the matching terminal event, leave persisted interrupted status provisional.
@@ -231,6 +236,7 @@ async function readCodexTurnEnd(threadId, wantedIds) {
 async function readCodexTurns(threadId, limit = 3, {
   query = queryCodexMetadata,
   readEnd = readCodexTurnEnd,
+  observeExecution = false,
 } = {}) {
   if (!CODEX_THREAD_ID_RE.test(threadId)) throw new Error("Invalid Codex thread ID.");
   const reply = await query("thread/turns/list", {
@@ -238,8 +244,9 @@ async function readCodexTurns(threadId, limit = 3, {
   });
   if (reply.status !== "ok" || !Array.isArray(reply.result?.data)) throw new Error("Codex turn history unavailable.");
   // A fresh stdio app-server reports an active, partly persisted turn as interrupted.
-  const interrupted = new Set(reply.result.data.filter(turn => turn.status === "interrupted").map(turn => turn.id));
-  const markers = interrupted.size ? await readEnd(threadId, interrupted) : new Map();
+  const observed = new Set(reply.result.data.filter(turn => turn.status === "interrupted"
+    || (observeExecution && ["completed", "failed"].includes(turn.status))).map(turn => turn.id));
+  const markers = observed.size ? await readEnd(threadId, observed) : new Map();
   return reply.result.data.map(turn => {
     const items = turn.items || [];
     const user = items.find(i => i.type === "userMessage");
@@ -248,13 +255,17 @@ async function readCodexTurns(threadId, limit = 3, {
     const marker = markers.get(turn.id);
     let status = turn.status;
     if (status === "interrupted") {
-      status = marker?.type === "task_complete" ? "completed" : marker ? "interrupted" : "unknown";
+      status = marker?.type === "task_complete" ? "completed" : marker?.type === "turn_aborted" ? "interrupted" : "unknown";
     }
     if (status === "failed" && (errorCode === "usageLimitExceeded" || errorCode === "quotaExceeded")) {
       status = "quota_exhausted";
     }
     return {
-      turnId: turn.id, status, startedAt: Number(turn.startedAt) * 1000,
+      turnId: turn.id, status, startedAt: typeof turn.startedAt === "number" ? turn.startedAt * 1000 : null,
+      completedAt: typeof turn.completedAt === "number" ? turn.completedAt * 1000
+        : typeof marker?.completed_at === "number" ? marker.completed_at * 1000 : null,
+      model: typeof marker?.model === "string" ? marker.model : null,
+      effort: typeof marker?.effort === "string" ? marker.effort : null,
       error: turn.error?.message || "",
       prompt: (user?.content || []).filter(c => c.type === "text").map(c => c.text).join("\n"),
       answer: answer?.text || (typeof marker?.last_agent_message === "string" ? marker.last_agent_message : ""),

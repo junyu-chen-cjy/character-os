@@ -83,6 +83,7 @@ const WS_STRINGS = {
     runtimeScope: "Trigger and limits",
     runtimeHistory: "Run history",
     taskDecision: "Decision evidence",
+    taskExperience: "Experience evidence",
     taskReplyObserved: "Reply received",
     taskUnconfirmed: "Submission unconfirmed",
     taskInterrupted: "Interrupted",
@@ -226,6 +227,7 @@ const WS_STRINGS = {
     runtimeScope: "触发条件与预算",
     runtimeHistory: "执行记录",
     taskDecision: "决策依据",
+    taskExperience: "经验来源",
     taskReplyObserved: "已收到回复",
     taskUnconfirmed: "投递待核实",
     taskInterrupted: "已中断",
@@ -3178,6 +3180,8 @@ function appendDelegatedTasks(fragment) {
         ["taskGoal", data.request], ["taskInstruction", data.prompt], ["taskReport", data.result || data.error],
         ["runtimeScope", data.condition && JSON.stringify({ condition: data.condition, budget: data.budget, authorization: data.authorization }, null, 2)],
         ["taskDecision", data.decision && JSON.stringify(data.decision, null, 2)],
+        ["taskExperience", data.experience && JSON.stringify(Object.fromEntries(Object.entries(data.experience)
+          .filter(([key]) => key !== "turnKey")), null, 2)],
         ["runtimeHistory", data.history?.map(run => new Date(run.at).toLocaleString() + " · " + run.status).join("\n")],
         ["taskHandoff", [data.handoffStatus, data.parentTaskId, data.nextTaskId, data.handoffError].filter(Boolean).join(" · ")],
       ]) {

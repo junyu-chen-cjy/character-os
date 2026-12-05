@@ -35,7 +35,7 @@ function statusOf(task) {
   return { state: "waiting", reason: task.stage };
 }
 
-function createDecisionContext({ registry, capabilities, models, getCharacterModel, getPerformance, store, now = Date.now }) {
+function createDecisionContext({ registry, capabilities, models, getCharacterModel, getPerformance, getExperienceRanker, store, now = Date.now }) {
   async function collect(args = {}, { inspectModels = false } = {}) {
     const at = now();
     const [snapshot, clients] = await Promise.all([registry.refresh(), capabilities()]);
@@ -91,7 +91,7 @@ function createDecisionContext({ registry, capabilities, models, getCharacterMod
         key: session.key, project: session.projectName, cwd: session.cwd, status: session.status,
         currentModel: session.currentModel || (selected ? { model: selected, effort: session.effort || null } : null),
       }, model, effort: args.effort || session?.currentModel?.effort || null, modelState,
-      models: rows.slice(0, 10), quotaState, pools, preferences: userFit, exclusions,
+      models: rows.slice(0, 10), catalogCanSelect: catalog?.status === "ok" && !catalog.requiresExecutionVerification, quotaState, pools, preferences: userFit, exclusions,
       limits: client.id === "antigravity" ? ["reply_may_not_prove_completion", "model_menu_can_require_live_verification"] : [],
       controls: client.controls, capabilityEvidence: { native: client.taskTypes, userDeclared: userFit } };
     }));
@@ -102,7 +102,7 @@ function createDecisionContext({ registry, capabilities, models, getCharacterMod
       .map(t => ({ taskId: t.taskId, client: t.client, project: t.project, sessionKey: t.sessionKey, stage: t.stage, hasReport: t.hasResult }));
     const samples = await Promise.resolve().then(() => getPerformance?.()).catch(() => []);
     const context = {
-      observedAt: new Date(at).toISOString(), project: args.project || null,
+      observedAt: new Date(at).toISOString(), taskType: CAPABILITIES.includes(args.capability) ? args.capability : "coding", project: args.project || null,
       checkpoint: checkpoint?.commit ? { ...checkpoint, source: "local Git read" } : null, characterModel: getCharacterModel?.() || null,
       authorization: "none until confirmed", runtimePaused: store.runtimeSettings().globalPaused === true,
       budget: LIMITS, candidates, tasks,
@@ -112,10 +112,39 @@ function createDecisionContext({ registry, capabilities, models, getCharacterMod
     return context;
   }
 
-  function rank(context, args = {}) {
+  function rank(context, args = {}, { useExperience = true } = {}) {
     const policy = POLICIES.includes(args.policy) ? args.policy : "balanced";
     const requested = args.client;
     const eligible = context.candidates.filter(c => !c.exclusions.length);
+    let rankExperience;
+    try { if (useExperience) rankExperience = getExperienceRanker?.(); } catch {}
+    const experience = new Map(eligible.map(candidate => [candidate, rankExperience?.(candidate, args) || { score: 0, refs: [] }]));
+    if (rankExperience && !args.model) {
+      for (const base of [...eligible]) {
+        if (!base.catalogCanSelect) continue;
+        const alternatives = [];
+        for (const model of base.models) {
+          const modelName = model.id || model.name;
+          if (!modelName) continue;
+          const efforts = args.effort ? model.efforts.filter(effort => equal(effort, args.effort))
+            : [...new Set([null, ...model.efforts.slice(0, 6)])];
+          for (const effort of efforts) {
+            if (equal(modelName, base.model) && equal(effort, base.effort)) continue;
+            const variant = { ...base, model: modelName, effort, modelState: "advertised", applyModel: true,
+              preferences: (context.preferences || []).filter(p => p.client === base.client && (!p.model || equal(p.model, modelName))) };
+            const ranking = rankExperience(variant, args);
+            if (ranking.score > Math.max(0, experience.get(base).score)) alternatives.push({ variant, ranking });
+          }
+        }
+        alternatives.sort((a, b) => b.ranking.score - a.ranking.score
+          || Number(Boolean(b.variant.effort)) - Number(Boolean(a.variant.effort)));
+        const best = alternatives[0];
+        if (best) {
+          eligible.push(best.variant);
+          experience.set(best.variant, best.ranking);
+        }
+      }
+    }
     const fit = c => c.preferences.some(p => p.capability === (args.capability || "coding"));
     const cost = c => c.preferences.some(p => p.capability === "low_cost");
     const quota = c => c.quotaState === "available" ? 1 : 0;
@@ -134,7 +163,7 @@ function createDecisionContext({ registry, capabilities, models, getCharacterMod
         : policy === "low_cost" ? Number(cost(b)) - Number(cost(a))
           : policy === "reset_soon" ? (reset(a) === reset(b) ? 0 : reset(a) < reset(b) ? -1 : 1)
             : policy === "continue_session" ? continuation(b) - continuation(a) : 0;
-      return strategy || quota(b) - quota(a) || Number(fit(b)) - Number(fit(a))
+      return strategy || experience.get(b).score - experience.get(a).score || quota(b) - quota(a) || Number(fit(b)) - Number(fit(a))
         || Number(b.modelState === "advertised") - Number(a.modelState === "advertised")
         || continuation(b) - continuation(a) || comparableLatency(a, b) || a.client.localeCompare(b.client);
     });
@@ -142,8 +171,10 @@ function createDecisionContext({ registry, capabilities, models, getCharacterMod
     const confidence = !selected ? "unknown"
       : selected.quotaState !== "available" || !sample(selected) || ["unknown", "verify_in_client"].includes(selected.modelState)
           || (args.capability && !["coding", "project_status"].includes(args.capability)) ? "limited" : "supported";
-    return { policy, selected, alternatives: eligible.filter(c => c !== selected).map(c => c.client), confidence,
+    return { policy, selected, alternatives: [...new Set(eligible.filter(c => c.client !== selected?.client).map(c => c.client))], confidence,
       facts: selected ? [selected.session.status, selected.quotaState, selected.modelState] : [],
+      experienceRefs: eligible.filter(c => !requested || c.client === requested).flatMap(c =>
+        experience.get(c).refs.map(ref => ({ ...ref, candidate: c.client, model: c.model, effort: c.effort, score: experience.get(c).score }))),
       note: "Quota is an account observation. Telemetry describes measured performance, not capability, price or quality." };
   }
   return { collect, rank };

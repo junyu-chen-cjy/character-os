@@ -855,6 +855,40 @@ test("Studio parks and approves a Runtime plan through the shared confirmation e
   assert.equal(store.list().length, 1);
 });
 
+test("opening an experience approval card goes through the experience registry", async t => {
+  const dir = makeTempDir(t);
+  const memory = createMemoryCore({ directory: dir });
+  t.after(() => memory.close());
+  const store = require("../src/agent-integration/delegated-tasks").createDelegatedTasks();
+  const experience = require("../src/experience-core").createExperienceCore({ memory, store });
+  const toolsRegistry = require("../src/experience-tools").createExperienceTools({ experience, memory, store });
+  const row = experience.saveStrategy({ category: "workflow", client: "codex", taskType: "coding", direction: "prefer", note: "Fixture" }).memory;
+  t.mock.method(globalThis, "fetch", async (_url, options) => {
+    const body = JSON.parse(options.body);
+    assert.ok(body.tools.some(t => t.function.name === "manage_experience"));
+    const delta = { tool_calls: [{ index: 0, id: "experience-change", function: { name: "manage_experience",
+      arguments: JSON.stringify({ experience_id: row.id, operation: "delete" }) } }] };
+    return new Response(streamFromFrames([{ choices: [{ delta, finish_reason: "tool_calls" }] }]),
+      { headers: { "content-type": "text/event-stream" } });
+  });
+  const chat = createChatService({ app: { getPath: () => dir }, toolsRegistry, getLang: () => "zh" });
+  chat.saveModel({ baseUrl: "http://127.0.0.1:11434/v1", model: "fixture", apiKey: "", systemPrompt: "", clearKey: false });
+  const session = chat.send(`删除这条经验 ${row.id}，打开可点击的系统确认卡。`);
+  async function idle() {
+    for (let i = 0; chat.isGenerating() && i < 50; i++) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.equal(chat.isGenerating(), false);
+  }
+  await idle();
+  const plan = chat.findSession(session.id).pendingPlan;
+  assert.equal(plan.toolName, "manage_experience");
+  assert.equal(plan.confirmation.experienceChange.id, row.id);
+  assert.equal(memory.getMemory(row.id).memory.status, "active");
+  chat.confirmTool({ stepId: plan.stepId, planId: plan.id, sessionId: session.id, approved: true });
+  await idle();
+  assert.equal(memory.getMemory(row.id).memory, undefined);
+  assert.equal(experience.related({ client: "codex" }, { capability: "coding" }).score, 0);
+});
+
 test("decision requests strip old tool history and park the exact decision for local approval", async t => {
   const dir = makeTempDir(t);
   const wire = [];

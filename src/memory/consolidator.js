@@ -87,7 +87,8 @@ function createMemoryConsolidator({
 
     try {
       const characterId = memoryCore.getCharacterId();
-      const active = memoryCore.store.listMemories({ characterId, includeNonActive: false });
+      const active = memoryCore.store.listMemories({ characterId, includeNonActive: false })
+        .filter(m => !m.sourceEventRef?.startsWith("experience-v1/"));
       const touchedIds = new Set();
 
       // Step 1: Deterministic expiry/archival of stale L1 shallow memories (never pinned, never L2).
@@ -152,7 +153,8 @@ function createMemoryConsolidator({
       }
 
       // Step 3: Merge near-duplicate active memories (preserving explicit facts & never deleting history).
-      const refreshedActive = memoryCore.store.listMemories({ characterId, includeNonActive: false });
+      const refreshedActive = memoryCore.store.listMemories({ characterId, includeNonActive: false })
+        .filter(m => !m.sourceEventRef?.startsWith("experience-v1/"));
       const retired = new Set();
       for (let i = 0; i < refreshedActive.length; i += 1) {
         const a = refreshedActive[i];
@@ -237,7 +239,8 @@ function createMemoryConsolidator({
       // Step 4: Optional LLM compression for large clusters of older L1 shallow project memories.
       if (canUseLlmForConsolidation(settings, modelConfig)) {
         const isRemote = !isLocalEndpointUrl(modelConfig.endpoint);
-        const remaining = memoryCore.store.listMemories({ characterId, includeNonActive: false });
+        const remaining = memoryCore.store.listMemories({ characterId, includeNonActive: false })
+        .filter(m => !m.sourceEventRef?.startsWith("experience-v1/"));
         const byProject = new Map();
         for (const mem of remaining) {
           if (mem.layer !== "shallow" || mem.pinned || mem.userExplicit || !mem.projectName) continue;
