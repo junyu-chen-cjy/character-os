@@ -27,6 +27,11 @@ const SETTINGS_DEFAULT = { version: 2, selectedId: null, profiles: [] };
 // when regenerating an assistant reply or retrying a failed turn.
 const SIDE_EFFECT_TOOLS = new Set([
   "send_agent_message",
+  "create_runtime_task",
+  "modify_runtime_task",
+  "control_runtime",
+  "set_runtime_quiet_hours",
+  "watch_agent_session",
   "create_project",
   "open_project",
   "create_agent_session",
@@ -143,7 +148,7 @@ function buildReadOnlyRegistry(toolsRegistry) {
   if (!toolsRegistry || typeof toolsRegistry !== "object") return {};
   const filtered = {};
   for (const [name, tool] of Object.entries(toolsRegistry)) {
-    if (!SIDE_EFFECT_TOOLS.has(name) && !tool.noReplay) {
+    if (!SIDE_EFFECT_TOOLS.has(name) && !tool.noReplay && !tool.persistedConfirmation) {
       filtered[name] = tool;
     }
   }
@@ -876,9 +881,13 @@ function createChatService({
           const { id, tool, status: stepStatus, stage, computerUse } = s;
           return { id, tool, stage, computerUse, status: ["confirming", "running"].includes(stepStatus) ? "cancelled" : stepStatus };
         }
+        if (request.parkedPlan?.stepId === s.id) {
+          const { confirmation: _confirmation, ...step } = s;
+          return { ...step, status: "pending" };
+        }
         if (s.status !== "confirming") return s;
         const { confirmation: _confirmation, ...step } = s;
-        return { ...step, status: request.parkedPlan?.stepId === s.id ? "pending" : "cancelled" };
+        return { ...step, status: "cancelled" };
       })
       : undefined;
     const memoryFeedback = summarizeMemoryFeedback(request);
@@ -1026,7 +1035,7 @@ function createChatService({
   }
 
   function publishDelegation(task) {
-    if (!task?.taskId) return;
+    if (!task?.taskId || task.kind === "runtime-settings") return;
     ensureLoaded();
     const session = locateTaskOrigin(task);
     if (!session) return;
@@ -1037,24 +1046,32 @@ function createChatService({
       const agentEvent = { taskId: task.taskId, key, client: task.client };
       events.push(localMessage("assistant", text, { agentEvent, status: "done" }));
     };
-    if (["started", "awaiting_approval", "completed", "failed", "interrupted", "quota_exhausted", "unknown"].includes(task.stage)) {
-      add(task.stage, progressText(task));
-    }
-    if (task.result) {
-      const digest = createHash("sha256").update(task.result).digest("hex");
-      add("reply:" + digest, `${progressText(task.stage === "completed" ? task : { ...task, stage: "reply_observed" })}
+    if (task.kind === "runtime") {
+      for (const run of task.history || []) {
+        if (run.status === "completed") add("runtime:" + run.key, run.result);
+        if (run.status === "failed") add("runtime:" + run.key, task.error || "Scheduled action failed.");
+      }
+      if (["failed", "paused", "unknown"].includes(task.stage) && task.error) add("runtime:" + task.stage + ":" + task.revision, task.error);
+    } else {
+      if (["started", "awaiting_approval", "completed", "failed", "interrupted", "quota_exhausted", "unknown"].includes(task.stage)) {
+        add(task.stage, progressText(task));
+      }
+      if (task.result) {
+        const digest = createHash("sha256").update(task.result).digest("hex");
+        add("reply:" + digest, `${progressText(task.stage === "completed" ? task : { ...task, stage: "reply_observed" })}
 
-${task.result.slice(0, 64000)}`);
-    }
-    if (task.handoffStatus) {
-      const label = {
-        dispatching: ["已开始接续投递", "Handoff dispatch started"],
-        delivered: ["接续任务已投递", "Handoff submitted"],
-        failed: ["接续投递失败", "Handoff failed"],
-        paused: ["接续暂停", "Handoff paused"],
-        unconfirmed: ["接续投递未确认", "Handoff delivery unconfirmed"],
-      }[task.handoffStatus];
-      if (label) add("handoff:" + task.handoffStatus, [label[isChinese() ? 0 : 1], task.handoffError].filter(Boolean).join(" · "));
+  ${task.result.slice(0, 64000)}`);
+      }
+      if (task.handoffStatus) {
+        const label = {
+          dispatching: ["已开始接续投递", "Handoff dispatch started"],
+          delivered: ["接续任务已投递", "Handoff submitted"],
+          failed: ["接续投递失败", "Handoff failed"],
+          paused: ["接续暂停", "Handoff paused"],
+          unconfirmed: ["接续投递未确认", "Handoff delivery unconfirmed"],
+        }[task.handoffStatus];
+        if (label) add("handoff:" + task.handoffStatus, [label[isChinese() ? 0 : 1], task.handoffError].filter(Boolean).join(" · "));
+      }
     }
     if (task.supervisionStoppedAt != null) {
       add("stopped", isChinese() ? "已停止监督此任务。" : "Task supervision stopped.");
@@ -1085,7 +1102,7 @@ ${task.result.slice(0, 64000)}`);
 
   function respondToPlan(session, decision, text) {
     const plan = currentPlan(session);
-    if (!plan || (decision === "approve" && !plan.confirmation.sessionKey)) {
+    if (!plan || (decision === "approve" && plan.confirmation.action === "send_agent_message" && !plan.confirmation.sessionKey)) {
       return appendLocalExchange(session, text, isChinese()
         ? "没有可直接确认的计划。请说明要执行的操作，或在确认卡选择目标。"
         : "There is no unambiguous plan to confirm. Describe the operation or select its target on the card.");
@@ -1096,7 +1113,10 @@ ${task.result.slice(0, 64000)}`);
   function resolvePlan(session, plan, payload, decisionText) {
     if (active) throw new ChatError("Stop the current reply before resolving a plan.");
     const confirmation = { ...plan.confirmation };
-    if (payload.approved) {
+    const toolName = plan.toolName || "send_agent_message";
+    const tool = toolsRegistry?.[toolName];
+    if (!tool || (toolName !== "send_agent_message" && !tool.persistedConfirmation)) throw new ChatError("This plan action is unavailable.");
+    if (payload.approved && toolName === "send_agent_message") {
       const key = payload.sessionKey || confirmation.sessionKey;
       if (confirmation.choices?.length) {
         const target = confirmation.choices.find(choice => choice.sessionKey === key);
@@ -1134,12 +1154,11 @@ ${task.result.slice(0, 64000)}`);
     }
 
     const controller = new AbortController();
-    const step = { id: createMsgId(), tool: "send_agent_message", status: "running", stage: "locating" };
+    const step = { id: createMsgId(), tool: toolName, status: "running", stage: toolName === "send_agent_message" ? "locating" : undefined };
     const request = { sessionId: session.id, userMessageId: plan.userMessageId, localAction: true, controller,
       phase: "tool-running", text: "", steps: [step] };
     active = request;
     notifyChanged("plan-approved", { sessionId: session.id });
-    const tool = toolsRegistry.send_agent_message;
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(tool.timeoutMs || 42000)]);
     const chatOrigin = { sessionId: session.id, branchId: session.id, userMessageId: plan.userMessageId, planId: plan.id };
     void Promise.resolve().then(() => tool.execute({}, {
@@ -1153,7 +1172,9 @@ ${task.result.slice(0, 64000)}`);
       if (active !== request) return;
       request.steps = [summarizeStepForUi({ ...step, status: result.status === "ok" ? "done" : "error", result })];
       const queued = result.transport === "codex-queue";
-      request.text = result.status === "ok"
+      request.text = toolName !== "send_agent_message" && result.status === "ok"
+        ? result.message || (isChinese() ? "任务设置已保存。" : "Task settings saved.")
+        : result.status === "ok"
         ? (isChinese()
           ? (queued ? "消息已进入 Codex 队列。原聊天将显示后续观测到的状态和回复。" : "消息已提交。原聊天将显示后续观测到的状态和回复。")
           : (queued ? "The message is queued in Codex. Observed progress and replies will appear here." : "The message was submitted. Observed progress and replies will appear here."))
@@ -1497,12 +1518,12 @@ ${task.result.slice(0, 64000)}`);
           }
           notifyChanged("step-updated", { sessionId: session.id, needsConfirm, stepsCount: request.steps.length, surface });
         },
-        parkDelegation: ({ stepId, confirmation, originalRequest }) => {
+        parkDelegation: ({ stepId, toolName, confirmation, originalRequest }) => {
           if (active !== request) return;
           const createdAt = Date.now();
           request.parkedPlan = {
             id: randomUUID(), sessionId: session.id, branchId: session.id, userMessageId: request.userMessageId,
-            stepId, goal: originalRequest, createdAt, expiresAt: createdAt + 15 * 60_000, confirmation,
+            stepId, toolName, goal: originalRequest, createdAt, expiresAt: createdAt + 15 * 60_000, confirmation,
           };
         },
         requestConfirmation: (stepId, _confirm, sig) => awaitToolConfirmation(stepId, sig),
@@ -1541,8 +1562,10 @@ ${task.result.slice(0, 64000)}`);
           return;
         }
         if (result?.delegationParked) {
-          request.text = zh ? "委托方案已准备，请核对目标和指令后批准。"
-            : "The delegation is ready. Review the target and instructions before approving.";
+          const local = request.parkedPlan?.confirmation.action === "runtime_task_change";
+          request.text = local ? (zh ? "任务方案已准备，请核对触发条件和权限后批准。" : "Review and approve the task schedule and scope.")
+            : zh ? "委托方案已准备，请核对目标和指令后批准。"
+              : "The delegation is ready. Review the target and instructions before approving.";
         }
         finish(request, result?.computerUseStopped ? "stopped" : "done");
       },

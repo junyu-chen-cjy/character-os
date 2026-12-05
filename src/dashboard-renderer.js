@@ -72,7 +72,16 @@ let lastWorkspaceRailSig = "";
 
 const WS_STRINGS = {
   en: {
-    delegatedTasks: "Delegated tasks",
+    delegatedTasks: "Background tasks",
+    runtimePause: "Pause Runtime",
+    runtimeResume: "Resume Runtime",
+    runtimePaused: "Runtime paused",
+    runtimePauseTask: "Pause",
+    runtimeResumeTask: "Resume",
+    runtimeCancelTask: "Cancel",
+    runtimeNext: "Next run",
+    runtimeScope: "Trigger and limits",
+    runtimeHistory: "Run history",
     taskReplyObserved: "Reply received",
     taskUnconfirmed: "Submission unconfirmed",
     taskInterrupted: "Interrupted",
@@ -205,7 +214,16 @@ const WS_STRINGS = {
     axRecheck: "Re-check",
   },
   zh: {
-    delegatedTasks: "委托任务",
+    delegatedTasks: "后台任务",
+    runtimePause: "暂停全部后台任务",
+    runtimeResume: "恢复后台任务",
+    runtimePaused: "运行时已暂停",
+    runtimePauseTask: "暂停",
+    runtimeResumeTask: "恢复",
+    runtimeCancelTask: "取消",
+    runtimeNext: "下次执行",
+    runtimeScope: "触发条件与预算",
+    runtimeHistory: "执行记录",
     taskReplyObserved: "已收到回复",
     taskUnconfirmed: "投递待核实",
     taskInterrupted: "已中断",
@@ -3117,10 +3135,22 @@ const expandedDelegatedTasks = new Set();
 
 function appendDelegatedTasks(fragment) {
   const tasks = workspaceCtx?.delegatedTasks || [];
-  if (!tasks.length) return;
+  if (!workspaceCtx) return;
   const section = document.createElement("section");
   section.className = "group";
   section.append(createText("h2", "group-title", wt("delegatedTasks")));
+  function taskButton(label, payload) {
+    const button = createText("button", "secondary-btn", wt(label));
+    button.type = "button";
+    button.addEventListener("click", () => {
+      void window.dashboardAPI?.workspaceAction(payload)
+        .then(async () => { await reloadWorkspaceContext(); render(); }).catch(() => {});
+    });
+    return button;
+  }
+  const paused = workspaceCtx.runtimePaused === true;
+  section.append(taskButton(paused ? "runtimeResume" : "runtimePause", { type: "runtime-toggle", paused: !paused }));
+  if (paused) section.append(createText("div", "meta", wt("runtimePaused")));
   for (const task of tasks.slice(0, 12)) {
     const row = document.createElement("article");
     row.className = "card";
@@ -3132,6 +3162,9 @@ function appendDelegatedTasks(fragment) {
     body.append(createText("div", "meta", [state?.text || task.stage,
       task.supervisionStoppedAt != null ? wt("taskSupervisionStopped") : "",
       new Date(task.sentAt).toLocaleString()].filter(Boolean).join(" · ")));
+    if (Number.isFinite(task.nextAt)) {
+      body.append(createText("div", "meta", wt("runtimeNext") + " · " + new Date(task.nextAt).toLocaleString()));
+    }
     if (task.resultPreview || task.error) body.append(createText("div", "meta", task.resultPreview || task.error));
     const details = document.createElement("details");
     details.append(createText("summary", "meta", wt("taskDetails")));
@@ -3141,6 +3174,8 @@ function appendDelegatedTasks(fragment) {
       if (data?.status !== "ok" || details.childElementCount > 1) return;
       for (const [label, value] of [
         ["taskGoal", data.request], ["taskInstruction", data.prompt], ["taskReport", data.result || data.error],
+        ["runtimeScope", data.condition && JSON.stringify({ condition: data.condition, budget: data.budget, authorization: data.authorization }, null, 2)],
+        ["runtimeHistory", data.history?.map(run => new Date(run.at).toLocaleString() + " · " + run.status).join("\n")],
         ["taskHandoff", [data.handoffStatus, data.parentTaskId, data.nextTaskId, data.handoffError].filter(Boolean).join(" · ")],
       ]) {
         if (!value) continue;
@@ -3164,6 +3199,12 @@ function appendDelegatedTasks(fragment) {
     });
     body.append(details);
     row.append(body);
+    if (task.kind === "runtime" && ["waiting", "paused", "unknown"].includes(task.stage)) {
+      const transition = { type: "runtime-task-control", taskId: task.taskId };
+      if (task.stage !== "unknown") row.append(taskButton(task.stage === "paused" ? "runtimeResumeTask" : "runtimePauseTask",
+        { ...transition, command: task.stage === "paused" ? "resume" : "pause" }));
+      row.append(taskButton("runtimeCancelTask", { ...transition, command: "cancel" }));
+    }
     if (task.supervisionActive) {
       const stop = createText("button", "secondary-btn", wt("taskStopSupervision"));
       stop.type = "button";

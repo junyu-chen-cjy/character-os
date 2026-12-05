@@ -817,3 +817,40 @@ test("delegation plans consume approval once and publish durable replies to thei
   assert.equal(sends, 1);
   assert.match(snapshot(restored).messages.at(-1).text, /no unambiguous plan/i);
 });
+
+test("Studio parks and approves a Runtime plan through the shared confirmation executor", async t => {
+  const dir = makeTempDir(t);
+  const { createCharacterRuntime } = require("../src/character-runtime");
+  const { createDelegatedTasks } = require("../src/agent-integration/delegated-tasks");
+  const { createRuntimeTools } = require("../src/character-runtime-tools");
+  const store = createDelegatedTasks();
+  const runtime = createCharacterRuntime({ store });
+  const toolsRegistry = createRuntimeTools({ runtime, store });
+  let requests = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    requests++;
+    const tool = { name: "create_runtime_task", arguments: '{"action":"notification","trigger":"delay","delay_seconds":30,"message":"Reminder"}' };
+    return new Response(streamFromFrames([{ choices: [{ delta: { tool_calls: [
+      { index: 0, id: "runtime-plan", type: "function", function: tool },
+    ] }, finish_reason: "tool_calls" }] }]), { headers: { "content-type": "text/event-stream" } });
+  });
+  const chat = createChatService({ app: { getPath: () => dir }, toolsRegistry, getLang: () => "en" });
+  chat.saveModel({ baseUrl: "http://127.0.0.1:11434/v1", model: "fixture", apiKey: "", systemPrompt: "", clearKey: false });
+  const session = chat.send("Remind me in thirty seconds.");
+  async function idle() {
+    for (let i = 0; chat.isGenerating() && i < 50; i++) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.equal(chat.isGenerating(), false);
+  }
+  await idle();
+  const plan = chat.findSession(session.id).pendingPlan;
+  assert.equal(plan.toolName, "create_runtime_task");
+  assert.equal(store.list().length, 0);
+  chat.send("确认", { sessionId: session.id });
+  await idle();
+  assert.equal(requests, 1);
+  assert.equal(store.list().length, 1);
+  const task = store.get(store.list()[0].taskId);
+  assert.equal(task.chatOrigin.planId, plan.id);
+  chat.confirmTool({ stepId: plan.stepId, planId: plan.id, sessionId: session.id, approved: true });
+  assert.equal(store.list().length, 1);
+});

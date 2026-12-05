@@ -17,7 +17,7 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
     if (tasks) return tasks;
     try {
       const data = file ? JSON.parse(fs.readFileSync(file, "utf8")) : [];
-      if (!Array.isArray(data) || data.some(t => !t?.taskId || !readTurns[t.client])) throw new Error("Invalid task ledger.");
+      if (!Array.isArray(data) || data.some(t => !t?.taskId || !(readTurns[t.client] || t.kind === "runtime" || t.kind === "runtime-settings"))) throw new Error("Invalid task ledger.");
       tasks = data;
     } catch (e) {
       if (e.code !== "ENOENT") throw e;
@@ -28,6 +28,22 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
   function save(next) {
     if (file) atomicWriteJson(file, next);
     tasks = next;
+  }
+  function get(id) {
+    return load().find(t => t.taskId === id);
+  }
+  function append(task) {
+    save([...load(), task]);
+    onChange(task);
+    return task;
+  }
+  function runtimeSettings(fields) {
+    const id = "character-runtime-settings";
+    if (fields) {
+      if (get(id)) update(id, fields);
+      else append({ kind: "runtime-settings", taskId: id, ...fields });
+    }
+    return get(id) || {};
   }
   function update(taskId, fields) {
     const rows = load();
@@ -42,6 +58,15 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
     if (!uuid.test(session.rawSessionId || "")) return [];
     const turns = await readTurns[session.clientId](session.rawSessionId, 12);
     return turns.map(turn => turn.turnId);
+  }
+  async function captureWatch(session) {
+    if (!uuid.test(session.rawSessionId || "") || !Object.hasOwn(readTurns, session.clientId)) {
+      throw new Error("A verified native conversation ID is required.");
+    }
+    const turns = await readTurns[session.clientId](session.rawSessionId, 12);
+    const active = session.status === "running" || session.status === "awaiting_approval" ? turns[0] : null;
+    const turnId = active && ["inProgress", "unknown"].includes(active.status) ? active.turnId : null;
+    return { turnId, priorTurnIds: turns.map(turn => turn.turnId) };
   }
   const isPending = task => !terminal.has(task.stage);
   const hasPendingHandoff = task => task.stage === "completed" && task.result && task.handoff && !task.handoffStatus;
@@ -61,6 +86,7 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
     }
     const t = {
       ...details,
+      ...(details.handoff ? { handoffExpiresAt: now() + 24 * 60 * 60_000 } : {}),
       taskId: randomUUID(), client: session.clientId, sessionKey: taskSessionKey,
       sessionId: session.rawSessionId || null, title: session.title, project: session.projectName,
       cwd: session.cwd, request, prompt, sentAt: now(), stage: "dispatching",
@@ -70,13 +96,15 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
     return t;
   }
   function list() {
-    return load().slice().reverse().map(({ priorIds, priorTurnIds, prompt, request, result, authorization, handoff, chatOrigin, ...meta }) => ({
+    return load().filter(t => t.kind !== "runtime-settings").reverse().map(({ priorIds, priorTurnIds, prompt, request, result, authorization, handoff, chatOrigin, history, action, condition, ...meta }) => ({
       ...meta, hasResult: Boolean(result),
-      supervisionActive: meta.supervisionStoppedAt == null
+      ...(condition ? { condition } : {}),
+      ...(action ? { actionType: action.type } : {}),
+      supervisionActive: meta.kind !== "runtime" && !meta.watchPaused && (!meta.watchOnly || authorization.expiresAt > now()) && meta.supervisionStoppedAt == null
         && (isPending(meta) || hasPendingHandoff({ ...meta, handoff, result })),
     }));
   }
-  async function reconcileOne(task, sessions, newAntigravityIds) {
+  async function reconcileOne(task, sessions, newAntigravityIds, signal) {
     const scoped = sessions.filter(s => s.clientId === task.client && s.kind === "desktop"
       && (!task.cwd || s.cwd === task.cwd)
       && (!task.project || s.projectName === task.project));
@@ -86,22 +114,25 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
     ].filter(id => !task.priorIds.includes(id));
     const matches = [];
     for (const id of [...new Set(candidates)].filter(id => uuid.test(id))) {
+      if (signal.aborted) return;
       let turns;
       try { turns = await readTurns[task.client](id, 12); } catch { continue; }
+      if (signal.aborted) return;
       for (const [index, turn] of turns.entries()) {
         const matched = task.turnId ? turn.turnId === task.turnId : (
           typeof turn.turnId === "string" && turn.turnId.length > 0
           && !task.priorTurnIds?.includes(turn.turnId)
           && turn.startedAt >= (task.client === "codex" && task.priorTurnIds
             ? Math.floor(task.sentAt / 1000) * 1000 : task.sentAt)
-          && turn.prompt.trim() === task.prompt.trim()
+          && (task.watchOnly || turn.prompt.trim() === task.prompt.trim())
         );
         if (matched) matches.push({ id, turn, latest: index === 0 });
       }
     }
     if (matches.length !== 1) return;
     const current = load().find(t => t.taskId === task.taskId);
-    if (!current || current.supervisionStoppedAt != null || !isPending(current)) return;
+    if (!current || current.supervisionStoppedAt != null || current.watchPaused || !isPending(current)
+        || (current.watchOnly && current.authorization.expiresAt <= now())) return;
     const { id, turn, latest } = matches[0];
     const live = scoped.find(s => s.rawSessionId === id);
     let stage = terminal.has(turn.status) || ["reply_observed", "unknown"].includes(turn.status) ? turn.status : "started";
@@ -117,26 +148,39 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
         ? { handoffStatus: "paused", handoffError: "The first task did not complete." } : {}),
       error: turn.error || (stage === "failed" ? "Client reported turn failure." : "") });
   }
-  function refresh(sessions, recent = [], { since = -Infinity } = {}) {
+  function refresh(sessions, recent = [], { since = -Infinity, signal } = {}) {
     if (refreshing) return refreshing;
     refreshing = (async () => {
-      for (const t of pending({ since }).filter(t => isPending(t) && (!inFlightStages.has(t.stage) || now() - t.sentAt > 35_000))) {
-        await reconcileOne(t, sessions, recent);
-      }
+      const queue = pending({ since }).filter(t => isPending(t) && (!inFlightStages.has(t.stage) || now() - t.sentAt > 35_000));
+      await Promise.all(Array.from({ length: Math.min(queue.length, 3) }, async () => {
+        while (queue.length && !signal?.aborted) {
+          const task = queue.shift();
+          const timeout = AbortSignal.timeout(15000);
+          const readSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+          let abort;
+          const bounded = new Promise(resolve => {
+            abort = resolve;
+            readSignal.addEventListener("abort", abort, { once: true });
+          });
+          try { await Promise.race([reconcileOne(task, sessions, recent, readSignal), bounded]); }
+          catch { /* Other sessions retain their independent observation budget. */ }
+          finally { readSignal.removeEventListener("abort", abort); }
+        }
+      }));
     })().finally(() => { refreshing = null; });
     return refreshing;
   }
   function pending({ since = -Infinity } = {}) {
-    return load().filter(t => t.sentAt >= since && (isPending(t) || hasPendingHandoff(t)) && t.supervisionStoppedAt == null)
+    return load().filter(t => t.kind !== "runtime" && t.kind !== "runtime-settings" && !t.watchPaused && (t.watchOnly ? t.authorization.expiresAt > now() : t.sentAt >= since) && (isPending(t) || hasPendingHandoff(t)) && t.supervisionStoppedAt == null)
       .sort((a, b) => b.sentAt - a.sentAt);
   }
   function claimHandoff(taskId) {
     const task = load().find(t => t.taskId === taskId);
-    if (!task || !hasPendingHandoff(task) || task.supervisionStoppedAt != null || !task.result) return null;
+    if (!task || (task.handoffExpiresAt && task.handoffExpiresAt <= now()) || !hasPendingHandoff(task) || task.supervisionStoppedAt != null || !task.result) return null;
     update(taskId, { handoffStatus: "dispatching" });
     return task;
   }
-  return { begin, captureBaseline, update, list, refresh, pending, stop, claimHandoff, get: id => load().find(t => t.taskId === id) };
+  return { begin, captureBaseline, captureWatch, update, list, refresh, pending, stop, claimHandoff, get, append, runtimeSettings };
 }
 
 module.exports = { createDelegatedTasks };

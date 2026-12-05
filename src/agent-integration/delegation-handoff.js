@@ -34,10 +34,12 @@ async function readCheckpoint(cwd) {
   return { branch, commit };
 }
 
-async function advanceHandoffs({ taskStore, registry, getCheckpoint = readCheckpoint, since = -Infinity }) {
+async function advanceHandoffs({ taskStore, registry, getCheckpoint = readCheckpoint, since = -Infinity, signal }) {
   for (const pending of taskStore.pending({ since })) {
+    if (signal?.aborted) break;
     if (pending.stage !== "completed" || !pending.handoff) continue;
     const checkpoint = pending.handoff.shareReply ? null : await getCheckpoint(pending.cwd);
+    if (signal?.aborted) break;
     const task = taskStore.claimHandoff(pending.taskId);
     if (!task) continue;
     try {
@@ -61,7 +63,7 @@ async function advanceHandoffs({ taskStore, registry, getCheckpoint = readCheckp
         "Remaining work: use the approved instruction above and verify the current project state.",
       ].join("\n");
       const result = await registry.delegateMessage({
-        ...target, message, originalRequest: task.request,
+        ...target, message, signal, originalRequest: task.request,
         taskDetails: { parentTaskId: task.taskId, ...(task.chatOrigin ? { chatOrigin: task.chatOrigin } : {}) },
       });
       taskStore.update(task.taskId, {

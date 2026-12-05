@@ -579,6 +579,7 @@ let sessionAutomationCoordinator = null;
 let sessionAutomationStore = null;
 let systemWakeRecovery = null;
 let floatingWindowRuntime = null;
+let characterRuntime = null;
 let codexPetMain = null;
 let telegramApprovalIdentitySignature = "";
 let telegramDirectSendGateEnabled = null;
@@ -2637,6 +2638,7 @@ const _stateCtx = {
   debugLog: (msg) => sessionLog(msg),
   broadcastSessionSnapshot: (snapshot) => {
     quotaRefreshManager?.observeSessions(snapshot.sessions);
+    characterRuntime?.nudge({ snapshot: true });
     const geminiEntry = snapshot?.accountQuota?.find((s) => s && s.geminiChatQuota && s.geminiChatQuota.lastSeenAt);
     if (geminiEntry) {
       quotaRefreshManager?.noteExternalObservation("geminiChat", geminiEntry.geminiChatQuota.lastSeenAt);
@@ -3181,11 +3183,14 @@ const { createDelegatedTasks } = require("./agent-integration/delegated-tasks");
 const { readAntigravityLocalConversationIds } = require("./agent-integration/antigravity-adapter");
 const taskStore = createDelegatedTasks({
   file: path.join(app.getPath("userData"), "chat", "delegations.json"),
-  onChange: task => chatService.notifyDelegationChanged(task),
+  onChange: task => {
+    if (task.kind !== "runtime-settings") chatService.notifyDelegationChanged(task);
+    characterRuntime?.taskChanged(task);
+  },
 });
 const agentRegistry = createAgentRegistry({
   taskStore,
-  onDispatch: () => scheduleTaskObservation({ expedite: true }),
+  onDispatch: () => characterRuntime?.nudge({ delegation: true }),
   getAntigravityConversationIds: () => readAntigravityLocalConversationIds(undefined, Infinity),
   platformAdapter,
   adapters: [codexAdapter, antigravityAdapter],
@@ -4844,54 +4849,19 @@ function showResumeInput(t) {
 const { createFileTools } = require("./personal-agent-files");
 const { createAgentTools } = require("./personal-agent-tools");
 
-let taskPollTimer;
-let taskPollInFlight = false;
-let taskPollActive = true;
-const taskObservationWindow = 24 * 60 * 60_000;
-function pendingTasks(since = -Infinity) {
-  return taskStore.pending({ since });
-}
-
-async function refreshDelegatedTasks({ background = false } = {}) {
-  const since = Date.now() - taskObservationWindow;
-  const observation = background ? { since } : {};
-  if (!pendingTasks(observation.since).length) return;
+async function refreshDelegatedTasks({ since = -Infinity, signal, background = false } = {}) {
+  if (!taskStore.pending({ since }).length) return;
   const snap = await agentRegistry.refresh();
-  await taskStore.refresh(snap.sessions, readAntigravityLocalConversationIds(undefined, Infinity), observation);
-  await require("./agent-integration/delegation-handoff").advanceHandoffs({ taskStore, registry: agentRegistry, since });
+  if (signal?.aborted) return;
+  await taskStore.refresh(snap.sessions, readAntigravityLocalConversationIds(undefined, Infinity), { since, signal });
+  if (background && !signal?.aborted && !taskStore.runtimeSettings().globalPaused) {
+    await require("./agent-integration/delegation-handoff").advanceHandoffs({ taskStore, registry: agentRegistry, since, signal });
+  }
 }
 
-// Older unfinished records remain available for manual checks without blocking new work.
-function scheduleTaskObservation({ expedite = false, initial = false } = {}) {
-  if (!taskPollActive || taskPollInFlight || (taskPollTimer && !expedite)) return;
-  clearTimeout(taskPollTimer);
-  taskPollTimer = null;
-  const latest = pendingTasks(Date.now() - taskObservationWindow)[0];
-  if (!latest) return;
-  taskPollTimer = setTimeout(async () => {
-    taskPollTimer = null;
-    taskPollInFlight = true;
-    try { await refreshDelegatedTasks({ background: true }); } catch (err) { console.warn("Task observation unavailable:", err.code || "read-error"); }
-    finally {
-      taskPollInFlight = false;
-      scheduleTaskObservation();
-    }
-  }, initial ? 0 : Date.now() - latest.sentAt < 120_000 ? 6000 : 60_000);
-  taskPollTimer.unref();
-}
 function stopTaskSupervision(taskId) {
-  const stopped = taskStore.stop(taskId);
-  if (stopped && !pendingTasks(Date.now() - taskObservationWindow).length) {
-    clearTimeout(taskPollTimer);
-    taskPollTimer = null;
-  }
-  return stopped;
+  return taskStore.stop(taskId);
 }
-app.once("before-quit", () => { taskPollActive = false; clearTimeout(taskPollTimer); });
-app.whenReady().then(() => {
-  chatService.replayDelegationEvents();
-  scheduleTaskObservation({ initial: true });
-}).catch(() => {});
 
 const localAgentTools = createAgentTools({
   agentRegistry,
@@ -4906,7 +4876,54 @@ const localAgentTools = createAgentTools({
   isAccessibilityTrusted: () => (isMac ? systemPreferences.isTrustedAccessibilityClient(false) : false),
 });
 
+characterRuntime = require("./character-runtime").createCharacterRuntime({
+  store: taskStore,
+  observe: option => refreshDelegatedTasks({ ...option, background: true }),
+  getQuota: localAgentTools.get_quota.execute,
+  report: () => {
+    const sessions = _state.getLastSessionSnapshot().sessions.filter(row => !row.headless);
+    const status = new Map();
+    for (const session of sessions) {
+      const name = _resolveAgentDisplayName(session.agentId) || session.agentId || "Agent";
+      const counts = status.get(name) || {};
+      const badge = session.badge || "unknown";
+      counts[badge] = (counts[badge] || 0) + 1;
+      status.set(name, counts);
+    }
+    const heading = /^zh/i.test(lang) ? "Agent 工作概况" : "Agent work report";
+    return [heading, ...Array.from(status, ([name, counts]) => name + " · " +
+      Object.entries(counts).map(([badge, count]) => badge + " " + count).join(" · ")),
+      ...(status.size ? [] : [/^zh/i.test(lang) ? "当前没有可观测会话。" : "No observed sessions."])].join("\n");
+  },
+  notify: ({ type, text }) => {
+    if (doNotDisturb || !Notification?.isSupported()) return;
+    const labels = {
+      completed: ["任务已完成", "Task completed"], failed: ["任务失败", "Task failed"],
+      interrupted: ["任务中断", "Task interrupted"], awaiting_approval: ["需要批准", "Approval needed"],
+      quota_exhausted: ["额度已耗尽", "Quota exhausted"], blocked: ["后台任务受阻", "Background task blocked"],
+    };
+    const body = type === "scheduled" ? text : [text, labels[type]?.[/^zh/i.test(lang) ? 0 : 1]].filter(Boolean).join(" · ");
+    const alert = new Notification({ title: "Character OS", body: body.slice(0, 400), silent: true });
+    if (process.env.CHARACTER_OS_RUNTIME_AUDIT === "1") {
+      alert.once("show", () => console.info("[character-runtime-notification] shown", type));
+      alert.once("failed", () => console.info("[character-runtime-notification] failed", type));
+    }
+    alert.show();
+  },
+  log: message => console.warn("[character-runtime]", message),
+});
+app.once("before-quit", () => characterRuntime.stop());
+app.whenReady().then(() => {
+  chatService.replayDelegationEvents();
+  characterRuntime.start();
+  powerMonitor.on("suspend", characterRuntime.suspend);
+  powerMonitor.on("resume", characterRuntime.resume);
+}).catch(error => console.warn("[character-runtime] startup failed:", error.code || error.name));
+
 const personalAgentTools = {
+  ...require("./character-runtime-tools").createRuntimeTools({
+    runtime: characterRuntime, store: taskStore, registry: agentRegistry, getLang: () => lang,
+  }),
   ...require("./orchestrator-tools").createOrchestratorTools({
     registry: agentRegistry, platform: platformAdapter, adapters: { codex: codexAdapter, antigravity: antigravityAdapter },
     taskStore, refreshTasks: refreshDelegatedTasks, stopTaskSupervision, getQuota: localAgentTools.get_quota.execute,
@@ -5621,6 +5638,7 @@ function buildWorkspaceContextPayload() {
     agents: productAgentList,
     clients,
     agentRegistry: regSnap,
+    runtimePaused: taskStore.runtimeSettings().globalPaused === true,
     delegatedTasks: taskStore.list().slice(0, 30).map(task => ({
       ...task, resultPreview: taskStore.get(task.taskId)?.result.slice(0, 280) || "",
     })),
@@ -5835,11 +5853,20 @@ async function runWorkspaceActionFromDashboard(payload) {
       agentRegistry,
     });
   }
+  if (type === "runtime-toggle") {
+    if (typeof payload.paused !== "boolean") return { status: "error" };
+    characterRuntime.setPaused(payload.paused);
+    return { status: "ok" };
+  }
+  if (type === "runtime-task-control") {
+    if (!["pause", "resume", "cancel"].includes(payload.command)) return { status: "error" };
+    return { status: characterRuntime.control(String(payload.taskId || ""), payload.command) ? "ok" : "error" };
+  }
   if (type === "task-details") {
     const task = taskStore.get(String(payload.taskId || ""));
     if (!task) return { status: "error" };
-    const { request, prompt, result, error, authorization, parentTaskId, nextTaskId, handoffStatus, handoffError } = task;
-    return { status: "ok", request, prompt, result, error, authorization, parentTaskId, nextTaskId, handoffStatus, handoffError };
+    const { request, prompt, result, error, authorization, parentTaskId, nextTaskId, handoffStatus, handoffError, condition, budget, history } = task;
+    return { status: "ok", request, prompt, result, error, authorization, parentTaskId, nextTaskId, handoffStatus, handoffError, condition, budget, history };
   }
   if (type === "stop-task-supervision") {
     return { status: stopTaskSupervision(String(payload.taskId || "")) ? "ok" : "error" };
