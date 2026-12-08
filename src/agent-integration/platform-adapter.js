@@ -196,8 +196,14 @@ function createPlatformAdapter({
     }
   }
 
-  async function openUrl(url) {
+  async function openUrl(url, { background = false, signal } = {}) {
     if (!url || typeof url !== "string") return { status: "error", error: "Invalid URL." };
+    if (background && isMac) {
+      try {
+        await execFileFn("/usr/bin/open", ["-g", url], { timeout: 6000, signal });
+        return { status: "ok" };
+      } catch { return { status: "unavailable" }; }
+    }
     if (shell && typeof shell.openExternal === "function") {
       try {
         await shell.openExternal(url);

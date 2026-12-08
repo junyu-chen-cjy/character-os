@@ -58,6 +58,23 @@ function collaborationRequest(text) {
   return "";
 }
 
+function autonomousRequest(text) {
+  if (/\bprepare_autonomous_goal\b|自主协调|自主執行|自主执行|尽量不要打扰|盡量不要打擾|\b(?:autonomous goal|work autonomously)\b/i.test(text)) {
+    return !/只(?:问|查询|介绍|解释|推荐)|如何|怎么配置|what is|how (?:does|to)/i.test(text);
+  }
+  return /^(?:请|請|帮我|幫我|请帮我|help me|please)[\s\S]{0,120}(?:完成|完善|改进|修复|研究|implement|improve|fix|research)[\s\S]{0,200}(?:检查|核实|复核|验证|质量|测试|verify|review|test)[\s\S]{0,140}(?:汇报|報告|报告|发现问题|必要|修正|final|report|if needed)/i.test(text)
+    && !/\b(?:codex|antigravity)\b|(?:确认|批准).{0,4}(?:两步|三步|四步)|只(?:生成|制定).{0,8}(?:计划|方案)/i.test(text);
+}
+
+function autonomousControl(text) {
+  const goal = text.trim().replace(/^(?:请|請|先|please)\s*/i, "");
+  if (/^(?:暂停|暫停)(?:一下|当前目标|這個目標|这个目标|自主任务|自主任務)|^pause (?:this |the )?(?:goal|workflow)/i.test(goal)) return "pause";
+  if (/^(?:取消|撤销|撤銷).{0,28}(?:目标|目標|自主任务|自主任務|goal:)|^(?:cancel|revoke) (?:this |the )?(?:goal|workflow)/i.test(goal)) {
+    return /^(?:撤销|撤銷|revoke)/i.test(goal) ? "revoke" : "cancel";
+  }
+  return "";
+}
+
 function continuationRequest(text) {
   return /\bprepare_agent_followup\b/i.test(text)
     || /(?:追加|补挂|補掛|附加).{0,24}(?:后续|後續|接续|接續|下一步)|\b(?:add|attach|schedule)\b.{0,42}\b(?:follow[- ]?up|continuation)\b/i.test(text)
@@ -70,4 +87,5 @@ function memoryRequest(text) {
   return "";
 }
 
-module.exports = { buildChatMessages, planDecision, taskFollowUp, continuationRequest, memoryRequest, collaborationRequest };
+module.exports = { buildChatMessages, planDecision, taskFollowUp, continuationRequest, memoryRequest, collaborationRequest,
+  autonomousRequest, autonomousControl };

@@ -6,7 +6,7 @@ const { atomicWriteJson } = require("../quota-credential-store");
 const { readCodexTurns } = require("./codex-adapter");
 const { readAntigravityTurns } = require("./antigravity-turns");
 const { CODEX_THREAD_ID_RE: uuid } = require("../codex-thread-id");
-const { digest, targetScope, handoffScope, buildHandoffMessage, quoteReport, continuationSlot } = require("./dispatch-authorization");
+const { digest, targetScope, handoffScope, buildHandoffMessage, quoteReport, continuationSlot, goalApprovalMatches } = require("./dispatch-authorization");
 const { verifyOutputs, sameProject } = require("./task-deliverables");
 
 const terminal = new Set(["completed", "failed", "interrupted", "quota_exhausted", "cancelled"]);
@@ -20,7 +20,7 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
     if (tasks) return tasks;
     try {
       const data = file ? JSON.parse(fs.readFileSync(file, "utf8")) : [];
-      if (!Array.isArray(data) || data.some(t => !t?.taskId || !(readTurns[t.client] || ["runtime", "runtime-settings", "decision", "approval"].includes(t.kind)))) throw new Error("Invalid task ledger.");
+      if (!Array.isArray(data) || data.some(t => !t?.taskId || !(readTurns[t.client] || ["runtime", "runtime-settings", "decision", "approval", "goal"].includes(t.kind)))) throw new Error("Invalid task ledger.");
       tasks = data;
     } catch (e) {
       if (e.code !== "ENOENT") throw e;
@@ -150,7 +150,31 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
     let approval;
     let slot;
     let dispatchReceipt;
-    if (requireAuthorization) {
+    let goal;
+    if (details.goalId) {
+      goal = get(details.goalId);
+      approval = getApproval(goal?.chatOrigin?.planId);
+      const action = goal?.action;
+      slot = `goal:${action?.number}`;
+      if (goal?.kind !== "goal" || goal.stage !== "running" || !action || action.taskId || goal.deadline <= at
+          || runtimeSettings().globalPaused || !goalApprovalMatches(approval, details.chatOrigin, goal.scope, at)
+          || goal.chatOrigin.approvedVersion !== details.chatOrigin.approvedVersion
+          || approval.consumed?.[slot] || action.number !== details.goalStep
+          || !Number.isInteger(action.number) || action.number < 1 || action.number > goal.scope.budget.dispatches
+          || Object.keys(approval.consumed || {}).filter(key => key.startsWith("goal:")).length >= goal.scope.budget.dispatches
+          || (action.purpose === "revise" && goal.reworks > goal.scope.budget.reworks)
+          || !goal.scope.targets.some(target => digest(targetScope(target)) === digest(targetScope(action.target)))
+          || action.target.client !== session.clientId || action.target.sessionKey !== session.key
+          || action.target.cwd !== session.cwd || !sameProject(goal.scope.cwd, session.cwd)
+          || digest(targetScope(action.target)) !== digest(targetScope(dispatch || {}))
+          || action.messageHash !== digest(prompt) || action.access !== details.access
+          || (action.access === "write" && (!goal.scope.writePaths.length || !["work", "revise"].includes(action.purpose)))
+          || Boolean(dispatch?.wakeCodex) !== Boolean(goal.scope.wakeCodex)) {
+        throw new Error("The exact autonomous dispatch is outside its active approved scope.");
+      }
+      dispatchReceipt = { approvalId: approval.taskId, planId: approval.planId, planVersion: approval.approvedVersion,
+        source: "approved_goal", approvedAt: approval.at, claimedAt: at, slot, data: goal.scope.shareReport ? "bounded_report" : "instruction" };
+    } else if (requireAuthorization) {
       approval = getApproval(details.chatOrigin?.planId);
       const parent = details.parentTaskId ? get(details.parentTaskId) : null;
       slot = parent ? continuationSlot(parent.handoff?.step) : "initial";
@@ -203,16 +227,20 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
       priorIds: session.rawSessionId ? [] : knownIds, turnId: null, result: "", error: "",
     };
     const claimed = approval ? rows.map(row => row === approval ? { ...row,
-      consumed: { ...row.consumed, [slot]: { taskId: t.taskId, at, messageHash: digest(prompt) } } } : row) : rows;
+      consumed: { ...row.consumed, [slot]: { taskId: t.taskId, at, messageHash: digest(prompt) } } }
+      : row === goal ? { ...row, action: { ...row.action, taskId: t.taskId }, currentClient: t.client,
+        currentModel: actionModel(row.action), dispatchCount: (row.dispatchCount || 0) + 1 } : row) : rows;
     save([...claimed, t]);
     return t;
   }
+  const actionModel = action => action.target.selection?.model || null;
+  const listGoals = () => load().filter(row => row.kind === "goal");
   function list() {
-    return load().filter(t => !t.kind || t.kind === "runtime").reverse().map(({ priorIds, priorTurnIds, prompt, request, result, authorization, handoff, chatOrigin, history, action, condition, experienceFeedback, observedExecution, ...meta }) => ({
+    return load().filter(t => !t.kind || t.kind === "runtime" || t.kind === "goal").reverse().map(({ priorIds, priorTurnIds, prompt, request, result, authorization, handoff, chatOrigin, history, action, condition, experienceFeedback, observedExecution, scope, steps, baseline, reviewBaseline, findings, unavailable, ...meta }) => ({
       ...meta, hasResult: Boolean(result),
       ...(condition ? { condition } : {}),
       ...(action ? { actionType: action.type } : {}),
-      supervisionActive: meta.kind !== "runtime" && !meta.watchPaused && (!meta.watchOnly || authorization.expiresAt > now()) && meta.supervisionStoppedAt == null
+      supervisionActive: !meta.kind && !meta.watchPaused && (!meta.watchOnly || authorization.expiresAt > now()) && meta.supervisionStoppedAt == null
         && (isPending(meta) || hasPendingHandoff({ ...meta, handoff, result }) || meta.handoffStatus === "dispatching"),
     }));
   }
@@ -264,9 +292,13 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
       usage: turn.usage || null,
       ...(turn.capabilities?.length ? { capabilities: turn.capabilities } : {}),
     };
+    const nativeEvidence = { accepted: true, turnId: turn.turnId,
+      startedAt: observedExecution.startedAt, running: turn.status === "inProgress" || (latest && live?.status === "running" && stage === "started"),
+      completion: terminal.has(stage) ? stage : "unverified" };
     update(task.taskId, { sessionId: id, sessionKey: live?.key || `${task.client}:${id}`,
       title: live?.title || task.title, turnId: turn.turnId, stage, result: turn.answer || current.result,
       ...(JSON.stringify(observedExecution) !== JSON.stringify(current.observedExecution) ? { observedExecution } : {}),
+      ...(JSON.stringify(nativeEvidence) !== JSON.stringify(current.nativeEvidence) ? { nativeEvidence } : {}),
       ...(artifacts && JSON.stringify(artifacts) !== JSON.stringify(current.artifacts) ? { artifacts } : {}),
       ...(current.handoff && !current.handoffStatus && stage === "reply_observed" && current.client === "antigravity"
         ? { handoffStatus: "paused", handoffError: "Reply received. Native completion is unverified; approve a separate next action if appropriate." } : {}),
@@ -325,7 +357,7 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
   }
   const listDecisions = () => load().filter(t => t.kind === "decision").reverse();
   return { begin, captureBaseline, captureWatch, update, list, refresh, pending, stop, claimHandoff, attachHandoff,
-    revokeHandoff, listDecisions, get, append, runtimeSettings, getApproval, recordPlanDecision, requireAuthorization,
+    revokeHandoff, listDecisions, listGoals, get, append, runtimeSettings, getApproval, recordPlanDecision, requireAuthorization,
     watchHandoffAbort, recoverInterruptedDispatches, claimControl, finishControl };
 }
 

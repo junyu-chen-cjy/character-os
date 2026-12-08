@@ -12,7 +12,7 @@ Character OS 负责自然语言交互、人格、目标理解、长期记忆、�
 | 6.1–6.4 | 保留 Agent Orchestrator v2、Character Runtime v1、Decision Engine v1 和 Experience Learning v1 |
 | 6.5 | Agent Coordination Stabilization，稳定化任务身份、批准、投递、监督和回执 |
 | 6.6 | Agent Collaboration，同会话连续委托、有限跨 Agent 接续、原生回合干预和交付物核验 |
-| 6.7 | Autonomous Orchestration，多步骤自主协调、监督、验证与恢复 |
+| 6.7 | Autonomous Orchestration，目标级授权、有限后台委托、证据评估、复核和返工 |
 | 6.8 | Goal & Proactive Management，长期目标和基于 Agent 的主动工作 |
 | 验收 | 综合真实工作流验收，确认 Agent 协调能力成熟 |
 | 7 | Character Core API |
@@ -38,3 +38,5 @@ Experience Learning 使用现有任务账本的精确原生回合、结构化授
 ## Agent 协作
 
 用户可以在同一聊天继续向已定位的 Codex 或 Antigravity 会话提问、委托检查、复核或返工。也可以一次批准最多四项串行委托。各步绑定批准范围与前一原生回合。需要明确完成的接续会等待可信终态，收到 Antigravity 回复后仍可保留成果并等待用户决定。Codex 的运行中干预受共享原生服务和实际回合状态约束。项目交付物核验与原生报告分开记录。
+
+明确的自主目标使用一张有项目、文件、模型、共享范围和预算的确认卡。已批准的目标在应用运行期间按真实回合和项目证据推进，按需安排复核和有限返工。只读交付可以独立核验，潜在冲突写入需要可靠的原生终态。普通聊天保持原有路径，长期目标与主动发现留在后续阶段。

@@ -765,6 +765,7 @@ function createAgentRegistry({
             restoreApp,
             createNewSession: Boolean(resolved.createNewSession),
             projectCwd: args.cwd || resolved.session.cwd || "",
+            wakeCodex: args.wakeCodex === true,
             onStage: reportStage,
             signal: args.signal,
           });
@@ -776,10 +777,11 @@ function createAgentRegistry({
         if (task) {
           const uncertain = ["submit_not_verified", "queue_unconfirmed", "timeout"].includes(outcome?.deliveryStatus) || !outcome?.deliveryStatus;
           deliveryUncertain = uncertain;
-          const stage = outcome?.deliveryStatus === "delivered" ? "delivered" : outcome?.deliveryStatus === "cancelled" ? "cancelled"
+          const stage = outcome?.deliveryStatus === "delivered" ? (outcome.transport === "codex-queue" ? "queued" : "delivered") : outcome?.deliveryStatus === "cancelled" ? "cancelled"
             : uncertain ? "unconfirmed" : "failed";
           taskStore.update(task.taskId, { stage, error: outcome?.error || "",
             deliveryStatus: outcome?.deliveryStatus || "unknown", deliveryTransport: outcome?.transport || null,
+            ...(outcome.wake ? { wake: outcome.wake } : {}),
             ...(outcome?.selectedModel?.model ? { observedExecution: {
               model: outcome.selectedModel.model, effort: outcome.selectedModel.effort || null, modelSource: "native_selection",
             } } : {}),

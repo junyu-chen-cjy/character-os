@@ -666,7 +666,7 @@ function createCodexAdapter({
     }
   }
 
-  async function deliverMessage({ session, message, selection, verifyOnly = false, restoreApp, createNewSession = false, projectCwd = "", onStage, signal }) {
+  async function deliverMessage({ session, message, selection, verifyOnly = false, restoreApp, createNewSession = false, projectCwd = "", wakeCodex = false, onStage, signal }) {
     const hasThreadUuid = !createNewSession && Boolean(session?.rawSessionId && CODEX_THREAD_ID_RE.test(session.rawSessionId));
     const canQueue = !createNewSession && session?.kind === "desktop" && hasThreadUuid && (session.source?.startsWith("app-server") || session.source === "hook");
     const explicit = Boolean(selection?.model || selection?.effort);
@@ -734,20 +734,29 @@ function createCodexAdapter({
       }
       if (alreadyMatches) {
         if (typeof onStage === "function") onStage({ stage: "locating" });
+        const resume = wakeCodex && hasSharedCodexDaemon();
         try {
           signal?.throwIfAborted();
-          await executeFile(findCodexBinary(), ["queue", `--thread=${session.rawSessionId}`, `--message=${message}`], { timeout: 8000, ...(signal ? { signal } : {}) });
-          return {
-            status: "ok",
-            deliveryStatus: "delivered",
-            deliveryMode: "background",
-            foregroundSwitchCount: 0,
-            transport: "codex-queue",
-            ...(explicit && threadInfo?.model ? { selectedModel: { model: modelChoice?.name || threadInfo.model, effort: threadInfo.effort || effort } } : {}),
-          };
+          await executeFile(findCodexBinary(), ["queue", `--thread=${session.rawSessionId}`, `--message=${message}`, ...(resume ? ["--resume"] : [])],
+            { timeout: 8000, ...(signal ? { signal } : {}) });
         } catch {
           return { status: "error", deliveryStatus: "queue_unconfirmed", error: "Codex queue acknowledgement unavailable. Inspect the thread before retrying." };
         }
+        let wake = resume ? "daemon_resume_requested" : "queue_only";
+        // This opens the exact pre-authorized conversation without activating
+        // its app. A wake failure never causes a second queue submission.
+        if (wakeCodex && !resume && !session.isCurrentVisible && !signal?.aborted) {
+          try {
+            const url = `codex://threads/${session.rawSessionId}`;
+            const opening = await platformAdapter.openUrl(url, { background: true, signal });
+            wake = opening.status === "ok" ? "background_open_requested" : "background_open_unavailable";
+          } catch { wake = "background_open_unavailable"; }
+        }
+        return {
+          status: "ok", deliveryStatus: "delivered", deliveryMode: "background", foregroundSwitchCount: 0,
+          transport: "codex-queue", wake,
+          ...(explicit && threadInfo?.model ? { selectedModel: { model: modelChoice?.name || threadInfo.model, effort: threadInfo.effort || effort } } : {}),
+        };
       }
     }
 

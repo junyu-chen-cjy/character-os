@@ -900,6 +900,7 @@
       if (step.status === "running" && step.stage) return `${baseName} (${step.stage})`;
       const labels = {
         delivered: ["已投递", "Submitted"],
+        queued: ["已进入队列", "Queued"],
         unconfirmed: ["投递未确认", "Delivery unconfirmed"],
         started: ["执行中", "Running"],
         awaiting_approval: ["待批准", "Awaiting approval"],

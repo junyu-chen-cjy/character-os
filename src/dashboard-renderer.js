@@ -3163,7 +3163,7 @@ function appendDelegatedTasks(fragment) {
     row.title = task.taskId;
     const body = document.createElement("div");
     body.className = "main";
-    body.append(createText("div", "session-title", [task.client, task.project, task.title].filter(Boolean).join(" · ")));
+    body.append(createText("div", "session-title", [task.client || task.currentClient, task.project, task.title].filter(Boolean).join(" · ")));
     const state = formatDelegationStage(task.stage);
     body.append(createText("div", "meta", [state?.text || task.stage,
       task.supervisionStoppedAt != null ? wt("taskSupervisionStopped") : "",
@@ -3181,6 +3181,7 @@ function appendDelegatedTasks(fragment) {
       for (const [label, value] of [
         ["taskGoal", data.request], ["taskInstruction", data.prompt], ["taskReport", data.result || data.error],
         ["runtimeScope", data.condition && JSON.stringify({ condition: data.condition, budget: data.budget, authorization: data.authorization }, null, 2)],
+        ["runtimeScope", data.goal && JSON.stringify(data.goal, null, 2)],
         ["taskDecision", data.decision && JSON.stringify(data.decision, null, 2)],
         ["taskDispatch", data.dispatchReceipt && JSON.stringify({ approval: data.dispatchReceipt, preflight: data.preflight }, null, 2)],
         ["taskExperience", data.experience && JSON.stringify(Object.fromEntries(Object.entries(data.experience)
@@ -3213,6 +3214,11 @@ function appendDelegatedTasks(fragment) {
       const transition = { type: "runtime-task-control", taskId: task.taskId };
       if (task.stage !== "unknown") row.append(taskButton(task.stage === "paused" ? "runtimeResumeTask" : "runtimePauseTask",
         { ...transition, command: task.stage === "paused" ? "resume" : "pause" }));
+      row.append(taskButton("runtimeCancelTask", { ...transition, command: "cancel" }));
+    }
+    if (task.kind === "goal" && ["waiting", "running", "paused"].includes(task.stage)) {
+      const transition = { type: "autonomous-goal-control", taskId: task.taskId };
+      if (task.stage !== "paused") row.append(taskButton("runtimePauseTask", { ...transition, command: "pause" }));
       row.append(taskButton("runtimeCancelTask", { ...transition, command: "cancel" }));
     }
     if (task.supervisionActive) {

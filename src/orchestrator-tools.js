@@ -227,7 +227,7 @@ function createOrchestratorTools({ registry, platform, adapters, taskStore, refr
         ? { status: "ok", taskId: a.task_id, supervision: "stopped" }
         : failure("No active supervision for this task.")),
     tool("list_delegated_tasks", "List locally recorded delegations and their observed status; no task prompt or reply text.",
-      { client }, [], async a => { await refreshTasks(); return { tasks: taskStore.list().filter(t => !a.client || t.client === a.client).slice(0, 30) }; }),
+      { client }, [], async a => { await refreshTasks(); return { tasks: taskStore.list().filter(t => t.kind !== "goal" && (!a.client || t.client === a.client)).slice(0, 30) }; }),
     tool("list_chat_agent_tasks", "Resolve references such as 'ask it' using exact task and conversation IDs from the current chat. Never returns the report text.",
       {}, [], (_a, ctx) => ({ tasks: ctx.collaborationTargets || [] })),
     tool("get_task_evidence", "Inspect an exact task's observed stage, native turn, approved delivery, interventions, and locally verified declared files. Report text requires the existing report-sharing tool.",

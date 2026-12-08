@@ -116,7 +116,7 @@ function eventFor(task, now, quota, getTask) {
 }
 
 function createCharacterRuntime({
-  store, observe, getQuota, report, notify, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout,
+  store, observe, advanceGoals, getQuota, report, notify, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout,
   log = () => {},
 }) {
   let controller;
@@ -148,11 +148,11 @@ function createCharacterRuntime({
 
   function taskChanged(task, previous) {
     if (!running || !task) return;
-    if (task.kind !== "runtime" && task.kind !== "runtime-settings" && task.stage !== previous?.stage
+    if (!task.goalId && task.kind !== "runtime" && task.kind !== "runtime-settings" && task.stage !== previous?.stage
         && ["completed", "failed", "interrupted", "awaiting_approval", "quota_exhausted"].includes(task.stage)) {
-      nativeNotice(task.taskId + ":" + task.stage, { type: task.stage, text: task.client });
+      nativeNotice(task.taskId + ":" + task.stage, { type: task.stage, text: task.client || task.title });
     }
-    if ((task.kind === "runtime" || task.watchOnly) && task.error && ["paused", "unknown", "failed"].includes(task.stage)) {
+    if ((task.kind === "runtime" || task.kind === "goal" || task.watchOnly) && task.error && ["paused", "unknown", "failed", "blocked"].includes(task.stage)) {
       nativeNotice(task.taskId + ":blocked:" + (task.revision || 0), { type: "blocked", text: task.title });
     }
     if (task.kind !== "runtime-settings" && !dispatching) nudge();
@@ -253,6 +253,7 @@ function createCharacterRuntime({
         wake = Math.min(wake, task.nextAt ?? Infinity, full.authorization.expiresAt,
           full.condition.type === "quota_reset" ? quotaAt : Infinity);
       }
+      if (advanceGoals) wake = Math.min(wake, advanceGoals({ signal }));
       const ongoing = store.pending({ since: at - observationPeriod });
       if (ongoing.length) {
         if (!observation && observationAt <= at) {

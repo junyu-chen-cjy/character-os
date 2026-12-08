@@ -47,6 +47,9 @@ function handoffScope(handoff, sourceTaskId = "") {
 const continuationSlot = step => !step || step === 1 ? "continuation" : `continuation:${step}`;
 
 function planOperations(confirmation) {
+  if (confirmation.action === "autonomous_goal") {
+    return { goal: { scopeHash: digest(confirmation.goalScope) } };
+  }
   const decision = confirmation.decisionChange;
   if (confirmation.action === "decision_followup") {
     return { continuation: handoffScope({ ...decision, decisionId: decision.id }, decision.sourceTaskId) };
@@ -66,6 +69,14 @@ function planOperations(confirmation) {
   } };
   for (let next = native.handoff; next; next = next.next) operations[continuationSlot(next.step)] = handoffScope(next);
   return operations;
+}
+
+function goalApprovalMatches(approval, origin, scope, at) {
+  return Boolean(origin && approval?.decision === "approved" && approval.expiresAt > at
+    && approval.planId === origin.planId && approval.sessionId === origin.sessionId
+    && approval.branchId === origin.branchId && approval.userMessageId === origin.userMessageId
+    && approval.approvedVersion === origin.approvedVersion
+    && approval.operations?.goal?.scopeHash === digest(scope));
 }
 
 function quoteReport(instruction, report) {
@@ -89,4 +100,5 @@ function buildHandoffMessage(task, checkpoint) {
     "Verify the current project state against the approved instruction."].join("\n");
 }
 
-module.exports = { digest, exactTarget, targetScope, handoffScope, planOperations, buildHandoffMessage, quoteReport, continuationSlot };
+module.exports = { digest, exactTarget, targetScope, handoffScope, planOperations, goalApprovalMatches,
+  buildHandoffMessage, quoteReport, continuationSlot };

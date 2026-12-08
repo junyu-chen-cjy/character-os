@@ -15,7 +15,8 @@ const {
   discoverCompatibleModels,
   testCompatibleConnection,
 } = require("./chat-model-profiles");
-const { buildChatMessages, planDecision, taskFollowUp, continuationRequest, memoryRequest, collaborationRequest } = require("./chat-context");
+const { buildChatMessages, planDecision, taskFollowUp, continuationRequest, memoryRequest, collaborationRequest,
+  autonomousRequest, autonomousControl } = require("./chat-context");
 const { digest, planOperations } = require("./agent-integration/dispatch-authorization");
 const { verifyOutputs } = require("./agent-integration/task-deliverables");
 const { isDecisionRequest, LIMITS: DECISION_LIMITS } = require("./decision-context");
@@ -30,6 +31,8 @@ const SETTINGS_DEFAULT = { version: 2, selectedId: null, profiles: [] };
 // when regenerating an assistant reply or retrying a failed turn.
 const SIDE_EFFECT_TOOLS = new Set([
   "send_agent_message",
+  "prepare_autonomous_goal",
+  "control_autonomous_goal",
   "create_runtime_task",
   "modify_runtime_task",
   "control_runtime",
@@ -66,15 +69,17 @@ function experienceRequest(text) {
 function routeCurrentGoal(text) {
   const continuation = continuationRequest(text);
   const collaboration = continuation ? "" : collaborationRequest(text);
+  const autonomous = !continuation && !collaboration && autonomousRequest(text);
+  const goalControl = autonomousControl(text);
   const experience = continuation ? null : experienceRequest(text);
   const memory = continuation || experience ? "" : memoryRequest(text);
   const delegating = /\b(?:codex|antigravity)\b/i.test(text)
     && /委托|委派|发给|發給|发送|發送|交给|交給|让|讓|\b(?:delegate|send|tell|assign|ask)\b/i.test(text);
-  const desktop = continuation || collaboration || experience || memory || delegating ? null : classifyDesktop(text);
+  const desktop = continuation || collaboration || autonomous || goalControl || experience || memory || delegating ? null : classifyDesktop(text);
   const directPlan = delegating && !continuation && !experience && !memory && !/prepare_decision_plan|先推荐|只推荐|只起草|draft only|recommendation only/i.test(text)
     && /确认卡|批准卡|批准两步|一次批准|send_agent_message|approval card/i.test(text);
   const decision = !directPlan && !experience && !memory && !desktop && (continuation || isDecisionRequest(text));
-  return { continuation, collaboration, experience, memory, delegating, desktop, decision, directPlan };
+  return { continuation, collaboration, autonomous, goalControl, experience, memory, delegating, desktop, decision, directPlan };
 }
 
 const SECRET_KEY_RE = /^(?:api[_-]?key|access[_-]?key|secret(?:[_-]?access[_-]?key|[_-]?key)?|access[_-]?token|refresh[_-]?token|auth[_-]?token|api[_-]?token|private[_-]?key|client[_-]?secret|password|passwd|cookie|authorization|proxy[_-]?authorization|encryptedkey)$/i;
@@ -1057,6 +1062,7 @@ function createChatService({
       unknown: ["执行状态未知", "Execution status unknown"],
       unconfirmed: ["投递未确认", "Delivery unconfirmed"],
       delivered: ["已投递，尚未观察到执行", "Submitted; execution not yet observed"],
+      queued: ["已进入原生队列，尚未观察到接手", "Queued; acceptance not yet observed"],
     };
     const slot = task.dispatchReceipt?.slot;
     const step = slot?.startsWith("continuation") ? Number(slot.split(":")[1] || 1) + 1 : 0;
@@ -1090,7 +1096,34 @@ function createChatService({
       const agentEvent = { taskId: task.taskId, key, client: task.client };
       events.push(localMessage("assistant", text, { agentEvent, status: "done", ...(steps ? { steps } : {}) }));
     };
-    if (task.kind === "runtime") {
+    if (task.kind === "goal") {
+      const detail = task.action?.taskId ? getDelegatedTask?.(task.action.taskId) : null;
+      const active = [task.currentClient, task.currentModel].filter(Boolean).join(" · ");
+      if (task.stage === "running" && task.action) {
+        const phase = { work: ["执行", "Working"], review: ["复核", "Reviewing"], revise: ["返工", "Reworking"] }[task.action.purpose];
+        const state = detail?.stage === "queued"
+          ? (isChinese() ? "已进入队列，等待 Agent 接手" : "Queued; waiting for Agent")
+          : detail?.nativeEvidence?.running ? (isChinese() ? "已接手并正在执行" : "Accepted and running")
+          : (isChinese() ? "等待原生回合证据" : "Waiting for native turn evidence");
+        add("goal:step:" + task.action.number + (detail?.nativeEvidence?.running ? ":running" : detail?.stage === "queued" ? ":queued" : ""),
+          [phase?.[isChinese() ? 0 : 1], active, state].filter(Boolean).join(" · "));
+      }
+      if (task.waitingReason && task.stage === "running") add("goal:approval:" + task.action?.number, task.waitingReason);
+      if (task.stage === "completed") {
+        const files = task.artifacts?.filter(file => file.status === "verified_file");
+        add("goal:completed", task.result, files?.length ? [{ id: createMsgId(), tool: "get_task_evidence", status: "done",
+          files: files.map(({ name, path, status }) => ({ name, path, status, taskId: task.taskId })) }] : null);
+      }
+      if (["blocked", "paused", "cancelled", "revoked"].includes(task.stage)) {
+        add("goal:" + task.stage, [isChinese() ? "自主协调已停止追加投递" : "Autonomous deliveries stopped", task.error].filter(Boolean).join(" · "));
+      }
+    } else if (task.goalId) {
+      const goal = getDelegatedTask?.(task.goalId);
+      if (goal?.stage === "running" && ["queued", "started", "awaiting_approval"].includes(task.stage)) {
+        return publishDelegation(goal);
+      }
+      return false;
+    } else if (task.kind === "runtime") {
       for (const run of task.history || []) {
         if (run.status === "completed") add("runtime:" + run.key, run.result);
         if (run.status === "failed") add("runtime:" + run.key, task.error || "Scheduled action failed.");
@@ -1358,20 +1391,20 @@ function createChatService({
 
     const current = contextMessages.findLast((item) => item.role === "user");
     const latestUserText = current?.text || "";
-    const { continuation, collaboration, experience: experienceIntent, memory: memoryIntent, delegating: delegationIntent,
+    const { continuation, collaboration, autonomous, goalControl, experience: experienceIntent, memory: memoryIntent, delegating: delegationIntent,
       desktop: desktopIntent, decision: decisionIntent, directPlan } = routeCurrentGoal(latestUserText);
     const explicitPlanTool = continuation ? "prepare_agent_followup"
       : /prepare_decision_plan/i.test(latestUserText) || /(?:制定|生成|创建|建立).{0,20}(?:可批准|确认卡|執行計畫|执行计划|结构化计划)/i.test(latestUserText)
         ? "prepare_decision_plan" : undefined;
     const requiredDecisionTool = !regenerate && !/只推荐|仅推荐|recommendation only/i.test(latestUserText)
-      ? collaboration || (directPlan ? "send_agent_message" : decisionIntent ? explicitPlanTool : undefined) : undefined;
-    const isolatedTask = desktopIntent || delegationIntent || collaboration || decisionIntent || memoryIntent || (experienceIntent && SIDE_EFFECT_TOOLS.has(experienceIntent));
+      ? (autonomous ? "prepare_autonomous_goal" : collaboration || (directPlan ? "send_agent_message" : decisionIntent ? explicitPlanTool : undefined)) : undefined;
+    const isolatedTask = desktopIntent || delegationIntent || collaboration || autonomous || goalControl || decisionIntent || memoryIntent || (experienceIntent && SIDE_EFFECT_TOOLS.has(experienceIntent));
     const messages = buildChatMessages(contextMessages, current, { isolated: isolatedTask, remote: isRemoteEndpoint });
     const isTemporary = Boolean(session.temporary);
     const chatMemoryDisabled = isTemporary || session.memoryDisabled === true;
 
     let workingContext = null;
-    if ((!isolatedTask || decisionIntent) && typeof getWorkingContext === "function") {
+    if ((!isolatedTask || decisionIntent || autonomous) && typeof getWorkingContext === "function") {
       try { workingContext = getWorkingContext(); } catch { workingContext = null; }
     }
 
@@ -1382,7 +1415,7 @@ function createChatService({
     if (memoryCore && !desktopIntent) {
       try {
         characterIdentityPrompt = memoryCore.buildIdentityPrompt();
-        if ((!isolatedTask || decisionIntent) && !chatMemoryDisabled && !regenerate && latestUserText) {
+        if ((!isolatedTask || decisionIntent || autonomous) && !chatMemoryDisabled && !regenerate && latestUserText) {
           const recalled = memoryCore.retrieveForContext({
             query: latestUserText,
             recentMessages: messages,
@@ -1546,7 +1579,9 @@ function createChatService({
       "revoke_decision_authorization", "set_decision_preference", "list_decisions", "list_delegated_tasks",
       "search_agent_sessions", "list_agent_sessions", "list_agents", "get_agent_status", "list_agent_models", "list_projects", "get_task_result",
       "get_work_summary", "get_quota", "search_memory", "list_memory", "control_runtime", "list_runtime_tasks", "send_agent_message"]);
-    const toolScope = collaboration ? new Set([collaboration, "list_chat_agent_tasks", "get_task_evidence"])
+    const toolScope = goalControl ? new Set(["control_autonomous_goal", "list_autonomous_goals"])
+      : autonomous ? new Set(["prepare_autonomous_goal", "list_projects", "get_decision_context", "search_memory", "list_memory"])
+      : collaboration ? new Set([collaboration, "list_chat_agent_tasks", "get_task_evidence"])
       : experienceIntent ? EXPERIENCE_TOOLS
       : memoryIntent ? new Set([memoryIntent, "get_memory", "search_memory", "list_memory"])
         : continuation || directPlan ? new Set([continuation ? "prepare_agent_followup" : "send_agent_message", "list_chat_agent_tasks",
@@ -1621,6 +1656,9 @@ function createChatService({
         memoryContextPrompt,
         turnContext: {
           sessionId: session.id,
+          autonomousRequested: autonomous,
+          goalControl,
+          isTemporary,
           isRemoteEndpoint,
           chatMemoryDisabled,
           workingContext,
@@ -1631,7 +1669,7 @@ function createChatService({
         },
         registry: effectiveRegistry,
         ...(desktopIntent ? { maxLoops: 7 } : {}),
-        ...(decisionIntent || directPlan || collaboration ? { decisionBudget: DECISION_LIMITS, requiredDecisionTool, maxLoops: DECISION_LIMITS.planningRounds } : {}),
+        ...(decisionIntent || directPlan || collaboration || autonomous || goalControl ? { decisionBudget: DECISION_LIMITS, requiredDecisionTool, maxLoops: DECISION_LIMITS.planningRounds } : {}),
         ...(memoryIntent === "update_memory" && !regenerate && !chatMemoryDisabled && effectiveRegistry.update_memory
           ? { requiredDecisionTool: "update_memory" } : {}),
         ...(experienceIntent && SIDE_EFFECT_TOOLS.has(experienceIntent) && !regenerate && !chatMemoryDisabled
@@ -1766,7 +1804,7 @@ function createChatService({
     const decision = planDecision(text);
     if (decision) return respondToPlan(existing, decision, text.trim(), opts.surface === "studio" ? "studio" : "companion");
     const goal = routeCurrentGoal(text);
-    const followUp = goal.decision || goal.collaboration || goal.experience || goal.memory || goal.delegating || goal.desktop ? null : taskFollowUp(text);
+    const followUp = goal.decision || goal.collaboration || goal.autonomous || goal.goalControl || goal.experience || goal.memory || goal.delegating || goal.desktop ? null : taskFollowUp(text);
     if (followUp) {
       const response = answerTaskFollowUp(existing, followUp);
       if (response) return appendLocalExchange(existing, text.trim(), response);

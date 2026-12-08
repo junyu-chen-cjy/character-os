@@ -4886,6 +4886,7 @@ const localAgentTools = createAgentTools({
 characterRuntime = require("./character-runtime").createCharacterRuntime({
   store: taskStore,
   observe: option => refreshDelegatedTasks({ ...option, background: true }),
+  advanceGoals: option => autonomousGoals.drive(option),
   getQuota: localAgentTools.get_quota.execute,
   report: () => {
     const sessions = _state.getLastSessionSnapshot().sessions.filter(row => !row.headless);
@@ -4954,7 +4955,12 @@ const decisionContext = require("./decision-context").createDecisionContext({
   getPerformance: () => telemetry.query.generation({ period: "7d",
     group_by: "model_effort", include_live: false, limit: 8 }).ttft?.items || [],
 });
+const autonomousGoals = require("./agent-integration/autonomous-goals").createAutonomousGoals({
+  store: taskStore, registry: agentRegistry, context: decisionContext, getLang: () => lang,
+  nudge: () => characterRuntime.nudge(),
+});
 const personalAgentTools = {
+  ...autonomousGoals.tools,
   ...require("./experience-tools").createExperienceTools({
     experience: experienceCore, memory: memoryCore, store: taskStore, getLang: () => lang,
   }),
@@ -5679,7 +5685,7 @@ function buildWorkspaceContextPayload() {
     agentRegistry: regSnap,
     runtimePaused: taskStore.runtimeSettings().globalPaused === true,
     delegatedTasks: taskStore.list().slice(0, 30).map(task => ({
-      ...task, resultPreview: taskStore.get(task.taskId)?.result.slice(0, 280) || "",
+      ...task, resultPreview: taskStore.get(task.taskId)?.result?.slice(0, 280) || "",
     })),
     system: {
       platform: process.platform,
@@ -5901,9 +5907,23 @@ async function runWorkspaceActionFromDashboard(payload) {
     if (!["pause", "resume", "cancel"].includes(payload.command)) return { status: "error" };
     return { status: characterRuntime.control(String(payload.taskId || ""), payload.command) ? "ok" : "error" };
   }
+  if (type === "autonomous-goal-control") {
+    return { status: autonomousGoals.control(String(payload.taskId || ""), payload.command) ? "ok" : "error" };
+  }
   if (type === "task-details") {
     const task = taskStore.get(String(payload.taskId || ""));
     if (!task) return { status: "error" };
+    if (task.kind === "goal") {
+      const { scope, stage, steps, action, changedPaths, artifacts, result, error, lastAdjustment, waitingReason } = task;
+      const child = action?.taskId && taskStore.get(action.taskId);
+      const approval = taskStore.getApproval(task.chatOrigin?.planId);
+      return { status: "ok", request: scope.goal, result, error: error || waitingReason, goal: {
+        stage, success: scope.success, project: scope.cwd, writable: scope.writePaths, verify: scope.verifyPaths,
+        budget: scope.budget, steps, changedPaths, artifacts, lastAdjustment, deadline: task.deadline,
+        approval: approval ? { id: approval.planId, source: approval.source, at: approval.at } : null,
+        current: child ? { taskId: child.taskId, stage: child.stage, turnId: child.turnId, wake: child.wake } : null,
+      } };
+    }
     const { request, prompt, result, error, authorization, dispatchReceipt, preflight, parentTaskId, nextTaskId, handoffStatus, handoffError, condition, budget, history } = task;
     const decision = taskStore.get(task.decisionId || task.handoff?.decisionId);
     const decisionSummary = decision?.kind === "decision" ? {
