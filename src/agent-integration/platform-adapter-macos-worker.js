@@ -497,7 +497,7 @@ function inspectAntigravitySidebar(ax, win) {
         if (role === "AXLink") {
           const route = desktopRoute(ax, el);
           if (route.blank && route.projectId && name) projects.push({ name, id: route.projectId });
-          if (route.id && label) sessions.push({ title: label, id: route.id, projectName: name });
+          if (route.id && label) sessions.push({ title: label, id: route.id, projectName: name, projectId: route.projectId });
         }
         return null;
       });
@@ -980,6 +980,7 @@ function inspectSnapshot(ax, { bundleId, clientType, knownModels = null }) {
         if (sidebar.sessions.length) result.sidebarSessions = sidebar.sessions;
         result.sidebarProjects = [...new Set([...result.sidebarProjects, ...sidebar.projects.map(p => p.name)])];
         result.activeSessionId = route.id || "";
+        result.activeProjectId = route.projectId || "";
         result.activeProjectName = sidebar.projects.find(p => p.id === route.projectId)?.name || parsed.project || breadcrumbProject;
         result.isBlankDraft = !route.id && (parsed.isBlank || (route.blank && Boolean(route.projectId) && result.hasComposer));
         result.activeConversationTitle = result.isBlankDraft ? "" : parsed.title;

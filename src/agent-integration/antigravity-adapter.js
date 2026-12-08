@@ -3,6 +3,8 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { fileURLToPath, pathToFileURL } = require("node:url");
+const { CODEX_THREAD_ID_RE } = require("../codex-thread-id");
 const { atomicWriteJson } = require("../quota-credential-store");
 const { comparable, normalizeEffort } = require("./model-selection");
 
@@ -14,6 +16,36 @@ const ANTIGRAVITY_APP_PATHS = Object.freeze([
   path.join(os.homedir(), "Applications/Antigravity.app"),
 ]);
 const MODEL_CACHE_TTL_MS = 6 * 60 * 60_000;
+
+function readAntigravityWorkspaces(ids, homeDir = os.homedir()) {
+  const result = new Map();
+  const dbPath = path.join(homeDir, ".gemini", "antigravity", "conversation_summaries.db");
+  const knownIds = [...new Set(ids)].filter(id => CODEX_THREAD_ID_RE.test(id || "")).slice(0, 60);
+  if (!knownIds.length || !fs.existsSync(dbPath)) return result;
+  const wal = fs.existsSync(dbPath + "-wal");
+  if (wal && !fs.existsSync(dbPath + "-shm")) return result;
+  const uri = pathToFileURL(dbPath);
+  if (!wal) uri.searchParams.set("immutable", "1");
+  let db;
+  try {
+    const { DatabaseSync } = require("node:sqlite");
+    db = new DatabaseSync(uri, { readOnly: true, timeout: 0 });
+    const find = db.prepare("SELECT workspace_uris, project_id FROM conversation_summaries WHERE conversation_id = ? AND length(workspace_uris) <= 8192");
+    for (const id of knownIds) {
+      const row = find.get(id);
+      if (!row) continue;
+      try {
+        const uris = JSON.parse(row.workspace_uris);
+        if (!Array.isArray(uris) || uris.length !== 1) continue;
+        const cwd = fs.realpathSync(fileURLToPath(uris[0]));
+        if (!fs.statSync(cwd).isDirectory() || cwd === path.parse(cwd).root) continue;
+        result.set(id, { cwd, projectId: row.project_id });
+      } catch { /* Missing, ambiguous, remote and malformed workspace entries stay unknown. */ }
+    }
+  } catch { /* A locked or incompatible native index cannot establish a workspace. */ }
+  finally { db?.close(); }
+  return result;
+}
 
 function inferQuotaGroup(modelName) {
   if (/^Gemini\b/i.test(modelName)) return "antigravity-gemini";
@@ -71,6 +103,7 @@ function readAntigravityLocalConversationIds(homeDir = os.homedir(), limit = 12)
 function createAntigravityAdapter({
   platformAdapter,
   readLocalConversationsFn = readAntigravityLocalConversationIds,
+  readWorkspaces = readAntigravityWorkspaces,
   focusHookSessionFn = null,
   modelCachePath = null,
   now = Date.now,
@@ -167,6 +200,7 @@ function createAntigravityAdapter({
       desktopConvs.push({
         title: desktop.activeConversationTitle,
         id: desktop.activeSessionId,
+        projectId: desktop.activeProjectId,
         projectName: desktop.activeProjectName || "",
         isCurrentVisible: true,
       });
@@ -177,13 +211,17 @@ function createAntigravityAdapter({
       seenTitles.add(low);
       desktopConvs.push({
         title: s.title, id: s.id,
+        projectId: s.projectId,
         projectName: s.projectName || "",
         isCurrentVisible: false,
       });
     }
 
+    const workspaces = readWorkspaces(desktopConvs.map(conv => conv.id));
     for (const conv of desktopConvs) {
       const hook = findMatchingHook(conv.title, conv.projectName, conv.id);
+      const workspace = workspaces.get(conv.id);
+      const workspaceCwd = workspace && (!conv.projectId || workspace.projectId === conv.projectId) ? workspace.cwd : "";
       if (hook) matchedHookIds.add(hook.id);
       const approvals = hook ? approvalsFor(hook.id, hook.rawSessionId) : [];
 
@@ -207,8 +245,8 @@ function createAntigravityAdapter({
         inSidebar: true,
         axSessionId: conv.id || null,
         title: conv.title,
-        cwd: hook?.cwd || "",
-        projectName: conv.projectName || projectNameFromPath(hook?.cwd || ""),
+        cwd: hook?.cwd || workspaceCwd,
+        projectName: conv.projectName || projectNameFromPath(hook?.cwd || workspaceCwd),
         status,
         badge: hook?.badge || "idle",
         lastEvent: hook?.lastEvent || "",

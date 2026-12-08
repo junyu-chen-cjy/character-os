@@ -4,8 +4,25 @@ const path = require("node:path");
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
 const { buildUnifiedQuotaRows } = require("./quota-view-model");
+const { exactTarget, digest, quoteReport } = require("./agent-integration/dispatch-authorization");
+const { declaredOutputs, sameProject } = require("./agent-integration/task-deliverables");
 
 const execFileAsync = promisify(execFile);
+const handoffProperties = {
+  client: { type: "string", enum: ["codex", "antigravity"] },
+  session_key: { type: "string" },
+  project: { type: "string" },
+  create_new_session: { type: "boolean" },
+  include_reply: { type: "boolean", description: "Share only the immediately preceding actual report when authorized." },
+  include_checkpoint: { type: "boolean", description: "Share the same project's Git branch and commit only." },
+  reply_contains: { type: "string", description: "Optional literal condition on the previous report." },
+  model: { type: "string" },
+  effort: { type: "string" },
+  message: { type: "string" },
+  output_paths: { type: "array", maxItems: 5, items: { type: "string" }, description: "Exact project-relative deliverable paths requested by the user." },
+  access: { type: "string", enum: ["read_only", "write"], description: "Requested project access for task coordination. Native Agent approval remains separate." },
+};
+const handoffSchema = { type: "object", additionalProperties: false, required: ["client", "message"], properties: handoffProperties };
 
 const CLIENT_CONFIG = Object.freeze({
   codex: {
@@ -202,6 +219,7 @@ async function deliverMessageViaMacAccessibility({
 
 function createAgentTools({
   agentRegistry = null,
+  taskStore,
   getSessionSnapshot,
   getPendingPermissions,
   listResumableSessions,
@@ -561,27 +579,68 @@ function createAgentTools({
     };
   }
 
-  async function prepareSendConfirmation(args = {}, { originalRequest } = {}) {
+  async function prepareSendConfirmation(args = {}, { originalRequest, sessionId, collaborationIntent, collaborationTargets = [] } = {}) {
     if (agentRegistry && typeof agentRegistry.prepareDelegation === "function") {
-      let handoff;
-      if (!args.handoff && /codex/i.test(originalRequest || "") && /antigravity/i.test(originalRequest || "")
-          && /接续|交给|交給|然后|然後|润色|潤色|handoff|then/i.test(originalRequest || "")) {
-        return { status: "error", error: "Prepare both approved targets together using the handoff field." };
+      const requestedSteps = args.steps ?? (args.handoff ? [args.handoff] : []);
+      if (!Array.isArray(requestedSteps) || requestedSteps.length > 3 || (args.steps && args.handoff)) {
+        return { status: "error", error: "Choose one serial plan with at most four total deliveries." };
       }
-      if (args.handoff) {
-        const next = args.handoff;
-        if (!args.client || !next.client || next.client === args.client || !next.message?.trim()
+      let continuesTaskId;
+      if (args.continue_task_id || args.continue_current === true || collaborationIntent === "send_agent_message") {
+        const goal = originalRequest || "";
+        const explicitlyNamed = collaborationTargets.filter(t => [t.taskId, t.sessionKey, t.title].some(value => value && goal.includes(value)));
+        const namedClients = ["codex", "antigravity"].filter(name => new RegExp(`\\b${name}\\b`, "i").test(goal));
+        const matching = explicitlyNamed.length ? explicitlyNamed
+          : collaborationTargets.filter(t => namedClients.length !== 1 || t.client === namedClients[0]);
+        const prior = matching.length === 1 ? taskStore?.get(matching[0].taskId) : null;
+        if (!prior?.sessionId || !prior.cwd || prior.chatOrigin?.sessionId !== sessionId || args.create_new_session
+            || (args.continue_task_id && args.continue_task_id !== prior.taskId)
+            || (args.client && args.client !== prior.client) || (args.session_key && args.session_key !== prior.sessionKey)
+            || (args.project && args.project !== prior.cwd && args.project !== prior.project)) {
+          return { status: "error", error: "Choose one exact task from the current chat before continuing." };
+        }
+        continuesTaskId = prior.taskId;
+        args = { ...args, client: prior.client, session_key: prior.sessionKey, session_id: prior.sessionId, project: prior.cwd };
+      }
+      let sourceReport;
+      if (args.share_report_task_id) {
+        const source = taskStore?.get(args.share_report_task_id);
+        if (!source?.turnId || source.chatOrigin?.sessionId !== sessionId || source.chatOrigin?.branchId !== sessionId
+            || !quoteReport(args.message || "", source.result)) {
+          return { status: "error", error: "The exact report is unavailable or cannot be shared in this chat." };
+        }
+        sourceReport = { taskId: source.taskId, hash: digest(source.result) };
+      }
+      let outputs;
+      try { outputs = declaredOutputs(args.output_paths); } catch (e) { return { status: "error", error: e.message }; }
+      if (args.access && !["read_only", "write"].includes(args.access)) return { status: "error", error: "Invalid project access." };
+      let handoff;
+      if (!requestedSteps.length && !sourceReport && /codex/i.test(originalRequest || "") && /antigravity/i.test(originalRequest || "")
+          && /接续|交给|交給|然后|然後|润色|潤色|handoff|then/i.test(originalRequest || "")) {
+        return { status: "error", error: "Prepare every requested destination together in one plan." };
+      }
+      const steps = [];
+      for (const [index, next] of requestedSteps.entries()) {
+        if (!args.client || !next?.client || typeof next.message !== "string" || !next.message.trim()
+            || (next.access && !["read_only", "write"].includes(next.access))
             || (!next.session_key && !next.create_new_session)) {
-          return { status: "error", error: "Specify a different client, an exact second target and the follow-up instruction." };
+          return { status: "error", error: "Specify an exact target and instruction at every step." };
         }
         const preparedNext = await agentRegistry.prepareDelegation({
           client: next.client, project: next.project, sessionKey: next.session_key,
           createNewSession: Boolean(next.create_new_session), message: next.message,
-        });
-        if (!preparedNext?.confirm?.sessionKey) return { status: "error", error: "The exact handoff target must first be verified." };
+          model: next.model, effort: next.effort,
+        }, { future: true });
+        if (!preparedNext?.confirm?.sessionKey) return { status: "error",
+          error: `Step ${index + 2}: ${preparedNext?.error || "The exact handoff target must first be verified."}` };
         const target = preparedNext.confirm;
-        handoff = { target: require("./agent-integration/delegation-handoff").exactTarget(target),
-          instruction: target.message, sessionTitle: target.sessionTitle, shareReply: next.include_reply === true };
+        let childOutputs;
+        try { childOutputs = declaredOutputs(next.output_paths); } catch (e) { return { status: "error", error: e.message }; }
+        steps.push({ step: index + 1, target: exactTarget(target), instruction: target.message,
+          sessionTitle: target.sessionTitle, shareReply: next.include_reply === true,
+          ...(args.steps || next.include_checkpoint !== undefined ? { shareCheckpoint: next.include_checkpoint === true } : {}),
+          ...(next.reply_contains ? { replyContains: String(next.reply_contains).slice(0, 120) } : {}),
+          ...(childOutputs.length ? { outputs: childOutputs } : {}), ...(next.access ? { access: next.access } : {}) });
       }
       const prepared = await agentRegistry.prepareDelegation({
         client: args.client,
@@ -593,12 +652,29 @@ function createAgentTools({
         effort: args.effort,
         createNewSession: Boolean(args.create_new_session),
       });
-      if (handoff) {
-        if (!prepared?.confirm || (!handoff.shareReply && (!prepared.confirm.cwd || prepared.confirm.cwd !== handoff.target.cwd))
-            || (!args.session_key && !args.session_id && !args.create_new_session)) {
-          return { status: "error", error: "Choose exact targets for both steps. For a text handoff, explicitly authorize sharing the first reply." };
+      if (steps.length) {
+        if (!prepared?.confirm?.sessionKey || (!args.session_key && !args.session_id && !args.create_new_session)) {
+          return { status: "error", error: "Choose exact targets for all steps." };
         }
+        let upstream = exactTarget(prepared.confirm);
+        for (const next of steps) {
+          if ((next.shareCheckpoint || (!next.shareReply && next.shareCheckpoint !== false))
+              && !sameProject(upstream.cwd, next.target.cwd)) {
+            return { status: "error", error: "Git metadata sharing requires the same verified project on both sides." };
+          }
+          upstream = next.target;
+        }
+        for (const step of steps.reverse()) handoff = { ...step, ...(handoff ? { next: handoff } : {}) };
         prepared.confirm.handoff = handoff;
+      }
+      if (sourceReport || continuesTaskId || outputs.length || args.access) {
+        if (!prepared?.confirm?.sessionKey || (outputs.length && !prepared.confirm.cwd)) {
+          return { status: "error", error: prepared?.error || "Choose a verified conversation and project for this request." };
+        }
+        Object.assign(prepared.confirm, {
+          ...(sourceReport ? { sourceReport } : {}), ...(continuesTaskId ? { continuesTaskId } : {}),
+          ...(outputs.length ? { outputs } : {}), ...(args.access ? { access: args.access } : {}),
+        });
       }
       if (prepared?.needsDisambiguation) {
         const choices = prepared.candidates.filter(c => (!args.client || c.client === args.client)
@@ -651,6 +727,13 @@ function createAgentTools({
       if (confirmation?.action !== "send_agent_message" || !confirmation.sessionKey) {
         return { status: "error", error: "A confirmed desktop session is required." };
       }
+      let message = confirmation.message;
+      if (confirmation.sourceReport) {
+        const source = taskStore?.get(confirmation.sourceReport.taskId);
+        if (!source?.result || digest(source.result) !== confirmation.sourceReport.hash || !(message = quoteReport(message, source.result))) {
+          return { status: "error", error: "The approved report changed or cannot be shared. Review a new card." };
+        }
+      }
       return agentRegistry.delegateMessage({
         client: confirmation.client,
         sessionKey: confirmation.sessionKey,
@@ -658,13 +741,17 @@ function createAgentTools({
         cwd: confirmation.cwd || "",
         pool: confirmation.quotaPool || "",
         createNewSession: Boolean(confirmation.isNewSession),
-        message: confirmation.message,
+        message,
+        approvedInstruction: confirmation.message,
         originalRequest,
         signal,
         taskDetails: {
           ...(chatOrigin ? { chatOrigin } : {}),
           ...(decisionId ? { decisionId } : {}),
           ...(confirmation.handoff ? { handoff: confirmation.handoff } : {}),
+          ...(confirmation.continuesTaskId ? { continuesTaskId: confirmation.continuesTaskId } : {}),
+          ...(confirmation.outputs ? { outputs: confirmation.outputs } : {}),
+          ...(confirmation.access ? { access: confirmation.access } : {}),
         },
         onStage,
         selection: { model: confirmation.model, effort: confirmation.effort },
@@ -794,18 +881,14 @@ function createAgentTools({
           project: { type: "string", description: "Target registered project name or directory path (required with create_new_session=true, or used to narrow down sessions)." },
           create_new_session: { type: "boolean", description: "Set true with `client` and registered `project` to create a fresh blank chat and send the task inside ONE post-confirmation transaction (NEVER call create_agent_session before confirmation)." },
           message: { type: "string", description: "Exact instruction text to send to the Agent." },
-          handoff: {
-            type: "object", additionalProperties: false, required: ["client", "message"],
-            description: "Only when explicitly requested: one follow-up after verified completion. Set include_reply=true when the user asks a second Agent to polish, transform or otherwise use the first Agent’s reply.",
-            properties: {
-              client: { type: "string", enum: ["codex", "antigravity"] },
-              session_key: { type: "string" },
-              project: { type: "string" },
-              create_new_session: { type: "boolean" },
-              include_reply: { type: "boolean", description: "With explicit approval, transfer just the first task’s actual reply as input." },
-              message: { type: "string" },
-            },
-          },
+          handoff: { ...handoffSchema, description: "One explicitly requested step after verified completion." },
+          steps: { type: "array", minItems: 1, maxItems: 3, items: handoffSchema,
+            description: "The remaining explicitly requested steps in order, excluding the initial message. Each requires previous native completion." },
+          continue_current: { type: "boolean", description: "Resolve the unique relevant conversation from the current Character OS chat." },
+          continue_task_id: { type: "string", description: "Continue in the exact prior task's conversation with a fresh turn, after approval." },
+          share_report_task_id: { type: "string", description: "Only on explicit request, transfer the exact report for this current-chat task ID with the approved instruction." },
+          output_paths: handoffProperties.output_paths,
+          access: handoffProperties.access,
           model: { type: "string", description: "Exact model ID or name requested. Omit to retain the target's selection." },
           effort: { type: "string", description: "Requested reasoning effort, e.g. low, medium, high, xhigh, thinking. Omit to retain current or use the selected model's client setting." },
         },

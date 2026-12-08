@@ -3,8 +3,10 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const os = require("node:os");
-const { readCodexTurns, hasSharedCodexDaemon, interruptCodexTurn } = require("./agent-integration/codex-adapter");
+const { readCodexTurns, hasSharedCodexDaemon } = require("./agent-integration/codex-adapter");
 const { readAntigravityTurns } = require("./agent-integration/antigravity-turns");
+const { readCheckpoint } = require("./agent-integration/delegation-handoff");
+const { verifyOutputs } = require("./agent-integration/task-deliverables");
 
 const client = { type: "string", enum: ["codex", "antigravity"] };
 const string = { type: "string" };
@@ -19,7 +21,7 @@ function summary(s) {
 }
 
 function createOrchestratorTools({ registry, platform, adapters, taskStore, refreshTasks, stopTaskSupervision, getQuota,
-  projectRoot = path.join(os.homedir(), "Projects") }) {
+  projectRoot = path.join(os.homedir(), "Projects"), getLang = () => "en" }) {
   const snapshot = () => registry.refresh();
   const canonical = async dir => {
     if (!dir || !path.isAbsolute(dir)) return null;
@@ -70,6 +72,47 @@ function createOrchestratorTools({ registry, platform, adapters, taskStore, refr
     return platform.createProjectDraft(adapter.bundleId, args.client, sameName[0].name, await canonical(sameName[0].cwd));
   }
   const sessionFor = async key => (await snapshot()).sessions.find(s => s.key === key);
+  const zh = () => /^zh/i.test(getLang());
+  function referencedTask(taskId, ctx) {
+    if (taskId) {
+      const task = taskStore.get(taskId);
+      return !task?.kind && (task?.chatOrigin?.sessionId === ctx.sessionId
+        || ctx.originalRequest?.includes(taskId)) ? task : null;
+    }
+    return ctx.collaborationTargets?.length === 1 ? taskStore.get(ctx.collaborationTargets[0].taskId) : null;
+  }
+  function controlTool(name, action) {
+    const steer = action === "steer";
+    return { ...tool(name, steer
+      ? "Supplement an exact currently running Codex turn through the shared native server, after approval. Never queues a new task as a fallback."
+      : "Request interruption of an exact native active turn after confirmation. This is distinct from stopping supervision.",
+    { task_id: string, ...(steer ? { message: string } : {}) }, steer ? ["message"] : [], async (_a, ctx) => {
+      const c = ctx.confirmation;
+      if (c?.action !== action || ctx.signal?.aborted || !taskStore.claimControl(c, ctx.chatOrigin)) {
+        return failure("No unused approval matches the exact active turn.");
+      }
+      let result;
+      try {
+        result = await adapters.codex.controlRunningTurn({ ...c, planId: ctx.chatOrigin.planId, signal: ctx.signal });
+      } catch {
+        result = { status: "error", stage: "unconfirmed", error: "Native acknowledgement is unavailable." };
+      }
+      taskStore.finishControl(c.taskId, ctx.chatOrigin.planId, result.stage);
+      return { ...result, ...(result.status === "ok" ? { message: steer
+        ? (zh() ? "Codex 已确认接收补充内容。执行结果将继续回到原任务。" : "Codex acknowledged the supplement. Results remain attached to the original task.")
+        : (zh() ? "Codex 已确认收到中止请求。实际停止需等待原生回合证据。" : "Codex acknowledged the interruption request. A native event must confirm the stop.") } : {}) };
+    }, async (a, ctx) => {
+      await refreshTasks();
+      const task = referencedTask(a.task_id, ctx);
+      const message = steer ? a.message?.trim() : "";
+      if (!task || task.client !== "codex" || task.stage !== "started" || !task.turnId
+          || !adapters.codex.canControlRunningTurn?.() || (steer && (!message || message.length > 4000))) {
+        return failure("Exact active turn control is unavailable. Use the target client or approve a separate message when the session is ready.");
+      }
+      return { confirm: { action, taskId: task.taskId, client: task.client, sessionTitle: task.title, project: task.project,
+        cwd: task.cwd, sessionId: task.sessionId, turnId: task.turnId, message: steer ? message : task.taskId } };
+    }), persistedConfirmation: true };
+  }
   async function capabilities(clientId) {
     const [snap, quota] = await Promise.all([snapshot(), getQuota?.({ service: clientId })]);
     return snap.clients.filter(c => !clientId || c.id === clientId).map(c => {
@@ -87,7 +130,16 @@ function createOrchestratorTools({ registry, platform, adapters, taskStore, refr
           ...(["codex", "antigravity"].includes(c.id) ? ["scoped_turn_history"] : []),
         ] : [],
         taskTypes: adapter ? ["coding", "project_status"] : [],
-        cancellation: c.id === "codex" && hasSharedCodexDaemon() ? "confirmed, exact turn on shared daemon" : "native client control",
+        collaboration: adapter ? {
+          sameSession: "verified", create: "conditional_registered_project",
+          activeSupplement: c.id === "codex" ? "conditional_shared_native_server" : "unsupported",
+          interrupt: c.id === "codex" ? "conditional_shared_native_server" : "unsupported",
+          sharedServerAvailable: c.id === "codex" && hasSharedCodexDaemon(),
+          completion: c.id === "codex" ? "verified_native_turn" : "unknown_reply_is_observable",
+          computerUse: "unverified_per_session", webResearch: "unverified_per_session",
+          projectDeliverables: "conditional_verified_declared_path",
+        } : null,
+        cancellation: c.id === "codex" && hasSharedCodexDaemon() ? "request to an exact turn on shared daemon" : "native client control",
       };
     });
   }
@@ -114,6 +166,21 @@ function createOrchestratorTools({ registry, platform, adapters, taskStore, refr
         const session = a.session_key ? await sessionFor(a.session_key) : null;
         if (a.session_key && (session?.clientId !== a.client || session.kind !== "desktop")) return failure("Session and client do not match.");
         return adapters[a.client].listModels(session);
+      }),
+    tool("get_agent_session_configuration", "Read the verified session's model, reasoning, native approval state and recent observed evidence of Computer Use, web research or file changes. Unknown means there is no matching evidence.",
+      { session_key: string }, ["session_key"], async a => {
+        const session = await sessionFor(a.session_key);
+        if (!session?.rawSessionId || session.kind !== "desktop") return failure("A verified desktop session is required.");
+        const adapter = adapters[session.clientId];
+        const [catalog, evidence] = await Promise.all([
+          Promise.resolve().then(() => adapter?.listModels?.(session)).catch(() => null),
+          session.clientId === "codex" ? readCodexTurns(session.rawSessionId, 3).catch(() => []) : [],
+        ]);
+        return { session: summary(session), model: catalog?.current || session.currentModel || null,
+          approvals: session.pendingApprovals?.map(row => row.toolName).filter(Boolean) || [],
+          capabilities: Object.fromEntries(["computer_use", "web_research", "project_files"].map(name => [name,
+            evidence.some(turn => turn.capabilities?.includes(name)) ? "observed_in_native_history" : "unknown"])),
+          liveTurnControl: adapter?.canControlRunningTurn?.() ? "conditional_shared_native_server" : "unavailable" };
       }),
     tool("launch_agent", "Open the named desktop client.", { client }, ["client"], a => registry.launchClient(a.client)),
     tool("list_projects", "List or search registered client projects and local Projects folders by name or path.",
@@ -153,27 +220,29 @@ function createOrchestratorTools({ registry, platform, adapters, taskStore, refr
         if (!message) return failure("No readable conversation text.");
         return { confirm: { action: "share_excerpt", client: s.clientId, sessionTitle: s.title, message } };
       }),
-    tool("cancel_agent_task", "Request interruption of an exact active delegated Codex turn on an available shared daemon, after confirmation.",
-      { task_id: string }, ["task_id"], async (a, ctx) => {
-        const task = taskStore.get(a.task_id);
-        if (task?.stage !== "started" || task.turnId !== ctx.confirmation?.turnId
-            || task.sessionId !== ctx.confirmation?.sessionId) return failure("The selected turn changed.");
-        return interruptCodexTurn(task.sessionId, task.turnId);
-      }, async a => {
-        await refreshTasks();
-        const task = taskStore.get(a.task_id);
-        if (task?.client !== "codex" || task.stage !== "started" || !task.turnId || !hasSharedCodexDaemon()) {
-          return failure("Exact active turn control unavailable. Use Stop in the target client.");
-        }
-        return { confirm: { action: "interrupt", client: task.client, sessionTitle: task.title, project: task.project,
-          sessionId: task.sessionId, turnId: task.turnId, message: task.taskId } };
-      }),
+    controlTool("cancel_agent_task", "interrupt"),
+    controlTool("supplement_agent_task", "steer"),
     tool("stop_task_supervision", "Stop observing an exact task and cancel its pending handoff. The native client may continue executing.",
       { task_id: string }, ["task_id"], a => stopTaskSupervision?.(a.task_id)
         ? { status: "ok", taskId: a.task_id, supervision: "stopped" }
         : failure("No active supervision for this task.")),
     tool("list_delegated_tasks", "List locally recorded delegations and their observed status; no task prompt or reply text.",
       { client }, [], async a => { await refreshTasks(); return { tasks: taskStore.list().filter(t => !a.client || t.client === a.client).slice(0, 30) }; }),
+    tool("list_chat_agent_tasks", "Resolve references such as 'ask it' using exact task and conversation IDs from the current chat. Never returns the report text.",
+      {}, [], (_a, ctx) => ({ tasks: ctx.collaborationTargets || [] })),
+    tool("get_task_evidence", "Inspect an exact task's observed stage, native turn, approved delivery, interventions, and locally verified declared files. Report text requires the existing report-sharing tool.",
+      { task_id: string, include_git: { type: "boolean" } }, ["task_id"], async (a, ctx) => {
+        await refreshTasks();
+        const task = referencedTask(a.task_id, ctx);
+        if (!task) return failure("Select the exact task in this chat or include its ID in your request.");
+        const files = (await verifyOutputs(task.cwd, task.outputs, task.outputBaseline))
+          .map(({ name, path, size, status }) => ({ name, path, size, status }));
+        return { status: "ok", taskId: task.taskId, stage: task.stage, client: task.client, session: task.sessionKey,
+          turnId: task.turnId, execution: task.observedExecution, delivery: task.deliveryStatus, hasReport: Boolean(task.result),
+          errors: [task.error, task.handoffError].filter(Boolean), interventions: task.interventions || [], files,
+          ...(a.include_git && task.cwd ? { git: await readCheckpoint(task.cwd, true),
+            gitEvidence: "Current working tree. Existing changes may come from other work." } : {}) };
+      }),
     tool("get_task_result", "Get the exact task outcome and a user-approved page of its work report. For the complete local report, use the Workspace record.",
       { task_id: string, offset: { type: "integer", minimum: 0 } }, ["task_id"], (a, ctx) => ({
         taskId: a.task_id, stage: ctx.confirmation.stage, result: ctx.confirmation.message,

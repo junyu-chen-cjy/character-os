@@ -4871,6 +4871,7 @@ function stopTaskSupervision(taskId) {
 
 const localAgentTools = createAgentTools({
   agentRegistry,
+  taskStore,
   getSessionSnapshot: () => _state.buildSessionSnapshot(),
   getPendingPermissions: () => pendingPermissions,
   listResumableSessions: () => (
@@ -4935,6 +4936,7 @@ app.whenReady().then(() => {
 const orchestratorTools = require("./orchestrator-tools").createOrchestratorTools({
   registry: agentRegistry, platform: platformAdapter, adapters: { codex: codexAdapter, antigravity: antigravityAdapter },
   taskStore, refreshTasks: refreshDelegatedTasks, stopTaskSupervision, getQuota: localAgentTools.get_quota.execute,
+  getLang: () => lang,
 });
 const experienceCore = require("./experience-core").createExperienceCore({ memory: memoryCore, store: taskStore });
 app.whenReady().then(() => experienceCore.syncAll())

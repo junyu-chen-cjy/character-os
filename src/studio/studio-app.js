@@ -987,7 +987,7 @@
       detailBody.append(resWrap);
     }
 
-    if (step.tool === "search_files" && Array.isArray(step.files) && step.files.length) {
+    if (["search_files", "get_task_evidence"].includes(step.tool) && Array.isArray(step.files) && step.files.length) {
       const filesWrap = document.createElement("div");
       filesWrap.className = "tool-files-list";
       for (const f of step.files) {
@@ -1009,7 +1009,7 @@
         openBtn.className = "quiet-btn is-accent";
         openBtn.textContent = t("toolOpenFile");
         openBtn.addEventListener("click", () => {
-          void runAction(() => client.openFile({ path: f.path }));
+          void runAction(() => client.openFile(f.taskId ? { taskId: f.taskId, artifactName: f.name } : { path: f.path }));
         });
         fRow.append(fInfo, openBtn);
         filesWrap.append(fRow);
@@ -1058,17 +1058,33 @@
         sheet.append(selector);
       }
 
-      if (c.handoff) {
-        const next = document.createElement("div");
-        next.className = "confirm-target-line";
-        const { target, instruction, sessionTitle } = c.handoff;
-        next.textContent = [target.client, target.cwd, sessionTitle || target.sessionKey, instruction,
-          c.handoff.shareReply
-            ? (document.documentElement.lang.startsWith("zh") ? "第一项核实完成后，向第二个 Agent 发送以上指令和本次实际回复（最多 12,000 字符）。"
-              : "After verified completion, share the actual reply (up to 12,000 characters) with the second agent for this instruction.")
-            : document.documentElement.lang.startsWith("zh") ? "第一项核实完成后，发送以上指令及 Git 分支、提交和完成状态。"
-            : "After verified completion, send this instruction with the Git branch, commit and completion status."].join(" · ");
-        sheet.append(next);
+      const zhPlan = document.documentElement.lang.startsWith("zh");
+      if (c.sourceReport || c.outputs?.length || c.access) {
+        const scope = document.createElement("div");
+        scope.className = "confirm-target-line";
+        scope.textContent = [
+          c.sourceReport && (zhPlan ? "共享指定任务的实际报告" : "Share exact report") + " " + c.sourceReport.taskId,
+          c.access && (zhPlan ? (c.access === "write" ? "项目写入" : "项目只读") : c.access),
+          c.outputs?.length && (zhPlan ? "交付文件 " : "Deliverables ") + c.outputs.join(", "),
+        ].filter(Boolean).join(" · ");
+        sheet.append(scope);
+      }
+      for (let nextStep = c.handoff, stepIndex = 2; nextStep; nextStep = nextStep.next, stepIndex++) {
+        const row = document.createElement("div");
+        row.className = "confirm-target-line";
+        const { target, instruction, sessionTitle } = nextStep;
+        const transfers = [
+          nextStep.shareReply && (zhPlan ? "上一步真实报告" : "Prior exact report"),
+          (nextStep.shareCheckpoint || (!nextStep.shareReply && nextStep.shareCheckpoint !== false))
+            && (zhPlan ? "Git 分支与检查点" : "Git branch and checkpoint"),
+        ].filter(Boolean);
+        row.textContent = [
+          zhPlan ? `第 ${stepIndex} 步 · 上一步明确完成后` : `Step ${stepIndex} · requires native completion`,
+          target.client, target.cwd, sessionTitle || target.sessionKey, target.selection?.model, target.selection?.effort,
+          nextStep.access && (zhPlan ? (nextStep.access === "write" ? "项目写入" : "项目只读") : nextStep.access),
+          nextStep.outputs?.join(", "), instruction, transfers.join(", "),
+        ].filter(Boolean).join(" · ");
+        sheet.append(row);
       }
       const editable = c.action === "send_agent_message";
       const modelInput = document.createElement("input");

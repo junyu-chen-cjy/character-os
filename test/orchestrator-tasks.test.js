@@ -7,6 +7,104 @@ const os = require("node:os");
 const path = require("node:path");
 const { createDelegatedTasks } = require("../src/agent-integration/delegated-tasks");
 
+test("serial collaboration claims each slot once and pauses after an Antigravity reply without terminal evidence", async () => {
+  const { digest, exactTarget, planOperations } = require("../src/agent-integration/dispatch-authorization");
+  const { advanceHandoffs } = require("../src/agent-integration/delegation-handoff");
+  const agyId = "360b9d68-f03c-4e82-af19-7539a0cc66bb";
+  const agy = { key: "antigravity:" + agyId, clientId: "antigravity", rawSessionId: agyId, kind: "desktop", cwd: "/fixture" };
+  const codex = { key: "codex:one", clientId: "codex", cwd: "/fixture" };
+  const first = { action: "send_agent_message", client: "codex", sessionKey: codex.key, cwd: "/fixture", message: "Inspect README." };
+  const next = { step: 2, target: exactTarget(first), instruction: "Revise based on the review.", shareReply: true };
+  first.handoff = { step: 1, target: exactTarget({ client: agy.clientId, sessionKey: agy.key, cwd: agy.cwd }),
+    instruction: "Review the report.", shareReply: true, next };
+  const at = Date.now();
+  let reply;
+  const store = createDelegatedTasks({ requireAuthorization: true, now: () => at,
+    readTurns: { codex: async () => [], antigravity: async () => reply ? [reply] : [] } });
+  const origin = { planId: "chain", sessionId: "chat", branchId: "chat", userMessageId: "goal", approvedVersion: digest(first) };
+  const send = () => store.begin(codex, first.message, "Inspect and review", [], { chatOrigin: origin, handoff: first.handoff }, exactTarget(first));
+  assert.throws(send, /unused approval/);
+  store.recordPlanDecision({ ...origin, source: "user_message", decision: "approved", at, expiresAt: at + 1000, operations: planOperations(first) });
+  const root = send();
+  store.update(root.taskId, { stage: "completed", result: "Exact first report.", turnId: "observed-codex-turn" });
+  const delivered = [];
+  const registry = { delegateMessage: async args => {
+    assert.equal(args.sessionKey, agy.key);
+    assert.equal(JSON.parse(args.message.split("\n\n").at(-1)), "Exact first report.");
+    const task = store.begin(agy, args.message, args.originalRequest, [], args.taskDetails, args);
+    store.update(task.taskId, { stage: "delivered" });
+    delivered.push(task.taskId);
+    reply = { prompt: args.message, answer: "Review result.", status: "reply_observed", turnId: "6", startedAt: at };
+    return { stage: "delivered", taskId: task.taskId };
+  } };
+  await advanceHandoffs({ taskStore: store, registry, now: () => at });
+  await store.refresh([agy]);
+  await advanceHandoffs({ taskStore: store, registry, now: () => at });
+  assert.equal(delivered.length, 1);
+  const child = store.get(delivered[0]);
+  assert.equal(child.stage, "reply_observed");
+  assert.equal(child.handoffStatus, "paused");
+  assert.equal(store.getApproval(origin.planId).consumed["continuation:2"], undefined);
+  assert.equal(store.getApproval(origin.planId).operations["continuation:2"].target.sessionKey, codex.key);
+});
+
+test("approved active control uses one exact native turn and only claims once", async () => {
+  const { digest, planOperations } = require("../src/agent-integration/dispatch-authorization");
+  const { controlCodexTurn } = require("../src/agent-integration/codex-adapter");
+  const sessionId = "360b9d68-f03c-4e82-af19-7539a0cc66bb";
+  const turnId = "83d37561-ad88-4371-b021-0f3257df29cd";
+  const store = createDelegatedTasks();
+  const task = store.begin({ key: "codex:" + sessionId, rawSessionId: sessionId, clientId: "codex", cwd: "/fixture" }, "start", "", []);
+  store.update(task.taskId, { stage: "started", turnId });
+  const confirmation = { taskId: task.taskId, sessionId, turnId, cwd: "/fixture", action: "steer", message: "Use the second example." };
+  const at = Date.now();
+  const origin = { planId: "steer", sessionId: "chat", branchId: "chat", userMessageId: "new", approvedVersion: digest(confirmation) };
+  store.recordPlanDecision({ ...origin, source: "confirmation_card", decision: "approved", at, expiresAt: at + 60000, operations: planOperations(confirmation) });
+  assert.equal(store.claimControl({ ...confirmation, message: "different" }, origin), null);
+  assert.ok(store.claimControl(confirmation, origin));
+  assert.equal(store.claimControl(confirmation, origin), null);
+  const calls = [];
+  const query = async (method, args) => {
+    calls.push({ method, args });
+    return { status: "ok", result: method === "thread/turns/list" ? { data: [{ id: turnId, status: "inProgress" }] } : { turnId } };
+  };
+  const result = await controlCodexTurn({ ...confirmation, planId: origin.planId }, { shared: () => true, query });
+  assert.equal(result.stage, "supplement_acknowledged");
+  assert.equal(calls[1].method, "turn/steer");
+  assert.equal(calls[1].args.expectedTurnId, turnId);
+  store.finishControl(task.taskId, origin.planId, result.stage);
+  assert.equal(store.get(task.taskId).stage, "started");
+  assert.equal(store.get(task.taskId).interventions[0].stage, result.stage);
+  const stop = await controlCodexTurn({ ...confirmation, action: "interrupt", turnId: sessionId }, { shared: () => true, query });
+  assert.equal(stop.stage, "not_submitted");
+  assert.equal(calls.length, 3);
+});
+
+test("deliverables distinguish unchanged files, new project files and symlinks", async t => {
+  const { declaredOutputs, verifyOutputs } = require("../src/agent-integration/task-deliverables");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "character-deliverables-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, "existing.md"), "existing");
+  const [before] = await verifyOutputs(dir, ["existing.md"]);
+  fs.writeFileSync(path.join(dir, "report.md"), "report");
+  fs.symlinkSync(path.join(dir, "report.md"), path.join(dir, "alias.md"));
+  const artifacts = await verifyOutputs(dir, ["existing.md", "report.md", "alias.md", "absent.md"], { "existing.md": before.identity });
+  assert.deepEqual(artifacts.map(file => file.status), ["preexisting", "verified_file", "unverified", "unverified"]);
+  assert.throws(() => declaredOutputs(["../other.md"]), /project-relative/);
+  assert.throws(() => declaredOutputs(["payload.command"]), /project-relative/);
+});
+
+test("historical read replies do not lock a project while an unresolved write does", () => {
+  const store = createDelegatedTasks();
+  const project = { clientId: "codex", cwd: "/fixture" };
+  const older = store.begin({ ...project, key: "codex:old" }, "read", "", []);
+  store.update(older.taskId, { stage: "reply_observed" });
+  const write = store.begin({ ...project, key: "codex:write" }, "write", "", [], { access: "write" });
+  assert.throws(() => store.begin({ ...project, key: "codex:other" }, "read", "", []), /conflict/);
+  store.update(write.taskId, { stage: "completed" });
+  assert.ok(store.begin({ ...project, key: "codex:other" }, "read", "", []));
+});
+
 test("persists dispatches, ignores other turns, and only rebinds a draft on unique matching evidence", async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "character-delegations-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

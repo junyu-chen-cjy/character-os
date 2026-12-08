@@ -50,6 +50,14 @@ function taskFollowUp(text) {
   return reporting && query && (namedClient || taskReference) ? { client: namedClient } : null;
 }
 
+function collaborationRequest(text) {
+  const goal = text.trim().replace(/^(?:请|請|帮我|幫我|please\s+)\s*/i, "");
+  if (/^(?:先)?(?:让|讓|叫)?(?:它|Codex\s*|Antigravity\s*)?(?:先)?(?:停止|中止|打断|打斷)(?!监督|監督)(?:\s*(?:当前|當前|这个|這個|正在|任务|工作|执行|執行|一下|$))|^(?:stop|interrupt) (?:the |its )?(?:current|active|running) (?:agent |codex )?(?:task|turn)/i.test(goal)) return "cancel_agent_task";
+  if (/^(?:给|給|向).{0,26}(?:正在执行|正在執行|运行中|運行中|当前任务|當前任務).{0,18}(?:补充|補充|追加要求)|^(?:steer|supplement) (?:the |its )?(?:active|running|current) (?:agent |codex )?(?:task|turn)/i.test(goal)) return "supplement_agent_task";
+  if (/^(?:(?:再|接着|接著)\s*)?(?:问|問)(?:一下|一问|一問)?\s*(?:它|Codex\b|Antigravity\b)|^(?:再问|再問)(?:一下|一问|一問)|^(?:(?:再|然后|然後)\s*)?(?:让|讓|告诉|告訴)\s*(?:它|Codex\b|Antigravity\b).{0,24}(?:补充|補充|解释|解釋|继续|繼續|刚才|剛才|换一种|換一種|再提|再给|再給|提出)|^(?:ask|tell) (?:it|(?:codex|antigravity)\b).{0,28}(?:why|explain|continue|previous|another)|^follow up (?:with|on)\b/i.test(goal)) return "send_agent_message";
+  return "";
+}
+
 function continuationRequest(text) {
   return /\bprepare_agent_followup\b/i.test(text)
     || /(?:追加|补挂|補掛|附加).{0,24}(?:后续|後續|接续|接續|下一步)|\b(?:add|attach|schedule)\b.{0,42}\b(?:follow[- ]?up|continuation)\b/i.test(text)
@@ -62,4 +70,4 @@ function memoryRequest(text) {
   return "";
 }
 
-module.exports = { buildChatMessages, planDecision, taskFollowUp, continuationRequest, memoryRequest };
+module.exports = { buildChatMessages, planDecision, taskFollowUp, continuationRequest, memoryRequest, collaborationRequest };

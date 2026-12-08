@@ -58,7 +58,9 @@ function queryCodexMetadata(method, params, {
   experimentalApi = false,
   timeoutMs = 7000,
   spawnFn = spawn,
+  signal,
 } = {}) {
+  if (signal?.aborted) return Promise.resolve({ status: "aborted" });
   const bin = binaryPath || findCodexBinary();
   if (!bin) return Promise.resolve({ status: "cli-unavailable", threads: [] });
 
@@ -70,11 +72,14 @@ function queryCodexMetadata(method, params, {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
       try { child?.stdin?.end(); } catch {}
       try { if (child && !child.killed) child.kill("SIGTERM"); } catch {}
       resolve(res);
     };
     const timer = setTimeout(() => finish({ status: "timeout", threads: [] }), timeoutMs);
+    const abort = () => finish({ status: "aborted" });
+    signal?.addEventListener("abort", abort, { once: true });
     if (typeof timer.unref === "function") timer.unref();
 
     try {
@@ -266,6 +271,13 @@ async function readCodexTurns(threadId, limit = 3, {
         : typeof marker?.completed_at === "number" ? marker.completed_at * 1000 : null,
       model: typeof marker?.model === "string" ? marker.model : null,
       effort: typeof marker?.effort === "string" ? marker.effort : null,
+      capabilities: [...new Set(items.flatMap(item => {
+        if (item.type === "webSearch") return ["web_research"];
+        if (item.type === "fileChange" && item.status === "completed") return ["project_files"];
+        if (item.type === "mcpToolCall" && item.status === "completed"
+            && /^(?:mcp__)?(?:computer[_-]use|cua|cua_repl)(?:__|$)/i.test(item.server || "")) return ["computer_use"];
+        return [];
+      }))],
       error: turn.error?.message || "",
       prompt: (user?.content || []).filter(c => c.type === "text").map(c => c.text).join("\n"),
       answer: answer?.text || (typeof marker?.last_agent_message === "string" ? marker.last_agent_message : ""),
@@ -278,13 +290,26 @@ function hasSharedCodexDaemon() {
     "app-server-control", "app-server-control.sock")).isSocket(); } catch { return false; }
 }
 
-async function interruptCodexTurn(threadId, turnId) {
-  if (!hasSharedCodexDaemon() || !CODEX_THREAD_ID_RE.test(threadId) || !CODEX_THREAD_ID_RE.test(turnId)) {
-    throw new Error("No shared Codex daemon or confirmed desktop turn. Use Stop in the client.");
+async function controlCodexTurn({ sessionId, turnId, action, message, planId, signal }, {
+  query = queryCodexMetadata, shared = hasSharedCodexDaemon,
+} = {}) {
+  if (!["steer", "interrupt"].includes(action) || !shared() || !CODEX_THREAD_ID_RE.test(sessionId) || !CODEX_THREAD_ID_RE.test(turnId)) {
+    return { status: "error", stage: "not_submitted", error: "No live shared Codex server for this turn. Use the controls in the target client." };
   }
-  const reply = await queryCodexMetadata("turn/interrupt", { threadId, turnId }, { sharedDaemon: true });
-  if (reply.status !== "ok") throw new Error("The shared daemon did not acknowledge this exact turn.");
-  return { status: "ok", stage: "interrupt_requested", turnId };
+  const options = { sharedDaemon: true, signal };
+  const turns = await query("thread/turns/list", { threadId: sessionId, limit: 1, itemsView: "summary" }, options);
+  const active = turns.result?.data?.[0];
+  if (signal?.aborted || turns.status !== "ok" || active?.id !== turnId || active.status !== "inProgress") {
+    return { status: "error", stage: "not_submitted", error: "The shared server did not verify the exact turn as active." };
+  }
+  const steer = action === "steer";
+  const reply = await query(steer ? "turn/steer" : "turn/interrupt", steer
+    ? { threadId: sessionId, expectedTurnId: turnId, clientUserMessageId: planId, input: [{ type: "text", text: message }] }
+    : { threadId: sessionId, turnId }, options);
+  if (reply.status !== "ok" || (steer && reply.result?.turnId !== turnId)) {
+    return { status: "error", stage: "unconfirmed", error: "The exact control acknowledgement is unavailable. Inspect the client before retrying." };
+  }
+  return { status: "ok", stage: steer ? "supplement_acknowledged" : "interrupt_requested", turnId };
 }
 
 function createCodexAdapter({
@@ -772,6 +797,20 @@ function createCodexAdapter({
     });
   }
 
+  async function verifyReadyAfterRun(session) {
+    if (!session?.isCurrentVisible || !CODEX_THREAD_ID_RE.test(session.rawSessionId || "")) return false;
+    try {
+      const [turns, desktop] = await Promise.all([
+        readTurnsFn(session.rawSessionId, 1, { observeExecution: true }),
+        platformAdapter.inspectDesktopApp({ bundleId: CODEX_BUNDLE_ID, clientType: "codex" }),
+      ]);
+      const turn = turns?.[0];
+      const title = String(session.desktopTitle || session.title || "").trim();
+      return Boolean(turn?.turnId && ["completed", "interrupted", "failed", "quota_exhausted"].includes(turn.status)
+        && title && desktop?.activeConversationTitle?.trim() === title && desktop.hasComposer && desktop.isGenerating === false);
+    } catch { return false; }
+  }
+
   return {
     id: CODEX_CLIENT_ID,
     name: "Codex",
@@ -779,6 +818,9 @@ function createCodexAdapter({
     quotaPoolForModel: () => "codex",
     searchThreads,
     listModels,
+    canControlRunningTurn: hasSharedCodexDaemon,
+    controlRunningTurn: controlCodexTurn,
+    verifyReadyAfterRun,
     willRequireForeground,
     openProject,
     discover,
@@ -793,7 +835,7 @@ module.exports = {
   CODEX_BUNDLE_ID,
   CODEX_APP_PATHS,
   hasSharedCodexDaemon,
-  interruptCodexTurn,
+  controlCodexTurn,
   queryCodexMetadata,
   queryCodexProjects,
   readCodexThreadInfo,

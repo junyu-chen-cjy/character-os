@@ -1,5 +1,7 @@
 "use strict";
 
+const { verifyOutputs, sameProject } = require("./task-deliverables");
+
 const { comparable, normalizeEffort } = require("./model-selection");
 
 const DEFAULT_CACHE_TTL_MS = 4_000;
@@ -477,8 +479,17 @@ function createAgentRegistry({
     };
   }
 
-  async function prepareDelegation(args = {}) {
-    const snap = await refresh({ force: true });
+  async function checkExactReadiness(snap, args, { future = false } = {}) {
+    const session = snap.sessions.find(row => row.key === args.sessionKey
+      || (args.sessionId && [row.rawSessionId, row.sessionId].includes(args.sessionId)));
+    if (session?.status !== "running" || session.kind !== "desktop") return snap;
+    const adapter = adapterMap.get(session.clientId);
+    if (!future && !await adapter?.verifyReadyAfterRun?.(session)) return snap;
+    return { ...snap, sessions: snap.sessions.map(row => row === session ? { ...row, status: "idle" } : row) };
+  }
+
+  async function prepareDelegation(args = {}, { future = false } = {}) {
+    const snap = await checkExactReadiness(await refresh({ force: true }), args, { future });
     const resolved = resolveSessionTarget(snap, args);
     if (resolved.error) return { status: "error", error: resolved.error };
     if (resolved.needsDisambiguation) return resolved;
@@ -627,7 +638,7 @@ function createAgentRegistry({
   async function delegateMessage(args = {}) {
     args.signal?.throwIfAborted();
     const isNewSessionHint = Boolean(args.createNewSession || (typeof args.sessionKey === "string" && /^[^:]+:new-session:/.test(args.sessionKey)));
-    const snap = await refresh({ force: true });
+    const snap = await checkExactReadiness(await refresh({ force: true }), args);
     const resolved = resolveSessionTarget(snap, { ...args, createNewSession: isNewSessionHint });
     if (resolved.error) return { status: "error", stage: "failed", error: resolved.error };
     if (resolved.needsDisambiguation) return resolved;
@@ -674,7 +685,7 @@ function createAgentRegistry({
     return enqueueClient(resolved.client.id, async () => {
       const executeTransaction = async () => {
         args.signal?.throwIfAborted();
-        const fresh = now() - snap.updatedAt > cacheTtlMs ? await refresh({ force: true }) : snap;
+        const fresh = await checkExactReadiness(await refresh({ force: true }), args);
         const checked = resolveSessionTarget(fresh, { ...args, createNewSession: isNewSessionHint });
         const failedPreflight = (deliveryStatus, error) => ({ status: "error", stage: "failed", deliveryStatus, error });
         if (checked.error || !checked.session?.canDelegate || checked.session.kind !== "desktop"
@@ -682,6 +693,11 @@ function createAgentRegistry({
             || checked.session.projectName !== resolved.session.projectName
             || ["running", "awaiting_approval"].includes(checked.session.status)) {
           return failedPreflight("session_unavailable", "The approved project or conversation is busy or no longer verified. Review a new plan.");
+        }
+        if (args.taskDetails?.access === "write" && checked.session.cwd && fresh.sessions.some(session =>
+          session.key !== checked.session.key && ["running", "awaiting_approval"].includes(session.status)
+          && sameProject(session.cwd, checked.session.cwd))) {
+          return failedPreflight("project_in_use", "Another client is active in this project. Verify that the working tree is free before dispatching a write.");
         }
         const pool = adapter.quotaPoolForModel?.(args.selection?.model || checked.session.currentModel?.model);
         if (args.pool && args.pool !== pool) {
@@ -726,6 +742,9 @@ function createAgentRegistry({
 
         try {
           const priorTurnIds = await taskStore?.captureBaseline?.(resolved.session);
+          const outputBaseline = args.taskDetails?.outputs?.length
+            ? Object.fromEntries((await verifyOutputs(resolved.session.cwd, args.taskDetails.outputs)).map(file => [file.name, file.identity || null]))
+            : undefined;
           args.signal?.throwIfAborted();
           const knownIds = snap.sessions.filter(s => s.clientId === resolved.client.id).map(s => s.rawSessionId).filter(Boolean);
           if (resolved.client.id === "antigravity" && !resolved.session.rawSessionId) {
@@ -733,6 +752,7 @@ function createAgentRegistry({
           }
           task = taskStore?.begin(resolved.session, resolved.message, args.originalRequest || resolved.message, knownIds, {
             priorTurnIds,
+            ...(outputBaseline ? { outputBaseline } : {}),
             authorization: { client: resolved.client.id, sessionKey: resolved.session.key,
               cwd: resolved.session.cwd, model: args.selection?.model, effort: args.selection?.effort },
             preflight: { at: ts, quotaPool: pool || null, quotaState: windows.length ? "available" : "unknown" },
