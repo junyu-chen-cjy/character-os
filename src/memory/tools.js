@@ -5,6 +5,7 @@ const {
   MEMORY_CATEGORIES,
   cleanText,
 } = require("./schema");
+const { memoryRequest } = require("../chat-context");
 
 const str = (description) => ({ type: "string", description });
 const enumStr = (description, values) => ({ type: "string", description, enum: values });
@@ -159,7 +160,7 @@ function createMemoryTools({ memoryCore }) {
       async (args, ctx = {}) => {
         const denied = memoryAccessError(ctx);
         if (denied) return denied;
-        const requested = /记住|记下|记录|remember|memorize|save/i.test(ctx.originalRequest || "");
+        const requested = memoryRequest(ctx.originalRequest || "") === "remember" || /记住|记下|记录|remember|memorize|save/i.test(ctx.originalRequest || "");
         if (!requested) return { status: "error", error: "A user request to remember this fact is required." };
         const explicit = ctx.originalRequest.includes(args.content);
         const res = memoryCore.remember({
@@ -216,7 +217,7 @@ function createMemoryTools({ memoryCore }) {
         }
         const found = memoryCore.getMemory(args.id, { includeRevisions: false, isRemoteEndpoint: ctx.isRemoteEndpoint });
         if (found.status !== "ok") return found;
-        if (!/记忆|记住|更新|修改|更正|改为|改成|update|correct|change|remember/i.test(ctx.originalRequest || "")) {
+        if (memoryRequest(ctx.originalRequest || "") !== "update_memory" || !ctx.originalRequest.includes(args.id)) {
           return { status: "error", error: "A user request to update this memory is required." };
         }
         if (args.content && !ctx.originalRequest.includes(args.content)) {

@@ -113,7 +113,7 @@ function createDecisionTools({ context, store, registry, delegate, nudge, getLan
     if (prepared?.confirm?.sessionKey !== selected.session.key || prepared.confirm.client !== selected.client) {
       throw new Error(prepared?.error || "The exact selected destination could not be verified.");
     }
-    const confirmation = prepared.confirm;
+    const confirmation = { ...prepared.confirm, ...(args.pool ? { quotaPool: args.pool } : {}) };
     return { target: exactTarget(confirmation), card: confirmation };
   }
 
@@ -224,7 +224,7 @@ function createDecisionTools({ context, store, registry, delegate, nudge, getLan
           message: preview({ goal: recorded.goal, selected: routing.selected, instruction, success, replyContains, dependency: parent.taskId,
             dataScope: shareReply ? (zh() ? "以上指令和原任务的实际回复" : "Instruction and the exact source reply")
               : (zh() ? "只发送以上指令" : "Only the instruction shown above"), handoff: true, experienceRefs: recorded.experienceRefs }),
-          decisionChange: { id: recorded.taskId, target } } };
+          decisionChange: { id: recorded.taskId, target, sourceTaskId: parent.taskId, instruction, shareReply, replyContains } } };
       } catch (e) { return failure(e.message); }
     }, closed);
 

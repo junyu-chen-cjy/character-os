@@ -656,6 +656,7 @@ function createAgentTools({
         sessionKey: confirmation.sessionKey,
         project: confirmation.project || "",
         cwd: confirmation.cwd || "",
+        pool: confirmation.quotaPool || "",
         createNewSession: Boolean(confirmation.isNewSession),
         message: confirmation.message,
         originalRequest,

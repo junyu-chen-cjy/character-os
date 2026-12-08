@@ -24,6 +24,22 @@ function makeTempDir(t) {
   return dir;
 }
 
+test("corrected memory replaces stale annotations in search and a new chat's model context", async t => {
+  const core = createMemoryCore({ directory: makeTempDir(t) });
+  t.after(() => core.close());
+  const old = core.remember({ content: "Fixture K38 badge color is moon-ceramic teal.", category: "preference",
+    summary: "moon-ceramic teal", entities: ["moon-ceramic teal"], tags: ["moon-ceramic"], layer: "deep" }).memory;
+  const result = core.updateMemory(old.id, { content: "Fixture K38 badge color is pine-ink purple." });
+  assert.equal(result.memory.version, old.version + 1);
+  assert.equal(result.memory.summary, "");
+  assert.deepEqual(result.memory.entities, []);
+  const fresh = core.retrieveForContext({ query: "Fixture K38 badge color", sessionId: "another-chat", isRemoteEndpoint: true });
+  assert.match(fresh.promptBlock, /pine-ink purple/);
+  assert.doesNotMatch(fresh.promptBlock, /moon-ceramic/);
+  assert.equal((await core.searchMemories({ query: "moon-ceramic teal" })).items.length, 0);
+  assert.match(core.getMemory(old.id).revisions[0].previousContent, /moon-ceramic/);
+});
+
 test("P0: persists L3 identity and L1/L2 memories across restarts with stable characterId", (t) => {
   const dir = makeTempDir(t);
   let clock = 1_700_000_000_000;

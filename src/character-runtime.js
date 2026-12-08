@@ -183,23 +183,25 @@ function createCharacterRuntime({
     const runKey = task.revision + ":" + event.key;
     const exhausted = count >= task.budget.maxRuns;
     const history = (task.history || []).slice(-19);
+    const authorization = task.runAuthorization || null;
+    const receipt = { at, key: runKey, ...(authorization ? { authorization } : {}) };
     // Claim durably before invoking any notification transport.
     store.update(task.taskId, {
       stage: "running", runCount: count, lastEventKey: event.key,
       nextAt: repeat && !exhausted ? (event.nextAt ?? null) : null,
-      history: [...history, { at, key: runKey, status: "running" }],
+      history: [...history, { ...receipt, status: "running" }],
     });
     try {
       const text = task.action.type === "report" ? report()
         : [task.action.message, event.note].filter(Boolean).join(" · ");
       store.update(task.taskId, {
         stage: repeat && !exhausted ? "waiting" : "completed", result: text, resultEventKey: runKey,
-        history: [...history, { at, key: runKey, status: "completed", result: text }],
+        history: [...history, { ...receipt, status: "completed", result: text }],
       });
       nativeNotice(task.taskId + ":" + runKey, { type: "scheduled", text });
     } catch {
       store.update(task.taskId, { stage: "failed", error: "Scheduled action failed.",
-        history: [...history, { at, key: runKey, status: "failed" }] });
+        history: [...history, { ...receipt, status: "failed" }] });
     }
   }
 
@@ -336,6 +338,7 @@ function createCharacterRuntime({
     const originForTask = existing?.chatOrigin || origin;
     const record = {
       ...spec, chatOrigin: originForTask, request: goal, title: spec.action.message || "Agent work report",
+      ...(origin?.approvedVersion ? { runAuthorization: { source: "ongoing_task", planId: origin.planId, version: origin.approvedVersion } } : {}),
       stage: existing?.stage === "paused" ? "paused" : "waiting", runCount: 0,
       nextAt: initialDue(spec.condition, at), revision: (existing?.revision || 0) + 1,
       result: "", resultEventKey: null, error: "", lastEventKey: null,
@@ -348,7 +351,7 @@ function createCharacterRuntime({
 
   function control(taskId, command) {
     const task = store.get(taskId);
-    if (!task || task.kind === "runtime-settings" || terminal.has(task.stage)) return false;
+    if (!task || (task.kind && task.kind !== "runtime") || terminal.has(task.stage)) return false;
     if (task.kind !== "runtime") {
       if (command === "cancel") return store.stop(taskId);
       if (task.supervisionStoppedAt != null) return false;

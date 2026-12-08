@@ -743,6 +743,7 @@ test("Pet context menu exposes Open Chat Studio without altering Open Chat or Op
 
 test("delegation plans consume approval once and publish durable replies to their exact chat", async t => {
   const dir = makeTempDir(t);
+  const approvalStore = require("../src/agent-integration/delegated-tasks").createDelegatedTasks({ file: path.join(dir, "receipts.json") });
   const ledger = new Map();
   const wire = [];
   let sends = 0;
@@ -758,7 +759,7 @@ test("delegation plans consume approval once and publish durable replies to thei
       { headers: { "content-type": "text/event-stream" } });
   });
   const options = {
-    app: { getPath: () => dir }, getLang: () => "en",
+    app: { getPath: () => dir }, getLang: () => "en", approvalStore,
     getDelegatedTask: id => ledger.get(id), listDelegatedTasks: () => [...ledger.values()].reverse(),
     toolsRegistry: { send_agent_message: {
       name: "send_agent_message", parameters: { type: "object" },
@@ -791,11 +792,17 @@ test("delegation plans consume approval once and publish durable replies to thei
   const pending = snapshot(chat).messages.at(-1).steps[0];
   assert.equal(pending.status, "confirming");
   const reopened = createChatService(options);
+  assert.equal(snapshot(reopened).messages.at(-1).steps[0].confirmation.planVersion, pending.confirmation.planVersion);
   reopened.confirmTool({ planId: pending.confirmation.planId, sessionId: "foreign", stepId: pending.id, approved: true });
+  assert.throws(() => reopened.confirmTool({ planId: pending.confirmation.planId, sessionId: id, stepId: pending.id,
+    activation: "pointer", planVersion: "stale", approved: true }, { surface: "studio", sessionId: id }), /no longer current/);
   assert.equal(sends, 0);
   reopened.send("确认", { sessionId: id });
   await waitForLocal(reopened);
   assert.equal(sends, 1);
+  const receipt = approvalStore.getApproval(pending.confirmation.planId);
+  assert.equal(receipt.source, "user_message");
+  assert.ok(receipt.userMessageId && receipt.decisionMessageId && receipt.approvedVersion);
   assert.equal(wire.length, 3);
   reopened.confirmTool({ planId: pending.confirmation.planId, sessionId: id, stepId: pending.id, approved: true });
 
@@ -896,9 +903,12 @@ test("decision requests strip old tool history and park the exact decision for l
   t.mock.method(globalThis, "fetch", async (_url, options) => {
     const request = JSON.parse(options.body);
     wire.push(request);
-    const delta = request.messages.at(-1).content.startsWith("制定")
+    const goal = request.messages.at(-1).content;
+    const planTool = goal.startsWith("制定") ? "prepare_decision_plan"
+      : goal.startsWith("给已完成") ? "prepare_agent_followup" : "";
+    const delta = planTool
       ? { tool_calls: [{ index: 0, id: "decision-call", function: {
-        name: "prepare_decision_plan", arguments: '{"instruction":"Approved instruction."}',
+        name: planTool, arguments: '{"instruction":"Approved instruction."}',
       } }] }
       : { content: "Ordinary response." };
     return new Response(streamFromFrames([{ choices: [{ delta, finish_reason: "stop" }] }]),
@@ -915,7 +925,12 @@ test("decision requests strip old tool history and park the exact decision for l
       assert.ok(chatOrigin.planId);
       return { status: "ok", message: "Submitted.", decisionId: "decision-1" };
     },
-  } };
+  }, prepare_agent_followup: {
+    name: "prepare_agent_followup", persistedConfirmation: true, parameters: { type: "object" },
+    prepareConfirmation: async () => ({ confirm: { action: "decision_followup", message: "Exact continuation" } }),
+    execute: async () => { throw new Error("An unapproved continuation must not execute."); },
+  }, read_task_experience: { name: "read_task_experience", parameters: { type: "object" }, execute: async () => ({ localText: "Old report" }) },
+  get_task_result: { name: "get_task_result", parameters: { type: "object" }, execute: async () => ({ localText: "Old report" }) } };
   const chat = createChatService({ app: { getPath: () => dir }, toolsRegistry, getLang: () => "en" });
   chat.saveModel({ baseUrl: "http://127.0.0.1:11434/v1", model: "fixture", apiKey: "", systemPrompt: "", clearKey: false });
   async function idle() {
@@ -934,4 +949,10 @@ test("decision requests strip old tool history and park the exact decision for l
   await idle();
   assert.equal(executed, 1);
   assert.equal(wire.length, 2);
+  const continuation = "给已完成的 Codex 任务 00000000-0000-4000-8000-000000000001 追加一个只读检查方案，只有旧报告包含验收标记且原任务完成后才能执行。";
+  chat.send(continuation, { sessionId: session.id });
+  await idle();
+  assert.equal(chat.findSession(session.id).pendingPlan.toolName, "prepare_agent_followup");
+  assert.deepEqual(wire[2].messages.filter(m => m.role === "user").map(m => m.content), [continuation]);
+  assert.ok(!wire[2].tools.some(item => ["read_task_experience", "get_task_result"].includes(item.function.name)));
 });

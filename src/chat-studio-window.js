@@ -471,7 +471,7 @@ function createChatStudioWindow({
   handle("default-model", (id) => chatService.setDefaultModel(id));
   handle("list-models", (input) => chatService.listModels(input));
   handle("test-model", (input) => chatService.testModel(input));
-  handle("confirm-tool", (payload) => chatService.confirmTool(payload));
+  handle("confirm-tool", (payload) => chatService.confirmTool(payload, { surface: "studio", sessionId: selectedSessionId }));
   handle("open-file", (payload) => chatService.openFileFromUi(payload));
   handle("open-link", (url) => chatService.openLink(url));
   handle("set-ui-prefs", (payload) => {

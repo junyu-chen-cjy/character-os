@@ -1106,8 +1106,10 @@
       cancelBtn.type = "button";
       cancelBtn.className = "quiet-btn";
       cancelBtn.textContent = t("cancelBtn");
-      cancelBtn.addEventListener("click", () => {
-        void client.confirmTool({ stepId: step.id, planId: c.planId, sessionId: c.chatSessionId, approved: false });
+      cancelBtn.addEventListener("click", (event) => {
+        if (!event.isTrusted) return;
+        void client.confirmTool({ stepId: step.id, planId: c.planId, planVersion: c.planVersion, sessionId: c.chatSessionId,
+          activation: event.detail ? "pointer" : "keyboard_or_accessibility", approved: false });
       });
 
       const okBtn = document.createElement("button");
@@ -1130,11 +1132,17 @@
       if (editable) msgPreview.addEventListener("input", syncValid);
       syncValid();
 
-      okBtn.addEventListener("click", () => {
+      // A Return intended for the composer or another window must not activate
+      // a confirmation that received focus. Space and native AX activation work.
+      okBtn.addEventListener("keydown", event => { if (event.key === "Enter") event.preventDefault(); });
+      okBtn.addEventListener("click", (event) => {
+        if (!event.isTrusted || okBtn.disabled) return;
         void client.confirmTool({
           stepId: step.id,
           planId: c.planId,
+          planVersion: c.planVersion,
           sessionId: c.chatSessionId,
+          activation: event.detail ? "pointer" : "keyboard_or_accessibility",
           approved: true,
           message: editable ? msgPreview.value : undefined,
           sessionKey: selector.value || undefined,

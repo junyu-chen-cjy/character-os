@@ -129,6 +129,7 @@ async function runAgentTurn({
   let imageMessage;
   let inputBudgetUsed = 0;
   let requirePlanNextRound = false;
+  let attemptedRequiredTool = false;
 
   const emitStep = (step) => {
     if (Object.hasOwn(registry, step.tool) && registry[step.tool]?.computerUse) {
@@ -216,12 +217,12 @@ async function runAgentTurn({
 
     const toolCalls = Array.isArray(result?.toolCalls) ? result.toolCalls : [];
     if (!toolCalls.length) {
-      if (requiredDecisionTool && registry[requiredDecisionTool] && !requirePlanNextRound && toolsEnabled && loop + 1 < maxLoops) {
+      if (requiredDecisionTool && registry[requiredDecisionTool] && !attemptedRequiredTool && !requirePlanNextRound && toolsEnabled && loop + 1 < maxLoops) {
         requirePlanNextRound = true;
         loopMessages[0].content += "\nUse the required tool to prepare a reviewable approval card for the exact action the user requested. Wait for approval before making any change.";
         continue;
       }
-      if (requiredDecisionTool) return { text: accumulatedText, steps, toolsUnsupported, decisionPlanMissing: true };
+      if (requiredDecisionTool && !attemptedRequiredTool) return { text: accumulatedText, steps, toolsUnsupported, decisionPlanMissing: true };
       return { text: accumulatedText, finalText: turnText || result?.content || "", steps, toolsUnsupported };
     }
 
@@ -249,6 +250,7 @@ async function runAgentTurn({
       }
       const wireId = call.id;
       const toolName = call.function?.name || "";
+      if (requiredDecisionTool && toolName === requiredDecisionTool) attemptedRequiredTool = true;
       const tool = Object.hasOwn(registry, toolName) ? registry[toolName] : null;
       const stepId = `step-${randomUUID()}`;
 

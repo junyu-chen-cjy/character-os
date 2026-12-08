@@ -3183,8 +3183,9 @@ const { createDelegatedTasks } = require("./agent-integration/delegated-tasks");
 const { readAntigravityLocalConversationIds } = require("./agent-integration/antigravity-adapter");
 const taskStore = createDelegatedTasks({
   file: path.join(app.getPath("userData"), "chat", "delegations.json"),
+  requireAuthorization: true,
   onChange: (task, previous) => {
-    if (task.kind === "decision") return;
+    if (task.kind === "decision" || task.kind === "approval") return;
     if (task.kind !== "runtime-settings") chatService.notifyDelegationChanged(task);
     characterRuntime?.taskChanged(task, previous);
     try { experienceCore?.taskChanged(task, previous); } catch (error) {
@@ -3194,6 +3195,7 @@ const taskStore = createDelegatedTasks({
 });
 const agentRegistry = createAgentRegistry({
   taskStore,
+  getDispatchQuota: args => localAgentTools.get_quota.execute(args),
   onDispatch: () => characterRuntime?.nudge({ delegation: true }),
   getAntigravityConversationIds: () => readAntigravityLocalConversationIds(undefined, Infinity),
   platformAdapter,
@@ -4900,7 +4902,11 @@ characterRuntime = require("./character-runtime").createCharacterRuntime({
       ...(status.size ? [] : [/^zh/i.test(lang) ? "当前没有可观测会话。" : "No observed sessions."])].join("\n");
   },
   notify: ({ type, text }) => {
-    if (doNotDisturb || !Notification?.isSupported()) return;
+    const audit = process.env.CHARACTER_OS_RUNTIME_AUDIT === "1";
+    if (doNotDisturb || !Notification?.isSupported()) {
+      if (audit) console.info("[character-runtime-notification] suppressed", type, doNotDisturb ? "dnd" : "unsupported");
+      return;
+    }
     const labels = {
       completed: ["任务已完成", "Task completed"], failed: ["任务失败", "Task failed"],
       interrupted: ["任务中断", "Task interrupted"], awaiting_approval: ["需要批准", "Approval needed"],
@@ -4908,16 +4914,18 @@ characterRuntime = require("./character-runtime").createCharacterRuntime({
     };
     const body = type === "scheduled" ? text : [text, labels[type]?.[/^zh/i.test(lang) ? 0 : 1]].filter(Boolean).join(" · ");
     const alert = new Notification({ title: "Character OS", body: body.slice(0, 400), silent: true });
-    if (process.env.CHARACTER_OS_RUNTIME_AUDIT === "1") {
-      alert.once("show", () => console.info("[character-runtime-notification] shown", type));
+    if (audit) {
+      alert.once("show", () => console.info("[character-runtime-notification] os-reported-show", type));
       alert.once("failed", () => console.info("[character-runtime-notification] failed", type));
     }
     alert.show();
+    if (audit) console.info("[character-runtime-notification] requested", type);
   },
   log: message => console.warn("[character-runtime]", message),
 });
 app.once("before-quit", () => characterRuntime.stop());
 app.whenReady().then(() => {
+  taskStore.recoverInterruptedDispatches();
   chatService.replayDelegationEvents();
   characterRuntime.start();
   powerMonitor.on("suspend", characterRuntime.suspend);
@@ -5032,6 +5040,7 @@ const chatService = require("./chat-service").createChatService({
   getWorkingContext: buildMemoryWorkingContext,
   getDelegatedTask: taskStore.get,
   listDelegatedTasks: taskStore.list,
+  approvalStore: taskStore,
 });
 
 const chatStudioWindow = require("./chat-studio-window").createChatStudioWindow({
@@ -5893,7 +5902,7 @@ async function runWorkspaceActionFromDashboard(payload) {
   if (type === "task-details") {
     const task = taskStore.get(String(payload.taskId || ""));
     if (!task) return { status: "error" };
-    const { request, prompt, result, error, authorization, parentTaskId, nextTaskId, handoffStatus, handoffError, condition, budget, history } = task;
+    const { request, prompt, result, error, authorization, dispatchReceipt, preflight, parentTaskId, nextTaskId, handoffStatus, handoffError, condition, budget, history } = task;
     const decision = taskStore.get(task.decisionId || task.handoff?.decisionId);
     const decisionSummary = decision?.kind === "decision" ? {
       id: decision.taskId, goal: decision.goal, policy: decision.policy, sources: decision.sources,
@@ -5901,7 +5910,7 @@ async function runWorkspaceActionFromDashboard(payload) {
         quota: decision.selected.quotaState, modelEvidence: decision.selected.modelState },
       success: decision.success, confidence: decision.confidence, experienceRefs: decision.experienceRefs || [],
     } : null;
-    return { status: "ok", request, prompt, result, error, authorization, parentTaskId, nextTaskId, handoffStatus, handoffError, condition, budget, history, decision: decisionSummary, experience: experienceCore.evidence(task) };
+    return { status: "ok", request, prompt, result, error, authorization, dispatchReceipt, preflight, parentTaskId, nextTaskId, handoffStatus, handoffError, condition, budget, history, decision: decisionSummary, experience: experienceCore.evidence(task) };
   }
   if (type === "stop-task-supervision") {
     return { status: stopTaskSupervision(String(payload.taskId || "")) ? "ok" : "error" };

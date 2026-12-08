@@ -6,6 +6,8 @@ const { cleanModelPickerLabel, matchesModel, splitModelLabel } = require("../src
 
 test("matches exact model IDs and native Codex/Antigravity effort labels", () => {
   assert.deepEqual(splitModelLabel("GPT-5.6 Luna 轻度"), { model: "GPT-5.6 Luna", effort: "low" });
+  assert.deepEqual(splitModelLabel("GPT-6.2 Sol 标准"), { model: "GPT-6.2 Sol", effort: "medium" });
+  assert.equal(matchesModel({ model: "gpt-6.2-sol", effort: "medium" }, splitModelLabel("GPT-6.2 Sol 中")), true);
   assert.deepEqual(splitModelLabel("Gemini 4 Neon Extra High"), { model: "Gemini 4 Neon", effort: "xhigh" });
   assert.deepEqual(splitModelLabel("Claude Sonnet 5.5 (Thinking)"), { model: "Claude Sonnet 5.5", effort: "thinking" });
   const wanted = { model: "gpt-5.6-luna", effort: "low" };

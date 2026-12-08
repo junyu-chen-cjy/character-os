@@ -609,15 +609,23 @@ function switchCodexModel(ax, app, root, wanted, initialSelection, knownModels =
       let current;
       for (let attempt = 0; attempt < 6; attempt++) {
         sleepSync(180);
+        // The model submenu returns to the open effort popover. The collapsed
+        // picker label is replaced by "Select reasoning effort" in this state.
+        const expanded = codexModelPopover(ax, root, knownModels);
+        if (expanded) {
+          current = readCodexSlider(ax, expanded, knownModels);
+          ax.release(expanded);
+          if (matchesModel({ model: wanted.model }, current)) break;
+        }
         const next = modelPicker(ax, root, false, "codex", knownModels);
         if (next) ax.release(next.el);
-        current = next?.selection;
+        current = next?.selection || current;
         if (matchesModel({ model: wanted.model }, current)) break;
       }
       if (matchesModel(wanted, current)) return true;
       if (!matchesModel({ model: wanted.model }, current)) return false;
       previous = current;
-      menu = open();
+      menu = codexModelPopover(ax, root, knownModels) || open();
       if (!menu) return false;
     }
     if (!wanted.effort) return true;
@@ -1180,11 +1188,19 @@ function checkConversationContainsSnippet(ax, winEl, snippet) {
   return Boolean(found);
 }
 
-function composerText(ax, composer) {
+function composerText(ax, composer, window) {
   const text = ax.readElementTextDeep(composer);
   const description = normalizeLabel(ax.getText(composer, "AXDescription"));
   const placeholder = normalizeLabel(ax.getText(composer, "AXPlaceholderValue"));
   if (text && (text === placeholder || text === description && /^(随心输入|隨心輸入|Ask anything|Type a prompt)$/i.test(description))) return "";
+  if (text === description && /^(?:和\s*Codex\s*一起工作|與\s*Codex\s*一起工作|Work with Codex)$/i.test(description)) {
+    // The current Codex rich-text composer exposes its placeholder as an AX
+    // value. A real draft with the same wording still has an enabled Send.
+    const { found: canSend } = ax.walkTree(window, el => ax.getText(el, "AXRole") === "AXButton"
+      && /^(?:Send(?: message)?|发送(?:消息)?|發送(?:訊息)?)(?:$|\s*[（(])/i.test(nativeLabel(ax, el))
+      && ax.getBool(el, "AXEnabled") !== false);
+    if (!canSend) return "";
+  }
   return text;
 }
 
@@ -1532,7 +1548,7 @@ function deliverMessage(ax, {
 
       // Accept an exact confirmed draft without touching the clipboard.
       const expectedText = normalizeLabel(message);
-      const preText = composerText(ax, composer);
+      const preText = composerText(ax, composer, primary.el);
       const alreadyInConversation = checkConversationContainsSnippet(ax, primary.el, message);
       if (preText && preText !== expectedText) {
         return { status: "error", deliveryStatus: "draft_not_empty", error: "Composer contains a different draft." };
@@ -1550,7 +1566,7 @@ function deliverMessage(ax, {
         ax.sendKey(KEYCODE_V, K_CG_EVENT_FLAG_MASK_COMMAND);
         for (let i = 0; i < 10 && !isCancelled(); i++) {
           sleepSync(90);
-          observedComposerText = composerText(ax, composer);
+          observedComposerText = composerText(ax, composer, primary.el);
           if (observedComposerText === expectedText) break;
         }
       }
@@ -1575,13 +1591,13 @@ function deliverMessage(ax, {
       if (!ax.isAppFrontmost(axApp) || !ax.getBool(composer, "AXFocused")) {
         return { status: "error", deliveryStatus: "focus_changed", error: "Focus changed before submission." };
       }
-      if (composerText(ax, composer) !== expectedText) {
+      if (composerText(ax, composer, primary.el) !== expectedText) {
         return { status: "error", deliveryStatus: "draft_changed", error: "Composer changed before submission." };
       }
       const ready = inspectSnapshot(ax, snapOpts);
       if (!sameTarget(ready) || (selection?.model || selection?.effort) && !matchesModel(selection, ready.currentModel)
           || !ax.isAppFrontmost(axApp) || !ax.getBool(composer, "AXFocused")
-          || composerText(ax, composer) !== expectedText) {
+          || composerText(ax, composer, primary.el) !== expectedText) {
         return { status: "error", deliveryStatus: "draft_changed", error: "Target or model changed before submission." };
       }
       if (isCancelled()) return { status: "error", deliveryStatus: "cancelled", error: "Stopped before submission." };
@@ -1590,7 +1606,7 @@ function deliverMessage(ax, {
       let verifiedInConversation = false;
       for (let attempt = 0; attempt < 12 && !isCancelled(); attempt++) {
         sleepSync(160);
-        const postVal = composerText(ax, composer);
+        const postVal = composerText(ax, composer, primary.el);
         composerCleared = !postVal;
         verifiedInConversation = !alreadyInConversation && checkConversationContainsSnippet(ax, primary.el, message);
         if (composerCleared && verifiedInConversation) break;

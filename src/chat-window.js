@@ -312,7 +312,7 @@ function createChatWindow({
   handle("delete-model", (payload) => chatService.deleteModel(payload));
   handle("list-models", (input) => chatService.listModels(input));
   handle("open-link", (url) => chatService.openLink(url));
-  handle("confirm-tool", (payload) => chatService.confirmTool(payload));
+  handle("confirm-tool", (payload) => chatService.confirmTool(payload, { surface: "companion", sessionId: chatService.getSelectedId() }));
   handle("open-file", (payload) => chatService.openFileFromUi(payload));
   handle("set-panel-mode", (mode) => {
     const next = ["collapsed", "compact", "expanded"].includes(mode) ? mode : "compact";

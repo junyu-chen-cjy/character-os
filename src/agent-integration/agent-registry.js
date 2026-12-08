@@ -34,6 +34,7 @@ function createAgentRegistry({
   onDispatch = () => {},
   getHookSnapshot = () => ({ sessions: [] }),
   getPendingPermissions = () => [],
+  getDispatchQuota = null,
   getRestoreApp = null,
   cacheTtlMs = DEFAULT_CACHE_TTL_MS,
   now = Date.now,
@@ -673,6 +674,27 @@ function createAgentRegistry({
     return enqueueClient(resolved.client.id, async () => {
       const executeTransaction = async () => {
         args.signal?.throwIfAborted();
+        const fresh = now() - snap.updatedAt > cacheTtlMs ? await refresh({ force: true }) : snap;
+        const checked = resolveSessionTarget(fresh, { ...args, createNewSession: isNewSessionHint });
+        const failedPreflight = (deliveryStatus, error) => ({ status: "error", stage: "failed", deliveryStatus, error });
+        if (checked.error || !checked.session?.canDelegate || checked.session.kind !== "desktop"
+            || checked.session.key !== resolved.session.key || checked.session.cwd !== resolved.session.cwd
+            || checked.session.projectName !== resolved.session.projectName
+            || ["running", "awaiting_approval"].includes(checked.session.status)) {
+          return failedPreflight("session_unavailable", "The approved project or conversation is busy or no longer verified. Review a new plan.");
+        }
+        const pool = adapter.quotaPoolForModel?.(args.selection?.model || checked.session.currentModel?.model);
+        if (args.pool && args.pool !== pool) {
+          return failedPreflight("quota_pool_unverified", "The selected model could not be matched to the approved quota pool. Review a new plan.");
+        }
+        const quota = pool && getDispatchQuota ? await Promise.resolve().then(() => getDispatchQuota({ service: pool }))
+          .then(data => data?.services?.find(row => row.id === pool)).catch(() => null) : null;
+        const windows = [quota?.shortWindow, quota?.weeklyWindow].filter(window => window?.status === "ok"
+          && Number.isFinite(window.remainingPercent) && Date.parse(window.resetAt) > now());
+        if (windows.some(window => window.remainingPercent <= 0)) {
+          return failedPreflight("quota_exhausted", `The verified quota pool ${pool} is exhausted. Review an alternative rather than changing the approved model.`);
+        }
+        args.signal?.throwIfAborted();
         const ts = now();
         let task;
         let outcome;
@@ -713,8 +735,9 @@ function createAgentRegistry({
             priorTurnIds,
             authorization: { client: resolved.client.id, sessionKey: resolved.session.key,
               cwd: resolved.session.cwd, model: args.selection?.model, effort: args.selection?.effort },
+            preflight: { at: ts, quotaPool: pool || null, quotaState: windows.length ? "available" : "unknown" },
             ...(args.taskDetails || {}),
-          });
+          }, { ...args, checkpoint: args.handoffCheckpoint });
           outcome = await adapter.deliverMessage({
             session: resolved.session,
             message: resolved.message,
@@ -733,7 +756,8 @@ function createAgentRegistry({
         if (task) {
           const uncertain = ["submit_not_verified", "queue_unconfirmed", "timeout"].includes(outcome?.deliveryStatus) || !outcome?.deliveryStatus;
           deliveryUncertain = uncertain;
-          const stage = outcome?.deliveryStatus === "delivered" ? "delivered" : uncertain ? "unconfirmed" : "failed";
+          const stage = outcome?.deliveryStatus === "delivered" ? "delivered" : outcome?.deliveryStatus === "cancelled" ? "cancelled"
+            : uncertain ? "unconfirmed" : "failed";
           taskStore.update(task.taskId, { stage, error: outcome?.error || "",
             deliveryStatus: outcome?.deliveryStatus || "unknown", deliveryTransport: outcome?.transport || null,
             ...(outcome?.selectedModel?.model ? { observedExecution: {
@@ -798,7 +822,10 @@ function createAgentRegistry({
           };
         }
 
-        const finalStage = deliveryUncertain ? "unconfirmed" : "failed";
+        const finalStage = outcome?.deliveryStatus === "cancelled" ? "cancelled" : deliveryUncertain ? "unconfirmed" : "failed";
+        const modelError = outcome?.deliveryStatus === "model_not_verified" && outcome.selectedModel?.model
+          ? `${outcome.error} The observed selection was ${outcome.selectedModel.model}${outcome.selectedModel.effort ? " / " + outcome.selectedModel.effort : ""}. It can be considered in a new approval.`
+          : outcome?.error || "Failed to deliver message to desktop session.";
         delegations.set(resolved.session.key, {
           stage: finalStage,
           deliveredAt: 0,
@@ -822,7 +849,7 @@ function createAgentRegistry({
           client: resolved.client.id,
           clientLabel: resolved.client.name,
           sessionKey: resolved.session.key,
-          error: outcome?.error || "Failed to deliver message to desktop session.",
+          error: modelError,
         };
       };
 

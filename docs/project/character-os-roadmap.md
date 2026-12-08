@@ -1,21 +1,27 @@
 # Character OS 产品路线
 
-Character OS 是具备独立人格、长期记忆、感知、决策和执行能力的跨 AI 生态个人智能体，也是协调不同 Agent 的本机入口。用户可在 Character OS 里直接指挥 Codex、Antigravity，以及未来的 Claude Code 和其他 Agent。
+Character OS 是 **Agent of Agents**，即管理下属智能体的跨 AI 生态个人智能体。目标是在日常使用与自主性上达到类似 ChatGPT Dot 的水平，并保留跨生态协调、模型自由选择、额度管理、长期记忆和桌宠陪伴。用户可以直接协调 Codex、Antigravity 及未来具备相关能力的其他 Agent。
 
-长期研发重点是理解用户目标、独立人格、长期记忆、自主规划与监督、模型和订阅资源调度，以及跨 AI 生态的 Agent 协调。常驻能力涵盖主动交互、持续工作和自动接续。
+Character OS 负责自然语言交互、人格、目标理解、长期记忆、任务分解、Agent 与资源选择、上下文传递、授权、持续监督、成果评估、返工、接续、主动反馈与经验学习。复杂 Computer Use、联网研究、文件处理和工程开发交给具备对应能力的成熟下属 Agent。Chat Studio、Workspace、Telemetry、额度监控、桌宠及设置继续保留。
 
 | 顺序 | 阶段 |
 | --- | --- |
 | 1–3 | Foundation、Telemetry、Memory v1 已实现 |
 | 4 | Chat Studio 已实现，待用户体验验收 |
 | 5 | Computer Use 基础操作稳定化，待用户验收 |
-| 6 | Character Intelligence v1 已实现 Agent Orchestrator v2、Character Runtime v1、Decision Engine v1 和 Experience Learning v1 |
+| 6.1–6.4 | 保留 Agent Orchestrator v2、Character Runtime v1、Decision Engine v1 和 Experience Learning v1 |
+| 6.5 | Agent Coordination Stabilization，稳定化任务身份、批准、投递、监督和回执 |
+| 6.6 | Agent Collaboration，成熟的双向通信和跨 Agent 协作 |
+| 6.7 | Autonomous Orchestration，多步骤自主协调、监督、验证与恢复 |
+| 6.8 | Goal & Proactive Management，长期目标和基于 Agent 的主动工作 |
+| 验收 | 综合真实工作流验收，确认 Agent 协调能力成熟 |
 | 7 | Character Core API |
-| 8 | Web 与移动端 |
-| 9 | Windows 原生支持 |
-| 10 | Character Network |
+| 8 | Identity & Account |
+| 9 | Web & Mobile |
+| 10 | Windows Native |
+| 11 | Character Network |
 
-原创角色、Live2D 与 Universe 联动并行发展。
+原创角色、Live2D 与 Universe 联动独立发展。统一账号和跨设备建设安排在 Agent 协调综合验收之后。
 
 ## Computer Use 的产品范围
 
@@ -23,7 +29,7 @@ Computer Use 是辅助执行能力。Chat Studio 与伴随聊天共享基础工�
 
 macOS 保留固定版本 Cua Driver SDK、窗口与元素的身份验证、原生 Accessibility 接口。单个回合绑定最新请求、目标应用及窗口，按范围授权并可停止。权限有限的 System Settings 常规页面和非敏感状态走原生校验。密码、认证、安全与隐私配置以及私人会话内容留在手动流程。文本模型通过 AX 工作，截图仅用于已配置图像输入且取得相应授权的目标窗口。
 
-复杂 GUI 工作流和自主视觉循环暂停。用户明确要求委托时，通过现有 Codex 或 Antigravity 原生入口交接，并依据实际连接的 Agent 能力选择。已获批投递、Agent 接手和最终完成分别报告。统一能力发现、监督和授权接续由 Agent Orchestrator 和 Runtime 提供。
+本机基础工具维持已交付的范围。自研通用 Computer Use、独立浏览器 Agent、Coding Agent 和深度研究执行器退出研发路线。复杂任务通过成熟下属 Agent 执行，Character OS 提供能力发现、范围授权、监督和接续。已获批、实际投递、接手、收到回复和明确完成分别报告。
 
 ## Character Intelligence 的经验闭环
 

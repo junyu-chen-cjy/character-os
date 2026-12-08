@@ -37,9 +37,46 @@ test("persists dispatches, ignores other turns, and only rebinds a draft on uniq
   answer = "actual reply";
   await reloaded.refresh([{ ...draft, key: `antigravity:${id}`, rawSessionId: id,
     lastEvent: "Stop", updatedAt: now }]);
-  assert.equal(reloaded.get(task.taskId).stage, "completed");
+  assert.equal(reloaded.get(task.taskId).stage, "reply_observed");
   assert.equal(reloaded.get(task.taskId).result, "actual reply");
   assert.equal(reloaded.list()[0].prompt, undefined);
+});
+
+test("dispatch consumes one exact persisted approval and fences altered or interrupted attempts", async t => {
+  const { digest, exactTarget, planOperations, buildHandoffMessage } = require("../src/agent-integration/dispatch-authorization");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "character-approval-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const options = { requireAuthorization: true, file: path.join(dir, "tasks.json") };
+  const store = createDelegatedTasks(options);
+  const target = { client: "antigravity", sessionKey: "antigravity:two", cwd: "/fixture" };
+  const handoff = { target, instruction: "Polish {{第一步回复原文}}", shareReply: true };
+  const confirmation = { action: "send_agent_message", client: "codex", sessionKey: "codex:one", cwd: "/fixture", message: "Read README", handoff };
+  const session = { key: "codex:one", clientId: "codex", cwd: "/fixture" };
+  const chatOrigin = { planId: "plan-1", sessionId: "chat-1", branchId: "chat-1", userMessageId: "user-1", approvedVersion: digest(confirmation) };
+  const send = (ledger, message = confirmation.message, origin = chatOrigin) => ledger.begin(session, message, "request", [], { chatOrigin: origin, handoff }, exactTarget(confirmation));
+  assert.throws(() => send(store), /unused approval/);
+  const event = { ...chatOrigin, source: "confirmation_card", decision: "approved", at: Date.now(), expiresAt: Date.now() + 60_000,
+    operations: planOperations(confirmation) };
+  store.recordPlanDecision(event);
+  assert.equal(store.recordPlanDecision(event), null);
+  assert.throws(() => send(store, "Edited after approval"), /unused approval/);
+  assert.throws(() => send(store, undefined, { ...chatOrigin, branchId: "other" }), /unused approval/);
+  const parent = send(store);
+  store.update(parent.taskId, { stage: "completed", turnId: "actual-native-turn", result: "The real report." });
+  const restored = createDelegatedTasks(options);
+  assert.throws(() => send(restored), /unused approval/);
+  restored.claimHandoff(parent.taskId);
+  const prompt = buildHandoffMessage(restored.get(parent.taskId));
+  assert.doesNotMatch(prompt, /\{\{/);
+  const childSession = { key: target.sessionKey, clientId: target.client, cwd: target.cwd };
+  const sendChild = message => restored.begin(childSession, message, "continued request", [], { chatOrigin, parentTaskId: parent.taskId }, target);
+  assert.throws(() => sendChild("Wrong source"), /unused approval/);
+  const child = sendChild(prompt);
+  assert.equal(child.dispatchReceipt.source, "approved_continuation");
+  assert.equal(restored.getApproval(chatOrigin.planId).consumed.continuation.taskId, child.taskId);
+  restored.recoverInterruptedDispatches();
+  assert.equal(restored.get(child.taskId).stage, "unconfirmed");
+  assert.equal(restored.get(parent.taskId).handoffStatus, "unconfirmed");
 });
 
 test("ignores pre-dispatch turns and fences a stop during asynchronous observation", async () => {

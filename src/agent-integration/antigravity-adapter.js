@@ -358,6 +358,7 @@ function createAntigravityAdapter({
     id: ANTIGRAVITY_CLIENT_ID,
     name: "Antigravity",
     bundleId: ANTIGRAVITY_BUNDLE_ID,
+    quotaPoolForModel: inferQuotaGroup,
     // Strictly background-only during Prepare: NEVER activates Antigravity or opens
     // its model menu before user confirmation. Reads live currentModel via background AX
     // and pairs it with real previously-observed available models (if cached).

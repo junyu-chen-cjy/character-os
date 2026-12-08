@@ -776,6 +776,7 @@ function createCodexAdapter({
     id: CODEX_CLIENT_ID,
     name: "Codex",
     bundleId: CODEX_BUNDLE_ID,
+    quotaPoolForModel: () => "codex",
     searchThreads,
     listModels,
     willRequireForeground,

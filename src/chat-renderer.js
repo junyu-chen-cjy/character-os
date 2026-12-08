@@ -778,9 +778,11 @@ function renderStepsBlock(steps) {
       cancelBtn.type = "button";
       cancelBtn.className = "ui-btn quiet";
       cancelBtn.textContent = t("cancel");
-      cancelBtn.addEventListener("click", () => {
+      cancelBtn.addEventListener("click", (event) => {
+        if (!event.isTrusted) return;
         if (typeof window.chat.confirmTool === "function") {
-          void window.chat.confirmTool({ stepId: step.id, planId: c.planId, sessionId: c.chatSessionId, approved: false });
+          void window.chat.confirmTool({ stepId: step.id, planId: c.planId, planVersion: c.planVersion, sessionId: c.chatSessionId,
+            activation: event.detail ? "pointer" : "keyboard_or_accessibility", approved: false });
         }
       });
 
@@ -803,9 +805,13 @@ function renderStepsBlock(steps) {
       selector.addEventListener("change", validate);
       preview.addEventListener("input", validate);
       validate();
-      okBtn.addEventListener("click", () => {
+      okBtn.addEventListener("keydown", event => { if (event.key === "Enter") event.preventDefault(); });
+      okBtn.addEventListener("click", (event) => {
+        if (!event.isTrusted || okBtn.disabled) return;
         if (typeof window.chat.confirmTool === "function") {
-          void window.chat.confirmTool({ stepId: step.id, planId: c.planId, sessionId: c.chatSessionId, approved: true, message: editable ? preview.value : undefined, sessionKey: selector.value, model: model.value, effort: effort.value });
+          void window.chat.confirmTool({ stepId: step.id, planId: c.planId, planVersion: c.planVersion, sessionId: c.chatSessionId,
+            activation: event.detail ? "pointer" : "keyboard_or_accessibility", approved: true, message: editable ? preview.value : undefined,
+            sessionKey: selector.value, model: editable ? model.value : undefined, effort: editable ? effort.value : undefined });
         }
       });
 

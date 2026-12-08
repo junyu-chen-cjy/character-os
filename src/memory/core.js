@@ -349,16 +349,17 @@ function createMemoryCore({
         const incomingStronger = (SOURCE_PRIORITY[sourceType] || 1) >= (SOURCE_PRIORITY[existing.sourceType] || 1);
         const nextVersion = existing.version + 1;
         const nextContent = incomingStronger ? content : existing.content;
+        const wordingChanged = nextContent !== existing.content;
         const isDistinctEvidence = Boolean(sourceSessionId && existing.sourceSessionId && sourceSessionId !== existing.sourceSessionId);
         const merged = {
           ...existing,
           content: nextContent,
           contentHash: contentHash(nextContent),
-          summary: summary || existing.summary,
+          summary: wordingChanged ? summary : existing.summary || summary,
           subjectKey: subjectKey || existing.subjectKey,
           layer: (existing.layer === "deep" || layer === "deep") ? "deep" : "shallow",
-          tags: normalizeStringList([...(existing.tags || []), ...tags], { maxItems: MAX_TAGS, maxLength: 48, lowercase: true }),
-          entities: normalizeStringList([...(existing.entities || []), ...entities], { maxItems: MAX_ENTITIES, maxLength: 64 }),
+          tags: wordingChanged ? tags : existing.tags,
+          entities: wordingChanged ? entities : existing.entities,
           projectName: projectName || existing.projectName,
           sourceType: incomingStronger ? sourceType : existing.sourceType,
           userExplicit: existing.userExplicit || userExplicit,
@@ -405,8 +406,8 @@ function createMemoryCore({
         content,
         summary,
         subjectKey: subjectKey || existing.subjectKey,
-        tags: normalizeStringList([...(existing.tags || []), ...tags], { maxItems: MAX_TAGS, maxLength: 48, lowercase: true }),
-        entities: normalizeStringList([...(existing.entities || []), ...entities], { maxItems: MAX_ENTITIES, maxLength: 64 }),
+        tags,
+        entities,
         projectId: projectId || existing.projectId,
         projectName: projectName || existing.projectName,
         sourceType,
@@ -550,6 +551,10 @@ function createMemoryCore({
     }
 
     const nextCategory = patch.category !== undefined ? normalizeCategory(patch.category) : existing.category;
+    const contentChanged = nextContent !== existing.content;
+    // Managed experience entities encode its routing scope. Ordinary memory
+    // annotations describe the previous wording and must change with it.
+    const replaceAnnotations = contentChanged && !existing.sourceEventRef?.startsWith("experience-v1/");
     const nextLayer = patch.layer !== undefined
       ? normalizeLayer(patch.layer, { category: nextCategory, userExplicit })
       : existing.layer;
@@ -565,17 +570,17 @@ function createMemoryCore({
         : existing.allowRemote;
     const nextTags = patch.tags !== undefined
       ? normalizeStringList(patch.tags, { maxItems: MAX_TAGS, maxLength: 48, lowercase: true })
-      : existing.tags;
+      : replaceAnnotations ? [] : existing.tags;
     const nextEntities = patch.entities !== undefined
       ? normalizeStringList(patch.entities, { maxItems: MAX_ENTITIES, maxLength: 64 })
-      : existing.entities;
+      : replaceAnnotations ? [] : existing.entities;
     const nextProjectName = patch.projectName !== undefined || patch.project !== undefined
       ? cleanText(patch.projectName ?? patch.project ?? "", 120)
       : existing.projectName;
     const nextSubjectKey = patch.subjectKey !== undefined || patch.subject_key !== undefined
       ? normalizeSubjectKey(patch.subjectKey ?? patch.subject_key ?? "")
-      : existing.subjectKey;
-    const nextSummary = patch.summary !== undefined ? cleanText(patch.summary, MAX_SUMMARY_CHARS) : existing.summary;
+      : replaceAnnotations ? inferSubjectKey({ content: nextContent, category: nextCategory, entities: nextEntities }) || "" : existing.subjectKey;
+    const nextSummary = patch.summary !== undefined ? cleanText(patch.summary, MAX_SUMMARY_CHARS) : replaceAnnotations ? "" : existing.summary;
     const nextImportance = patch.importance !== undefined ? clampUnit(patch.importance, existing.importance) : existing.importance;
     const nextConfidence = patch.confidence !== undefined
       ? clampUnit(patch.confidence, existing.confidence)
@@ -599,6 +604,7 @@ function createMemoryCore({
       importance: nextImportance,
       confidence: nextConfidence,
       status: nextStatus,
+      sourceType: contentChanged && userExplicit ? "user_explicit" : existing.sourceType,
       userExplicit: existing.userExplicit || userExplicit,
       pinned: nextPinned,
       allowRemote: nextAllowRemote,

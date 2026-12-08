@@ -15,7 +15,8 @@ const {
   discoverCompatibleModels,
   testCompatibleConnection,
 } = require("./chat-model-profiles");
-const { buildChatMessages, planDecision, taskFollowUp } = require("./chat-context");
+const { buildChatMessages, planDecision, taskFollowUp, continuationRequest, memoryRequest } = require("./chat-context");
+const { digest, planOperations } = require("./agent-integration/dispatch-authorization");
 const { isDecisionRequest, LIMITS: DECISION_LIMITS } = require("./decision-context");
 const { runAgentTurn } = require("./personal-agent-core");
 const { desktopIntent: classifyDesktop } = require("./computer-use/request-scope");
@@ -56,8 +57,21 @@ const EXPERIENCE_TOOLS = new Set(["record_task_feedback", "save_work_strategy", 
 function experienceRequest(text) {
   const explicit = /(?:调用|調用|\b(?:call|invoke|use)\b)\s*`?(record_task_feedback|save_work_strategy|manage_experience|list_experiences|read_task_experience|read_decision_experience)\b/i.exec(text);
   if (explicit) return explicit[1].toLowerCase();
-  if (/(?:删除|刪除|禁用|停用|修正|固定|置顶|取消固定|启用|啟用|忘掉|\b(?:delete|disable|edit|pin|unpin|enable|forget)\b).{0,40}(?:工作经验|工作經驗|这条经验|這條經驗|(?:模型|agent).{0,12}(?:评价|評價)|\bexperience\b|\bmem_[a-f0-9]{32}\b)/i.test(text)) return "manage_experience";
+  if (/(?:删除|刪除|禁用|停用|修正|固定|置顶|取消固定|启用|啟用|忘掉|\b(?:delete|disable|edit|pin|unpin|enable|forget)\b).{0,40}(?:工作经验|工作經驗|这条经验|這條經驗|(?:模型|agent).{0,12}(?:评价|評價)|\bexperience\b)/i.test(text)) return "manage_experience";
   return null;
+}
+
+function routeCurrentGoal(text) {
+  const continuation = continuationRequest(text);
+  const experience = continuation ? null : experienceRequest(text);
+  const memory = continuation || experience ? "" : memoryRequest(text);
+  const delegating = /\b(?:codex|antigravity)\b/i.test(text)
+    && /委托|委派|发给|發給|发送|發送|交给|交給|让|讓|\b(?:delegate|send|tell|assign|ask)\b/i.test(text);
+  const desktop = continuation || experience || memory || delegating ? null : classifyDesktop(text);
+  const directPlan = delegating && !continuation && !experience && !memory && !/prepare_decision_plan|先推荐|只推荐|只起草|draft only|recommendation only/i.test(text)
+    && /确认卡|批准卡|批准两步|一次批准|send_agent_message|approval card/i.test(text);
+  const decision = !directPlan && !experience && !memory && !desktop && (continuation || isDecisionRequest(text));
+  return { continuation, experience, memory, delegating, desktop, decision, directPlan };
 }
 
 const SECRET_KEY_RE = /^(?:api[_-]?key|access[_-]?key|secret(?:[_-]?access[_-]?key|[_-]?key)?|access[_-]?token|refresh[_-]?token|auth[_-]?token|api[_-]?token|private[_-]?key|client[_-]?secret|password|passwd|cookie|authorization|proxy[_-]?authorization|encryptedkey)$/i;
@@ -341,6 +355,7 @@ function createChatService({
   getWorkingContext = null,
   getDelegatedTask = null,
   listDelegatedTasks = null,
+  approvalStore = null,
   onFirstVisibleDelta = null,
   onStepActivity = null,
   onSendStarted = null,
@@ -423,15 +438,18 @@ function createChatService({
   function currentPlan(session) {
     const plan = session?.pendingPlan;
     if (!plan || plan.sessionId !== session.id || plan.branchId !== session.id || plan.expiresAt <= Date.now()) return null;
+    if (approvalStore?.getApproval(plan.id)) return null;
     const lastUser = session.messages.findLast(m => m.role === "user" && !m.planDecision);
     return lastUser && getMessageId(lastUser) === plan.userMessageId ? plan : null;
   }
+
+  const planVersion = plan => digest({ id: plan.id, toolName: plan.toolName, userMessageId: plan.userMessageId, confirmation: plan.confirmation });
 
   function withDelegationProgress(steps, session, message) {
     const plan = message?.planId ? currentPlan(session) : null;
     if (plan?.id === message?.planId && plan) {
       steps = steps.map(step => step.id === plan.stepId ? { ...step, status: "confirming", confirmation: {
-        ...plan.confirmation, planId: plan.id, chatSessionId: plan.sessionId,
+        ...plan.confirmation, planId: plan.id, chatSessionId: plan.sessionId, planVersion: planVersion(plan),
       } } : step);
     }
     if (!getDelegatedTask) return steps;
@@ -1130,18 +1148,19 @@ function createChatService({
     return updated;
   }
 
-  function respondToPlan(session, decision, text) {
+  function respondToPlan(session, decision, text, surface) {
     const plan = currentPlan(session);
     if (!plan || (decision === "approve" && plan.confirmation.action === "send_agent_message" && !plan.confirmation.sessionKey)) {
       return appendLocalExchange(session, text, isChinese()
         ? "没有可直接确认的计划。请说明要执行的操作，或在确认卡选择目标。"
         : "There is no unambiguous plan to confirm. Describe the operation or select its target on the card.");
     }
-    return resolvePlan(session, plan, { approved: decision === "approve" }, text);
+    return resolvePlan(session, plan, { approved: decision === "approve" }, { source: "user_message", surface }, text);
   }
 
-  function resolvePlan(session, plan, payload, decisionText) {
+  function resolvePlan(session, plan, payload, provenance, decisionText) {
     if (active) throw new ChatError("Stop the current reply before resolving a plan.");
+    if (typeof payload.approved !== "boolean") throw new ChatError("Choose Approve or Cancel explicitly.");
     const confirmation = { ...plan.confirmation };
     const toolName = plan.toolName || "send_agent_message";
     const tool = toolsRegistry?.[toolName];
@@ -1170,13 +1189,24 @@ function createChatService({
           ? { ...step, status: payload.approved ? "done" : "cancelled", stage: payload.approved ? "confirmed" : "cancelled" } : step) }
         : message),
     };
-    if (decisionText) updated.messages.push(localMessage("user", decisionText, { planDecision: true }));
+    const decisionMessage = decisionText ? localMessage("user", decisionText, { planDecision: true }) : null;
+    if (decisionMessage) updated.messages.push(decisionMessage);
     if (!payload.approved) {
       updated.messages.push(localMessage("assistant", isChinese() ? "委托计划已取消。" : "Delegation plan cancelled.",
         { planDecision: true, status: "done" }));
     }
-    // Consume the plan before any external action. A stale click and a typed
-    // approval can arrive together, but only the first sees an active plan.
+    const at = Date.now();
+    const approvedVersion = digest(confirmation);
+    // Persist the accepted input before any execution. Reopening the UI cannot
+    // replay it, even if the app stops before the chat update reaches disk.
+    if (approvalStore && !approvalStore.recordPlanDecision({
+      planId: plan.id, planVersion: planVersion(plan), approvedVersion, at,
+      sessionId: session.id, branchId: plan.branchId, userMessageId: plan.userMessageId,
+      decisionMessageId: decisionMessage?.id || null, stepId: plan.stepId, toolName,
+      ...provenance, decision: payload.approved ? "approved" : "cancelled",
+      expiresAt: at + (toolName === "send_agent_message" ? 24 * 60 : 30) * 60_000,
+      operations: payload.approved ? planOperations(confirmation) : {},
+    })) return session;
     updateSessionInPlace(updated);
     if (!payload.approved) {
       tool.onPlanClosed?.(confirmation, "User cancelled the plan.");
@@ -1191,7 +1221,7 @@ function createChatService({
     active = request;
     notifyChanged("plan-approved", { sessionId: session.id });
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(tool.timeoutMs || 42000)]);
-    const chatOrigin = { sessionId: session.id, branchId: session.id, userMessageId: plan.userMessageId, planId: plan.id,
+    const chatOrigin = { sessionId: session.id, branchId: plan.branchId, userMessageId: plan.userMessageId, planId: plan.id, approvedVersion,
       experienceAllowed: !session.temporary && !session.memoryDisabled };
     void Promise.resolve().then(() => tool.execute({}, {
       confirmation, originalRequest: plan.goal, signal, chatOrigin,
@@ -1216,17 +1246,20 @@ function createChatService({
     return updated;
   }
 
-  function confirmTool(payload) {
+  function confirmTool(payload, { surface, sessionId } = {}) {
     if (typeof payload?.planId === "string") {
       const session = findSession(payload.sessionId);
       const plan = currentPlan(session);
       if (!plan || plan.id !== payload.planId || plan.stepId !== payload.stepId) return;
-      return resolvePlan(session, plan, payload)?.id;
+      if (approvalStore && (sessionId !== session.id || !["studio", "companion"].includes(surface)
+          || !["pointer", "keyboard_or_accessibility"].includes(payload.activation)
+          || payload.planVersion !== planVersion(plan))) throw new ChatError("This confirmation card is no longer current. Reopen the plan to review it.");
+      return resolvePlan(session, plan, payload, { source: "confirmation_card", surface, activation: payload.activation })?.id;
     }
     const stepId = typeof payload?.stepId === "string" ? payload.stepId : "";
     const approved = payload?.approved === true;
     const resolver = pendingConfirmations.get(stepId);
-    if (!resolver) return;
+    if (!resolver || (approvalStore && active?.sessionId !== sessionId)) return;
     pendingConfirmations.delete(stepId);
     resolver(
       approved
@@ -1276,17 +1309,14 @@ function createChatService({
 
     const current = contextMessages.findLast((item) => item.role === "user");
     const latestUserText = current?.text || "";
-    const experienceIntent = experienceRequest(latestUserText);
-    const desktopIntent = experienceIntent ? null : classifyDesktop(latestUserText);
-    const delegationIntent = /\b(?:codex|antigravity)\b/i.test(latestUserText)
-      && /委托|委派|发给|發給|发送|發送|交给|交給|让|讓|\b(?:delegate|send|tell|assign|ask)\b/i.test(latestUserText);
-    const decisionIntent = !experienceIntent && !desktopIntent && isDecisionRequest(latestUserText);
-    const explicitPlanTool = /prepare_agent_followup/i.test(latestUserText) ? "prepare_agent_followup"
+    const { continuation, experience: experienceIntent, memory: memoryIntent, delegating: delegationIntent,
+      desktop: desktopIntent, decision: decisionIntent, directPlan } = routeCurrentGoal(latestUserText);
+    const explicitPlanTool = continuation ? "prepare_agent_followup"
       : /prepare_decision_plan/i.test(latestUserText) || /(?:制定|生成|创建|建立).{0,20}(?:可批准|确认卡|執行計畫|执行计划|结构化计划)/i.test(latestUserText)
         ? "prepare_decision_plan" : undefined;
-    const requiredDecisionTool = decisionIntent && !regenerate && !/只推荐|仅推荐|recommendation only/i.test(latestUserText)
-      ? explicitPlanTool : undefined;
-    const isolatedTask = desktopIntent || delegationIntent || decisionIntent || (experienceIntent && SIDE_EFFECT_TOOLS.has(experienceIntent));
+    const requiredDecisionTool = !regenerate && !/只推荐|仅推荐|recommendation only/i.test(latestUserText)
+      ? directPlan ? "send_agent_message" : decisionIntent ? explicitPlanTool : undefined : undefined;
+    const isolatedTask = desktopIntent || delegationIntent || decisionIntent || memoryIntent || (experienceIntent && SIDE_EFFECT_TOOLS.has(experienceIntent));
     const messages = buildChatMessages(contextMessages, current, { isolated: isolatedTask, remote: isRemoteEndpoint });
     const isTemporary = Boolean(session.temporary);
     const chatMemoryDisabled = isTemporary || session.memoryDisabled === true;
@@ -1466,9 +1496,13 @@ function createChatService({
     const decisionTools = new Set(["get_decision_context", "recommend_agent", "prepare_decision_plan", "prepare_agent_followup",
       "revoke_decision_authorization", "set_decision_preference", "list_decisions", "list_delegated_tasks",
       "search_agent_sessions", "list_agent_sessions", "list_agents", "get_agent_status", "list_agent_models", "list_projects", "get_task_result",
-      "get_work_summary", "get_quota", "search_memory", "list_memory", "list_experiences", "read_task_experience", "read_decision_experience",
-      "record_task_feedback", "save_work_strategy", "manage_experience", "control_runtime", "list_runtime_tasks", "send_agent_message"]);
-    const toolScope = experienceIntent ? EXPERIENCE_TOOLS : decisionIntent ? decisionTools : null;
+      "get_work_summary", "get_quota", "search_memory", "list_memory", "control_runtime", "list_runtime_tasks", "send_agent_message"]);
+    const toolScope = experienceIntent ? EXPERIENCE_TOOLS
+      : memoryIntent ? new Set([memoryIntent, "get_memory", "search_memory", "list_memory"])
+        : continuation || directPlan ? new Set([continuation ? "prepare_agent_followup" : "send_agent_message",
+          "get_decision_context", "list_delegated_tasks", "list_agent_sessions", "search_agent_sessions", "get_agent_status",
+          "list_agent_models", "list_projects", "get_quota"])
+          : decisionIntent ? decisionTools : null;
     const effectiveRegistry = desktopIntent ? desktopTools : regenerate
       ? (allowReadOnlyTools ? buildReadOnlyRegistry(toolsRegistry) : null)
       : toolScope ? Object.fromEntries(Object.entries(toolsRegistry || {}).filter(([key]) => toolScope.has(key))) : toolsRegistry;
@@ -1543,7 +1577,9 @@ function createChatService({
         },
         registry: effectiveRegistry,
         ...(desktopIntent ? { maxLoops: 7 } : {}),
-        ...(decisionIntent ? { decisionBudget: DECISION_LIMITS, requiredDecisionTool, maxLoops: DECISION_LIMITS.planningRounds } : {}),
+        ...(decisionIntent || directPlan ? { decisionBudget: DECISION_LIMITS, requiredDecisionTool, maxLoops: DECISION_LIMITS.planningRounds } : {}),
+        ...(memoryIntent === "update_memory" && !regenerate && !chatMemoryDisabled && effectiveRegistry.update_memory
+          ? { requiredDecisionTool: "update_memory" } : {}),
         ...(experienceIntent && SIDE_EFFECT_TOOLS.has(experienceIntent) && !regenerate && !chatMemoryDisabled
           && effectiveRegistry[experienceIntent] && (experienceIntent !== "manage_experience" || /\bmem_[a-f0-9]{32}\b/i.test(latestUserText))
           ? { requiredDecisionTool: experienceIntent } : {}),
@@ -1674,8 +1710,9 @@ function createChatService({
     const existing = requestedSessionId ? findSession(requestedSessionId) : null;
     if (opts.sessionId && !existing) throw new ChatError("Chat not found.");
     const decision = planDecision(text);
-    if (decision) return respondToPlan(existing, decision, text.trim());
-    const followUp = taskFollowUp(text);
+    if (decision) return respondToPlan(existing, decision, text.trim(), opts.surface === "studio" ? "studio" : "companion");
+    const goal = routeCurrentGoal(text);
+    const followUp = goal.decision || goal.experience || goal.memory || goal.delegating || goal.desktop ? null : taskFollowUp(text);
     if (followUp) {
       const response = answerTaskFollowUp(existing, followUp);
       if (response) return appendLocalExchange(existing, text.trim(), response);
@@ -1694,7 +1731,7 @@ function createChatService({
       role: "user",
       text: text.trim(),
       createdAt: Date.now(),
-      ...(!experienceRequest(text) && classifyDesktop(text) ? { executionIntent: "desktop" } : {}),
+      ...(goal.desktop ? { executionIntent: "desktop" } : {}),
       ...(!isRemoteEndpoint ? { localOnly: true } : {}),
     };
     const contextMessages = [...previous.messages, message];
