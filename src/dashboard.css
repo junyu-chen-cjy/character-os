@@ -246,6 +246,9 @@ html[data-platform="mac"] .top, html[data-platform="mac"] .side-drag { -webkit-a
 /* ── quotas page ── */
 .quotas-panel { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 26px 36px; align-items: start; }
 .qp-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.quota-analysis { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 12px; }
+.quota-analysis summary { cursor: pointer; font-weight: 600; }
+.quota-analysis p { margin: 10px 0 0; line-height: 1.6; }
 @media (max-width: 880px) { .quotas-panel { grid-template-columns: minmax(0, 1fr); } }
 .quota-summary { display: flex; flex-direction: column; gap: 12px; }
 .quota-section { padding: 6px 0; }

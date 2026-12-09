@@ -92,7 +92,19 @@ function normalizeRecord(data) {
     ttftMs: count(data.ttftMs),
     outcome: ["completed", "failed", "cancelled"].includes(data.outcome) ? data.outcome : null,
     retry: data.retry === true,
+    ...quotaDimensions(data),
   };
+}
+
+function quotaDimensions(row) {
+  const dimensions = {};
+  for (const key of ["quotaAccount", "quotaProfile", "quotaTurn"]) {
+    if (typeof row[key] === "string" && /^[a-f0-9]{32}$/.test(row[key])) dimensions[key] = row[key];
+  }
+  if (["standard", "fast", "other"].includes(row.quotaTier)) dimensions.quotaTier = row.quotaTier;
+  if (["delta", "last", "reset"].includes(row.quotaCounter)) dimensions.quotaCounter = row.quotaCounter;
+  if (row.quotaNonSubscription === true) dimensions.quotaNonSubscription = true;
+  return dimensions;
 }
 
 function summarize(records) {
@@ -138,6 +150,7 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
     onRecord, onChange: notifyChange });
   if (typeof onChange === "function") listeners.add(onChange);
   let version = 0;
+  let usageVersion = 0;
 
   function notifyChange(kind) {
     version += 1;
@@ -167,9 +180,11 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
         if (precedence.indexOf(existing.client) > precedence.indexOf(row.client)) row.client = existing.client;
       }
       for (const field of INPUTS) row.tokens[field] ??= existing.tokens[field];
+      Object.assign(row, { ...quotaDimensions(existing), ...quotaDimensions(row) });
       if (JSON.stringify(existing) === JSON.stringify(row)) return false;
     }
     records.set(row.id, row);
+    usageVersion++;
     if (INPUTS.some(key => row.tokens[key] !== null) && row.at >= (latest.get(row.agent)?.at ?? 0)) {
       latest.set(row.agent, row);
     }
@@ -180,6 +195,16 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
     }
     if (records.size > MAX_RECORDS + 1_000) prune();
     return true;
+  }
+
+  function annotateQuotaUsage(id, dimensions) {
+    const row = records.get(id);
+    if (!row) return;
+    const update = { ...row, ...quotaDimensions(dimensions) };
+    if (JSON.stringify(update) === JSON.stringify(row)) return;
+    records.set(id, update);
+    usageVersion++;
+    onRecord(update);
   }
 
   function prune() {
@@ -196,7 +221,10 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
       for (const row of oldest) records.delete(row.id);
       changed = true;
     }
-    if (changed) historyCache.clear();
+    if (changed) {
+      usageVersion++;
+      historyCache.clear();
+    }
   }
 
   function session(meta, at, fields = {}) {
@@ -553,7 +581,8 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
   const query = createTelemetryQueries({
     usage: () => records.values(), generation: generation.records, summarize, live, now, localDay, retentionDays: HISTORY_DAYS, accuracy: SOURCES,
   });
-  return { record: setRecord, session, visible, live, throughput, history, consumption, query, prune, subscribe, version: () => version };
+  return { record: setRecord, annotateQuotaUsage, quotaUsage: () => records.values(), usageVersion: () => usageVersion,
+    session, visible, live, throughput, history, consumption, query, prune, subscribe, version: () => version };
 }
 
 // A lightweight text-size estimate, applied only to observable streaming text.

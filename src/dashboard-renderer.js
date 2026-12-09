@@ -3456,6 +3456,54 @@ function summarizeProviderQuota(accountQuota, providerKey, now) {
 }
 
 let geminiStatusShown = false;
+let quotaAnalysisRequestedAt = 0;
+let quotaAnalysisPending = false;
+const quotaAnalysisDetails = document.getElementById("wsQuotaAnalysis");
+
+async function loadQuotaAnalysis() {
+  if (!quotaAnalysisDetails?.open || wsQuotasPanelEl?.hidden || quotaAnalysisPending
+      || Date.now() - quotaAnalysisRequestedAt < 60_000 || !window.dashboardAPI?.workspaceAction) return;
+  quotaAnalysisRequestedAt = Date.now();
+  quotaAnalysisPending = true;
+  const rows = document.getElementById("wsQuotaAnalysisRows");
+  const locale = i18nPayload?.lang || "en";
+  const zh = /^zh/i.test(locale);
+  const say = (chinese, english) => zh ? chinese : english;
+  const number = new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 });
+  try {
+    const report = await window.dashboardAPI.workspaceAction({ type: "get-quota-intelligence" });
+    if (report?.status !== "ok") throw new Error("Quota analysis unavailable");
+    const list = document.createDocumentFragment();
+    for (const item of report.windows) {
+      // The existing quota cards own live meter values. This section shows only calibration.
+      if (!item.current && !item.coverage.observations && !item.estimate) continue;
+      const row = document.createElement("p");
+      const title = document.createElement("strong");
+      title.textContent = `${item.name} · ${item.minutes === 300 ? say("5 小时", "5 hours") : say("周额度", "Weekly")}`;
+      const estimate = item.estimate;
+      const stats = [];
+      if (estimate?.tokensPerPercent?.gross) {
+        if (estimate.model) stats.push([estimate.model, estimate.effort].filter(Boolean).join(" / "));
+        stats.push(`≈ ${number.format(estimate.tokensPerPercent.gross.median)} token / 1%`);
+        if (estimate.fullCapacity?.gross) stats.push(`${say("完整", "Full")} ≈ ${number.format(estimate.fullCapacity.gross.median)}`);
+        if (estimate.remaining?.gross) stats.push(`${say("剩余", "Remaining")} ≈ ${number.format(estimate.remaining.gross.median)}`);
+      }
+      stats.push(say(`${item.coverage.validSamples} 个有效样本`, `${item.coverage.validSamples} usable samples`));
+      stats.push(estimate?.confidence === "moderate" ? say("中等可信度", "Moderate confidence")
+        : estimate?.confidence === "limited" ? say("可信度有限", "Limited confidence") : say("完整容量待校准", "Capacity calibrating"));
+      if (item.change === "possible_decrease" || item.change === "possible_increase") {
+        stats.push(say(`近期可能变化 ${item.changePercent}%`, `Possible recent change ${item.changePercent}%`));
+      }
+      row.append(title, document.createElement("br"), document.createTextNode(stats.join(" · ")));
+      list.append(row);
+    }
+    rows.replaceChildren(list.childNodes.length ? list : document.createTextNode(say("正在积累额度观测。", "Collecting quota observations.")));
+  } catch {
+    rows.textContent = say("暂时无法读取本机额度统计。", "Local quota statistics are unavailable.");
+  } finally {
+    quotaAnalysisPending = false;
+  }
+}
 
 async function runGeminiRead() {
   if (readingGeminiQuota || typeof window.dashboardAPI?.workspaceAction !== "function") return;
@@ -3704,6 +3752,11 @@ function renderWorkspaceChrome(sessions) {
   window.workspaceTelemetry?.show(showTelemetry ? "telemetry" : showTelemetryOverview ? "overview" : null, i18nPayload?.lang || "en");
   window.workspaceMemory?.show(showMemory, i18nPayload?.lang || "en");
   if (wsQuotasPanelEl) wsQuotasPanelEl.hidden = !showQuotasDetail;
+  if (quotaAnalysisDetails) {
+    const label = document.getElementById("wsQuotaAnalysisLabel");
+    label.textContent = /^zh/i.test(i18nPayload?.lang || "") ? "订阅额度分析" : "Subscription quota analysis";
+    if (showQuotasDetail) void loadQuotaAnalysis();
+  }
 
   if (wsQuotaTitleEl) wsQuotaTitleEl.textContent = wt("quotasTitle");
   if (wsReadGeminiQuota) {
@@ -3932,6 +3985,12 @@ function switchWorkspaceView(next, { persist = true, explicit = false } = {}) {
 }
 
 function initWorkspaceControls() {
+  quotaAnalysisDetails?.addEventListener("toggle", () => {
+    if (quotaAnalysisDetails.open) {
+      quotaAnalysisRequestedAt = 0;
+      void loadQuotaAnalysis();
+    }
+  });
   wsOpenGeminiUsage?.addEventListener("click", () => {
     void window.dashboardAPI?.workspaceAction({ type: "open-gemini-chat-usage" }).catch(() => {});
   });

@@ -57,18 +57,21 @@ function parseCliUsage(payload, capturedAt = Date.now()) {
   if (!Array.isArray(groups) || groups.length > 32) return null;
   const result = {};
   for (const [index, group] of groups.entries()) {
-    if (typeof group.name !== "string" || !Array.isArray(group.buckets)) continue;
+    const groupName = group?.display_name ?? group?.name;
+    if (typeof groupName !== "string" || !Array.isArray(group.buckets)) continue;
     for (const [bucketIndex, bucket] of group.buckets.entries()) {
-      const fraction = bucket.remaining_fraction;
-      if (typeof fraction !== "number" || fraction < 0 || fraction > 1) continue;
-      const id = typeof bucket.id === "string" ? bucket.id : "";
-      const window = bucket.window;
-      const windowMinutes = /weekly|7d/i.test(id) || window === "weekly" ? 10080
-        : /5h/i.test(id) || window === "5h" ? 300 : undefined;
+      const fraction = bucket?.remaining_fraction ?? bucket?.remaining?.remaining_fraction;
+      if (!Number.isFinite(fraction) || fraction < 0 || fraction > 1) continue;
+      const id = bucket.bucket_id ?? bucket.id ?? "";
+      const name = bucket.display_name ?? bucket.name ?? id;
+      const window = String(bucket.window ?? "").trim().toLowerCase();
+      const descriptor = `${id} ${name}`;
+      const windowMinutes = /weekly|7d/.test(window) || /weekly|7d/i.test(descriptor) ? 10080
+        : /^(5h|five.hour)$/.test(window) || /5h|five[ -]hour/i.test(descriptor) ? 300 : undefined;
       const resetAt = Date.parse(bucket.reset_time);
       const value = {
         usedPercent: 100 - fraction * 100, capturedAt,
-        groupLabel: group.name.slice(0, 100), bucketLabel: String(bucket.name || id).slice(0, 100),
+        groupLabel: groupName.slice(0, 100), bucketLabel: String(name).slice(0, 100),
         disabled: bucket.disabled === true,
       };
       if (windowMinutes) value.windowMinutes = windowMinutes;

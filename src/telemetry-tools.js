@@ -69,7 +69,7 @@ function approvedResult(_args, { confirmation } = {}) {
   return confirmation?.telemetryResult ?? status("Project names require user approval.");
 }
 
-function createTelemetryTools({ telemetry, getLive, getRegistrySnapshot, taskStore, getQuota }) {
+function createTelemetryTools({ telemetry, getLive, getRegistrySnapshot, taskStore, getQuota, getQuotaAnalysis }) {
   const { query } = telemetry;
   const summarize = args => query.summary(args, getLive());
   const history = args => query.usage({ ...args, view: args.view ?? "trend" });
@@ -191,7 +191,32 @@ function createTelemetryTools({ telemetry, getLive, getRegistrySnapshot, taskSto
         include_session_refs: { type: "boolean", description: "Include verified desktop session keys only when the user asked to inspect a transcript using the approval-gated read_session_history." } },
       approvedResult, withProjectNames(work, workNames)),
   ];
+  if (getQuotaAnalysis) {
+    tools.push(tool("query_quota_intelligence",
+      "Read measured subscription capacity, tokens per 1%, model and effort efficiency, remaining equivalent work, and possible historical changes. Call only for a relevant request. Report sample counts, confidence, unknowns and technical limits. Use history for increases or cuts, and models for explicit category or workload comparisons. Equivalent work is an empirical proxy. Short and weekly windows are independent limits.",
+      {
+        pool: enumText("Select exact pool or provider family.", ["all", "codex", "codex-spark", "antigravity",
+          "antigravity-gemini", "antigravity-claude-gpt", "gemini-chat"]),
+        window: enumText("Quota reset period.", ["all", "short", "weekly"]),
+        view: enumText("Select an analysis.", ["summary", "models", "history"]),
+        model: { type: "string", description: "Exact model identifier observed in telemetry." },
+        effort: { type: "string", description: "Exact recorded reasoning effort." },
+        tier: enumText("Native Codex service tier.", ["standard", "fast", "other"]),
+        task_type: { type: "string", description: "Declared goal capability or review step, when available." },
+        days: { type: "integer", minimum: 1, maximum: 365, description: "Observation interval in days, default 30." },
+        compare_days: { type: "integer", enum: [7, 30, 90], description: "Length of each comparison cohort." },
+        baseline_end: { type: "string", description: "Optional end date of a fixed historical comparison window, ISO 8601." },
+        expected_tokens: { type: "integer", minimum: 1, description: "Gross token budget for a similar workload." },
+        limit: { type: "integer", minimum: 1, maximum: 4, description: "Maximum cohorts per window." },
+      }, args => getQuotaAnalysis(args)));
+  }
   return Object.fromEntries(tools.map(item => [item.name, item]));
 }
 
-module.exports = { createTelemetryTools };
+function isQuotaAnalysisRequest(text) {
+  if (/\bquery_quota_intelligence\b/i.test(text)) return true;
+  const quota = /quota|allowance|subscription|配额|配額|额度|額度|订阅|訂閱/i.test(text);
+  return quota && /capacity|shrink|shrunk|reduc|cut\b|efficien|equiv|samples?|tokens?|remaining work|spend|trend|容量|缩水|縮水|效率|等效|样本|樣本|消耗|置信|可信|趋势|趨勢|还能|還能/i.test(text);
+}
+
+module.exports = { createTelemetryTools, isQuotaAnalysisRequest };

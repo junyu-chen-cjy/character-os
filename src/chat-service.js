@@ -21,6 +21,7 @@ const { digest, planOperations } = require("./agent-integration/dispatch-authori
 const { verifyOutputs } = require("./agent-integration/task-deliverables");
 const { parseReview } = require("./agent-integration/goal-evidence");
 const { isDecisionRequest, LIMITS: DECISION_LIMITS } = require("./decision-context");
+const { isQuotaAnalysisRequest } = require("./telemetry-tools");
 const { runAgentTurn } = require("./personal-agent-core");
 const { desktopIntent: classifyDesktop } = require("./computer-use/request-scope");
 const { chatUsage, createCharacterObserver } = require("./telemetry/character-api");
@@ -1435,6 +1436,9 @@ function createChatService({
         ? "prepare_decision_plan" : undefined;
     const requiredDecisionTool = !regenerate && !/只推荐|仅推荐|recommendation only/i.test(latestUserText)
       ? (autonomous ? "prepare_autonomous_goal" : collaboration || (directPlan ? "send_agent_message" : decisionIntent ? explicitPlanTool : undefined)) : undefined;
+    const quotaAnalysis = !regenerate && !desktopIntent && !delegationIntent && !collaboration && !autonomous && !goalControl
+      && !memoryIntent && !experienceIntent && !requiredDecisionTool && Boolean(toolsRegistry?.query_quota_intelligence)
+      && isQuotaAnalysisRequest(latestUserText);
     const isolatedTask = desktopIntent || delegationIntent || collaboration || autonomous || goalControl || decisionIntent || memoryIntent || (experienceIntent && SIDE_EFFECT_TOOLS.has(experienceIntent));
     const messages = buildChatMessages(contextMessages, current, { isolated: isolatedTask, remote: isRemoteEndpoint });
     const isTemporary = Boolean(session.temporary);
@@ -1615,7 +1619,7 @@ function createChatService({
     const decisionTools = new Set(["get_decision_context", "recommend_agent", "prepare_decision_plan", "prepare_agent_followup",
       "revoke_decision_authorization", "set_decision_preference", "list_decisions", "list_delegated_tasks",
       "search_agent_sessions", "list_agent_sessions", "list_agents", "get_agent_status", "list_agent_models", "list_projects", "get_task_result",
-      "get_work_summary", "get_quota", "search_memory", "list_memory", "control_runtime", "list_runtime_tasks", "send_agent_message"]);
+      "get_work_summary", "get_quota", "query_quota_intelligence", "search_memory", "list_memory", "control_runtime", "list_runtime_tasks", "send_agent_message"]);
     const toolScope = goalControl ? new Set(["control_autonomous_goal", "list_autonomous_goals"])
       : autonomous ? new Set(["prepare_autonomous_goal", "list_projects", "get_decision_context", "search_memory", "list_memory"])
       : collaboration ? new Set([collaboration, "list_chat_agent_tasks", "get_task_evidence"])
@@ -1624,7 +1628,7 @@ function createChatService({
         : continuation || directPlan ? new Set([continuation ? "prepare_agent_followup" : "send_agent_message", "list_chat_agent_tasks",
           "get_decision_context", "list_delegated_tasks", "list_agent_sessions", "search_agent_sessions", "get_agent_status",
           "list_agent_models", "get_agent_session_configuration", "list_projects", "get_quota"])
-          : decisionIntent ? decisionTools : null;
+          : decisionIntent ? decisionTools : quotaAnalysis ? new Set(["query_quota_intelligence"]) : null;
     const effectiveRegistry = desktopIntent ? desktopTools : regenerate
       ? (allowReadOnlyTools ? buildReadOnlyRegistry(toolsRegistry) : null)
       : toolScope ? Object.fromEntries(Object.entries(toolsRegistry || {}).filter(([key]) => toolScope.has(key))) : toolsRegistry;
@@ -1706,6 +1710,7 @@ function createChatService({
           onComputerUse: () => { request.computerUse = true; },
         },
         registry: effectiveRegistry,
+        ...(quotaAnalysis ? { requiredReadTool: "query_quota_intelligence" } : {}),
         ...(desktopIntent ? { maxLoops: 7 } : {}),
         ...(decisionIntent || directPlan || collaboration || autonomous || goalControl ? { decisionBudget: DECISION_LIMITS, requiredDecisionTool, maxLoops: DECISION_LIMITS.planningRounds } : {}),
         ...(memoryIntent === "update_memory" && !regenerate && !chatMemoryDisabled && effectiveRegistry.update_memory
@@ -1782,6 +1787,9 @@ function createChatService({
         }
         if (result?.decisionPlanMissing) {
           request.text += (request.text ? "\n\n" : "") + (zh ? "本轮未建立可批准计划。" : "No approval plan was created.");
+        }
+        if (result?.readEvidenceMissing) {
+          request.text = zh ? "本轮未能读取本机额度统计。" : "This turn could not read the local quota statistics.";
         }
         if (result?.decisionLimitReached) {
           request.text += (request.text ? "\n\n" : "") + (zh ? "本轮规划预算已达上限。没有新的获批投递。"

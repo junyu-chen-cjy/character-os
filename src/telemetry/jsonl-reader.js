@@ -77,9 +77,10 @@ function createJsonlReader({
       if (source.replayTail && (Number(cursor.generationReplayed) || 0) < replayVersion) {
         cursor.generationReplayed = replayVersion;
         const end = cursor.replay?.end ?? cursor.offset;
-        if (end > 0 && stat.mtimeMs >= now() - 48 * 3_600_000) {
-          const start = Math.max(0, end - source.replayTail);
-          cursor.replay = { end, state: source.replaySeed?.(cursor.state) ?? {} };
+        if (end > 0 && stat.mtimeMs >= now() - (source.replayMaxAge ?? 48 * 3_600_000)) {
+          const start = source.replayFromStart ? 0 : Math.max(0, end - source.replayTail);
+          cursor.replay = { end, generationAt: stat.mtimeMs >= now() - 48 * 3_600_000
+            ? Math.max(0, end - source.replayTail) : end, state: source.replaySeed?.(cursor.state) ?? {} };
           cursor.offset = start;
           cursor.discard = start > 0;
           cursor.boundary = null;
@@ -107,7 +108,8 @@ function createJsonlReader({
           const line = bytes.toString("utf8", processed, end);
           if (cursor.replay) {
             const { replay } = cursor;
-            replay.state = source.onLine(file, replay.state, line, { replay: true }) ?? replay.state;
+            replay.state = source.onLine(file, replay.state, line, { replay: true,
+              quotaOnly: cursor.offset + processed < replay.generationAt }) ?? replay.state;
           } else {
             cursor.state = source.onLine(file, cursor.state, line) ?? cursor.state;
           }

@@ -77,8 +77,9 @@ function normalizeWindowBucket(raw, fallbackWindowMinutes, capturedAt) {
 // Parse official `account/rateLimits/read` JSON-RPC result into the store's codexQuota group shape.
 function parseCodexAppServerRateLimits(result, capturedAt = Date.now()) {
   if (!result || typeof result !== "object") return null;
-  const limits = result.rateLimits || result.rateLimitsByLimitId?.codex;
+  const limits = result.rateLimitsByLimitId?.codex || result.rateLimits;
   if (!limits || typeof limits !== "object") return null;
+  if (limits.limitId && limits.limitId !== "codex") return null;
 
   const group = {};
   const primary = normalizeWindowBucket(limits.primary, 300, capturedAt);

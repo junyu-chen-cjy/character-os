@@ -6,6 +6,7 @@ const { isCodexDesktopOriginator } = require("../../hooks/codex-originator");
 const { HISTORY_DAYS, ACTIVE_MS, RECENT_STEP_ACTIVE_MS, count, estimateVisibleTokens, stamp, fingerprint, label, projectFromPath, sourceMetric, tokenCounts } = require("./core");
 const { directories } = require("./jsonl-reader");
 const { mergeWindows } = require("./generation");
+const { codexObservations } = require("./quota-observations");
 
 const ROLLOUT = /^rollout-.*-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl$/i;
 const MAX_AGE = HISTORY_DAYS * 86_400_000 + 2 * 86_400_000;
@@ -136,7 +137,9 @@ function attribution(rawId, state) {
     project: state.project, projectId: state.projectId };
 }
 
-function ingestCodex(telemetry, rawId, state, event, { replay = false } = {}) {
+function ingestCodex(telemetry, rawId, state, event, {
+  replay = false, quotaOnly = false, quotaProfile, observeQuota,
+} = {}) {
   const at = stamp(event.timestamp);
   const payload = event.payload;
   if (at === null || !payload || state.rejected) return state;
@@ -144,25 +147,53 @@ function ingestCodex(telemetry, rawId, state, event, { replay = false } = {}) {
     if (String(payload.id || "").toLowerCase() !== rawId.toLowerCase()) return { rejected: true };
     return { ...state, ...projectFromPath(payload.cwd),
       client: isCodexDesktopOriginator(payload.originator) ? "codex-desktop" : "codex-cli",
-      limit: count(payload.context_window) };
+      limit: count(payload.context_window),
+      quotaAccount: payload.account_scoped === true && payload.model_provider === "openai"
+        && typeof payload.creator_account_id === "string" && payload.creator_account_id.length > 0
+        ? fingerprint("codex-account", payload.creator_account_id) : null,
+      quotaNonSubscription: Boolean(payload.model_provider && payload.model_provider !== "openai") };
   }
   const kind = payload.type;
   if (payload.thread_id && String(payload.thread_id).toLowerCase() !== rawId.toLowerCase()) return state;
   if (event.type === "turn_context" || kind === "thread_settings_applied") {
     const settings = payload.thread_settings || payload;
+    const serviceTier = settings.service_tier;
+    const quotaTier = serviceTier === "fast" || serviceTier === "priority" ? "fast"
+      : serviceTier === "default" || serviceTier === "standard" || (Object.hasOwn(settings, "service_tier") && serviceTier === null)
+        ? "standard" : serviceTier ? "other" : state.quotaTier;
     return { ...state, ...projectFromPath(settings.cwd),
       model: label(settings.model) || state.model,
-      effort: label(settings.reasoning_effort ?? settings.effort) || state.effort };
+      effort: label(settings.reasoning_effort ?? settings.effort) || state.effort,
+      quotaTier, quotaTurnId: label(payload.turn_id) || state.quotaTurnId };
   }
 
   const meta = attribution(rawId, state);
   const { sessionId } = meta;
-  const generation = codexGeneration(telemetry, meta, state, event, at, replay);
+  const usageMeta = {
+    quotaProfile, quotaAccount: state.quotaAccount, quotaTier: state.quotaTier,
+    quotaNonSubscription: state.quotaNonSubscription,
+    quotaTurn: (payload.turn_id || state.quotaTurnId)
+      ? fingerprint(sessionId, "turn", payload.turn_id || state.quotaTurnId) : null,
+  };
+  if (kind === "token_count" && payload.rate_limits && observeQuota) {
+    for (const row of codexObservations(payload.rate_limits, { ...meta, ...usageMeta, at })) observeQuota(row);
+  }
+  if (replay && event.type === "token_usage_record" && payload.response_id) {
+    telemetry.annotateQuotaUsage?.(fingerprint(sessionId, "response", payload.response_id), usageMeta);
+  }
+  if (replay && kind === "token_count" && payload.info) {
+    const total = codexTokens(payload.info.total_token_usage);
+    const quotaCounter = !state.cumulative ? "last" : total.total < state.cumulative.total ? "reset" : "delta";
+    telemetry.annotateQuotaUsage?.(fingerprint(sessionId, "cumulative", at, total), { ...usageMeta, quotaCounter });
+    if (total.total !== null) state = { ...state, cumulative: total };
+  }
+  const generation = quotaOnly ? state.generation : codexGeneration(telemetry, meta, state, event, at, replay);
   if (generation !== state.generation) state = { ...state, generation };
   if (replay || event.type === "response_item") return state;
   if (kind === "task_started") {
     telemetry.session(meta, at, { active: true, resetStream: true });
     return { ...state, limit: count(payload.model_context_window) ?? state.limit, active: true,
+      quotaTurnId: label(payload.turn_id) || state.quotaTurnId,
       latestAt: at, completedAverage: null, ttft: null };
   }
   if (kind === "task_complete" || kind === "turn_aborted") {
@@ -190,7 +221,7 @@ function ingestCodex(telemetry, rawId, state, event, { replay = false } = {}) {
     const tokens = codexTokens(payload.usage);
     const total = codexTokens(payload.thread_token_usage);
     if (tokens.total !== null) telemetry.record({ ...meta,
-      id: fingerprint(sessionId, "response", payload.response_id), at, tokens, source: USAGE_SOURCE, scope: "request" });
+      ...usageMeta, id: fingerprint(sessionId, "response", payload.response_id), at, tokens, source: USAGE_SOURCE, scope: "request" });
     const usage = sourceMetric(tokens, USAGE_SOURCE, at, "request");
     telemetry.session(meta, at, {
       active: state.active,
@@ -208,7 +239,8 @@ function ingestCodex(telemetry, rawId, state, event, { replay = false } = {}) {
   const matchesNative = total.total !== null && total.total === state.nativeTotal;
   const delta = matchesNative ? null : cumulativeDelta(state.cumulative, total, last);
   if (delta) {
-    telemetry.record({ ...meta, id: fingerprint(sessionId, "cumulative", at, total), at,
+    const quotaCounter = !state.cumulative ? "last" : total.total < state.cumulative.total ? "reset" : "delta";
+    telemetry.record({ ...meta, ...usageMeta, quotaCounter, id: fingerprint(sessionId, "cumulative", at, total), at,
       tokens: delta, source: USAGE_SOURCE, scope: "counter-delta" });
   }
   const window = count(info.model_context_window) ?? state.limit ?? null;
@@ -228,7 +260,7 @@ function ingestCodex(telemetry, rawId, state, event, { replay = false } = {}) {
     cumulative: total.total === null ? state.cumulative : total };
 }
 
-function codexSources(profiles, telemetry, now = Date.now) {
+function codexSources(profiles, telemetry, now = Date.now, observeQuota) {
   return profiles.flatMap(profile => ["sessions", "archived_sessions"].map(directory => {
     const root = path.join(profile.home, directory);
     const seenDirectories = new Map();
@@ -272,9 +304,13 @@ function codexSources(profiles, telemetry, now = Date.now) {
     return {
       root,
       replayTail: 8 * 1024 * 1024,
-      replayVersion: 2,
-      replaySeed: ({ client, model, effort, project, projectId }) => ({ client, model, effort, project, projectId }),
-      finishReplay: (state, replayState) => ({ ...state, generation: replayState.generation }),
+      replayVersion: observeQuota ? 3 : 2,
+      replayFromStart: Boolean(observeQuota),
+      replayMaxAge: observeQuota ? MAX_AGE : undefined,
+      replaySeed: ({ client, model, effort, project, projectId }) => observeQuota ? {} : ({ client, model, effort, project, projectId }),
+      finishReplay: (state, replayState) => ({ ...state, generation: replayState.generation,
+        ...(observeQuota ? { quotaAccount: replayState.quotaAccount, quotaTier: replayState.quotaTier,
+          quotaTurnId: replayState.quotaTurnId, quotaNonSubscription: replayState.quotaNonSubscription } : {}) }),
       async discover() {
         const found = await discover(root, 0, !scannedOnce);
         if (found.length) scannedOnce = true;
@@ -306,7 +342,8 @@ function codexSources(profiles, telemetry, now = Date.now) {
         }
         let event;
         try { event = JSON.parse(line); } catch { return state; }
-        return ingestCodex(telemetry, ROLLOUT.exec(path.basename(file))[1], state, event, options);
+        return ingestCodex(telemetry, ROLLOUT.exec(path.basename(file))[1], state, event,
+          { ...options, quotaProfile: fingerprint("codex-profile", profile.id), observeQuota });
       },
     };
   }));

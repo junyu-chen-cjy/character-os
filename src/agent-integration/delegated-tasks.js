@@ -219,6 +219,7 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
     }
     const t = {
       ...details,
+      ...(goal ? { quotaTaskType: goal.action.purpose === "review" ? "review" : goal.scope.capability } : {}),
       ...(dispatchReceipt ? { dispatchReceipt } : {}),
       ...(details.handoff ? { handoffExpiresAt: approval?.expiresAt ?? at + 24 * 60 * 60_000 } : {}),
       taskId: randomUUID(), client: session.clientId, sessionKey: taskSessionKey,
@@ -361,9 +362,16 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
     return true;
   }
   const listDecisions = () => load().filter(t => t.kind === "decision").reverse();
+  const listQuotaTurns = since => load().flatMap(task => {
+    const execution = task.observedExecution;
+    if (task.client !== "codex" || task.stage !== "completed" || !task.sessionId || !task.turnId
+        || !task.quotaTaskType || !(execution?.startedAt >= since) || !(execution.completedAt >= execution.startedAt)) return [];
+    return [{ sessionId: task.sessionId, turnId: task.turnId, type: task.quotaTaskType,
+      startedAt: execution.startedAt, completedAt: execution.completedAt }];
+  });
   return { begin, captureBaseline, captureWatch, update, list, refresh, pending, stop, claimHandoff, attachHandoff,
     revokeHandoff, listDecisions, listGoals, get, append, runtimeSettings, getApproval, recordPlanDecision, requireAuthorization,
-    watchHandoffAbort, recoverInterruptedDispatches, claimControl, finishControl };
+    watchHandoffAbort, recoverInterruptedDispatches, claimControl, finishControl, listQuotaTurns };
 }
 
 module.exports = { createDelegatedTasks };

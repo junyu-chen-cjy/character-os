@@ -2513,6 +2513,16 @@ const telemetryStore = createTelemetryStore({
   onError: () => console.warn("Character OS: telemetry history storage unavailable."),
 });
 const telemetry = createTelemetry({ onRecord: telemetryStore.record });
+const { createQuotaIntelligence } = require("./telemetry/quota-intelligence");
+const { groupObservations } = require("./telemetry/quota-observations");
+const quotaIntelligence = createQuotaIntelligence({
+  store: telemetryStore, telemetry,
+  getQuotas: () => _state.getAccountQuotaSnapshot(),
+  getCompletedTurns: since => taskStore.listQuotaTurns(since),
+});
+function recordQuotaGroup(group, source) {
+  for (const row of groupObservations(group, source)) quotaIntelligence.observe(row);
+}
 const { createMemoryCore } = require("./memory/core");
 const { createMemoryExtractor } = require("./memory/extractor");
 const { createMemoryConsolidator } = require("./memory/consolidator");
@@ -2551,7 +2561,8 @@ async function exportMemoryBundleWithDialog(parentWin = null) {
   return { status: "ok", cancelled: false, filePath: result.filePath };
 }
 const telemetryReader = createJsonlReader({
-  sources: [...codexSources(codexProfiles, telemetry), ...antigravitySources(telemetry), ...antigravityGenerationSources(telemetry)],
+  sources: [...codexSources(codexProfiles, telemetry, Date.now, quotaIntelligence.observe),
+    ...antigravitySources(telemetry), ...antigravityGenerationSources(telemetry)],
   loadCursor: telemetryStore.loadCursor,
   saveCursor: telemetryStore.saveCursor,
 });
@@ -2642,6 +2653,7 @@ const _stateCtx = {
     const geminiEntry = snapshot?.accountQuota?.find((s) => s && s.geminiChatQuota && s.geminiChatQuota.lastSeenAt);
     if (geminiEntry) {
       quotaRefreshManager?.noteExternalObservation("geminiChat", geminiEntry.geminiChatQuota.lastSeenAt);
+      recordQuotaGroup(geminiEntry.geminiChatQuota.group, "gemini-browser");
     }
     reconcilePowerSaveBlocker();
     broadcastDashboardSessionSnapshot(snapshot);
@@ -4952,6 +4964,7 @@ const decisionContext = require("./decision-context").createDecisionContext({
     return { model: profile.model, effort: profile.effort || null, source: "selected Character OS profile" };
   },
   getExperienceRanker: experienceCore.ranker,
+  getQuotaAdvisory: quotaIntelligence.advisory,
   getPerformance: () => telemetry.query.generation({ period: "7d",
     group_by: "model_effort", include_live: false, limit: 8 }).ttft?.items || [],
 });
@@ -4960,6 +4973,7 @@ const autonomousGoals = require("./agent-integration/autonomous-goals").createAu
   nudge: () => characterRuntime.nudge(),
   planRound: request => chatService.planBackgroundGoal(request),
   quotaPoolFor: (client, model) => ({ codex: codexAdapter, antigravity: antigravityAdapter }[client]?.quotaPoolForModel?.(model)),
+  refreshQuota: clients => Promise.allSettled(clients.map(id => quotaRefreshManager?.refreshSource(id, { reason: "project-round" }))),
 });
 const personalAgentTools = {
   ...autonomousGoals.tools,
@@ -4985,6 +4999,7 @@ const personalAgentTools = {
     getRegistrySnapshot: () => agentRegistry.refresh(),
     taskStore,
     getQuota: localAgentTools.get_quota.execute,
+    getQuotaAnalysis: quotaIntelligence.report,
   }),
   ...require("./memory/tools").createMemoryTools({ memoryCore }),
 };
@@ -5717,12 +5732,18 @@ const { createCodexQuotaRefresh } = require("./codex-app-server-quota");
 const { createQuotaRefreshManager } = require("./quota-refresh-manager");
 
 const refreshCodexQuota = createCodexQuotaRefresh({
-  publish: (codexQuota) => _state.updateAccountQuota(null, { codexQuota }),
+  publish(codexQuota) {
+    recordQuotaGroup(codexQuota, "codex-app-server");
+    _state.updateAccountQuota(null, { codexQuota });
+  },
 });
 const refreshAntigravityCli = createCliQuotaRefresh({
-  publish: antigravityCliQuota => _state.updateAccountQuota(ANTIGRAVITY_CLI_SOURCE, {
-    displayHost: "Antigravity CLI /usage", antigravityCliQuota,
-  }),
+  publish(antigravityCliQuota) {
+    recordQuotaGroup(antigravityCliQuota, "agy-cli");
+    _state.updateAccountQuota(ANTIGRAVITY_CLI_SOURCE, {
+      displayHost: "Antigravity CLI /usage", antigravityCliQuota,
+    });
+  },
 });
 const canReadQuotaAccessibility = () => systemPreferences.isTrustedAccessibilityClient(false);
 const systemIdleStateForQuota = () => powerMonitor.getSystemIdleState(30);
@@ -5730,10 +5751,10 @@ const refreshGeminiAntigravityQuota = isMac ? createAntigravityUsageRefresh({
   isTrusted: canReadQuotaAccessibility,
   getPrevious: () => _state.buildSessionSnapshot().accountQuota
     .find(source => source.sourceKey === GEMINI_ANTIGRAVITY_QUOTA_SOURCE)?.antigravityQuota?.group,
-  publish: (antigravityQuota) => _state.updateAccountQuota(GEMINI_ANTIGRAVITY_QUOTA_SOURCE, {
-    displayHost: "Gemini App",
-    antigravityQuota,
-  }),
+  publish(antigravityQuota) {
+    recordQuotaGroup(antigravityQuota, "antigravity-panel");
+    _state.updateAccountQuota(GEMINI_ANTIGRAVITY_QUOTA_SOURCE, { displayHost: "Gemini App", antigravityQuota });
+  },
 }) : null;
 const refreshGeminiChatAccessibility = isMac ? createGeminiChatQuotaRefresh({
   isTrusted: canReadQuotaAccessibility,
@@ -5789,6 +5810,7 @@ app.on("before-quit", () => {
 
 async function runWorkspaceActionFromDashboard(payload) {
   const type = typeof payload.type === "string" ? payload.type : "";
+  if (type === "get-quota-intelligence") return quotaIntelligence.report({ days: 30, compare_days: 7 });
   if (type === "get-telemetry") {
     if (payload.nudge !== false) telemetryReader.nudge({ discover: true });
     const range = typeof payload.range === "string" ? payload.range
@@ -6864,8 +6886,8 @@ if (!gotTheLock) {
       filePath: path.join(app.getPath("userData"), "windows-process-chain-shadow.log"),
     });
     createWindow();
+    telemetryStore.open(telemetry, quotaIntelligence.maintain);
     quotaRefreshManager?.start();
-    telemetryStore.open(telemetry);
     memoryCore.open();
     telemetryReader.start();
     void agentRegistry.refresh({ force: true }).catch(() => {});

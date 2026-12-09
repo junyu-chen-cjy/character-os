@@ -5,6 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { execFile, spawn } = require("node:child_process");
 const { findCodexBinary } = require("../codex-app-server-quota");
+const { codexPool } = require("../telemetry/quota-observations");
 
 const { promisify } = require("node:util");
 const { isPersistedCodexTranscript } = require("../codex-session-persistence");
@@ -824,7 +825,7 @@ function createCodexAdapter({
     id: CODEX_CLIENT_ID,
     name: "Codex",
     bundleId: CODEX_BUNDLE_ID,
-    quotaPoolForModel: () => "codex",
+    quotaPoolForModel: model => codexPool(model) || "codex",
     searchThreads,
     listModels,
     canControlRunningTurn: hasSharedCodexDaemon,

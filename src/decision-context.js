@@ -5,6 +5,7 @@ const CAPABILITIES = ["coding", "frontend", "review", "project_status", "compute
 const LIMITS = Object.freeze({ planningRounds: 5, outputTokensPerRound: 1800, estimatedInputTokens: 72000,
   externalDispatches: 1, replans: 2, authorizationMinutes: 30 });
 const { readCheckpoint } = require("./agent-integration/delegation-handoff");
+const { codexPool } = require("./telemetry/quota-observations");
 
 const normalized = value => String(value || "").trim().toLowerCase();
 const equal = (a, b) => normalized(a) === normalized(b);
@@ -35,7 +36,11 @@ function statusOf(task) {
   return { state: "waiting", reason: task.stage };
 }
 
-function createDecisionContext({ registry, capabilities, models, getCharacterModel, getPerformance, getExperienceRanker, store, now = Date.now }) {
+function createDecisionContext({ registry, capabilities, models, getCharacterModel, getPerformance, getExperienceRanker,
+  getQuotaAdvisory, store, now = Date.now }) {
+  function quotaAdvisory(candidate, capability) {
+    try { return getQuotaAdvisory?.({ ...candidate, pool: candidate.quotaPool, capability }) ?? []; } catch { return []; }
+  }
   async function collect(args = {}, { inspectModels = false } = {}) {
     const at = now();
     const [snapshot, clients] = await Promise.all([registry.refresh(), capabilities()]);
@@ -67,8 +72,8 @@ function createDecisionContext({ registry, capabilities, models, getCharacterMod
       const model = args.model || selected || null;
       const matchingPrefs = preferences.filter(p => p.client === client.id && (!p.model || equal(p.model, model)));
       const pools = quotaEvidence((client.quotaPools || []).filter(p => !poolFilter || equal(p.id, poolFilter)), at);
-      // Pool-to-model mapping is only verified for Codex's single pool, or when the user names a pool.
-      const applicable = client.id === "codex" || poolFilter ? pools : [];
+      const quotaPool = poolFilter || (client.id === "codex" ? codexPool(model) || "codex" : null);
+      const applicable = pools.filter(p => p.id === quotaPool);
       const quotaState = applicable.some(p => p.state === "available") ? "available"
         : applicable.length && applicable.every(p => p.state === "exhausted") ? "exhausted" : "unknown";
       const required = args.capability || "coding";
@@ -88,10 +93,12 @@ function createDecisionContext({ registry, capabilities, models, getCharacterMod
         poolFilter && !pools.length && "different_quota_pool",
         !eligibleCapability && "computer_use_not_verified_or_user_declared",
       ].filter(Boolean);
+      const effort = args.effort || session?.currentModel?.effort || session?.effort || null;
+      const quotaAnalysis = quotaAdvisory({ client: client.id, model, effort, quotaPool }, required);
       return { client: client.id, status: client.status, workStatus: client.workStatus, session: session && {
         key: session.key, project: session.projectName, cwd: session.cwd, status: session.status,
         currentModel: session.currentModel || (selected ? { model: selected, effort: session.effort || null } : null),
-      }, model, effort: args.effort || session?.currentModel?.effort || null, modelState,
+      }, model, effort, modelState, quotaPool, quotaAnalysis,
       models: rows.slice(0, 10), catalogCanSelect: catalog?.status === "ok" && !catalog.requiresExecutionVerification, quotaState, pools, preferences: userFit, exclusions,
       limits: client.id === "antigravity" ? ["reply_may_not_prove_completion", "model_menu_can_require_live_verification"] : [],
       controls: client.controls, capabilityEvidence: { native: client.taskTypes, userDeclared: userFit } };
@@ -131,7 +138,11 @@ function createDecisionContext({ registry, capabilities, models, getCharacterMod
             : [...new Set([null, ...model.efforts.slice(0, 6)])];
           for (const effort of efforts) {
             if (equal(modelName, base.model) && equal(effort, base.effort)) continue;
+            const quotaPool = base.client === "codex" ? codexPool(modelName) || "codex" : base.quotaPool;
+            const quotaState = base.pools.find(pool => pool.id === quotaPool)?.state ?? "unknown";
+            if (quotaState === "exhausted" || (args.pool && !equal(args.pool, quotaPool))) continue;
             const variant = { ...base, model: modelName, effort, modelState: "advertised", applyModel: true,
+              quotaPool, quotaState, quotaAnalysis: quotaAdvisory({ client: base.client, model: modelName, effort, quotaPool }, args.capability),
               preferences: (context.preferences || []).filter(p => p.client === base.client && (!p.model || equal(p.model, modelName))) };
             const ranking = rankExperience(variant, args);
             if (ranking.score > Math.max(0, experience.get(base).score)) alternatives.push({ variant, ranking });
@@ -178,10 +189,11 @@ function createDecisionContext({ registry, capabilities, models, getCharacterMod
         experience.get(c).refs.map(ref => ({ ...ref, candidate: c.client, model: c.model, effort: c.effort, score: experience.get(c).score }))),
       note: "Quota is an account observation. Telemetry describes measured performance, not capability, price or quality." };
   }
-  return { collect, rank };
+  return { collect, rank, quotaAdvisory };
 }
 
 function isDecisionRequest(text) {
+  if (/(?:为什么|為什麼|为啥).{0,16}(?:选择|選擇|选了|選了|路由).{0,12}(?:agent|codex|antigravity|执行者|執行者)|\bwhy did you (?:choose|select|route).{0,32}(?:agent|codex|antigravity)\b/i.test(text)) return true;
   return /(?:规划|規劃|制定.{0,12}(?:计划|計畫)|结构化.{0,8}(?:方案|计划)|結構化.{0,8}(?:方案|計畫)|执行计划|執行計畫|选择.{0,12}(?:执行者|模型|档位)|合适的\s*(?:agent|模型)|推荐.{0,12}(?:执行者|agent|模型)|追加.{0,12}(?:步骤|步驟|接续|接續)|prepare_decision_plan|prepare_agent_followup|revoke_decision_authorization|recommend_agent|接手|接续|接續|重新规划|继续推进|继续推進|剩余额度.{0,10}安排|下一步|\b(?:plan|replan|handoff|recommend an agent|choose an agent|next step)\b)/i.test(text);
 }
 

@@ -8,11 +8,14 @@ const { GENERATION_LIMIT } = require("./generation");
 const MAX_CURSORS = 10_000;
 const FLUSH_MS = 2000;
 const PRUNE_MS = 60 * 60_000;
+const DAY = 86_400_000;
+const quotaRetention = { quota_observations: [32, 160_000], quota_cycles: [400, 24_000] };
 
 function createTelemetryStore({ directory, now = Date.now, onError = () => {} }) {
   const records = new Map();
   const generation = new Map();
   const cursors = new Map();
+  const quota = new Map(Object.keys(quotaRetention).map(table => [table, new Map()]));
   let db;
   let statements;
   let timer;
@@ -26,7 +29,7 @@ function createTelemetryStore({ directory, now = Date.now, onError = () => {} })
     onError();
   }
 
-  function open(core) {
+  function open(core, maintainQuota = () => {}) {
     try {
       const { DatabaseSync } = require("node:sqlite");
       fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -56,13 +59,27 @@ function createTelemetryStore({ directory, now = Date.now, onError = () => {} })
         oldCursors: db.prepare("DELETE FROM cursors WHERE at < ?"),
         extraCursors: db.prepare("DELETE FROM cursors WHERE id IN (SELECT id FROM cursors ORDER BY at DESC LIMIT -1 OFFSET ?)"),
       };
+      for (const table of quota.keys()) {
+        db.exec(`CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY, at INTEGER NOT NULL, payload TEXT NOT NULL);
+          CREATE INDEX IF NOT EXISTS ${table}_at ON ${table}(at)`);
+        statements[table] = {
+          write: db.prepare(`INSERT OR REPLACE INTO ${table} VALUES (?, ?, ?)`),
+          read: db.prepare(`SELECT id, payload FROM ${table} WHERE at >= ? ORDER BY at`),
+          old: db.prepare(`DELETE FROM ${table} WHERE at < ?`),
+          extra: db.prepare(`DELETE FROM ${table} WHERE id IN (SELECT id FROM ${table} ORDER BY at DESC LIMIT -1 OFFSET ?)`),
+        };
+      }
       flush();
       for (const table of ["usage", "generation"]) {
         for (const row of db.prepare(`SELECT payload FROM ${table} ORDER BY at`).iterate()) {
           try { core.record(JSON.parse(row.payload), { restore: true }); } catch {}
         }
       }
-      pruneTimer = setInterval(() => { core.prune(); flush(); }, PRUNE_MS);
+      pruneTimer = setInterval(() => {
+        try { maintainQuota(); } catch { warn(); }
+        core.prune();
+        flush();
+      }, PRUNE_MS);
       pruneTimer.unref?.();
     } catch {
       try { db?.close(); } catch {}
@@ -75,12 +92,16 @@ function createTelemetryStore({ directory, now = Date.now, onError = () => {} })
     clearTimeout(timer);
     timer = undefined;
     if (!db || !statements) return;
-    if (!records.size && !generation.size && !cursors.size && now() < nextPrune) return;
+    if (!records.size && !generation.size && !cursors.size && ![...quota.values()].some(map => map.size)
+        && now() < nextPrune) return;
     try {
       db.exec("BEGIN IMMEDIATE");
       for (const [id, row] of records) statements.write.run(id, row.at, JSON.stringify(row));
       for (const [id, row] of generation) statements.writeGeneration.run(id, row.at, JSON.stringify(row));
       for (const [id, cursor] of cursors) statements.writeCursor.run(id, cursor.at, JSON.stringify(cursor));
+      for (const [table, rows] of quota) {
+        for (const [id, row] of rows) statements[table].write.run(id, row.at, JSON.stringify(row));
+      }
       const shouldPrune = now() >= nextPrune;
       if (shouldPrune) {
         statements.oldRecords.run(localDay(now(), -HISTORY_DAYS + 1));
@@ -89,12 +110,17 @@ function createTelemetryStore({ directory, now = Date.now, onError = () => {} })
         statements.extraGeneration.run(GENERATION_LIMIT);
         statements.oldCursors.run(localDay(now(), -HISTORY_DAYS - 2));
         statements.extraCursors.run(MAX_CURSORS);
+        for (const [table, [days, limit]] of Object.entries(quotaRetention)) {
+          statements[table].old.run(now() - days * DAY);
+          statements[table].extra.run(limit);
+        }
       }
       db.exec("COMMIT");
       if (shouldPrune) nextPrune = now() + PRUNE_MS;
       records.clear();
       generation.clear();
       cursors.clear();
+      for (const rows of quota.values()) rows.clear();
     } catch {
       try { db.exec("ROLLBACK"); } catch {}
       warn();
@@ -107,7 +133,7 @@ function createTelemetryStore({ directory, now = Date.now, onError = () => {} })
     if (map.size > limit) {
       // Dropping cursors forces a reread after an extended disk outage.
       // Dropping a usage row while saving its cursor could lose that usage.
-      if (map !== cursors) cursors.clear();
+      if (map === records || map === generation) cursors.clear();
       map.delete(map.keys().next().value);
     }
     timer ??= setTimeout(flush, FLUSH_MS);
@@ -119,6 +145,21 @@ function createTelemetryStore({ directory, now = Date.now, onError = () => {} })
     flush,
     record: row => row.kind === "generation" ? queue(generation, row.id, row, GENERATION_LIMIT)
       : queue(records, row.id, row, MAX_RECORDS),
+    saveQuota(table, row) {
+      queue(quota.get(table), row.id, row, quotaRetention[table][1]);
+    },
+    readQuota(table, since) {
+      if (!db) return [];
+      try {
+        const pending = quota.get(table);
+        const result = [];
+        for (const row of statements[table].read.iterate(since)) {
+          if (!pending.has(row.id)) result.push(JSON.parse(row.payload));
+        }
+        for (const row of pending.values()) if (row.at >= since) result.push(row);
+        return result;
+      } catch { warn(); return []; }
+    },
     saveCursor: (id, cursor) => queue(cursors, id, structuredClone(cursor), MAX_CURSORS),
     loadCursor(id) {
       try {

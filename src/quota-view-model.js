@@ -116,8 +116,13 @@
     return /week|7d|day/i.test(String(bucket?.bucketLabel || ""));
   }
 
-  function isGeminiGroupLabel(label) {
-    return /gemini/i.test(String(label || ""));
+  function antigravityPoolForGroup(label) {
+    const name = String(label || "").trim().replace(/\s+/g, " ").toLowerCase();
+    if (["gemini", "gemini models"].includes(name)) return "antigravity-gemini";
+    if (["claude and gpt models", "claude and gpt", "claude / gpt", "claude / gpt models"].includes(name)) {
+      return "antigravity-claude-gpt";
+    }
+    return null;
   }
 
   function collectPairFromFields(sources, providerKey, shortField, weeklyField, now) {
@@ -160,8 +165,8 @@
       };
       for (const bucket of Object.values(provider.group)) {
         if (!bucket || typeof bucket !== "object") continue;
-        const geminiMatch = isGeminiGroupLabel(bucket.groupLabel);
-        if (geminiMatch !== matchGemini) continue;
+        const pool = antigravityPoolForGroup(bucket.groupLabel);
+        if (pool !== (matchGemini ? "antigravity-gemini" : "antigravity-claude-gpt")) continue;
         if (bucket.groupLabel) groupLabel = bucket.groupLabel;
         if (isWeeklyBucket(bucket)) {
           const cand = describeSlot(bucket, "antigravityCliQuota", now, 10080, meta);
@@ -251,13 +256,18 @@
     ];
   }
 
+  function buildSparkQuotaRow(sources, now = Date.now()) {
+    return finalizeUnifiedRow("codex-spark", "codexSparkQuota",
+      collectPairFromFields(sources, "codexSparkQuota", "codexFiveHour", "codexWeekly", now));
+  }
+
   function severity(usedPercent) {
     if (usedPercent > 85) return "hot";
     if (usedPercent >= 60) return "warn";
     return "ok";
   }
 
-  const api = { describeWindow, primaryWindow, buildUnifiedQuotaRows, severity };
+  const api = { describeWindow, primaryWindow, buildUnifiedQuotaRows, buildSparkQuotaRow, severity, antigravityPoolForGroup };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.CharacterQuotaView = api;
 })(globalThis);

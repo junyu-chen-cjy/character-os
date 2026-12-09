@@ -47,11 +47,7 @@ function readAntigravityWorkspaces(ids, homeDir = os.homedir()) {
   return result;
 }
 
-function inferQuotaGroup(modelName) {
-  if (/^Gemini\b/i.test(modelName)) return "antigravity-gemini";
-  if (/^(Claude|GPT)\b/i.test(modelName)) return "antigravity-claude-gpt";
-  return null;
-}
+const { antigravityPool: inferQuotaGroup } = require("../telemetry/quota-observations");
 
 function normalizeObservedChoices(choices = []) {
   const seen = new Set();

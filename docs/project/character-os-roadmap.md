@@ -13,6 +13,7 @@ Character OS 负责自然语言交互、人格、目标理解、长期记忆、�
 | 6.5 | Agent Coordination Stabilization，稳定化任务身份、批准、投递、监督和回执 |
 | 6.6 | Agent Collaboration，同会话连续委托、有限跨 Agent 接续、原生回合干预和交付物核验 |
 | 6.7 | Autonomous Orchestration，目标级授权、按实际结果生成后续指令、动态额度路由、交付核验与有限返工 |
+| Telemetry v2 | Quota Intelligence，持续校准短窗与周窗容量，按可比负载监测历史变化，为 Chat Studio 和项目决策提供依据 |
 | 6.8 | Goal & Proactive Management，长期目标和基于 Agent 的主动工作 |
 | 验收 | 综合真实工作流验收，确认 Agent 协调能力成熟 |
 | 7 | Character Core API |
@@ -34,6 +35,8 @@ macOS 保留固定版本 Cua Driver SDK、窗口与元素的身份验证、原�
 ## Character Intelligence 的经验闭环
 
 Experience Learning 使用现有任务账本的精确原生回合、结构化授权和用户确认反馈，生成默认仅本地的 Memory 经验卡。原生完成、用户认可、失败环境和可测量的成本是独立字段。仅收到回复、未知或取消的任务不会作为成功样本。达到证据门槛的同类经验、以及用户明确确认的范围策略，可以影响可用候选的排序。明确选择和授权范围优先。用户可编辑、固定、禁用或删除经验。默认统计和排序通过本地规则执行。
+
+额度分析沿用本机 Telemetry 存储并复用现有采集频率。Chat Studio 通过统计工具查询，Workspace 额度页提供默认折叠的摘要。当前百分比、重置与原生可用性继续参与既有预检。估计容量和相似任务消耗仅供既有决策和规划参考。详细口径、来源与证据门槛见 [Character Telemetry](character-telemetry.md#quota-intelligence)。
 
 ## Agent 协作
 

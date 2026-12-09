@@ -3,7 +3,7 @@
 const path = require("node:path");
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
-const { buildUnifiedQuotaRows } = require("./quota-view-model");
+const { buildUnifiedQuotaRows, buildSparkQuotaRow } = require("./quota-view-model");
 const { exactTarget, digest, quoteReport } = require("./agent-integration/dispatch-authorization");
 const { declaredOutputs, sameProject } = require("./agent-integration/task-deliverables");
 
@@ -465,6 +465,8 @@ function createAgentTools({
     const snap = typeof getSessionSnapshot === "function" ? getSessionSnapshot() : { accountQuota: [] };
     const ts = now();
     const rows = buildUnifiedQuotaRows(snap?.accountQuota || [], ts);
+    const spark = buildSparkQuotaRow(snap?.accountQuota || [], ts);
+    if (!spark.unknown) rows.push(spark);
     const filter = typeof args.service === "string" ? args.service.trim().toLowerCase() : "";
 
     const filtered = !filter || filter === "all"
