@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const { randomUUID } = require("node:crypto");
 const { atomicWriteJson } = require("../quota-credential-store");
 const { readCodexTurns } = require("./codex-adapter");
-const { readAntigravityTurns, matchesClippedReview } = require("./antigravity-turns");
+const { readAntigravityTurns, matchesClippedReview, matchesReviewReceipt } = require("./antigravity-turns");
 const { CODEX_THREAD_ID_RE: uuid } = require("../codex-thread-id");
 const { digest, targetScope, handoffScope, buildHandoffMessage, quoteReport, continuationSlot, goalApprovalMatches } = require("./dispatch-authorization");
 const { verifyOutputs, sameProject } = require("./task-deliverables");
@@ -263,14 +263,16 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
       try { turns = await readTurns[task.client](id, 12, ...(task.client === "codex" ? [{ observeExecution: true }] : [])); } catch { continue; }
       if (signal.aborted) return;
       for (const [index, turn] of turns.entries()) {
-        const matched = task.turnId ? turn.turnId === task.turnId : (
+        const matched = task.turnId ? (turn.turnId === task.turnId
+          && (!task.nativeEvidence?.inputIdentity || turn.inputIdentity === task.nativeEvidence.inputIdentity)) : (
           typeof turn.turnId === "string" && turn.turnId.length > 0
           && !task.priorTurnIds?.includes(turn.turnId)
-          && turn.startedAt >= (task.client === "codex" && task.priorTurnIds
+          && turn.startedAt >= ((task.client === "codex" || action?.correlationMarker) && task.priorTurnIds
             ? Math.floor(task.sentAt / 1000) * 1000 : task.sentAt)
           && (task.watchOnly || turn.prompt.trim() === task.prompt.trim()
             || (reviewChallenge && id === task.sessionId
-              && matchesClippedReview(task.prompt.trim(), turn.prompt.trim(), reviewChallenge)))
+              && (matchesReviewReceipt(task, turn, action, id)
+                || matchesClippedReview(task.prompt.trim(), turn.prompt.trim(), reviewChallenge))))
         );
         if (matched) matches.push({ id, turn, latest: index === 0 });
       }
@@ -299,6 +301,7 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
       ...(turn.capabilities?.length ? { capabilities: turn.capabilities } : {}),
     };
     const nativeEvidence = { accepted: true, turnId: turn.turnId,
+      ...(turn.inputIdentity ? { inputIdentity: turn.inputIdentity } : {}),
       startedAt: observedExecution.startedAt, running: turn.status === "inProgress" || (latest && live?.status === "running" && stage === "started"),
       completion: terminal.has(stage) ? stage : "unverified" };
     update(task.taskId, { sessionId: id, sessionKey: live?.key || `${task.client}:${id}`,
@@ -366,8 +369,11 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
     const execution = task.observedExecution;
     if (task.client !== "codex" || task.stage !== "completed" || !task.sessionId || !task.turnId
         || !task.quotaTaskType || !(execution?.startedAt >= since) || !(execution.completedAt >= execution.startedAt)) return [];
+    const feedback = task.experienceFeedback;
     return [{ sessionId: task.sessionId, turnId: task.turnId, type: task.quotaTaskType,
-      startedAt: execution.startedAt, completedAt: execution.completedAt }];
+      startedAt: execution.startedAt, completedAt: execution.completedAt,
+      quality: feedback?.verdict === "accepted" || (feedback?.verdict === "rejected" && feedback.cause === "result_quality")
+        ? feedback.verdict : null, rework: feedback?.rework ?? null }];
   });
   return { begin, captureBaseline, captureWatch, update, list, refresh, pending, stop, claimHandoff, attachHandoff,
     revokeHandoff, listDecisions, listGoals, get, append, runtimeSettings, getApproval, recordPlanDecision, requireAuthorization,

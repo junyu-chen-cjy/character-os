@@ -1,5 +1,13 @@
 # Character OS · 开发交接
 
+## Intelligence 6.8 · 持久项目与主动协调
+
+- 从 `feature/character-intelligence-v1` 的 `a3660b12` 接续。项目阶段沿用 Task Store、Pending Plan 和 Runtime。新聊天可以按目标 ID 或交付物目录定位原项目，继承原始目标、验收条件与已核验文件。迭代使用新确认卡绑定当前 Git 状态和修改范围。暂停、恢复与额度等待均受有效批准和预算约束。主动回执记录关键进展、等待及阻塞原因。
+- 用户明确授权等待后，项目可跨额度窗口和应用重启继续。恢复时核对工作树、项目身份、额度与会话，已认领的投递不重发。状态不明的旧写入仍会阻挡有冲突的新写入。Antigravity 截断回执通过原生输入身份、会话、投递确认、时间和挑战码关联。功能复核受工具限制时保留成果，只能改派给范围内具有验证能力证据的会话。Codex 保留原生队列及精确会话唤起；队列二进制缺失时沿用既有验证投递入口。
+- 6.7「今日清单」仍保留为自动验收受阻。独立 Chrome 检查通过，Antigravity 原生整轮终态仍未知。6.8 的真实续接预览暴露了长交付目录名被落入普通聊天的问题。修复后用原句和真实任务账本、真实 Git 目录重放准备步骤，验证匹配原项目、继承两个交付文件及浏览器功能核验条件，并生成只读待批范围。会话候选由受控输入提供，未调用模型、授权或派单。6.8 的跨重启、额度恢复、去重及替代复核由受控用例验证，综合项目验收仍待进行。
+- Workspace 的折叠入口展开为四个额度池及短、周两列，详情展示完整、剩余、已用容量，原始及新增工作 Token、分类用量、API 等效价值、区间和样本。先前已实机目视检查深浅两种模式，系统外观恢复自动。默认 `deepseek-chat` 的真实 `query_quota_intelligence` 调用记录了 Codex 五小时窗 37 个有效样本。GPT‑6.2 Sol / high / standard 分组用 21 条区间、7 个独立窗口，完整容量约 1.02 亿原始 Token，固定费率约 US$0.154／百分点、US$15.40／完整五小时窗。Codex 周窗和 Antigravity 缺少有效容量样本，跨厂商配对和订阅排名均保留未知。固定费率及长期比较口径见 [Character Telemetry](docs/project/character-telemetry.md#quota-intelligence)。
+- 上一轮 68 项定向测试通过。本次 4 项项目管理定向测试通过，包括新增的长目录名回归。正式包使用原有 `Character OS Local Development` 证书，指定签名要求一致，4 个 Helper 校验通过，健康端点 HTTP 200。最终 CDHash 为 `b1c778b4abcbb610864dc62d2834452966514c62`。17 个业务文件与安装版逐字节一致，部署前的 14,000 条用量和 6,936 条生成记录逐条保留。产品边界和持续阶段定义见 [产品路线](docs/project/character-os-roadmap.md)。
+
 ## Telemetry v2 · Quota Intelligence
 
 - 从 `feature/character-intelligence-v1` 的 `08cc8a58` 继续。沿用 Telemetry SQLite、Task Store、额度刷新和决策工具。Chat Studio 的 `query_quota_intelligence` 可按额度池、窗口、负载和时间段查询。Workspace 额度区增加默认折叠的分析，显示样本、估计和可信度。项目协调按既有刷新节奏读取额度，把可得的容量及同类任务消耗范围提供给规划。原生可用性、用户指定模型和授权预算继续决定执行范围。

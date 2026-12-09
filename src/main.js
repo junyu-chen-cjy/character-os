@@ -5944,7 +5944,8 @@ async function runWorkspaceActionFromDashboard(payload) {
       return { status: "ok", request: scope.goal, result, error: error || waitingReason, goal: {
         stage, success: scope.success, project: scope.cwd, writable: scope.writePaths, verify: scope.verifyPaths,
         budget: scope.budget, steps, changedPaths, artifacts, lastAdjustment, deadline: task.deadline,
-        planning: task.planning, projectEvidence: task.projectEvidence,
+        planning: task.planning, projectEvidence: task.projectEvidence, priorPhase: scope.previousGoalId,
+        quotaWait: task.quotaWait && { pool: task.quotaWait.pool, resetAt: task.quotaWait.resetAt },
         approval: approval ? { id: approval.planId, source: approval.source, at: approval.at } : null,
         current: child ? { taskId: child.taskId, stage: child.stage, turnId: child.turnId, wake: child.wake } : null,
       } };

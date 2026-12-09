@@ -781,6 +781,7 @@ function createAgentRegistry({
             : uncertain ? "unconfirmed" : "failed";
           taskStore.update(task.taskId, { stage, error: outcome?.error || "",
             deliveryStatus: outcome?.deliveryStatus || "unknown", deliveryTransport: outcome?.transport || null,
+            ...(outcome?.deliveryStatus === "delivered" ? { submissionAcknowledgedAt: now() } : {}),
             ...(outcome.wake ? { wake: outcome.wake } : {}),
             ...(outcome?.selectedModel?.model ? { observedExecution: {
               model: outcome.selectedModel.model, effort: outcome.selectedModel.effort || null, modelSource: "native_selection",

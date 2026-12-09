@@ -193,12 +193,14 @@ function createTelemetryTools({ telemetry, getLive, getRegistrySnapshot, taskSto
   ];
   if (getQuotaAnalysis) {
     tools.push(tool("query_quota_intelligence",
-      "Read measured subscription capacity, tokens per 1%, model and effort efficiency, remaining equivalent work, and possible historical changes. Call only for a relevant request. Report sample counts, confidence, unknowns and technical limits. Use history for increases or cuts, and models for explicit category or workload comparisons. Equivalent work is an empirical proxy. Short and weekly windows are independent limits.",
+      "Read measured subscription capacity, tokens per percentage point, remaining work and historical changes. Use view=compare for cross-model, effort, service-tier and cross-vendor questions. Use view=history and the metric for historical changes. Report only the returned comparable cohorts, sample counts and confidence. USD uses the fixed reference tariff. No evidence means unknown; never rank quality, value or subscription cost from native tokens. Short and weekly limits are independent.",
       {
         pool: enumText("Select exact pool or provider family.", ["all", "codex", "codex-spark", "antigravity",
           "antigravity-gemini", "antigravity-claude-gpt", "gemini-chat"]),
         window: enumText("Quota reset period.", ["all", "short", "weekly"]),
-        view: enumText("Select an analysis.", ["summary", "models", "history"]),
+        view: enumText("Select an analysis.", ["summary", "models", "history", "compare"]),
+        metric: enumText("Historical metric, default newWork. taskSpend uses exactly attributed completed task debits.",
+          ["gross", "uncached", "output", "newWork", "apiReference", "taskSpend"]),
         model: { type: "string", description: "Exact model identifier observed in telemetry." },
         effort: { type: "string", description: "Exact recorded reasoning effort." },
         tier: enumText("Native Codex service tier.", ["standard", "fast", "other"]),
@@ -216,7 +218,7 @@ function createTelemetryTools({ telemetry, getLive, getRegistrySnapshot, taskSto
 function isQuotaAnalysisRequest(text) {
   if (/\bquery_quota_intelligence\b/i.test(text)) return true;
   const quota = /quota|allowance|subscription|配额|配額|额度|額度|订阅|訂閱/i.test(text);
-  return quota && /capacity|shrink|shrunk|reduc|cut\b|efficien|equiv|samples?|tokens?|remaining work|spend|trend|容量|缩水|縮水|效率|等效|样本|樣本|消耗|置信|可信|趋势|趨勢|还能|還能/i.test(text);
+  return quota && /capacity|shrink|shrunk|reduc|cut\b|efficien|equiv|samples?|tokens?|remaining work|spend|trend|value|compare|容量|缩水|縮水|效率|等效|样本|樣本|消耗|置信|可信|趋势|趨勢|还能|還能|价值|價值|性价比|性價比|比较|比較/i.test(text);
 }
 
 module.exports = { createTelemetryTools, isQuotaAnalysisRequest };

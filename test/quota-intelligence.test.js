@@ -210,3 +210,36 @@ test("serves quota analysis through the read-only tool loop without streaming an
   assert.equal(result.steps[0].status, "done");
   assert.deepEqual(visible, ["No calibrated weekly samples."]);
 });
+
+test("comparison exposes empty vendors and versioned USD bounds without a subscription or model ranking", () => {
+  const tables = new Map();
+  const store = { saveQuota(table, row) { (tables.get(table) || tables.set(table, new Map()).get(table)).set(row.id, row); },
+    readQuota(table, since) { return [...(tables.get(table)?.values() || [])].filter(row => row.at >= since); } };
+  const telemetry = createTelemetry({ now: () => time });
+  const reset = time + 10 * MINUTE;
+  const intel = createQuotaIntelligence({ store, telemetry, now: () => time, getQuotas: () => [
+    { codexQuota: { lastSeenAt: time, group: { codexFiveHour: { usedPercent: 10, resetAt: reset, windowMinutes: 300, lastSeenAt: time } } } },
+  ] });
+  for (const offset of [3 * DAY, 2 * DAY, DAY, 10 * MINUTE]) {
+    const start = time - offset - 5 * MINUTE;
+    const scope = { reset: offset < DAY ? reset : start + 10 * MINUTE };
+    intel.observe(observation(start, 0, scope));
+    intel.observe(observation(start + 5 * MINUTE, 10, scope));
+    telemetry.record(usage(start + MINUTE));
+  }
+  const result = intel.report({ view: "compare", window: "short" });
+  assert.equal(result.comparison, "insufficient_comparable_evidence");
+  assert.equal(result.subscriptionValue, null);
+  assert.deepEqual(result.pairs, []);
+  const codex = result.windows.find(window => window.pool === "codex");
+  const agy = result.windows.find(window => window.pool === "antigravity-gemini");
+  assert.equal(agy.validSamples, 0);
+  assert.equal(agy.cohorts, undefined);
+  const [observed] = codex.cohorts;
+  assert.equal(observed.apiReference.tariff, "standard-text-short-context-2026-12-09");
+  assert.ok(Math.abs(observed.apiReference.fullUSD.median - observed.apiReference.perPercentUSD.median * 100) < 0.001);
+  assert.ok(observed.apiReference.remainingUSD.median < observed.apiReference.fullUSD.median);
+  const history = intel.report({ view: "history", pool: "codex", window: "short", metric: "apiReference" });
+  assert.equal(history.metric, "apiReference");
+  assert.equal(history.windows[0].comparisons[0].metric, "apiUSD");
+});

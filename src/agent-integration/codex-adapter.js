@@ -733,12 +733,13 @@ function createCodexAdapter({
           }
         }
       }
-      if (alreadyMatches) {
+      const queueBinary = alreadyMatches && findCodexBinary();
+      if (queueBinary) {
         if (typeof onStage === "function") onStage({ stage: "locating" });
         const resume = wakeCodex && hasSharedCodexDaemon();
         try {
           signal?.throwIfAborted();
-          await executeFile(findCodexBinary(), ["queue", `--thread=${session.rawSessionId}`, `--message=${message}`, ...(resume ? ["--resume"] : [])],
+          await executeFile(queueBinary, ["queue", `--thread=${session.rawSessionId}`, `--message=${message}`, ...(resume ? ["--resume"] : [])],
             { timeout: 8000, ...(signal ? { signal } : {}) });
         } catch {
           return { status: "error", deliveryStatus: "queue_unconfirmed", error: "Codex queue acknowledgement unavailable. Inspect the thread before retrying." };

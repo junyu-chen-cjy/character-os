@@ -16,7 +16,7 @@ const {
   testCompatibleConnection,
 } = require("./chat-model-profiles");
 const { buildChatMessages, planDecision, taskFollowUp, continuationRequest, memoryRequest, collaborationRequest,
-  autonomousRequest, autonomousControl } = require("./chat-context");
+  autonomousRequest, autonomousControl, projectIterationRequest } = require("./chat-context");
 const { digest, planOperations } = require("./agent-integration/dispatch-authorization");
 const { verifyOutputs } = require("./agent-integration/task-deliverables");
 const { parseReview } = require("./agent-integration/goal-evidence");
@@ -69,19 +69,21 @@ function experienceRequest(text) {
 }
 
 function routeCurrentGoal(text) {
-  const continuation = continuationRequest(text);
-  const collaboration = continuation ? "" : collaborationRequest(text);
-  const autonomous = !continuation && !collaboration && autonomousRequest(text);
   const goalControl = autonomousControl(text);
+  const projectIteration = goalControl ? "" : projectIterationRequest(text);
+  const continuation = !goalControl && !projectIteration && continuationRequest(text);
+  const collaboration = continuation || goalControl || projectIteration ? "" : collaborationRequest(text);
+  const autonomous = !goalControl && !continuation && !collaboration
+    && (projectIteration === "iterate" || (!projectIteration && autonomousRequest(text)));
   const experience = continuation ? null : experienceRequest(text);
   const memory = continuation || experience ? "" : memoryRequest(text);
   const delegating = /\b(?:codex|antigravity)\b/i.test(text)
     && /委托|委派|发给|發給|发送|發送|交给|交給|让|讓|\b(?:delegate|send|tell|assign|ask)\b/i.test(text);
-  const desktop = continuation || collaboration || autonomous || goalControl || experience || memory || delegating ? null : classifyDesktop(text);
+  const desktop = continuation || collaboration || autonomous || goalControl || projectIteration || experience || memory || delegating ? null : classifyDesktop(text);
   const directPlan = delegating && !continuation && !experience && !memory && !/prepare_decision_plan|先推荐|只推荐|只起草|draft only|recommendation only/i.test(text)
     && /确认卡|批准卡|批准两步|一次批准|send_agent_message|approval card/i.test(text);
   const decision = !directPlan && !experience && !memory && !desktop && (continuation || isDecisionRequest(text));
-  return { continuation, collaboration, autonomous, goalControl, experience, memory, delegating, desktop, decision, directPlan };
+  return { continuation, collaboration, autonomous, goalControl, projectIteration, experience, memory, delegating, desktop, decision, directPlan };
 }
 
 const SECRET_KEY_RE = /^(?:api[_-]?key|access[_-]?key|secret(?:[_-]?access[_-]?key|[_-]?key)?|access[_-]?token|refresh[_-]?token|auth[_-]?token|api[_-]?token|private[_-]?key|client[_-]?secret|password|passwd|cookie|authorization|proxy[_-]?authorization|encryptedkey)$/i;
@@ -1144,7 +1146,10 @@ function createChatService({
           files: files.map(({ name, path, status }) => ({ name, path, status, taskId: task.taskId })) }] : null);
       }
       if (["blocked", "paused", "cancelled", "revoked"].includes(task.stage)) {
-        add("goal:" + task.stage, [isChinese() ? "自主协调已停止追加投递" : "Autonomous deliveries stopped", task.error].filter(Boolean).join(" · "));
+        const files = task.stage === "blocked" ? task.artifacts?.filter(file => file.status === "verified_file") : null;
+        add("goal:" + task.stage, [isChinese() ? "自主协调已停止追加投递" : "Autonomous deliveries stopped", task.error].filter(Boolean).join(" · "),
+          files?.length ? [{ id: createMsgId(), tool: "get_task_evidence", status: "done",
+            files: files.map(({ name, path, status }) => ({ name, path, status, taskId: task.taskId })) }] : null);
         if (task.stage === "blocked" && task.scope?.planner && task.action?.purpose === "review"
             && detail?.turnId && detail.stage === "reply_observed") {
           const review = parseReview(detail.result, task.action, task.scope.verifyPaths);
@@ -1316,7 +1321,9 @@ function createChatService({
       sessionId: session.id, branchId: plan.branchId, userMessageId: plan.userMessageId,
       decisionMessageId: decisionMessage?.id || null, stepId: plan.stepId, toolName,
       ...provenance, decision: payload.approved ? "approved" : "cancelled",
-      expiresAt: at + (toolName === "send_agent_message" ? 24 * 60 : 30) * 60_000,
+      expiresAt: at + (toolName === "send_agent_message" ? 24 * 60
+        : toolName === "prepare_autonomous_goal" && confirmation.goalScope?.waitHours
+          ? confirmation.goalScope.waitHours * 60 + confirmation.goalScope.budget.minutes : 30) * 60_000,
       operations: payload.approved ? planOperations(confirmation) : {},
     })) return session;
     updateSessionInPlace(updated);
@@ -1429,17 +1436,17 @@ function createChatService({
 
     const current = contextMessages.findLast((item) => item.role === "user");
     const latestUserText = current?.text || "";
-    const { continuation, collaboration, autonomous, goalControl, experience: experienceIntent, memory: memoryIntent, delegating: delegationIntent,
+    const { continuation, collaboration, autonomous, goalControl, projectIteration, experience: experienceIntent, memory: memoryIntent, delegating: delegationIntent,
       desktop: desktopIntent, decision: decisionIntent, directPlan } = routeCurrentGoal(latestUserText);
     const explicitPlanTool = continuation ? "prepare_agent_followup"
       : /prepare_decision_plan/i.test(latestUserText) || /(?:制定|生成|创建|建立).{0,20}(?:可批准|确认卡|執行計畫|执行计划|结构化计划)/i.test(latestUserText)
         ? "prepare_decision_plan" : undefined;
     const requiredDecisionTool = !regenerate && !/只推荐|仅推荐|recommendation only/i.test(latestUserText)
       ? (autonomous ? "prepare_autonomous_goal" : collaboration || (directPlan ? "send_agent_message" : decisionIntent ? explicitPlanTool : undefined)) : undefined;
-    const quotaAnalysis = !regenerate && !desktopIntent && !delegationIntent && !collaboration && !autonomous && !goalControl
+    const quotaAnalysis = !regenerate && !desktopIntent && !delegationIntent && !collaboration && !autonomous && !goalControl && !projectIteration
       && !memoryIntent && !experienceIntent && !requiredDecisionTool && Boolean(toolsRegistry?.query_quota_intelligence)
       && isQuotaAnalysisRequest(latestUserText);
-    const isolatedTask = desktopIntent || delegationIntent || collaboration || autonomous || goalControl || decisionIntent || memoryIntent || (experienceIntent && SIDE_EFFECT_TOOLS.has(experienceIntent));
+    const isolatedTask = desktopIntent || delegationIntent || collaboration || autonomous || goalControl || projectIteration || decisionIntent || memoryIntent || (experienceIntent && SIDE_EFFECT_TOOLS.has(experienceIntent));
     const messages = buildChatMessages(contextMessages, current, { isolated: isolatedTask, remote: isRemoteEndpoint });
     const isTemporary = Boolean(session.temporary);
     const chatMemoryDisabled = isTemporary || session.memoryDisabled === true;
@@ -1621,6 +1628,7 @@ function createChatService({
       "search_agent_sessions", "list_agent_sessions", "list_agents", "get_agent_status", "list_agent_models", "list_projects", "get_task_result",
       "get_work_summary", "get_quota", "query_quota_intelligence", "search_memory", "list_memory", "control_runtime", "list_runtime_tasks", "send_agent_message"]);
     const toolScope = goalControl ? new Set(["control_autonomous_goal", "list_autonomous_goals"])
+      : projectIteration === "status" ? new Set(["list_autonomous_goals"])
       : autonomous ? new Set(["prepare_autonomous_goal", "list_projects", "get_decision_context", "search_memory", "list_memory"])
       : collaboration ? new Set([collaboration, "list_chat_agent_tasks", "get_task_evidence"])
       : experienceIntent ? EXPERIENCE_TOOLS
@@ -1699,7 +1707,7 @@ function createChatService({
           sessionId: session.id,
           autonomousRequested: autonomous,
           goalPlanner: autonomous ? goalPlannerProfile(profile) : null,
-          goalControl,
+          goalControl, projectIteration,
           isTemporary,
           isRemoteEndpoint,
           chatMemoryDisabled,
@@ -1711,6 +1719,7 @@ function createChatService({
         },
         registry: effectiveRegistry,
         ...(quotaAnalysis ? { requiredReadTool: "query_quota_intelligence" } : {}),
+        ...(projectIteration === "status" && effectiveRegistry.list_autonomous_goals ? { requiredReadTool: "list_autonomous_goals" } : {}),
         ...(desktopIntent ? { maxLoops: 7 } : {}),
         ...(decisionIntent || directPlan || collaboration || autonomous || goalControl ? { decisionBudget: DECISION_LIMITS, requiredDecisionTool, maxLoops: DECISION_LIMITS.planningRounds } : {}),
         ...(memoryIntent === "update_memory" && !regenerate && !chatMemoryDisabled && effectiveRegistry.update_memory
@@ -1789,7 +1798,8 @@ function createChatService({
           request.text += (request.text ? "\n\n" : "") + (zh ? "本轮未建立可批准计划。" : "No approval plan was created.");
         }
         if (result?.readEvidenceMissing) {
-          request.text = zh ? "本轮未能读取本机额度统计。" : "This turn could not read the local quota statistics.";
+          request.text = projectIteration === "status" ? (zh ? "本轮未能读取项目记录。" : "This turn could not read the project record.")
+            : (zh ? "本轮未能读取本机额度统计。" : "This turn could not read the local quota statistics.");
         }
         if (result?.decisionLimitReached) {
           request.text += (request.text ? "\n\n" : "") + (zh ? "本轮规划预算已达上限。没有新的获批投递。"
@@ -1850,7 +1860,7 @@ function createChatService({
     const decision = planDecision(text);
     if (decision) return respondToPlan(existing, decision, text.trim(), opts.surface === "studio" ? "studio" : "companion");
     const goal = routeCurrentGoal(text);
-    const followUp = goal.decision || goal.collaboration || goal.autonomous || goal.goalControl || goal.experience || goal.memory || goal.delegating || goal.desktop ? null : taskFollowUp(text);
+    const followUp = goal.decision || goal.collaboration || goal.autonomous || goal.goalControl || goal.projectIteration || goal.experience || goal.memory || goal.delegating || goal.desktop ? null : taskFollowUp(text);
     if (followUp) {
       const response = answerTaskFollowUp(existing, followUp);
       if (response) return appendLocalExchange(existing, text.trim(), response);

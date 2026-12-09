@@ -8,9 +8,12 @@ const { CAPABILITIES, POLICIES } = require("../decision-context");
 const { digest, exactTarget, goalApprovalMatches, quoteReport } = require("./dispatch-authorization");
 const { declaredOutputs, sameProject, verifyOutputs } = require("./task-deliverables");
 const { scopePaths, observeProject, withinProjectScope, sameEvidence, parseReview, verifyFindings } = require("./goal-evidence");
+const { refOf, projectHeads, projectSummary, resolveProject, inheritedContext,
+  hasUnsettledWrite, approvedWorkspace } = require("./project-history");
 
 const MINUTE = 60_000;
 const PLANNING_OUTPUT = 1200;
+const HOUR = 60 * MINUTE;
 const activeStages = new Set(["waiting", "running"]);
 const retryable = new Set(["failed", "quota_exhausted", "interrupted"]);
 const preflight = new Set(["session_unavailable", "quota_exhausted", "model_unavailable", "model_not_verified",
@@ -30,16 +33,29 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
   async function prepare(args, ctx) {
     if (ctx.isTemporary || !ctx.autonomousRequested) return denial("An autonomous goal needs an explicit execution request in a persistent chat.");
     const goal = String(ctx.originalRequest || "").trim();
-    const project = String(args.project || "").trim().replace(/^~(?=\/)/, os.homedir());
-    const success = String(args.success || "").trim();
+    const goals = store.listGoals();
+    const parent = ctx.projectIteration === "iterate" ? resolveProject(goals, { sessionId: ctx.sessionId, request: goal }) : null;
+    if (ctx.projectIteration === "iterate" && !parent) {
+      return { ...denial("Choose an exact project path, artifact folder or goal ID."),
+        projects: projectHeads(goals).slice(0, 8).map(projectSummary) };
+    }
+    if (parent && (activeStages.has(parent.stage) || (args.project && !sameProject(args.project.replace(/^~(?=\/)/, os.homedir()), parent.cwd)))) {
+      return denial("Select the original project and pause its active phase before approving another phase.");
+    }
+    const project = String(parent?.cwd || args.project || "").trim().replace(/^~(?=\/)/, os.homedir());
+    const success = String(args.success || parent?.scope.success || "").trim();
     if (!goal || goal.length > 2000 || !project || !success || success.length > 500) return denial("Specify a bounded goal, an exact project, and observable success criteria.");
-    const writePaths = scopePaths(args.write_paths || []);
-    const verifyPaths = scopePaths(args.verify_paths || writePaths);
+    const reviewOnly = /(?:只|仅|僅)(?:读|讀|复核|複核|验证|驗證|检查|檢查)|\bread[- ]only\b|\bverify only\b/i.test(goal);
+    const writePaths = scopePaths(reviewOnly ? [] : (args.write_paths ?? parent?.scope.writePaths ?? []));
+    const verifyPaths = scopePaths(args.verify_paths ?? [...new Set([...(parent?.scope.verifyPaths || []), ...writePaths])]);
     if (writePaths.some(name => !verifyPaths.includes(name))) return denial("Each writable file must be included in the review paths.");
     const shareReport = args.share_report === true;
     if (!verifyPaths.length && !shareReport) return denial("A reply-only goal needs approval to share its actual report with its reviewer.");
     const adaptiveRequest = /项目|專案|交付|协作|協作|project|deliver|collaborat/i.test(goal);
-    const projectMode = args.project_mode === true || (verifyPaths.length > 1 && adaptiveRequest);
+    const waitRequested = /等.{0,12}(?:额度|額度).{0,14}(?:恢复|恢復|重置)|(?:额度|額度).{0,14}(?:恢复|恢復|重置).{0,10}(?:继续|繼續)|\bwait.{0,22}(?:quota|allowance).{0,22}(?:reset|recover|return)/i.test(goal);
+    const waitHours = waitRequested ? args.max_wait_hours ?? 24 : 0;
+    if (!Number.isInteger(waitHours) || waitHours < 0 || waitHours > 168) return denial("Choose a quota waiting limit of up to seven days.");
+    const projectMode = Boolean(parent || waitHours) || args.project_mode === true || (verifyPaths.length > 1 && adaptiveRequest);
     if (projectMode && (!ctx.goalPlanner || !planRound)) return denial("Choose a configured Character planning model.");
     const dispatches = args.max_delegations ?? (projectMode ? 6 : 4);
     const minutes = args.max_minutes ?? 15;
@@ -54,8 +70,8 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
         || !Number.isInteger(modelTokens) || modelTokens < 4000 || modelTokens > 36_000)) {
       return denial("Choose 2 to the approved dispatch limit for planning requests and 4,000–36,000 planning tokens.");
     }
-    const capability = CAPABILITIES.includes(args.capability) ? args.capability : "coding";
-    const policy = POLICIES.includes(args.policy) ? args.policy : "balanced";
+    const capability = CAPABILITIES.includes(args.capability) ? args.capability : parent?.scope.capability || "coding";
+    const policy = POLICIES.includes(args.policy) ? args.policy : parent?.scope.policy || "balanced";
     const facts = await context.collect({ project, capability }, { inspectModels: true });
     const mentioned = value => value && goal.toLowerCase().includes(String(value).toLowerCase());
     const client = (!projectMode || mentioned(args.client)) && args.client;
@@ -101,13 +117,22 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
       }
     }
     if (!targets.length) return denial("No exact conversation and model could be included in the approved scope.");
-    await observe(cwd, verifyPaths);
+    const checkpoint = await observe(cwd, verifyPaths);
+    if (parent && parent.baseline?.identity && checkpoint.identity !== parent.baseline.identity) {
+      return denial("The original project directory identity changed. Verify the replacement project independently.");
+    }
+    if (writePaths.length && hasUnsettledWrite(goals, store, cwd)) return denial("An earlier write still lacks a trustworthy terminal state.");
     const openablePaths = verifyPaths.filter(name => {
       try { return declaredOutputs([name]).length > 0; } catch { return false; }
     });
+    const priorProject = parent ? inheritedContext(parent, store) : null;
+    if (priorProject && !shareReport) delete priorProject.report;
     const scope = { cwd, goal, success, writePaths, verifyPaths, openablePaths, targets, capability, policy, shareReport,
+      approvedWorkspace: approvedWorkspace(checkpoint), ...(waitHours ? { waitHours } : {}),
+      ...(parent ? { projectRef: refOf(parent), previousGoalId: parent.taskId, priorProject,
+        ...(reviewOnly ? { initialReview: true, priorWorkTaskId: parent.workTaskId } : {}) } : {}),
       ...(projectMode ? { planner: ctx.goalPlanner, localChecks: args.local_checks !== false
-        && /实际运行|实际操作|功能测试|运行效果|本地运行|浏览器|exercise|run|browser|functional test/i.test(goal) } : {}),
+        && (Boolean(parent?.scope.localChecks) || /实际运行|实际操作|功能测试|运行效果|本地运行|浏览器|exercise|run|browser|functional test/i.test(goal)) } : {}),
       wakeCodex: args.wake_codex !== false && targets.some(target => target.client === "codex"),
       publicNetwork: args.public_network === true && /联网|公开|官方来源|\b(?:web|online|public sources)\b/i.test(goal),
       memoryAllowed: !ctx.chatMemoryDisabled,
@@ -133,6 +158,10 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
         `Planner ${scope.planner.model} · ${scope.planner.host}. Up to ${modelRequests} requests, ${modelTokens} token budget. Receives the goal, file metadata, step and quota state${shareReport ? ", and bounded reports that pass the sensitive-data check" : ""}.`));
       if (scope.localChecks) lines.push(say("允许只读运行本项目交付物的本地功能检查。", "Allow read-only local functional checks of the project deliverable."));
     }
+    if (parent) lines.push(say(`续接 ${parent.title} · 基线 ${checkpoint.head}。协调模型会读到继承目标、核验范围及前阶段摘要。`,
+      `Continues ${parent.title} at ${checkpoint.head}. The planner receives inherited objectives, verification scope and a prior phase summary.`));
+    if (waitHours) lines.push(say(`仅在已核实额度耗尽时等待。等待授权最长 ${waitHours} 小时，执行预算仍为 ${minutes} 分钟。`,
+      `Wait up to ${waitHours} hours for a verified quota reset. Active work is limited to ${minutes} minutes.`));
     return { confirm: { action: "autonomous_goal", cwd, goalScope: scope,
       message: [...lines.filter(Boolean), ...targets.map(t => [t.client, t.expectedTarget.title || t.sessionKey,
         t.selection.model, t.selection.effort, t.pool].filter(Boolean).join(" · "))].join("\n") } };
@@ -152,9 +181,20 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
     const at = now();
     const approval = store.getApproval(chatOrigin.planId);
     if (!goalApprovalMatches(approval, chatOrigin, scope, at)) return denial("The goal scope expired.");
+    if (scope.approvedWorkspace && approvedWorkspace(baseline) !== scope.approvedWorkspace) {
+      return denial("The project changed after the plan was prepared. Review the current scope.");
+    }
+    const goals = store.listGoals();
+    if (goals.some(goal => activeStages.has(goal.stage) && sameProject(goal.cwd, scope.cwd))
+        || (scope.previousGoalId && !projectHeads(goals).some(goal => goal.taskId === scope.previousGoalId))
+        || (scope.writePaths.length && hasUnsettledWrite(goals, store, scope.cwd))) {
+      return denial("The project has another active phase or unsettled write. Review its current state.");
+    }
     store.append({ kind: "goal", taskId, chatOrigin, scope, baseline, sentAt: at,
       title: scope.goal.slice(0, 100), cwd: scope.cwd, deadline: Math.min(approval.expiresAt, at + scope.budget.minutes * MINUTE),
-      stage: "waiting", purpose: "work", result: "", dispatchCount: 0, reworks: 0, reroutes: 0, nextNumber: 1,
+      stage: "waiting", purpose: scope.initialReview ? "review" : "work",
+      ...(scope.initialReview ? { reviewBaseline: baseline, workTaskId: scope.priorWorkTaskId } : {}),
+      result: "", dispatchCount: 0, reworks: 0, reroutes: 0, nextNumber: 1,
       steps: [], unavailable: [] });
     nudge();
     return { status: "ok", taskId, message: say("已授权后台协调。真实结果会回到此聊天。", "Background coordination approved. Observed results will return to this chat.") };
@@ -166,10 +206,21 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
 
   function control(goalId, command) {
     const goal = store.get(goalId);
+    if (command === "resume") {
+      const approval = store.getApproval(goal?.chatOrigin?.planId);
+      if (goal?.stage !== "paused" || goal.deadline <= now()
+          || !goalApprovalMatches(approval, goal.chatOrigin, goal.scope, now())
+          || store.listGoals().some(other => other.taskId !== goalId && activeStages.has(other.stage) && sameProject(other.cwd, goal.cwd))) return false;
+      store.update(goalId, { stage: goal.action ? "running" : "waiting", error: "", endedAt: null,
+        userInterventions: (goal.userInterventions || 0) + 1 });
+      nudge();
+      return true;
+    }
     if (goal?.kind !== "goal" || (!activeStages.has(goal.stage) && !(goal.stage === "paused" && ["cancel", "revoke"].includes(command)))) return false;
     const stages = { pause: "paused", cancel: "cancelled", revoke: "revoked" };
     if (!Object.hasOwn(stages, command)) return false;
-    finish(goal, stages[command], say("协调已按用户要求停止追加投递。外部任务状态独立记录。", "Further deliveries stopped on request. External task state is tracked separately."));
+    finish(goal, stages[command], say("协调已按用户要求停止追加投递。外部任务状态独立记录。", "Further deliveries stopped on request. External task state is tracked separately."),
+      { userInterventions: (goal.userInterventions || 0) + 1 });
     active.get(goalId)?.abort();
     return true;
   }
@@ -183,14 +234,15 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
       evidence, usage: task?.observedExecution?.usage || null };
   }
 
-  function reroute(goal, action, task, reason, quotaFailure = false) {
-    const steps = [...goal.steps, outcomeStep(action, task, "unsuccessful")];
+  function reroute(goal, action, task, reason, quotaFailure = false, verificationBlocked = false) {
+    const steps = [...goal.steps, outcomeStep(action, task, verificationBlocked ? "verification_tool_blocked" : "unsuccessful")];
     if (goal.reroutes >= goal.scope.budget.reroutes || goal.nextNumber > goal.scope.budget.dispatches) {
       finish(goal, "blocked", reason, { steps });
       return;
     }
     const refreshQuota = goal.scope.planner && quotaFailure;
     store.update(goal.taskId, { action: null, steps, reroutes: goal.reroutes + 1, lastAdjustment: reason,
+      ...(verificationBlocked ? { needsVerificationCapability: true } : {}),
       ...(task?.taskId ? { lastTaskId: task.taskId } : {}),
       unavailable: refreshQuota ? goal.unavailable : [...new Set([...goal.unavailable, action.target.sessionKey])],
       ...(refreshQuota ? { quotaRecheck: { pool: action.target.pool, sessionKey: action.target.sessionKey, at: now() } } : {}) });
@@ -211,6 +263,7 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
         changed: !sameEvidence(goal.baseline.files[name], current.files[name]) })),
       writable: goal.purpose === "review" ? [] : scope.writePaths,
       priorTurn: turn, issue: goal.lastAdjustment || null,
+      priorProject: scope.priorProject || null,
       findings: goal.findings?.map(({ path, issue }) => ({ path, issue })) || [],
       executor: { client: selected.client, model: selected.model, quota: selected.quotaState, pools: selected.pools,
         quotaAnalysis: selected.quotaAnalysis },
@@ -276,7 +329,12 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
           ...(pool ? { pools: [pool], quotaPool: pool.id } : {}), quotaState, models: [], catalogCanSelect: false, exclusions };
       });
     });
-    const candidates = matches.filter(candidate => !candidate.exclusions.length);
+    const verifiedChecker = candidate => (facts.preferences || []).some(item => item.client === candidate.client
+      && item.capability === "computer_use" && (!item.model || item.model.toLowerCase() === candidate.model?.toLowerCase()))
+      || store.list().some(row => row.sessionKey === candidate.session.key && row.sessionId && row.turnId
+        && row.stage === "completed" && store.get(row.taskId)?.observedExecution?.capabilities?.includes("computer_use"));
+    const usable = goal.needsVerificationCapability ? matches.filter(verifiedChecker) : matches;
+    const candidates = usable.filter(candidate => !candidate.exclusions.length);
     const prior = store.get(goal.workTaskId);
     const other = candidates.filter(item => item.session.key !== prior?.sessionKey);
     const reviewCandidates = purpose === "review" && other.length ? other : candidates;
@@ -284,16 +342,41 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
       { useExperience: scope.memoryAllowed });
     const selected = ranked.selected;
     if (!selected) {
-      const reset = Math.min(Infinity, ...matches.filter(item => item.exclusions.length
+      const eligible = usable.filter(item => item.exclusions.length
+        && item.exclusions.every(reason => ["quota_exhausted", "session_busy"].includes(reason)));
+      const quotaResets = eligible.filter(item => item.exclusions.includes("quota_exhausted")).flatMap(item => {
+        const exhausted = item.pools.flatMap(pool => pool.windows.filter(window => window.remaining <= 0));
+        const value = Math.max(...exhausted.map(window => Date.parse(window.resetAt)));
+        return value > now() ? [{ value, pool: item.quotaPool || item.pools[0]?.id }] : [];
+      }).sort((a, b) => a.value - b.value);
+      const reset = Math.min(Infinity, ...eligible.filter(item => item.exclusions.length
         && item.exclusions.every(reason => ["quota_exhausted", "session_busy"].includes(reason))).map(item => {
         const exhausted = (item.pools || []).flatMap(pool => pool.windows.filter(window => window.remaining <= 0));
         return exhausted.length ? Math.max(...exhausted.map(window => Date.parse(window.resetAt))) : now() + 30_000;
       }));
+      const next = quotaResets[0];
+      const authorization = store.getApproval(goal.chatOrigin.planId);
+      const quotaWaitUntil = Math.min(authorization.expiresAt, goal.sentAt + (scope.waitHours || 0) * HOUR);
+      if (scope.waitHours && next && next.value < quotaWaitUntil &&
+          !eligible.some(item => item.exclusions.every(reason => reason === "session_busy"))) {
+        const snapshot = await observe(scope.cwd, scope.verifyPaths);
+        if (signal.aborted || !valid(store.get(goal.taskId))) return;
+        const baseline = goal.purpose === "review" ? goal.reviewBaseline : goal.baseline;
+        if (!withinProjectScope(baseline, snapshot, goal.purpose === "review" ? [] : scope.writePaths)) {
+          return finish(goal, "blocked", "The workspace changed outside the approved scope before quota waiting.");
+        }
+        return store.update(goal.taskId, { stage: "waiting", retryAt: next.value, deadline: authorization.expiresAt,
+          quotaWait: { pool: next.pool, since: now(), resetAt: next.value, activeMs: goal.deadline - now(), snapshot },
+          waitingReason: say(`已核实 ${next.pool || "当前额度池"} 用尽，等待额度重置。`,
+            `Verified ${next.pool || "the current pool"} is exhausted. Waiting for its reset.`) });
+      }
       if (scope.planner && reset > now() && reset < goal.deadline) {
         return store.update(goal.taskId, { stage: "waiting", retryAt: reset,
           waitingReason: say("等待已批准会话空闲或额度恢复。", "Waiting for an approved conversation or quota reset.") });
       }
-      return finish(goal, "blocked", "No approved conversation and model is available within the current quota and project.");
+      return finish(goal, "blocked", goal.needsVerificationCapability
+        ? "The artifact is preserved. No other approved conversation has observed or user-declared verification capability."
+        : "No approved conversation and model is available within the current quota and project.");
     }
     let round;
     let current;
@@ -329,13 +412,16 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
       "Use the available local read tools to open each listed file before judging it. You may read files and inspect Git status. Do not edit files or run project scripts.",
       scope.localChecks ? "Independently exercise the actual deliverable with existing tools in a local, isolated and read-only environment. Do not access outside sites, install tools, or touch user data. Report specific observed behavior in a checks array. If you cannot exercise it, return blocked." : "",
       `After inspecting, return only valid JSON with check "${challenge}", verdict "pass", "issues", or "blocked", checked (the paths inspected from ${JSON.stringify(scope.verifyPaths)}), and findings (up to four { "path": "<one checked path>", "excerpt": "<exact literal text showing the problem in that path>", "issue": "<specific factual problem>" } objects). Use [] for a pass. Use blocked and a short reason if a required check cannot run or the finding cannot be grounded in the listed artifact.`);
-    let message = work.filter(Boolean).join("\n");
+    const marker = challenge && selected.client === "antigravity" ? `Character OS review receipt ${challenge}` : "";
+    let message = [marker, ...work.filter(Boolean)].filter(Boolean).join("\n");
     if (purpose === "review" && scope.shareReport) message = quoteReport(message, prior?.result);
     if (purpose === "revise") message = quoteReport(message, JSON.stringify(goal.findings.map(({ path, issue }) => ({ path, issue }))));
+    if (marker && message) message += "\n" + marker;
     if (!message || message.length > 8000) return finish(goal, "blocked", "The report cannot be transferred within the approved scope.");
     if (signal.aborted || !valid(store.get(goal.taskId))) return;
     store.update(goal.taskId, { stage: "running", currentClient: selected.client, currentModel: selected.model, retryAt: null, waitingReason: "",
       nextNumber: goal.nextNumber + 1, action: { number: goal.nextNumber, purpose, target: selected.target, access, challenge,
+        ...(marker ? { correlationMarker: marker } : {}),
         message, messageHash: digest(message), taskId: null, selectedAt: now(),
         ...(scope.planner ? { plannedFiles: current.files,
           quota: { state: selected.quotaState, pool: selected.target.pool, windows: selected.pools?.find(p => p.id === selected.target.pool)?.windows || [] } } : {}) },
@@ -370,12 +456,16 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
           steps: [...goal.steps, outcomeStep(action, task, "partial_local_files")] });
       }
       if (missing.length) return reroute(goal, action, task, "Required project files are missing or empty: " + missing.join(", "));
+      const artifacts = await verifyOutputs(scope.cwd, scope.openablePaths);
+      if (signal.aborted || !valid(store.get(goal.taskId))) return;
       return store.update(goal.taskId, { purpose: "review", action: null, reviewBaseline: current, workTaskId: task.taskId,
-        lastTaskId: task.taskId, waitingReason: "", steps: [...goal.steps, outcomeStep(action, task, "native_report_and_local_files")] });
+        lastTaskId: task.taskId, waitingReason: "", artifacts, outputs: scope.openablePaths,
+        changedPaths: scope.verifyPaths.filter(name => !sameEvidence(goal.baseline.files[name], current.files[name])),
+        steps: [...goal.steps, outcomeStep(action, task, "native_report_and_local_files")] });
     }
     const review = parseReview(task.result, action, scope.verifyPaths);
     const steps = [...goal.steps, outcomeStep(action, task, review ? `review_${review.verdict}` : "unverified_review")];
-    if (scope.planner && replyOnlyReview && !review && !task.result.includes(action.challenge)) {
+    if (scope.planner && replyOnlyReview && !review) {
       return store.update(goal.taskId, { observedReviewAnswer: digest(task.result) });
     }
     if (!review || missing.length || (scope.localChecks && review.verdict === "pass" && !review.checks.length)) {
@@ -384,7 +474,7 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
     if (review.verdict === "blocked") {
       const reason = review.reason || "The reviewer reported it could not verify the deliverable.";
       if (scope.targets.some(target => target.sessionKey !== action.target.sessionKey && !goal.unavailable.includes(target.sessionKey))) {
-        return reroute(goal, action, task, reason);
+        return reroute(goal, action, task, reason, false, Boolean(scope.localChecks));
       }
       return finish(goal, "blocked", reason, { steps });
     }
@@ -411,10 +501,14 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
       branch: current.branch, checkpoint: current.head,
       files: scope.verifyPaths.map(name => ({ name, path: path.join(scope.cwd, name), ...current.files[name] })),
       checks: review.checks, reviewer: { client: task.client, taskId: task.taskId, stage: task.stage },
+      userInterventions: goal.userInterventions || 0,
+      previousGoalId: scope.previousGoalId || null,
       elapsedMs: Math.max(0, now() - goal.sentAt),
     } : undefined;
     const result = [
       say("目标已通过核验。", "Goal verified."),
+      ...(scope.previousGoalId ? [say(`本阶段需求 ${scope.goal}\n验收条件 ${scope.success}`,
+        `Phase request: ${scope.goal}\nAccepted criteria: ${scope.success}`)] : []),
       say(`工作与复核共 ${goal.dispatchCount} 次投递，返工 ${goal.reworks} 次。`, `${goal.dispatchCount} deliveries and ${goal.reworks} reworks.`),
       changed.length ? say("已变更 " + changed.join("、"), "Changed " + changed.join(", ")) : say("未观察到已核验文件变更。", "No verified file changes observed."),
       separate ? say("已取得独立会话的检查报告。", "A separate session provided the review.") : say("同一会话完成第二遍核对。", "The same session provided a second pass."),
@@ -429,6 +523,8 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
         "Functional checks reported by reviewer\n" + review.checks.join("\n")),
       projectEvidence && say(`耗时 ${Math.round(projectEvidence.elapsedMs / 1000)} 秒。中心规划 ${planning?.requests || 0} 次，${planning?.usageSamples ? `已报告 ${planning.reportedTokens} Token（${planning.usageSamples} 次）` : "Token 未知"}。外部回合的用量及额度观测见任务详情。`,
         `Elapsed ${Math.round(projectEvidence.elapsedMs / 1000)} s. Central planning ${planning?.requests || 0} requests, ${planning?.usageSamples ? `${planning.reportedTokens} reported tokens (${planning.usageSamples} samples)` : "tokens unknown"}. See task details for external usage and quota observations.`),
+      projectEvidence && say(`批准后的额外协调操作 ${projectEvidence.userInterventions} 次。`,
+        `${projectEvidence.userInterventions} additional user coordination actions after approval.`),
     ].filter(Boolean).join("\n");
     finish(goal, "completed", "", { result, steps, artifacts, outputs: scope.openablePaths, reviewTaskId: task.taskId,
       changedPaths: changed, ...(projectEvidence ? { projectEvidence } : {}) });
@@ -439,6 +535,15 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
     if (!valid(goal)) {
       if (!signal.aborted && activeStages.has(goal?.stage) && !store.runtimeSettings().globalPaused) finish(goal, "blocked", "The approved time or authorization has expired.");
       return;
+    }
+    if (goal.quotaWait) {
+      const current = await observe(goal.scope.cwd, goal.scope.verifyPaths);
+      if (signal.aborted || !valid(store.get(goal.taskId))) return;
+      if (!withinProjectScope(goal.quotaWait.snapshot, current, [])) return finish(goal, "blocked", "The project changed during quota waiting. Review the current files before continuing.");
+      const approval = store.getApproval(goal.chatOrigin.planId);
+      store.update(goal.taskId, { deadline: Math.min(approval.expiresAt, now() + goal.quotaWait.activeMs),
+        quotaWait: null, retryAt: null, waitingReason: "" });
+      goal = store.get(goal.taskId);
     }
     if (goal.action?.taskId) return evaluate(goal, store.get(goal.action.taskId), signal);
     if (!goal.action) await choose(goal, signal);
@@ -507,35 +612,39 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
     ...(prepareConfirmation ? { prepareConfirmation, persistedConfirmation: true } : {}),
   });
   const startTool = tool("prepare_autonomous_goal",
-    "Create one approval for a bounded goal, then let the background coordinator perform, verify, and conditionally rework. Use the exact project path, smallest necessary writable paths, and observable success criteria. Do not choose a client or model unless the user did.",
+    "Create one approval for a bounded project phase. For an explicit project iteration, the app resolves the original project across chats and inherits its success criteria and file list if omitted. Use write_paths=[] when the user asks only to verify. Limit otherwise to the smallest necessary change. Set max_wait_hours only when the user expressly requests waiting for quota. Do not choose a client or model unless the user did.",
     { project: str, success: str, write_paths: array, verify_paths: array, client: str, session_key: str, model: str, effort: str,
       capability: str, policy: str, public_network: { type: "boolean" }, share_report: { type: "boolean" },
       project_mode: { type: "boolean" }, local_checks: { type: "boolean" },
       wake_codex: { type: "boolean" }, max_delegations: int, max_minutes: int, max_reworks: int,
-      max_planning_requests: int, max_planning_tokens: int },
-    ["project", "success"], start, async (args, ctx) => {
+      max_planning_requests: int, max_planning_tokens: int, max_wait_hours: int },
+    [], start, async (args, ctx) => {
       try { return await prepare(args, ctx); } catch (error) { return denial(error.message || "The goal scope could not be verified."); }
     });
-  const listTool = tool("list_autonomous_goals", "Read autonomous goals in this chat, including observed progress and restrictions.",
-    {}, [], (_args, ctx) => ({ goals: ownGoals(ctx.sessionId).slice(-8).map(goal => {
+  const listTool = tool("list_autonomous_goals", "Read recorded project progress. Current chat by default. The explicit project status route can locate existing projects across chats.",
+    {}, [], (_args, ctx) => ({ goals: (ctx.projectIteration === "status"
+      ? projectHeads(store.listGoals()).reverse() : ownGoals(ctx.sessionId)).slice(-8).map(goal => {
       const current = goal.action?.taskId && store.get(goal.action.taskId);
       return {
       id: goal.taskId, title: goal.title, stage: goal.stage, client: goal.currentClient, model: goal.currentModel,
+      ...projectSummary(goal),
       step: goal.purpose, dispatches: goal.dispatchCount, reworks: goal.reworks, reroutes: goal.reroutes, deadline: goal.deadline,
       steps: goal.steps, result: goal.result, reason: goal.error || goal.waitingReason,
       planning: goal.planning, retryAt: goal.retryAt, projectEvidence: goal.projectEvidence,
       ...(current ? { current: { taskId: current.taskId, stage: current.stage, wake: current.wake, native: current.nativeEvidence } } : {}),
     }; }) }));
-  const controlTool = tool("control_autonomous_goal", "Pause, cancel, or revoke further authorized deliveries for one explicit goal in this chat; external execution is not stopped.",
-    { goal_id: str, command: { type: "string", enum: ["pause", "cancel", "revoke"] } }, ["command"], (args, ctx) => {
+  const controlTool = tool("control_autonomous_goal", "Pause, resume, cancel, or revoke further authorized deliveries for one exact project. Resume requires valid existing approval.",
+    { goal_id: str, command: { type: "string", enum: ["pause", "resume", "cancel", "revoke"] } }, ["command"], (args, ctx) => {
       const allowed = ctx.goalControl;
       if (allowed !== args.command) return denial("A matching explicit request to stop this goal is required.");
-      const goals = ownGoals(ctx.sessionId).filter(goal => activeStages.has(goal.stage) || goal.stage === "paused");
+      const goals = store.listGoals().filter(goal => activeStages.has(goal.stage) || goal.stage === "paused");
+      const resolved = resolveProject(goals, { sessionId: ctx.sessionId, request: ctx.originalRequest });
       const selected = args.goal_id ? goals.find(item => item.taskId === args.goal_id && ctx.originalRequest?.includes(args.goal_id))
-        || (goals.length === 1 && goals[0].taskId === args.goal_id ? goals[0] : null) : goals.length === 1 ? goals[0] : null;
+        || (resolved?.taskId === args.goal_id ? resolved : null) : resolved;
       return selected && control(selected.taskId, args.command)
-        ? { status: "ok", goalId: selected.taskId, message: say("已停止该目标的新投递。", "Further deliveries for this goal are stopped.") }
-        : denial("Choose one exact active goal in this chat.");
+        ? { status: "ok", goalId: selected.taskId, message: args.command === "resume" ? say("已恢复获准阶段。", "Approved phase resumed.")
+          : say("已停止该目标的新投递。", "Further deliveries for this goal are stopped.") }
+        : denial("Choose one exact active or paused goal with a valid approval.");
     });
   return { prepare, start, control, drive, tools: Object.fromEntries([startTool, listTool, controlTool].map(item => [item.name, item])) };
 }

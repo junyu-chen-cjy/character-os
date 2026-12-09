@@ -3,6 +3,7 @@
 const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
+const { createHash } = require("node:crypto");
 const { CODEX_THREAD_ID_RE: uuid } = require("../codex-thread-id");
 
 function matchesClippedReview(expected, observed, challenge) {
@@ -37,15 +38,19 @@ async function readAntigravityTurns(id, limit = 3, root = path.join(os.homedir()
       let step;
       try { step = JSON.parse(line); } catch { continue; }
       if (step.type === "USER_INPUT" && step.source === "USER_EXPLICIT") {
+        if (!Number.isSafeInteger(step.step_index) || step.step_index < 0 || !Number.isFinite(Date.parse(step.created_at))) continue;
         modelSteps = new Map();
         const content = typeof step.content === "string" ? step.content : "";
         const request = /<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/.exec(content);
         turns.push({
           turnId: String(step.step_index), startedAt: Date.parse(step.created_at),
+          inputIdentity: createHash("sha256").update(JSON.stringify([id, step.step_index, step.created_at])).digest("hex"),
           prompt: (request ? request[1] : content).trim(), answer: "", status: "inProgress",
         });
       }
       const turn = turns.at(-1);
+      if (turn && step.type === "PLANNER_RESPONSE" && ((Number.isSafeInteger(step.step_index) && step.step_index <= Number(turn.turnId))
+          || Date.parse(step.created_at) < turn.startedAt)) continue;
       if (turn && step.type === "PLANNER_RESPONSE" && step.source === "MODEL" && step.status === "DONE") {
         modelSteps.set(step.step_index, step);
         const steps = [...modelSteps.values()];
@@ -73,4 +78,15 @@ async function readAntigravityTurns(id, limit = 3, root = path.join(os.homedir()
   }
 }
 
-module.exports = { readAntigravityTurns, matchesClippedReview };
+function matchesReviewReceipt(task, turn, action, sessionId) {
+  const marker = action?.correlationMarker;
+  if (!marker || marker !== `Character OS review receipt ${action.challenge}`
+      || !uuid.test(action.challenge) || sessionId !== task.sessionId || !Array.isArray(task.priorTurnIds)
+      || !task.dispatchReceipt || task.deliveryStatus !== "delivered" || !task.submissionAcknowledgedAt
+      || turn.startedAt < Math.floor(task.sentAt / 1000) * 1000
+      || turn.startedAt > task.submissionAcknowledgedAt + 5000 || !turn.inputIdentity) return false;
+  const lines = turn.prompt.split("\n");
+  return lines[0].trim() === marker || lines.at(-1).trim() === marker;
+}
+
+module.exports = { readAntigravityTurns, matchesClippedReview, matchesReviewReceipt };

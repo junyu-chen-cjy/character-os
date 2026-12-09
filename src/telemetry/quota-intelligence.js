@@ -11,6 +11,8 @@ const { buildCycles, groupedCycles, estimate, trend, mapMetrics, taskUsageRange,
 const OBSERVATIONS = "quota_observations";
 const HISTORY = "quota_cycles";
 const freshness = 25 * MINUTE;
+const trendMetrics = { gross: "gross", uncached: "uncached", output: "output", newWork: "newWork",
+  apiReference: "apiUSD", taskSpend: "taskSpend" };
 const defaultProfile = fingerprint("codex-profile", "default");
 const localSources = new Set([agySource, GEMINI_CHAT_SOURCE, GEMINI_ANTIGRAVITY_QUOTA_SOURCE]);
 const basis = "Local observed subscription debit per comparable workload. Counter resolution and local coverage limit the range. Other devices or provider billing rules may contribute. New work is uncached input plus output. API equivalents use a fixed public text tariff; empirical subscription weights are unavailable.";
@@ -83,13 +85,15 @@ function createQuotaIntelligence({ store, telemetry, getQuotas, getCompletedTurn
     const days = args.days ?? 30;
     const compareDays = args.compare_days ?? (days === 7 ? 7 : 30);
     const baselineEnd = args.baseline_end == null ? null : Date.parse(args.baseline_end);
-    const modes = ["summary", "models", "history"];
+    const modes = ["summary", "models", "history", "compare"];
     const view = args.view ?? "summary";
+    const metric = args.metric ?? "newWork";
     const minutes = args.window === "weekly" ? 10080 : args.window === "short" ? 300 : null;
     const pool = args.pool ?? "all";
     if (!Number.isInteger(days) || days < 1 || days > 365 || ![7, 30, 90].includes(compareDays)
         || (baselineEnd !== null && (!Number.isFinite(baselineEnd) || baselineEnd > at - compareDays * DAY))
-        || !modes.includes(view) || (pool !== "all" && pool !== "antigravity" && !POOLS.includes(pool))
+        || !modes.includes(view) || !Object.hasOwn(trendMetrics, metric)
+        || (pool !== "all" && pool !== "antigravity" && !POOLS.includes(pool))
         || (args.window && !minutes && args.window !== "all")) {
       return { status: "error", error: "Use a named pool, short or weekly, 1–365 history days, and an optional baseline ending before the comparison period." };
     }
@@ -141,14 +145,19 @@ function createQuotaIntelligence({ store, telemetry, getQuotas, getCompletedTurn
               }, basis: "native completed turn usage and calibrated gross tokens",
             } : null);
             const remaining = paired ? mapMetrics(value.fullCapacity, current.remainingPercent / 100) : null;
-            return { ...value, remaining, similarTask,
+            const used = paired ? mapMetrics(value.fullCapacity, current.usedPercent / 100) : null;
+            const apiReference = value.apiReference && { ...value.apiReference,
+              fullUSD: value.fullCapacity ? scaleBounds(value.apiReference.perPercentUSD, 100) : null,
+              remainingUSD: paired ? scaleBounds(value.apiReference.perPercentUSD, current.remainingPercent) : null,
+              usedUSD: paired ? scaleBounds(value.apiReference.perPercentUSD, current.usedPercent) : null };
+            return { ...value, remaining, used, similarTask, apiReference,
               remainingSimilarTasks: paired && similarTask && similarTask.percent.low > 0 ? {
                 low: Math.floor(current.remainingPercent / similarTask.percent.high),
                 high: Math.floor(current.remainingPercent / similarTask.percent.low),
               } : null };
           })
           .sort((a, b) => Number(Boolean(b.fullCapacity)) - Number(Boolean(a.fullCapacity)) || b.windows - a.windows || b.samples - a.samples);
-        const comparisons = groupedCycles(period).map(group => trend(group, at, compareDays, baselineEnd));
+        const comparisons = groupedCycles(period).map(group => trend(group, at, compareDays, baselineEnd, trendMetrics[metric]));
         comparisonFamily.push(...comparisons);
         const applicable = !args.model && !args.effort && !args.tier && !args.task_type ? comparisons
           : comparisons.filter(value => matches(value.comparable, args) && (!args.task_type || equal(value.comparable.taskType, args.task_type)));
@@ -174,7 +183,8 @@ function createQuotaIntelligence({ store, telemetry, getQuotas, getCompletedTurn
       for (const comparison of window.comparisons) {
         if (comparison.p <= threshold && comparison.separates && Math.abs(comparison.changePercent) >= 25
             && comparison.counts.baseline >= 5 && comparison.counts.recent >= 5) {
-          comparison.status = comparison.changePercent < 0 ? "possible_decrease" : "possible_increase";
+          const direction = comparison.changePercent < 0 ? "decrease" : "increase";
+          comparison.status = metric === "taskSpend" ? `possible_task_spend_${direction}` : `possible_${direction}`;
         }
         comparison.confidence = comparison.status.startsWith("possible") ? "moderate" : "limited";
         comparison.adjustedThreshold = threshold;
@@ -184,9 +194,10 @@ function createQuotaIntelligence({ store, telemetry, getQuotas, getCompletedTurn
         || Math.min(b.counts.baseline, b.counts.recent) - Math.min(a.counts.baseline, a.counts.recent));
     }
     if (internal) return { windows };
+    if (view === "compare") return compareObserved(windows, at, days);
     const onePool = pool !== "all" && pool !== "antigravity";
     const limit = Math.max(1, Math.min(onePool ? 4 : 2, Number.isInteger(args.limit) ? args.limit : 2));
-    return { status: "ok", asOf: at, basis, days, compareDays, windows: windows.map(({ groups, comparisons, ...window }) => {
+    return { status: "ok", asOf: at, basis, days, compareDays, metric, windows: windows.map(({ groups, comparisons, ...window }) => {
       const best = groups[0];
       return { ...window, estimate: best ? (view === "summary" ? concise(best) : undefined) : null,
         ...(view === "models" ? { groups: groups.slice(0, limit) } : {}),
@@ -238,7 +249,55 @@ function concise(value) {
     tokensPerPercent: value.tokensPerPercent, fullCapacity: value.fullCapacity && {
       gross: value.fullCapacity.gross, newWork: value.fullCapacity.newWork,
     }, remaining: value.remaining && { gross: value.remaining.gross, newWork: value.remaining.newWork },
+    used: value.used && { gross: value.used.gross, newWork: value.used.newWork },
     apiReference: value.apiReference, similarTask: value.similarTask, remainingSimilarTasks: value.remainingSimilarTasks,
+  };
+}
+
+function scaleBounds(bounds, factor) {
+  return Object.fromEntries(Object.entries(bounds).map(([field, value]) => [field, Number((value * factor).toPrecision(3))]));
+}
+
+function compareObserved(windows, at, days) {
+  const observations = windows.map(({ pool, name, minutes, coverage, groups }) => {
+    const unique = new Set();
+    const cohorts = [];
+    for (const group of groups) {
+      const key = JSON.stringify([group.model, group.effort, group.tier]);
+      if (unique.has(key)) continue;
+      unique.add(key);
+      cohorts.push({ model: group.model, effort: group.effort, tier: group.tier, workload: group.workload,
+        cacheRatio: group.cacheRatio, contextInput: group.medianContextInput,
+        from: group.from, through: group.through, samples: group.samples, cycles: group.windows, confidence: group.confidence,
+        perPercent: Object.fromEntries(["gross", "uncached", "output", "newWork"].map(field => [field, group.tokensPerPercent[field]])),
+        grossCapacity: group.fullCapacity?.gross ?? null, apiReference: group.apiReference, similarTask: group.similarTask });
+      if (cohorts.length === 3) break;
+    }
+    return { pool, name, minutes, sources: coverage.sources, validSamples: coverage.validSamples,
+      ...(cohorts.length ? { cohorts } : { missing: coverage.requiredData }) };
+  });
+  const pairs = [];
+  const sources = observations.flatMap(window => (window.cohorts || []).filter(c => c.cycles >= 3 && c.confidence !== "insufficient")
+    .map(c => ({ ...c, pool: window.pool, minutes: window.minutes })));
+  const label = c => [c.pool, c.model, c.effort, c.tier].filter(Boolean).join(" / ");
+  for (const [i, a] of sources.entries()) {
+    for (const b of sources.slice(i + 1)) {
+      if (a.minutes !== b.minutes || !["cacheBand", "inputLog2Band", "outputBand", "taskType"]
+        .every(field => a.workload[field] === b.workload[field])) continue;
+      if (a.pool === b.pool) {
+        pairs.push({ a: label(a), b: label(b), minutes: a.minutes, basis: "same pool and workload bands",
+          grossRateRatio: Number((a.perPercent.gross.median / b.perPercent.gross.median).toPrecision(3)) });
+      } else if (a.apiReference?.tariff && a.apiReference.tariff === b.apiReference?.tariff
+          && a.apiReference.perPercentUSD.median > 0 && b.apiReference.perPercentUSD.median > 0) {
+        pairs.push({ a: label(a), b: label(b), minutes: a.minutes, basis: "fixed API reference rate and matching workload bands",
+          apiReferenceRatio: Number((a.apiReference.perPercentUSD.median / b.apiReference.perPercentUSD.median).toPrecision(3)) });
+      }
+    }
+  }
+  return { status: "ok", asOf: at, days, windows: observations, pairs: pairs.slice(0, 8),
+    comparison: pairs.length ? "observed_resource_comparison" : "insufficient_comparable_evidence",
+    subscriptionValue: null,
+    basis: "Native token counts describe each model’s observed usage and tokenizer. Compare only matched workload cohorts. USD uses the stated fixed public tariff. Actual subscription price, uncovered usage and comparable task outcomes are required to evaluate subscription value.",
   };
 }
 

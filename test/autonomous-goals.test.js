@@ -17,26 +17,27 @@ const sessions = [
 ];
 
 function fixture({ write = true, oneSession = false, simulate, observe, dispatches = 4, grounded = true,
-  project, collect, planRound, now = Date.now } = {}) {
-  const store = createDelegatedTasks({ requireAuthorization: true });
+  project, collect, planRound, now = Date.now, waitHours, file, preferences } = {}) {
+  const store = createDelegatedTasks({ requireAuthorization: true, now, file });
   const chosen = (oneSession ? sessions.slice(0, 1) : sessions).map(target => project ? { ...target, pool: target.client } : target);
   const scope = { cwd, goal: "Improve the documented usage", success: "Accurate usage example",
     writePaths: write ? ["README.md"] : [], verifyPaths: ["README.md"], openablePaths: [],
     targets: chosen, policy: "balanced", shareReport: false, wakeCodex: true,
     ...(project ? { planner: { identity: "approved" }, localChecks: true } : {}),
+    ...(waitHours ? { waitHours } : {}),
     budget: { dispatches, reworks: dispatches >= 4 && write ? 1 : 0, reroutes: 1, minutes: 10, ...project } };
   const confirmation = { action: "autonomous_goal", goalScope: scope };
   const origin = { planId: "approval", sessionId: "chat", branchId: "chat", userMessageId: "message", approvedVersion: digest(confirmation) };
   const requests = [];
   function approve() {
-    const at = Date.now();
-    store.recordPlanDecision({ ...origin, at, expiresAt: at + 600_000, source: "confirmation_card",
+    const at = now();
+    store.recordPlanDecision({ ...origin, at, expiresAt: at + 600_000 + (waitHours || 0) * 3600_000, source: "confirmation_card",
       decision: "approved", operations: planOperations(confirmation) });
   }
   const options = { store, now, nudge() {}, observe: observe || (async () => snapshot), checkFindings: async () => grounded, planRound,
     context: {
       collect: async () => ({ candidates: chosen.map(target => ({ client: target.client,
-        session: { key: target.sessionKey, cwd }, exclusions: [], ...collect?.(target) })) }),
+        session: { key: target.sessionKey, cwd }, exclusions: [], ...collect?.(target) })), preferences }),
       rank: facts => ({ selected: facts.candidates[0] }),
     },
     registry: {
@@ -51,7 +52,9 @@ function fixture({ write = true, oneSession = false, simulate, observe, dispatch
         const task = store.begin(row, message, "", [], taskDetails, args);
         store.update(task.taskId, { stage: outcome?.stage || (client === "codex" ? "completed" : "reply_observed"), turnId: `native-${requests.length}`,
           result: goal.action.purpose === "review" ? JSON.stringify({ check: outcome?.wrongCheck ? "old-turn" : goal.action.challenge,
-            verdict: outcome?.issues ? "issues" : "pass", checked: ["README.md"], checks: ["Checked the actual deliverable"],
+            verdict: outcome?.blocked ? "blocked" : outcome?.issues ? "issues" : "pass", checked: ["README.md"],
+            reason: outcome?.blocked ? "The reviewer cannot launch a browser in its sandbox." : undefined,
+            checks: outcome?.blocked ? [] : ["Checked the actual deliverable"],
             findings: outcome?.issues ? [{ path: "README.md", excerpt: "Run example", issue: "The example omits a required argument." }] : [] }) : "Work result" });
         return { status: "ok", taskId: task.taskId };
       },
@@ -266,4 +269,68 @@ test("a rework excerpt must be present in the unchanged approved file", async t 
   assert.equal(await verifyFindings(root, [{ path: "README.md", excerpt: "Old unrelated report" }], snapshot), false);
   await fs.writeFile(file, text + "Changed after the review.\n");
   assert.equal(await verifyFindings(root, [{ path: "README.md", excerpt: "Use the correct flag" }], snapshot), false);
+});
+
+test("an approved project waits past the active budget, reopens the same ledger, and claims no work twice", async t => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const path = require("node:path");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "character-goal-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "delegations.json");
+  let clock = Date.now();
+  const reset = clock + 60 * 60_000;
+  const f = fixture({ file, waitHours: 2, now: () => clock,
+    project: { modelRequests: 4, modelTokens: 10000 }, oneSession: true,
+    collect: () => ({ pools: [{ id: "codex", state: clock < reset ? "exhausted" : "available",
+      windows: [{ remaining: clock < reset ? 0 : 50, resetAt: new Date(reset).toISOString() }] }] }),
+    planRound: async () => ({ content: '{"instruction":"Check the exact README."}' }),
+  });
+  f.approve();
+  await f.start();
+  const waiting = await f.runUntil(goal => goal.quotaWait);
+  assert.equal(waiting.retryAt, reset);
+  assert.equal(waiting.quotaWait.activeMs, 600_000);
+  assert.equal(f.requests.length, 0);
+  const restored = createDelegatedTasks({ file, now: () => clock, requireAuthorization: true });
+  const restarted = createAutonomousGoals({ ...f.options, store: restored, registry: {
+    delegateMessage: async args => {
+      f.requests.push(args);
+      const goal = restored.get(id);
+      const task = restored.begin({ clientId: args.client, key: args.sessionKey, cwd }, args.message, "", [], args.taskDetails, args);
+      restored.update(task.taskId, { stage: "completed", turnId: "real:" + goal.action.number, result: goal.action.purpose === "review"
+        ? JSON.stringify({ check: goal.action.challenge, verdict: "pass", checked: ["README.md"], findings: [], checks: ["Ran the approved fixture."] })
+        : "Actual report" });
+      return { status: "ok" };
+    },
+  } });
+  restarted.drive();
+  await setImmediate();
+  assert.equal(f.requests.length, 0);
+  clock = reset + 60_000;
+  for (let i = 0; i < 12 && restored.get(id).stage !== "completed"; i++) {
+    restarted.drive();
+    await setImmediate();
+  }
+  assert.equal(restored.get(id).stage, "completed");
+  assert.equal(f.requests.length, 2);
+  assert.equal(Object.keys(restored.getApproval("approval").consumed).length, 2);
+  restarted.drive();
+  assert.equal(f.requests.length, 2);
+});
+
+test("a tool-blocked review can route to an approved capable reviewer while preserving work", async () => {
+  const f = fixture({
+    project: { modelRequests: 4, modelTokens: 10000 },
+    preferences: [{ client: "codex", capability: "computer_use" }],
+    simulate: (args, goal) => ({ blocked: goal.action.purpose === "review" && args.client === "antigravity" }),
+    planRound: async () => ({ content: '{"instruction":"Inspect the existing artifact in the approved scope."}' }),
+  });
+  f.approve();
+  await f.start();
+  const goal = await f.runUntil(goal => goal.stage === "completed");
+  assert.deepEqual(goal.steps.map(step => [step.client, step.evidence]), [
+    ["codex", "native_report_and_local_files"], ["antigravity", "verification_tool_blocked"], ["codex", "review_pass"],
+  ]);
+  assert.equal(goal.reworks, 0);
 });

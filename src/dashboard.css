@@ -246,9 +246,28 @@ html[data-platform="mac"] .top, html[data-platform="mac"] .side-drag { -webkit-a
 /* ── quotas page ── */
 .quotas-panel { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 26px 36px; align-items: start; }
 .qp-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.quota-analysis { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 12px; }
-.quota-analysis summary { cursor: pointer; font-weight: 600; }
-.quota-analysis p { margin: 10px 0 0; line-height: 1.6; }
+.quota-analysis { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-lg); font-size: var(--fs-sm); }
+.quota-analysis summary { cursor: pointer; font-weight: 600; border-radius: 4px; }
+.quota-analysis > summary { padding: 4px 2px; }
+.quota-analysis :is(summary, button):focus:not(:focus-visible) { outline: none; }
+.quota-analysis :is(summary, button):focus-visible { outline: 2px solid var(--accent, currentColor); outline-offset: 2px; }
+.qa-table { width: 100%; margin-top: 8px; border-collapse: collapse; }
+.qa-table th, .qa-table td { padding: 4px 6px; border-bottom: 1px solid var(--line); }
+.qa-table th { text-align: start; }
+.qa-table thead th { font-size: var(--fs-xs); color: var(--text-3); font-weight: 500; }
+.qa-table :is(th, td):not(:first-child) { text-align: end; width: 27%; }
+.qa-window { display: inline-flex; flex-wrap: wrap; justify-content: end; align-items: baseline; column-gap: 6px; min-height: 28px;
+  padding: 4px 6px; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit;
+  font-variant-numeric: tabular-nums; cursor: pointer; }
+.qa-window:hover, .qa-window[aria-expanded="true"] { background: var(--hover); }
+.qa-window small, .qa-note, .qa-metric dt { color: var(--text-3); font-size: var(--fs-xs); }
+.qa-detail { padding: 12px 4px 2px; }
+.qa-detail[hidden] { display: none; }
+.qa-detail-title, .qa-note { margin: 0 0 5px; }
+.qa-detail-title { font-size: var(--fs-md); }
+.qa-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 9px; margin: 9px 0; }
+.qa-metric dd { margin: 3px 0 0; font-weight: 650; font-variant-numeric: tabular-nums; }
+.qa-more { margin-top: 8px; }
 @media (max-width: 880px) { .quotas-panel { grid-template-columns: minmax(0, 1fr); } }
 .quota-summary { display: flex; flex-direction: column; gap: 12px; }
 .quota-section { padding: 6px 0; }

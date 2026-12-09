@@ -67,11 +67,23 @@ function autonomousRequest(text) {
 }
 
 function autonomousControl(text) {
-  const goal = text.trim().replace(/^(?:请|請|先|please)\s*/i, "");
-  if (/^(?:暂停|暫停)(?:一下|当前目标|這個目標|这个目标|自主任务|自主任務)|^pause (?:this |the )?(?:goal|workflow)/i.test(goal)) return "pause";
+  const goal = text.trim().replace(/^(?:(?:请|請|先|暂时|暫時|please)\s*)+/i, "");
+  if (/^(?:暂停|暫停)(?:一下|当前目标|這個目標|这个目标|自主任务|自主任務|(?:当前|这个|這個)?项目|專案)|^pause (?:this |the )?(?:goal|workflow|project)/i.test(goal)) return "pause";
+  if (/^(?:恢复|恢復|继续|繼續)(?:已暂停|已暫停).{0,16}(?:项目|專案|目标|目標)|^resume (?:the |this )?paused (?:project|goal)/i.test(goal)) return "resume";
   if (/^(?:取消|撤销|撤銷).{0,28}(?:目标|目標|自主任务|自主任務|goal:)|^(?:cancel|revoke) (?:this |the )?(?:goal|workflow)/i.test(goal)) {
     return /^(?:撤销|撤銷|revoke)/i.test(goal) ? "revoke" : "cancel";
   }
+  return "";
+}
+
+function projectIterationRequest(text) {
+  const input = text.trim();
+  if (/(?:项目|專案|project).{0,12}(?:进度|進度|状态|狀態|status|progress)|(?:查看|列出|show|list).{0,12}(?:持续项目|项目目标|project goals|persistent projects)/i.test(input)) return "status";
+  if (/(?:告诉|告訴|介绍|介紹|解释|解釋|怎么|如何|how (?:can|do|to)).{0,25}(?:继续|繼續|continue)/i.test(input)) return "";
+  // A named project or artifact folder can be longer than the short intent phrase.
+  // Keep the extended match in the same explicit request clause.
+  if (/(?:^|[。！？!?；;\n])\s*(?:(?:请|請|帮我|幫我)\s*)?(?:继续|繼續|接着|接著|迭代)[^。！？!?；;\r\n]{0,120}(?:项目|專案)/u.test(input)) return "iterate";
+  if (/\bprepare_project_iteration\b|(?:继续|繼續|接着|接著|迭代).{0,16}(?:项目|專案)|(?:不满意|不滿意).{0,24}(?:前端|界面|介面).{0,28}(?:优化|優化|改进|改善)|^(?:请|請)?等.{0,9}(?:额度|額度).{0,8}(?:恢复|恢復|重置).{0,8}(?:继续|繼續)|(?:之前|上次|刚才|剛才).{0,16}(?:遗留|遺留).{0,10}(?:问题|問題)|\b(?:continue|iterate on|rework) (?:the |that |this |previous )?project\b|^(?:please )?wait for (?:the )?quota.{0,25}(?:resume|continue)\b/i.test(input)) return "iterate";
   return "";
 }
 
@@ -88,4 +100,4 @@ function memoryRequest(text) {
 }
 
 module.exports = { buildChatMessages, planDecision, taskFollowUp, continuationRequest, memoryRequest, collaborationRequest,
-  autonomousRequest, autonomousControl };
+  autonomousRequest, autonomousControl, projectIterationRequest };

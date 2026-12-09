@@ -90,12 +90,13 @@ function evidence(a, b, rows, tasks) {
   const task = turns.length === 1 && usage.every(row => row.quotaTurn === turns[0]) ? tasks.get(turns[0]) : null;
   const taskType = task && task.startedAt >= a.at && task.completedAt <= b.at ? task.type : null;
   const matchedTask = taskType ? turns[0] : null;
+  const taskOutcome = taskType ? { elapsedMs: task.completedAt - task.startedAt, quality: task.quality, rework: task.rework } : null;
   const lagMs = b.at - usage.at(-1).at;
   const measuredCounterDeltas = usage.filter(row => row.scope === "counter-delta").length;
   return { sample: {
     from: a.at, at: b.at, startUsed: a.used, endUsed: b.used, points, uncertainty: Math.max(a.quantum, b.quantum),
     tokens, reportedTotalDifference: sum("discrepancy"), apiReference: referenceValue(model, tokens, sum("discrepancy")),
-    model, effort, tier, cacheRatio, context, outputRatio, taskType, matchedTask,
+    model, effort, tier, cacheRatio, context, outputRatio, taskType, matchedTask, taskOutcome,
     usageRecords: usage.length, sessionCount: sessions.length, sessions: sessions.slice(0, 24), turns: turns.slice(0, 24),
     lagMs, measuredCounterDeltas, externalUsagePossible: true,
     quality: effort && (tier || b.source === "agy-cli") && cacheRatio !== null && sessions.length === 1
@@ -196,6 +197,21 @@ function groupedCycles(cycles) {
         const usd = samples.reduce((sum, sample) => sum + sample.apiReference.usd, 0);
         metrics.apiUSD = { value: usd / points, low: usd / (points + uncertainty), high: usd / (points - uncertainty) };
       }
+      const taskDebits = new Map();
+      for (const [index, sample] of samples.entries()) {
+        if (sample.matchedTask || sample.taskOutcome) {
+          const key = sample.matchedTask || index;
+          const bound = taskDebits.get(key) || { value: 0, low: 0, high: 0 };
+          bound.value += sample.points;
+          bound.low += sample.points - sample.uncertainty;
+          bound.high += sample.points + sample.uncertainty;
+          taskDebits.set(key, bound);
+        }
+      }
+      if (taskDebits.size) {
+        metrics.taskSpend = Object.fromEntries(["value", "low", "high"].map(field =>
+          [field, median([...taskDebits.values()].map(bound => bound[field]))]));
+      }
       const bucket = groups.get(key) || [];
       bucket.push({ ...cycle, metrics, points, samples, workload: samples[0] });
       groups.set(key, bucket);
@@ -227,8 +243,12 @@ function estimate(cycles, now) {
   const confidence = !supported ? "insufficient" : effective.length >= 5 && cycles[0].account && effort && tier
     && (range.high - range.low) / range.median <= 0.5 ? "moderate" : "limited";
   const tasks = new Map();
+  const outcomes = new Map();
   for (const sample of samples) {
-    if (sample.matchedTask) tasks.set(sample.matchedTask, (tasks.get(sample.matchedTask) || 0) + sample.points);
+    if (sample.matchedTask) {
+      tasks.set(sample.matchedTask, (tasks.get(sample.matchedTask) || 0) + sample.points);
+      if (sample.taskOutcome) outcomes.set(sample.matchedTask, sample.taskOutcome);
+    }
   }
   return {
     model, effort, tier, taskType, samples: samples.length, windows: effective.length, percentagePoints: round(points),
@@ -249,6 +269,11 @@ function estimate(cycles, now) {
       : samples.reduce((sum, sample) => sum + sample.reportedTotalDifference, 0),
     similarTaskSpend: tasks.size >= 3 ? {
       count: tasks.size, percent: { low: quantile([...tasks.values()], 0.2), high: quantile([...tasks.values()], 0.8) },
+      basis: "matched completed task debits",
+      elapsedMedianMs: median([...outcomes.values()].map(item => item.elapsedMs)),
+      userAccepted: [...outcomes.values()].filter(item => item.quality === "accepted").length,
+      userQualityRejected: [...outcomes.values()].filter(item => item.quality === "rejected").length,
+      reportedReworks: [...outcomes.values()].filter(item => item.rework === true).length,
     } : null,
     workload: workloadBands(cycles[0].workload),
     currentWindowIncluded: cycles.some(cycle => cycle.reset > now),
@@ -297,12 +322,12 @@ function mannWhitney(before, recent) {
     * t * (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429)))));
 }
 
-function trend(cycles, now, days, baselineEnd) {
+function trend(cycles, now, days, baselineEnd, metric = "newWork") {
   const recentStart = now - days * DAY;
   const priorEnd = baselineEnd ?? recentStart;
   const priorStart = priorEnd - days * DAY;
   const bounds = { baseline: { from: priorStart, through: priorEnd }, recent: { from: recentStart, through: now } };
-  const eligible = independent(cycles.filter(c => c.account && c.reset && c.points >= 10
+  const eligible = independent(cycles.filter(c => c.account && c.reset && c.points >= 10 && c.metrics[metric]
     && c.samples.every(s => s.quality === "comparable")
     && !["debit_without_local_usage", "conflicting_observation", "usage_account_unverified",
       "incomplete_token_breakdown", "unknown_model_or_pool", "counter_baseline_or_reset", "debit_reversed"]
@@ -313,16 +338,16 @@ function trend(cycles, now, days, baselineEnd) {
   const counts = { baseline: baseline.length, recent: recent.length };
   const comparable = { model: cycles[0].workload.model, effort: cycles[0].workload.effort, tier: cycles[0].workload.tier,
     cacheAndOutputBand: "10 percentage points", contextBand: "same power-of-two input bin", taskType: cycles[0].workload.taskType };
-  const result = { ...bounds, counts, comparable, status: "insufficient", changePercent: null };
+  const result = { ...bounds, counts, comparable, metric, status: "insufficient", changePercent: null };
   if (baseline.length < 3 || recent.length < 3) return result;
-  const a = baseline.map(c => c.metrics.newWork);
-  const b = recent.map(c => c.metrics.newWork);
+  const a = baseline.map(c => c.metrics[metric]);
+  const b = recent.map(c => c.metrics[metric]);
   const base = interval(a);
   const current = interval(b);
   if (!base.median) return result;
   const change = current.median / base.median - 1;
-  return { ...result, status: "observed", changePercent: round(change * 100), baselineNewWorkPerPercent: base,
-    recentNewWorkPerPercent: current, p: mannWhitney(a.map(m => m.value), b.map(m => m.value)),
+  return { ...result, status: "observed", changePercent: round(change * 100), baselineEstimate: base,
+    recentEstimate: current, p: mannWhitney(a.map(m => m.value), b.map(m => m.value)),
     separates: change < 0 ? current.high < base.low : current.low > base.high };
 }
 
