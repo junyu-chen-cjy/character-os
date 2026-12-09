@@ -16,13 +16,15 @@ const sessions = [
   { client: "antigravity", sessionKey: "antigravity:two", cwd, selection: { model: "approved-antigravity" } },
 ];
 
-function fixture({ write = true, oneSession = false, simulate, observe, dispatches = 4, grounded = true } = {}) {
+function fixture({ write = true, oneSession = false, simulate, observe, dispatches = 4, grounded = true,
+  project, collect, planRound, now = Date.now } = {}) {
   const store = createDelegatedTasks({ requireAuthorization: true });
-  const chosen = oneSession ? sessions.slice(0, 1) : sessions;
+  const chosen = (oneSession ? sessions.slice(0, 1) : sessions).map(target => project ? { ...target, pool: target.client } : target);
   const scope = { cwd, goal: "Improve the documented usage", success: "Accurate usage example",
     writePaths: write ? ["README.md"] : [], verifyPaths: ["README.md"], openablePaths: [],
     targets: chosen, policy: "balanced", shareReport: false, wakeCodex: true,
-    budget: { dispatches, reworks: dispatches >= 4 && write ? 1 : 0, reroutes: 1, minutes: 10 } };
+    ...(project ? { planner: { identity: "approved" }, localChecks: true } : {}),
+    budget: { dispatches, reworks: dispatches >= 4 && write ? 1 : 0, reroutes: 1, minutes: 10, ...project } };
   const confirmation = { action: "autonomous_goal", goalScope: scope };
   const origin = { planId: "approval", sessionId: "chat", branchId: "chat", userMessageId: "message", approvedVersion: digest(confirmation) };
   const requests = [];
@@ -31,10 +33,10 @@ function fixture({ write = true, oneSession = false, simulate, observe, dispatch
     store.recordPlanDecision({ ...origin, at, expiresAt: at + 600_000, source: "confirmation_card",
       decision: "approved", operations: planOperations(confirmation) });
   }
-  const options = { store, nudge() {}, observe: observe || (async () => snapshot), checkFindings: async () => grounded,
+  const options = { store, now, nudge() {}, observe: observe || (async () => snapshot), checkFindings: async () => grounded, planRound,
     context: {
       collect: async () => ({ candidates: chosen.map(target => ({ client: target.client,
-        session: { key: target.sessionKey, cwd }, exclusions: [] })) }),
+        session: { key: target.sessionKey, cwd }, exclusions: [], ...collect?.(target) })) }),
       rank: facts => ({ selected: facts.candidates[0] }),
     },
     registry: {
@@ -49,7 +51,7 @@ function fixture({ write = true, oneSession = false, simulate, observe, dispatch
         const task = store.begin(row, message, "", [], taskDetails, args);
         store.update(task.taskId, { stage: outcome?.stage || (client === "codex" ? "completed" : "reply_observed"), turnId: `native-${requests.length}`,
           result: goal.action.purpose === "review" ? JSON.stringify({ check: outcome?.wrongCheck ? "old-turn" : goal.action.challenge,
-            verdict: outcome?.issues ? "issues" : "pass", checked: ["README.md"],
+            verdict: outcome?.issues ? "issues" : "pass", checked: ["README.md"], checks: ["Checked the actual deliverable"],
             findings: outcome?.issues ? [{ path: "README.md", excerpt: "Run example", issue: "The example omits a required argument." }] : [] }) : "Work result" });
         return { status: "ok", taskId: task.taskId };
       },
@@ -139,6 +141,91 @@ test("unknown or stale evidence and unrelated working-tree changes cannot comple
   await outside.start();
   assert.match((await outside.runUntil(g => g.stage === "blocked")).error, /exceed the approved scope/);
   assert.equal(outside.requests.length, 1);
+});
+
+test("project coordination plans a new working turn for missing evidence and hands off real artifacts", async () => {
+  const requests = [];
+  let exists = false;
+  let work = 0;
+  const f = fixture({ project: { modelRequests: 4, modelTokens: 36_000 },
+    observe: async () => exists ? snapshot : { ...snapshot, files: { "README.md": { state: "absent" } } },
+    simulate: (_args, goal) => { if (goal.action.purpose === "work" && ++work === 2) exists = true; },
+    planRound: async ({ messages, profile }) => {
+      assert.equal(profile.identity, "approved");
+      requests.push(JSON.parse(messages[1].content));
+      return { content: JSON.stringify({ instruction: "Specific instruction " + requests.length }), usage: { total: 200 } };
+    },
+  });
+  f.approve();
+  await f.start();
+  const finished = await f.runUntil(g => g.stage === "completed");
+  assert.deepEqual(f.requests.map(item => [item.client, item.purpose]),
+    [["codex", "work"], ["codex", "work"], ["antigravity", "review"]]);
+  assert.match(requests[1].issue, /missing or empty/);
+  assert.equal(requests[1].priorTurn.report, null);
+  assert.equal(requests[2].files[0].bytes, 5);
+  assert.match(f.requests[2].message, /Specific instruction 3/);
+  assert.equal(finished.planning.reportedTokens, 600);
+  assert.equal(finished.projectEvidence.checkpoint, "commit");
+});
+
+test("project quota waits for all exhausted windows and refreshes before spending on a planning call", async () => {
+  const startAt = Date.now();
+  let at = startAt;
+  let plans = 0;
+  const f = fixture({ project: { modelRequests: 2, modelTokens: 36000 }, now: () => at,
+    collect: target => ({ pools: [{ id: target.pool, state: target.client === "codex" && at < startAt + 60_000 ? "exhausted" : "available",
+      windows: [30_000, 60_000].map(delay => ({ remaining: at < startAt + delay ? 0 : 80,
+        resetAt: new Date(startAt + delay).toISOString() })) }] }),
+    planRound: async () => ({ content: JSON.stringify({ instruction: "Approved check " + ++plans }) }),
+  });
+  f.approve();
+  await f.start();
+  await f.runUntil(g => g.retryAt);
+  assert.equal(f.manager.drive(), startAt + 60_000);
+  assert.equal(plans, 0);
+  at += 60_000;
+  assert.equal((await f.runUntil(g => g.stage === "completed")).planning.requests, 2);
+  assert.equal(f.requests[0].pool, "codex");
+});
+
+test("an uncertain persisted planning request stops without automatic replay", async () => {
+  const f = fixture({ project: { modelRequests: 2, modelTokens: 36000 },
+    planRound: async () => assert.fail("Replayed an uncertain request") });
+  f.approve();
+  await f.start();
+  f.store.update(id, { planning: { requests: 1, inFlight: true } });
+  assert.match((await f.runUntil(g => g.stage === "blocked")).error, /No automatic replay/);
+  assert.equal(f.requests.length, 0);
+});
+
+test("a native clipped review requires the exact remaining prompt, byte count and current challenge", async () => {
+  const sessionId = "b6aa38ef-3ba2-46a7-94fe-2052161f944d";
+  const challenge = "46fde0a3-ce26-4909-a806-6469d31459b8";
+  const sessionKey = "antigravity:" + sessionId;
+  const before = "Read only the authorized files. ".repeat(6);
+  const hidden = "真实文件证据";
+  const after = "Return evidence for the current review only. ".repeat(4) + challenge;
+  const expected = before + hidden + after;
+  const clipped = before + `\n<truncated ${Buffer.byteLength(hidden)} bytes>\n` + after;
+  const now = Date.now();
+  const turn = { turnId: "new", prompt: clipped.replace("bytes", "characters"), startedAt: now,
+    answer: "Actual review reply", status: "reply_observed" };
+  const store = createDelegatedTasks({ readTurns: { antigravity: async () => [turn] } });
+  store.append({ kind: "goal", taskId: id, action: { taskId: "review", purpose: "review", access: "read_only",
+    target: { sessionKey }, challenge } });
+  store.append({ taskId: "review", client: "antigravity", goalId: id, stage: "delivered", sessionId, sessionKey,
+    priorIds: [], priorTurnIds: ["old"], prompt: expected, sentAt: now });
+  for (const invalid of [turn.prompt, clipped.replace(challenge, "wrong challenge"), clipped.replace("18 bytes", "17 bytes")]) {
+    turn.prompt = invalid;
+    await store.refresh([]);
+    assert.equal(store.get("review").stage, "delivered");
+  }
+  turn.prompt = clipped;
+  await store.refresh([]);
+  assert.equal(store.get("review").stage, "reply_observed");
+  assert.equal(store.get("review").turnId, "new");
+  assert.equal(store.get("review").nativeEvidence.completion, "unverified");
 });
 
 test("missing files, offline targets and expired time stop or reroute without exceeding the approved slots", async () => {

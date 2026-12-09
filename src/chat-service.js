@@ -19,10 +19,11 @@ const { buildChatMessages, planDecision, taskFollowUp, continuationRequest, memo
   autonomousRequest, autonomousControl } = require("./chat-context");
 const { digest, planOperations } = require("./agent-integration/dispatch-authorization");
 const { verifyOutputs } = require("./agent-integration/task-deliverables");
+const { parseReview } = require("./agent-integration/goal-evidence");
 const { isDecisionRequest, LIMITS: DECISION_LIMITS } = require("./decision-context");
 const { runAgentTurn } = require("./personal-agent-core");
 const { desktopIntent: classifyDesktop } = require("./computer-use/request-scope");
-const { createCharacterObserver } = require("./telemetry/character-api");
+const { chatUsage, createCharacterObserver } = require("./telemetry/character-api");
 const { isLocalEndpointUrl } = require("./memory/schema");
 
 const SETTINGS_DEFAULT = { version: 2, selectedId: null, profiles: [] };
@@ -759,6 +760,30 @@ function createChatService({
     return settings.profiles.find((p) => p.id === settings.selectedId) || DEFAULT_PROFILE;
   }
 
+  function goalPlannerProfile(profile) {
+    return { model: profile.model, effort: profile.effort || "", host: new URL(parseEndpoint(profile.baseUrl)).host,
+      identity: digest([profile.id, profile.baseUrl, profile.model, profile.effort || ""]) };
+  }
+
+  async function planBackgroundGoal({ profile: approved, sessionId, messages, maxOutputTokens, signal }) {
+    // The credential stays inside ChatService. A profile switch cannot move project data to another endpoint.
+    const profile = activeProfile();
+    if (goalPlannerProfile(profile).identity !== approved.identity) throw new ChatError("The approved planning profile changed.");
+    const observer = telemetry && createCharacterObserver(telemetry, { sessionId, model: profile.model, effort: profile.effort });
+    let usage = null;
+    const result = await streamReply({
+      endpoint: parseEndpoint(profile.baseUrl), apiKey: decryptKey(profile), model: profile.model, reasoningEffort: profile.effort,
+      messages, maxOutputTokens, signal, allowUsageRetry: false,
+      telemetry: {
+        start(options) {
+          const observation = observer?.start(options);
+          return { ...observation, usage(value, model) { usage = chatUsage(value); observation?.usage(value, model); } };
+        },
+      },
+    });
+    return { content: result.content, usage };
+  }
+
   function publicProfileWithKeyStatus(profile) {
     const pub = publicProfile(profile);
     return unreadableKeys.has(profile) ? { ...pub, keyNeedsReentry: true } : pub;
@@ -1109,6 +1134,9 @@ function createChatService({
           [phase?.[isChinese() ? 0 : 1], active, state].filter(Boolean).join(" · "));
       }
       if (task.waitingReason && task.stage === "running") add("goal:approval:" + task.action?.number, task.waitingReason);
+      if (task.waitingReason && task.stage === "waiting" && task.retryAt) {
+        add("goal:resources:" + task.nextNumber, task.waitingReason);
+      }
       if (task.stage === "completed") {
         const files = task.artifacts?.filter(file => file.status === "verified_file");
         add("goal:completed", task.result, files?.length ? [{ id: createMsgId(), tool: "get_task_evidence", status: "done",
@@ -1116,10 +1144,19 @@ function createChatService({
       }
       if (["blocked", "paused", "cancelled", "revoked"].includes(task.stage)) {
         add("goal:" + task.stage, [isChinese() ? "自主协调已停止追加投递" : "Autonomous deliveries stopped", task.error].filter(Boolean).join(" · "));
+        if (task.stage === "blocked" && task.scope?.planner && task.action?.purpose === "review"
+            && detail?.turnId && detail.stage === "reply_observed") {
+          const review = parseReview(detail.result, task.action, task.scope.verifyPaths);
+          if (review?.verdict === "blocked" && review.reason) {
+            add("goal:review-blocked:" + task.action.number,
+              [isChinese() ? "收到关联复核回执，功能核验受阻" : "Correlated review received; verification was blocked", review.reason].join(" · "));
+          }
+        }
       }
     } else if (task.goalId) {
       const goal = getDelegatedTask?.(task.goalId);
-      if (goal?.stage === "running" && ["queued", "started", "awaiting_approval"].includes(task.stage)) {
+      if (goal?.stage === "blocked" && task.stage === "reply_observed" && goal.action?.taskId === task.taskId
+          || goal?.stage === "running" && ["queued", "started", "awaiting_approval"].includes(task.stage)) {
         return publishDelegation(goal);
       }
       return false;
@@ -1657,6 +1694,7 @@ function createChatService({
         turnContext: {
           sessionId: session.id,
           autonomousRequested: autonomous,
+          goalPlanner: autonomous ? goalPlannerProfile(profile) : null,
           goalControl,
           isTemporary,
           isRemoteEndpoint,
@@ -2245,6 +2283,7 @@ function createChatService({
     openFileFromUi,
     openLink,
     activeProfile,
+    planBackgroundGoal,
     saveModel,
     selectModel,
     setModelEffort,

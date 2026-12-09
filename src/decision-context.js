@@ -43,6 +43,7 @@ function createDecisionContext({ registry, capabilities, models, getCharacterMod
     const project = normalized(args.project);
     const poolFilter = normalized(args.pool);
     const relevantSessions = snapshot.sessions.filter(s => s.kind === "desktop" && s.canDelegate && !s.isBlankDraft
+      && (!args.sessionKeys || args.sessionKeys.includes(s.key))
       && (!project || [s.cwd, s.projectName].some(value => equal(value, project))));
     const candidates = await Promise.all(clients.slice(0, 8).map(async client => {
       const options = relevantSessions.filter(s => s.clientId === client.id)
@@ -149,7 +150,7 @@ function createDecisionContext({ registry, capabilities, models, getCharacterMod
     const cost = c => c.preferences.some(p => p.capability === "low_cost");
     const quota = c => c.quotaState === "available" ? 1 : 0;
     const reset = c => Math.min(Infinity, ...c.pools.filter(p => p.state === "available" &&
-      (c.client === "codex" || args.pool)).flatMap(p => p.windows.map(w => Date.parse(w.resetAt))));
+      (c.client === "codex" || args.pool || p.id === c.quotaPool)).flatMap(p => p.windows.map(w => Date.parse(w.resetAt))));
     const continuation = c => c.session?.currentModel ? 1 : 0;
     const sample = c => context.performance.find(value => value.agent === c.client && equal(value.model, c.model)
       && value.count >= 3 && Number.isFinite(value.averageMs));

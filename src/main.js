@@ -4958,6 +4958,8 @@ const decisionContext = require("./decision-context").createDecisionContext({
 const autonomousGoals = require("./agent-integration/autonomous-goals").createAutonomousGoals({
   store: taskStore, registry: agentRegistry, context: decisionContext, getLang: () => lang,
   nudge: () => characterRuntime.nudge(),
+  planRound: request => chatService.planBackgroundGoal(request),
+  quotaPoolFor: (client, model) => ({ codex: codexAdapter, antigravity: antigravityAdapter }[client]?.quotaPoolForModel?.(model)),
 });
 const personalAgentTools = {
   ...autonomousGoals.tools,
@@ -5920,6 +5922,7 @@ async function runWorkspaceActionFromDashboard(payload) {
       return { status: "ok", request: scope.goal, result, error: error || waitingReason, goal: {
         stage, success: scope.success, project: scope.cwd, writable: scope.writePaths, verify: scope.verifyPaths,
         budget: scope.budget, steps, changedPaths, artifacts, lastAdjustment, deadline: task.deadline,
+        planning: task.planning, projectEvidence: task.projectEvidence,
         approval: approval ? { id: approval.planId, source: approval.source, at: approval.at } : null,
         current: child ? { taskId: child.taskId, stage: child.stage, turnId: child.turnId, wake: child.wake } : null,
       } };

@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const { randomUUID } = require("node:crypto");
 const { atomicWriteJson } = require("../quota-credential-store");
 const { readCodexTurns } = require("./codex-adapter");
-const { readAntigravityTurns } = require("./antigravity-turns");
+const { readAntigravityTurns, matchesClippedReview } = require("./antigravity-turns");
 const { CODEX_THREAD_ID_RE: uuid } = require("../codex-thread-id");
 const { digest, targetScope, handoffScope, buildHandoffMessage, quoteReport, continuationSlot, goalApprovalMatches } = require("./dispatch-authorization");
 const { verifyOutputs, sameProject } = require("./task-deliverables");
@@ -236,7 +236,7 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
   const actionModel = action => action.target.selection?.model || null;
   const listGoals = () => load().filter(row => row.kind === "goal");
   function list() {
-    return load().filter(t => !t.kind || t.kind === "runtime" || t.kind === "goal").reverse().map(({ priorIds, priorTurnIds, prompt, request, result, authorization, handoff, chatOrigin, history, action, condition, experienceFeedback, observedExecution, scope, steps, baseline, reviewBaseline, findings, unavailable, ...meta }) => ({
+    return load().filter(t => !t.kind || t.kind === "runtime" || t.kind === "goal").reverse().map(({ priorIds, priorTurnIds, prompt, request, result, authorization, handoff, chatOrigin, history, action, condition, experienceFeedback, observedExecution, scope, steps, baseline, reviewBaseline, findings, unavailable, projectEvidence, planning, ...meta }) => ({
       ...meta, hasResult: Boolean(result),
       ...(condition ? { condition } : {}),
       ...(action ? { actionType: action.type } : {}),
@@ -252,6 +252,9 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
       ...scoped.filter(s => s.updatedAt >= task.sentAt - 1000).map(s => s.rawSessionId),
       ...(task.client === "antigravity" ? newAntigravityIds.filter(s => s.updatedAt >= task.sentAt).map(s => s.id) : []),
     ].filter(id => !task.priorIds.includes(id));
+    const action = task.client === "antigravity" && task.goalId ? get(task.goalId)?.action : null;
+    const reviewChallenge = action?.taskId === task.taskId && action.purpose === "review"
+      && action.access === "read_only" && action.target.sessionKey === task.sessionKey ? action.challenge : null;
     const matches = [];
     for (const id of [...new Set(candidates)].filter(id => uuid.test(id))) {
       if (signal.aborted) return;
@@ -264,7 +267,9 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
           && !task.priorTurnIds?.includes(turn.turnId)
           && turn.startedAt >= (task.client === "codex" && task.priorTurnIds
             ? Math.floor(task.sentAt / 1000) * 1000 : task.sentAt)
-          && (task.watchOnly || turn.prompt.trim() === task.prompt.trim())
+          && (task.watchOnly || turn.prompt.trim() === task.prompt.trim()
+            || (reviewChallenge && id === task.sessionId
+              && matchesClippedReview(task.prompt.trim(), turn.prompt.trim(), reviewChallenge)))
         );
         if (matched) matches.push({ id, turn, latest: index === 0 });
       }

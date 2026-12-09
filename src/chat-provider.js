@@ -129,7 +129,7 @@ async function streamReply(options) {
   try {
     return await attempt(includeUsage, options.telemetryRetry);
   } catch (error) {
-    if (!includeUsage || error.code !== "USAGE_OPTION_UNSUPPORTED" || options.signal?.aborted) throw error;
+    if (!includeUsage || options.allowUsageRetry === false || error.code !== "USAGE_OPTION_UNSUPPORTED" || options.signal?.aborted) throw error;
     return attempt(false, true);
   }
 }

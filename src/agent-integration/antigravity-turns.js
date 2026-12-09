@@ -5,6 +5,18 @@ const os = require("node:os");
 const path = require("node:path");
 const { CODEX_THREAD_ID_RE: uuid } = require("../codex-thread-id");
 
+function matchesClippedReview(expected, observed, challenge) {
+  if (!uuid.test(challenge || "") || !expected.includes(challenge) || !observed.includes(challenge)) return false;
+  const clips = [...observed.matchAll(/\n<truncated ([1-9]\d{0,4}) bytes>\n/g)];
+  if (clips.length !== 1) return false;
+  const [marker, missingBytes] = clips[0];
+  const before = observed.slice(0, clips[0].index);
+  const after = observed.slice(before.length + marker.length);
+  if (before.length < 100 || after.length < 100 || before.length + after.length >= expected.length
+      || !expected.startsWith(before) || !expected.endsWith(after)) return false;
+  return Buffer.byteLength(expected.slice(before.length, expected.length - after.length)) === Number(missingBytes);
+}
+
 async function readAntigravityTurns(id, limit = 3, root = path.join(os.homedir(), ".gemini", "antigravity", "brain")) {
   if (!uuid.test(id)) throw new Error("Invalid desktop conversation ID.");
   const file = path.join(root, id, ".system_generated", "logs", "transcript.jsonl");
@@ -61,4 +73,4 @@ async function readAntigravityTurns(id, limit = 3, root = path.join(os.homedir()
   }
 }
 
-module.exports = { readAntigravityTurns };
+module.exports = { readAntigravityTurns, matchesClippedReview };

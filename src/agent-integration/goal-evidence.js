@@ -61,7 +61,7 @@ function sameEvidence(left, right) {
 
 function withinProjectScope(before, after, writable) {
   if (before.head !== after.head || before.branch !== after.branch || before.identity !== after.identity) return false;
-  for (const name of new Set([...Object.keys(before.changed), ...Object.keys(after.changed)])) {
+  for (const name of new Set([...Object.keys(before.files), ...Object.keys(after.files)])) {
     if (!writable.includes(name) && (before.changed[name] !== after.changed[name]
         || !sameEvidence(before.files[name], after.files[name]))) return false;
   }
@@ -85,6 +85,8 @@ function parseReview(result, action, paths) {
         || (item.excerpt !== undefined && (typeof item.excerpt !== "string" || item.excerpt.length > 250))
         || !paths.includes(item.path))) return null;
   return { verdict: review.verdict, findings: review.findings,
+    checks: Array.isArray(review.checks) ? review.checks.slice(0, 6).filter(check => typeof check === "string")
+      .map(check => check.trim().slice(0, 350)).filter(Boolean) : [],
     reason: typeof review.reason === "string" ? review.reason.trim().slice(0, 350) : "" };
 }
 
