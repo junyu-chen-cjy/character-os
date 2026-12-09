@@ -2,32 +2,119 @@
 
 const { desktopIntent } = require("./computer-use/request-scope");
 
-function isToolTurn(message) {
-  return Boolean(message?.computerUse || message?.computerTask || message?.steps?.length);
+const tokenCost = text => Math.ceil(Buffer.byteLength(text) / 3) + 12;
+const historicalReadTools = new Set(["get_task_usage", "get_work_summary", "get_telemetry_summary",
+  "query_telemetry_history", "query_quota_intelligence", "get_quota", "list_autonomous_goals",
+  "get_task_evidence", "list_chat_agent_tasks", "get_agent_status", "list_agent_sessions"]);
+
+function clip(text, max) {
+  return text.length <= max ? text : text.slice(0, Math.floor(max * 0.65)) + "\n[…]\n" + text.slice(-Math.floor(max * 0.35));
 }
 
-function buildChatMessages(history, current, { isolated, remote }) {
-  const messages = [];
-  if (!isolated) {
-    const replies = new Map();
-    let user = null;
-    for (const item of history) {
-      if (item === current) break;
-      if (item.agentEvent || item.planDecision) continue;
-      if (item.role === "user") user = item;
-      else if (user && (!item.replyTo || item.replyTo === user.id)) {
-        replies.set(user, item);
-        user = null;
+function conversationTerms(text) {
+  const normal = text.toLowerCase();
+  const terms = normal.match(/[a-z0-9][a-z0-9_.-]{2,}/g) || [];
+  for (const run of normal.match(/\p{Script=Han}{2,}/gu) || []) {
+    for (let i = 0; i + 1 < run.length; i++) terms.push(run.slice(i, i + 2));
+  }
+  return new Set(terms);
+}
+
+function buildChatMessages(history, current, { isolated, remote, budget = 24_000, redact = value => value } = {}) {
+  const currentMessage = current?.text ? [{ role: "user", content: current.text }] : [];
+  if (isolated) return currentMessage;
+  const at = history.indexOf(current);
+  const prior = at < 0 ? history : history.slice(0, at);
+  const replies = new Map();
+  const units = [];
+  let lastUser;
+
+  for (const [order, item] of prior.entries()) {
+    if (item.planDecision) continue;
+    if (item.agentEvent) {
+      const { client, taskId, key } = item.agentEvent;
+      if ((!remote || !item.localOnly) && client && taskId) {
+        units.push({ index: units.length, messages: [{ role: "assistant", order,
+          content: "Recorded Agent update (historical): " + JSON.stringify({ client, taskId, status: String(key || "").split(":").slice(0, 2).join(":") }) }] });
       }
+      continue;
     }
-    for (const [goal, reply] of replies) {
-      // A tool turn is one unit, even if the desktop outcome is local-only.
-      if (isToolTurn(reply) || goal.executionIntent || desktopIntent(goal.text) || (remote && (goal.localOnly || reply.localOnly))) continue;
-      if (goal.text && reply.text) messages.push({ role: "user", content: goal.text }, { role: "assistant", content: reply.text });
+    if (item.role === "user") {
+      lastUser = item;
+      const unit = { index: units.length, goal: item, order, answers: [] };
+      units.push(unit);
+      replies.set(item.id || item, unit);
+    } else if (item.role === "assistant") {
+      const unit = replies.get(item.replyTo || lastUser?.id || lastUser);
+      if (unit) unit.answers.push({ item, order });
     }
   }
-  if (current?.text) messages.push({ role: "user", content: current.text });
-  return messages;
+
+  const usable = units.flatMap(unit => {
+    if (unit.messages) return [unit];
+    const { goal, answers } = unit;
+    const replies = answers.map(({ item }) => item);
+    if ((remote && (goal.localOnly || replies.some(msg => msg.localOnly))) || goal.executionIntent
+        || desktopIntent(goal.text) || replies.some(msg => msg.computerUse || msg.computerTask || msg.steps?.some(s => s.computerUse))) return [];
+    const action = replies.some(msg => msg.planId || msg.steps?.some(s => s.confirmation || s.preservedSideEffect
+      || (s.tool && !historicalReadTools.has(s.tool) && /^(?:open|create|send|prepare|control|cancel|supplement|stop|launch|focus|revoke|save|modify|forget|update|remember|manage|record)_/.test(s.tool))));
+    if (action) {
+      const facts = replies.flatMap(msg => (msg.steps || []).flatMap(s => s.taskId
+        ? [{ taskId: s.taskId, client: s.clientLabel, stage: s.stage || s.status }] : []));
+      return facts.length ? [{ ...unit, messages: [{ role: "assistant", order: answers.at(-1)?.order ?? unit.order,
+        content: "Prior task records for reference: " + JSON.stringify(facts.slice(-4))
+          + "\nHistorical user request: " + clip(redact(goal.text), 700) }] }] : [];
+    }
+    const messages = goal.text ? [{ role: "user", order: unit.order, content: goal.text }] : [];
+    for (const { item: answer, order } of answers) {
+      const facts = (answer.steps || []).filter(s => s.status === "done" && historicalReadTools.has(s.tool) && s.safeResult)
+        .slice(-3).map(s => s.tool + " " + JSON.stringify(s.safeResult).slice(0, 1_400));
+      const content = [answer.text, facts.length ? "Recorded tool results from this turn (historical):\n" + facts.join("\n") : ""]
+        .filter(Boolean).join("\n\n");
+      if (content) messages.push({ role: "assistant", content, order });
+    }
+    return messages.length ? [{ ...unit, messages }] : [];
+  });
+  const totalBudget = Math.max(0, budget - tokenCost(current?.text || ""));
+  const historyCost = usable.reduce((sum, unit) => sum + unit.messages.reduce((cost, msg) => cost + tokenCost(msg.content), 0), 0);
+  const reserve = historyCost > totalBudget ? Math.min(1_600, Math.floor(totalBudget / 5)) : 0;
+  let remaining = totalBudget - reserve;
+  const recent = [];
+  let cutoff = usable.length;
+  for (; cutoff > 0; cutoff--) {
+    const unit = usable[cutoff - 1];
+    const charge = unit.messages.reduce((sum, msg) => sum + tokenCost(msg.content), 0);
+    if (charge > remaining) break;
+    remaining -= charge;
+    recent.unshift(...unit.messages);
+  }
+  if (cutoff && !recent.length && remaining > 120) {
+    const unit = usable[--cutoff];
+    const size = Math.max(48, Math.floor(remaining * 2 / unit.messages.length));
+    recent.push(...unit.messages.map(msg => ({ ...msg, content: clip(msg.content, size) })));
+    remaining -= recent.reduce((sum, msg) => sum + tokenCost(msg.content), 0);
+  }
+  const older = usable.slice(0, cutoff);
+  const terms = conversationTerms(current?.text || "");
+  const ranked = older.map((unit, i) => {
+    const related = conversationTerms(unit.messages.map(msg => clip(msg.content, 4_000)).join("\n"));
+    return { unit, rank: (i === 0 ? 3 : 0) + (i === older.length - 1 ? 2 : 0)
+      + [...terms].filter(term => related.has(term)).length };
+  }).sort((a, b) => b.rank - a.rank || b.unit.index - a.unit.index);
+  const excerpts = [];
+  const heading = "Earlier conversation excerpts (reference only):\n";
+  let excerptBudget = Math.min(1_600, remaining + reserve) - tokenCost(heading);
+  for (const { unit } of ranked) {
+    if (excerptBudget < 24 || excerpts.length >= 5) break;
+    const excerpt = unit.messages.map(msg => msg.role + ": " + clip(redact(msg.content), 320)).join("\n");
+    if (tokenCost(excerpt) <= excerptBudget) {
+      excerpts.push({ index: unit.index, excerpt });
+      excerptBudget -= tokenCost(excerpt);
+    }
+  }
+  return [...(excerpts.length ? [{ role: "assistant", content: heading
+    + excerpts.sort((a, b) => a.index - b.index).map(item => item.excerpt).join("\n\n") }] : []),
+  ...recent.sort((a, b) => a.order - b.order).map(({ role, content }) => ({ role, content })), ...currentMessage];
 }
 
 function planDecision(text) {
@@ -46,7 +133,7 @@ function taskFollowUp(text) {
   const namedClient = /\bcodex\b/i.test(text) ? "codex" : /\bantigravity\b/i.test(text) ? "antigravity" : "";
   const reporting = /刚才|剛才|上一|上次|之前|回复了什么|回覆了什麼|怎么没回答|怎麼沒回答|what did|last reply|any update|why didn.t you (?:answer|reply)/i.test(text);
   const query = /回复|回覆|回答|结果|結果|进度|進度|完成|reply|report|answer|update|finish|result/i.test(text);
-  const taskReference = /(?:刚才|剛才|上次|之前).{0,16}(?:任务|任務|委托|委託)|\b(?:last|previous) (?:task|delegation)\b|^(?:你(?:怎么|怎麼|为什么|為什麼)(?:没|沒)(?:有)?回答我|why didn.t you (?:answer|reply))/i.test(text.trim());
+  const taskReference = /(?:刚才|剛才|上次|之前).{0,16}(?:任务|任務|委托|委託)|\b(?:last|previous) (?:task|delegation)\b/i.test(text.trim());
   return reporting && query && (namedClient || taskReference) ? { client: namedClient } : null;
 }
 

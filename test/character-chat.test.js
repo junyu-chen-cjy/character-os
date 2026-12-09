@@ -340,3 +340,47 @@ test("multi-tool agent turn streams incremental patches and distinct phases via 
   assert.equal(finalState.messages.at(-1).text, "Checking now.\nPart A Part B");
   assert.equal(finalState.messages.at(-1).steps.length, 2);
 });
+
+test("a task-usage follow-up carries the clarification and pairs fresh read-only tool output", async t => {
+  const { createChatService } = require("../src/chat-service");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "character-run-context-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const requestBodies = [];
+  let queries = 0;
+  t.mock.method(globalThis, "fetch", async (_url, request) => {
+    const body = JSON.parse(request.body);
+    requestBodies.push(body);
+    const tcp = requestBodies.length === 2 ? { tool_calls: [{ index: 0, id: "fresh-usage",
+      function: { name: "get_task_usage", arguments: '{"scope":"current","client":"codex"}' } }] }
+      : { content: requestBodies.length === 1 ? "按单轮计算。" : "已记录 420 Token。" };
+    return new Response(streamOf("data: " + JSON.stringify({ choices: [{ delta: tcp, finish_reason: "stop" }] })
+      + "\n\ndata: [DONE]\n\n"), { headers: { "content-type": "text/event-stream" } });
+  });
+  const tool = (name, execute) => ({ name, execute, description: name, parameters: { type: "object" } });
+  const chat = createChatService({ app: { getPath: () => dir }, toolsRegistry: {
+    get_task_usage: tool("get_task_usage", args => {
+      queries++;
+      assert.deepEqual(args, { scope: "current", client: "codex" });
+      return { status: "ok", tokens: { total: 420 } };
+    }),
+    send_agent_message: tool("send_agent_message", () => assert.fail("read-only follow-up must not dispatch")),
+  } });
+  chat.saveModel({ baseUrl: "http://127.0.0.1:11434/v1", model: "fixture", apiKey: "", systemPrompt: "", clearKey: false });
+  const idle = async () => {
+    for (let i = 0; chat.isGenerating() && i < 80; i++) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.equal(chat.isGenerating(), false);
+  };
+  const prior = "我只关心刚才的 Codex 会话，上一轮结束后空了 35 分钟。";
+  const session = chat.send(prior);
+  await idle();
+  const followup = "它这轮目前用掉多少 Token？";
+  chat.send(followup, { sessionId: session.id });
+  await idle();
+  assert.equal(queries, 1);
+  assert.deepEqual(requestBodies[1].messages.slice(-3).map(m => m.content), [prior, "按单轮计算。", followup]);
+  assert.equal(requestBodies[1].tool_choice.function.name, "get_task_usage");
+  assert.deepEqual(requestBodies[1].tools.map(item => item.function.name), ["get_task_usage"]);
+  assert.equal(requestBodies[2].messages.at(-2).tool_calls[0].id, "fresh-usage");
+  assert.equal(requestBodies[2].messages.at(-1).tool_call_id, "fresh-usage");
+  assert.equal(chat.findSession(session.id).messages.at(-1).text, "已记录 420 Token。");
+});

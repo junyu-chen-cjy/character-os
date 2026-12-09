@@ -5001,6 +5001,7 @@ const personalAgentTools = {
     taskStore,
     getQuota: localAgentTools.get_quota.execute,
     getQuotaAnalysis: quotaIntelligence.report,
+    getTurnDebit: quotaIntelligence.turnDebit,
   }),
   ...require("./memory/tools").createMemoryTools({ memoryCore }),
 };

@@ -84,6 +84,7 @@ function normalizeRecord(data) {
     projectId: /^[a-f0-9]{32}$/.test(data.projectId) ? data.projectId : null,
     source: data.source,
     scope: ["request", "counter-delta", "step", "turn"].includes(data.scope) ? data.scope : "request",
+    ...(["start", "completed", "interrupted"].includes(data.turnBoundary) ? { turnBoundary: data.turnBoundary } : {}),
     at,
     tokens,
     startedAt: stamp(data.startedAt),
@@ -581,7 +582,7 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
   const query = createTelemetryQueries({
     usage: () => records.values(), generation: generation.records, summarize, live, now, localDay, retentionDays: HISTORY_DAYS, accuracy: SOURCES,
   });
-  return { record: setRecord, annotateQuotaUsage, quotaUsage: () => records.values(), usageVersion: () => usageVersion,
+  return { record: setRecord, annotateQuotaUsage, quotaUsage: () => records.values(), summarizeUsage: summarize, usageVersion: () => usageVersion,
     session, visible, live, throughput, history, consumption, query, prune, subscribe, version: () => version };
 }
 

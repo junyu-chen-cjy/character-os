@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const { createTelemetry, fingerprint, projectFromPath } = require("../src/telemetry/core");
-const { createTelemetryTools } = require("../src/telemetry-tools");
+const { createTelemetryTools, isTaskUsageRequest } = require("../src/telemetry-tools");
 const { runAgentTurn } = require("../src/personal-agent-core");
 
 const at = new Date(2026, 10, 30, 13).getTime();
@@ -151,7 +151,7 @@ test("Personal Agent Core tool loop uses telemetry when selected and redacts rej
         return approved;
       },
       streamReplyFn: async ({ messages, tools: schemas }) => {
-        assert.equal(schemas.length, 4);
+        assert.ok(schemas.some(tool => tool.function.name === "get_task_usage"));
         if (rounds++ === 0) {
           assert.equal(messages.some(message => message.role === "tool"), false);
           return { toolCalls: [
@@ -169,4 +169,70 @@ test("Personal Agent Core tool loop uses telemetry when selected and redacts rej
     if (approved) assert.equal(received.history.projectNames[codex.projectId], "private-example");
     else assert.deepEqual(received.history, { status: "cancelled", reason: "user-declined" });
   }
+});
+
+test("current Codex run uses exact turn membership, independent of whole-session and center usage", async () => {
+  const { createTaskUsageQuery } = require("../src/telemetry/task-usage");
+  const core = make();
+  const turnId = "aa71b02a-d899-45ad-8ecc-153477ef2cf3";
+  const turn = fingerprint(codex.sessionId, "turn", turnId);
+  const previous = fingerprint(codex.sessionId, "turn", "older");
+  const populate = { ...codex, model: "gpt-6.2-sol" };
+  const attrs = { scope: "turn", source: "codex-turn-event" };
+  spend(core, populate, "old-finish", at - 50 * 60_000, undefined, { ...attrs, quotaTurn: previous,
+    turnBoundary: "completed", endedAt: at - 50 * 60_000 });
+  spend(core, populate, "start", at - 3 * 60_000, undefined, { ...attrs, quotaTurn: turn,
+    turnBoundary: "start", startedAt: at - 3 * 60_000 });
+  spend(core, populate, "old-spend", at - 51 * 60_000, { total: 20_000 }, { quotaTurn: previous });
+  spend(core, populate, "request", at - 10_000, { input: 100, cached: 80, output: 25, thinking: 6, total: 125 }, { quotaTurn: turn });
+  spend(core, populate, "counter", at - 4_000, { input: 15, cached: 1, output: 4, reasoning: 2, total: 19 },
+    { scope: "counter-delta", quotaTurn: turn, quotaCounter: "delta" });
+  spend(core, character, "center", at - 2_000, { total: 480 });
+  const taskStore = { get: key => key === "queued" ? { taskId: key, client: "codex", sessionId: codexId, stage: "queued" } : null };
+  const query = createTaskUsageQuery({ telemetry: core, now: () => at, taskStore,
+    getLive: () => ({ items: [{ ...codex, active: true, at }] }) });
+  const result = await query({ client: "codex" });
+  assert.equal(result.attribution, "exact_turn_records");
+  assert.equal(result.tokens.total, 144);
+  assert.equal(result.tokens.uncached, 34);
+  assert.equal(result.tokens.reasoning, 2);
+  assert.equal(result.missingTokenFields.reasoning, 1);
+  assert.equal(result.usageRecords, 2);
+  assert.equal(result.startedAt, new Date(at - 3 * 60_000).toISOString());
+  assert.equal(result.apiEquivalent.pricedRecords, 2);
+  assert.equal(result.quota.attribution, "unknown");
+  assert.equal((await query({ scope: "turn", session: codexId, turn_id: turnId })).tokens.total, 144);
+  assert.equal((await query({ task_id: "queued" })).attribution, "unknown");
+  assert.equal((await query({ scope: "session", session: codexId, client: "codex" })).tokens.total, 20_144);
+  assert.equal((await query({ scope: "interval", period: "today" })).byExecutor.find(executor => executor.agent === "character").tokens.total, 480);
+});
+
+test("a clearly separated untagged burst is an estimate; concurrent sessions stay ambiguous", async () => {
+  const { createTaskUsageQuery } = require("../src/telemetry/task-usage");
+  const core = make();
+  spend(core, codex, "earlier", at - 45 * 60_000, { total: 1200 });
+  spend(core, codex, "current", at - 60_000, { total: 300 });
+  spend(core, codex, "current-more", at - 10_000, { total: 25 });
+  const active = [{ ...codex, at, active: true }];
+  const query = createTaskUsageQuery({ telemetry: core, now: () => at, getLive: () => ({ items: active }) });
+  const estimated = await query({ client: "codex" });
+  assert.equal(estimated.attribution, "estimated_interval");
+  assert.equal(estimated.startedAt, null);
+  assert.equal(estimated.tokens.total, 325);
+  assert.equal(estimated.attributionEvidence.precedingIdleGapMs, 44 * 60_000);
+  const extra = { ...codex, sessionId: fingerprint("codex", "another") };
+  spend(core, extra, "other", at - 20_000, { total: 700 });
+  active.push({ ...extra, at, active: true });
+  const ambiguous = await query({ client: "codex" });
+  assert.equal(ambiguous.attribution, "unknown");
+  assert.equal(ambiguous.candidates.length, 2);
+  assert.equal(ambiguous.tokens, undefined);
+});
+
+test("round and task consumption route to attribution before subscription capacity analysis", () => {
+  assert.equal(isTaskUsageRequest("只看单个 Prompt 一轮消耗的额度"), true);
+  assert.equal(isTaskUsageRequest("正在运行的任务目前用了多少额度"), true);
+  assert.equal(isTaskUsageRequest("How many tokens did that Codex run use?"), true);
+  assert.equal(isTaskUsageRequest("比较项目使用的订阅长期等效容量"), false);
+  assert.equal(isTaskUsageRequest("这项订阅每个百分点大概对应多少 Token？"), false);
 });

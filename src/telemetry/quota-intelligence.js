@@ -80,6 +80,21 @@ function createQuotaIntelligence({ store, telemetry, getQuotas, getCompletedTurn
     if (archived.size > 24_000) archived.clear();
   }
 
+  function turnDebit({ sessionId, turnRef, from, to }) {
+    if (!sessionId || !turnRef || !Number.isFinite(from) || !Number.isFinite(to)) return [];
+    return read(now()).live.flatMap(cycle => {
+      const matched = cycle.samples.filter(sample => sample.from >= from && sample.at <= to
+        && sample.sessions.length === 1 && sample.sessions[0] === sessionId
+        && sample.turns.length === 1 && sample.turns[0] === turnRef && sample.allUsageTagged);
+      if (!matched.length) return [];
+      return [{ pool: cycle.pool, windowMinutes: cycle.minutes, resetAt: cycle.reset, observations: matched.length,
+        sampledFrom: matched[0].from, sampledThrough: matched.at(-1).at,
+        observedPoints: Number(matched.reduce((sum, sample) => sum + sample.points, 0).toFixed(2)),
+        perSampleResolutionPoints: Math.max(...matched.map(sample => sample.uncertainty)),
+        basis: "Only intervals with strongly matched local usage are included. Other devices, lag and quantization may still contribute." }];
+    }).slice(0, 8);
+  }
+
   function report(args = {}, { internal = false } = {}) {
     const at = now();
     const days = args.days ?? 30;
@@ -234,7 +249,7 @@ function createQuotaIntelligence({ store, telemetry, getQuotas, getCompletedTurn
     });
   }
 
-  return { observe, maintain, report, advisory };
+  return { observe, maintain, report, advisory, turnDebit };
 }
 
 function matches(work, args) {

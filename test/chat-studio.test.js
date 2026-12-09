@@ -913,7 +913,7 @@ test("opening an experience approval card goes through the experience registry",
   assert.equal(experience.related({ client: "codex" }, { capability: "coding" }).score, 0);
 });
 
-test("decision requests strip old tool history and park the exact decision for local approval", async t => {
+test("decision requests preserve ordinary context and park a new exact decision for approval", async t => {
   const dir = makeTempDir(t);
   const wire = [];
   let executed = 0;
@@ -961,7 +961,7 @@ test("decision requests strip old tool history and park the exact decision for l
   const plan = chat.findSession(session.id).pendingPlan;
   assert.equal(plan.toolName, "prepare_decision_plan");
   assert.equal(wire[1].max_tokens, 1800);
-  assert.deepEqual(wire[1].messages.filter(m => m.role === "user").map(m => m.content), ["制定一个结构化计划。"]);
+  assert.deepEqual(wire[1].messages.filter(m => m.role === "user").map(m => m.content), ["An ordinary previous goal.", "制定一个结构化计划。"]);
   chat.send("确认", { sessionId: session.id });
   await idle();
   assert.equal(executed, 1);
@@ -970,6 +970,6 @@ test("decision requests strip old tool history and park the exact decision for l
   chat.send(continuation, { sessionId: session.id });
   await idle();
   assert.equal(chat.findSession(session.id).pendingPlan.toolName, "prepare_agent_followup");
-  assert.deepEqual(wire[2].messages.filter(m => m.role === "user").map(m => m.content), [continuation]);
+  assert.deepEqual(wire[2].messages.filter(m => m.role === "user").map(m => m.content), ["An ordinary previous goal.", continuation]);
   assert.ok(!wire[2].tools.some(item => ["read_task_experience", "get_task_result"].includes(item.function.name)));
 });

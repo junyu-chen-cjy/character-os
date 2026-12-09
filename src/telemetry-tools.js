@@ -2,6 +2,7 @@
 
 const { fingerprint, projectFromPath } = require("./telemetry/core");
 const { matches } = require("./telemetry/query");
+const { createTaskUsageQuery } = require("./telemetry/task-usage");
 
 const text = description => ({ type: "string", description });
 const enumText = (description, values) => ({ ...text(description), enum: values });
@@ -24,7 +25,7 @@ const shareProjectNames = {
   type: "boolean",
   description: "Only when a user asks for project names. The app previews names and asks before sending them to the configured model.",
 };
-const currentStages = new Set(["dispatching", "locating", "switching_model", "delivered", "unconfirmed", "started", "awaiting_approval"]);
+const currentStages = new Set(["dispatching", "locating", "switching_model", "queued", "delivered", "unconfirmed", "started", "awaiting_approval"]);
 const status = (error) => ({ status: "error", error });
 
 function tool(name, description, properties, execute, prepareConfirmation) {
@@ -69,7 +70,7 @@ function approvedResult(_args, { confirmation } = {}) {
   return confirmation?.telemetryResult ?? status("Project names require user approval.");
 }
 
-function createTelemetryTools({ telemetry, getLive, getRegistrySnapshot, taskStore, getQuota, getQuotaAnalysis }) {
+function createTelemetryTools({ telemetry, getLive, getRegistrySnapshot, taskStore, getQuota, getQuotaAnalysis, getTurnDebit }) {
   const { query } = telemetry;
   const summarize = args => query.summary(args, getLive());
   const history = args => query.usage({ ...args, view: args.view ?? "trend" });
@@ -165,6 +166,17 @@ function createTelemetryTools({ telemetry, getLive, getRegistrySnapshot, taskSto
   }
 
   const tools = [
+    tool("get_task_usage",
+      "Find and calculate actual token usage for an active Agent run, latest turn, exact task or native turn, entire session, interval or project. For a current Codex run or a follow-up asking how many tokens it has used, call with scope=current and client=codex even if the user has not supplied an ID or start time. Totals, token categories, observed models, time coverage, quota evidence and API equivalent come from local records. Unknown or estimated attribution must be disclosed. Use scope=session only if the user asks for the entire session.",
+      {
+        scope: enumText("Current run, latest recorded work, exact turn/task, entire session, project, or chosen interval.", ["current", "latest", "turn", "session", "project", "interval"]),
+        client: windowArgs.client,
+        session: text("Exact native or opaque session reference, if known."),
+        task_id: text("An exact Character OS delegation or project goal ID, if known."),
+        turn_id: text("An exact native or returned opaque turn reference, if known."),
+        project: text("Explicit project path, project label or opaque project ID. The tool returns only opaque project references."),
+        period: windowArgs.period, start: windowArgs.start, end: windowArgs.end,
+      }, createTaskUsageQuery({ telemetry, getRegistrySnapshot, getLive, taskStore, getTurnDebit })),
     tool("get_telemetry_summary",
       "Read recorded local token usage, cache hit rate, request/step counts, latest usage, measured generation and TTFT, and current activity. Call only for a relevant user request. Null means unknown.",
       windowArgs, summarize),
@@ -215,10 +227,18 @@ function createTelemetryTools({ telemetry, getLive, getRegistrySnapshot, taskSto
   return Object.fromEntries(tools.map(item => [item.name, item]));
 }
 
+function isTaskUsageRequest(text) {
+  if (/\bget_task_usage\b/i.test(text)) return true;
+  if (/\bquery_quota_intelligence\b/i.test(text)) return false;
+  const usage = /tokens?|用量|消耗|花了|耗了|耗费|耗費|资源成本|資源成本|用[了掉]|(?:占|用了).{0,10}多少|spent|consum(?:e|ption)|burn/i.test(text);
+  const scope = /任务|任務|回合|会话|會話|项目|專案|执行|執行|(?:一|这|這|上|那|每|单|單)一?[轮輪]|剛才|刚才|task|turn|session|project|run\b|running|delegat/i.test(text);
+  return usage && scope && !/容量|缩[水减]|縮[水減]|等效容量|长期变化|長期變化|per percentage point|shrink|capacity/i.test(text);
+}
+
 function isQuotaAnalysisRequest(text) {
   if (/\bquery_quota_intelligence\b/i.test(text)) return true;
   const quota = /quota|allowance|subscription|配额|配額|额度|額度|订阅|訂閱/i.test(text);
   return quota && /capacity|shrink|shrunk|reduc|cut\b|efficien|equiv|samples?|tokens?|remaining work|spend|trend|value|compare|容量|缩水|縮水|效率|等效|样本|樣本|消耗|置信|可信|趋势|趨勢|还能|還能|价值|價值|性价比|性價比|比较|比較/i.test(text);
 }
 
-module.exports = { createTelemetryTools, isQuotaAnalysisRequest };
+module.exports = { createTelemetryTools, isQuotaAnalysisRequest, isTaskUsageRequest };

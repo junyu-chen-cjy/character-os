@@ -278,7 +278,7 @@ test("historical tool turns and local reports stay paired outside the provider d
     { id: "b", role: "user", text: "Inspect the window of an application." },
     { role: "assistant", text: "Desktop result", steps: [{ computerUse: true }], replyTo: "b" },
     { id: "c", role: "user", text: "Old delegate intent" },
-    { role: "assistant", text: "A tool-confirmation plan", steps: [{}], replyTo: "c" },
+    { role: "assistant", text: "A tool-confirmation plan", steps: [{ tool: "send_agent_message" }], replyTo: "c" },
     current,
   ];
   assert.deepEqual(buildChatMessages(messages, current, { remote: true }), [
@@ -312,4 +312,43 @@ test("old unresolved tasks remain queryable without blocking fresh background ob
   assert.deepEqual(read, [newId]);
   assert.equal(store.get(fresh.taskId).stage, "completed");
   assert.equal(store.get(old.taskId).stage, "unconfirmed");
+});
+
+test("recent tool turns and user-supplied clarifications are kept without replaying historical calls", () => {
+  const { buildChatMessages } = require("../src/chat-context");
+  const current = { role: "user", text: "它这轮呢？" };
+  const history = [
+    { id: "a", role: "user", text: "问的是 Codex，上一轮结束很久了。" },
+    { role: "assistant", replyTo: "a", text: "已了解。", steps: [{ tool: "get_task_usage", status: "done", safeResult: { scope: "turn", tokens: { total: 250 } } }] },
+    { role: "assistant", text: "Do not send the original native report", agentEvent: { client: "codex", taskId: "exact", key: "started" } },
+    { id: "b", role: "user", text: "标记是水鹤，记在当前上下文。" },
+    { role: "assistant", replyTo: "b", text: "水鹤是当前标记。" },
+    { id: "private", role: "user", localOnly: true, text: "Private local user content" },
+    { role: "assistant", replyTo: "private", localOnly: true, text: "Private local response" },
+    current,
+  ];
+  const wire = buildChatMessages(history, current, { remote: true });
+  assert.deepEqual(wire.map(item => item.role), ["user", "assistant", "assistant", "user", "assistant", "user"]);
+  const serialized = JSON.stringify(wire);
+  assert.match(serialized, /250.*exact.*水鹤/);
+  assert.doesNotMatch(serialized, /tool_calls|Private local|original native report/);
+});
+
+test("context budget keeps recent complete turns and extracts a relevant earlier fact", () => {
+  const { buildChatMessages } = require("../src/chat-context");
+  const current = { role: "user", text: "What's the Aurora marker?" };
+  const history = [
+    { id: "anchor", role: "user", text: "For Aurora the marker is Snow-Crane." },
+    { role: "assistant", replyTo: "anchor", text: "Noted for Aurora." },
+    ...Array.from({ length: 10 }, (_, i) => [
+      { id: String(i), role: "user", text: (i === 9 ? "Most recent correction. " : "Unrelated text. ").repeat(24) },
+      { role: "assistant", replyTo: String(i), text: "Response " + i },
+    ]).flat(),
+    current,
+  ];
+  const messages = buildChatMessages(history, current, { budget: 500 });
+  assert.match(messages[0].content, /Snow-Crane/);
+  assert.match(messages.at(-3).content, /Most recent correction/);
+  assert.equal(messages.at(-2).content, "Response 9");
+  assert.equal(messages.at(-1).content, current.text);
 });

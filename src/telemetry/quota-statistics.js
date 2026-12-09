@@ -98,6 +98,7 @@ function evidence(a, b, rows, tasks) {
     tokens, reportedTotalDifference: sum("discrepancy"), apiReference: referenceValue(model, tokens, sum("discrepancy")),
     model, effort, tier, cacheRatio, context, outputRatio, taskType, matchedTask, taskOutcome,
     usageRecords: usage.length, sessionCount: sessions.length, sessions: sessions.slice(0, 24), turns: turns.slice(0, 24),
+    allUsageTagged: usage.every(row => Boolean(row.quotaTurn)),
     lagMs, measuredCounterDeltas, externalUsagePossible: true,
     quality: effort && (tier || b.source === "agy-cli") && cacheRatio !== null && sessions.length === 1
       ? "comparable" : "limited",

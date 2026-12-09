@@ -178,6 +178,14 @@ function ingestCodex(telemetry, rawId, state, event, {
   if (kind === "token_count" && payload.rate_limits && observeQuota) {
     for (const row of codexObservations(payload.rate_limits, { ...meta, ...usageMeta, at })) observeQuota(row);
   }
+  if (payload.turn_id && ["task_started", "task_complete", "turn_aborted"].includes(kind)) {
+    const start = kind === "task_started";
+    const ttftMs = start ? null : count(payload.time_to_first_token_ms);
+    telemetry.record({ ...meta, ...usageMeta, id: fingerprint(sessionId, start ? "turn-start" : "turn", payload.turn_id),
+      at, source: "codex-turn-event", scope: "turn",
+      turnBoundary: start ? "start" : kind === "task_complete" ? "completed" : "interrupted",
+      ...(start ? { startedAt: at } : { endedAt: at, ttftMs }) });
+  }
   if (replay && event.type === "token_usage_record" && payload.response_id) {
     telemetry.annotateQuotaUsage?.(fingerprint(sessionId, "response", payload.response_id), usageMeta);
   }
@@ -200,10 +208,6 @@ function ingestCodex(telemetry, rawId, state, event, {
     const ttftMs = count(payload.time_to_first_token_ms);
     const ttft = sourceMetric(ttftMs, "codex-turn-event", at, "turn");
     telemetry.session(meta, at, { active: false, recentActiveUntil: 0, ttft });
-    if (payload.turn_id && ttftMs !== null) {
-      telemetry.record({ ...meta, id: fingerprint(sessionId, "turn", payload.turn_id), at, scope: "turn",
-        source: "codex-turn-event", ttftMs, endedAt: at });
-    }
     return { ...state, active: false, latestAt: at, ttft };
   }
   if (kind === "item_completed" && payload.item?.type === "AgentMessage") {
@@ -304,7 +308,7 @@ function codexSources(profiles, telemetry, now = Date.now, observeQuota) {
     return {
       root,
       replayTail: 8 * 1024 * 1024,
-      replayVersion: observeQuota ? 3 : 2,
+      replayVersion: 4,
       replayFromStart: Boolean(observeQuota),
       replayMaxAge: observeQuota ? MAX_AGE : undefined,
       replaySeed: ({ client, model, effort, project, projectId }) => observeQuota ? {} : ({ client, model, effort, project, projectId }),

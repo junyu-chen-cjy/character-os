@@ -42,3 +42,10 @@ Quota Intelligence adds two tables to the existing Telemetry SQLite database. Th
 | [ColumbusLabs/QuotaKit, b181a6a2](https://github.com/ColumbusLabs/QuotaKit/tree/b181a6a2140920b0faed5e0736b34192bdf0ace0) | MIT. Reviewed the native CLI report parser, provider command, and Antigravity pool tests. Its supported read-only print command confirmed the existing path. Added independent parser support for alternate display labels, bucket IDs and nested fractions. Its broader collectors have different runtime or authentication requirements. |
 
 This change imports no third-party modules or source files. Native telemetry, quota display, and the existing deployment and signing path are reused.
+## 聊天中的任务与回合用量
+
+`get_task_usage` 在本机从同一 Telemetry 历史归集已记录用量。优先使用 Task Store 的任务与会话关系、原生回合标记以及采集器记录的用量归属。Codex 原生开始和结束标记沿用现有 rollout 读取器和历史保留策略。用户直接在 Codex 发起的回合也可以依靠原生记录识别。
+
+当前或最近回合、完整会话、项目和时间范围分别返回。记录随采集推进，进行中的汇总可能增长。原生回合标识覆盖充分时报告精确归属；已核实的时间范围、明显空档以及计数器重置或缺基线的记录带来估算。并发候选无法安全区分时返回备选会话。缺失分类及缺失用量保留未知。非缓存输入、缓存输入、输出和已报告推理分类分列，推理属于输出时只计一次。项目聚合按执行者、实际模型及档位拆分；未绑定项目的中心模型请求不进入项目合计。
+
+额度变化只展示已匹配到相同回合和会话的本地观测区间，并分开返回短窗和周窗。同步延迟、计量分辨率和其他设备仍可影响额度观测。固定 API 参考费率按实际模型的已知分类计价。费率未知时保留未知，估算结果仅表达公开价格参考。
