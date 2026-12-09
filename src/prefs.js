@@ -20,6 +20,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const { STRICT, EXECUTION_MODES } = require("./agent-integration/execution-preference");
 const {
   isCustomApplicationNamespace,
   normalizeCustomApplications,
@@ -398,6 +399,7 @@ const SCHEMA = {
   // immediately upon sending a message (can be turned off in Settings).
   showPetTelemetry: { type: "boolean", default: true },
   computerUseEnabled: { type: "boolean", default: false },
+  agentExecutionMode: { type: "string", default: STRICT, enum: EXECUTION_MODES },
   computerUseRemoteImages: { type: "boolean", default: false },
   chatAutoExpandOnSend: { type: "boolean", default: true },
   // #1275: controls the pet body (render + hit windows). Default ON keeps

@@ -15,9 +15,9 @@ const MINUTE = 60_000;
 const PLANNING_OUTPUT = 1200;
 const HOUR = 60 * MINUTE;
 const activeStages = new Set(["waiting", "running"]);
-const retryable = new Set(["failed", "quota_exhausted", "interrupted"]);
+const retryable = new Set(["failed", "quota_exhausted", "interrupted", "blocked"]);
 const preflight = new Set(["session_unavailable", "quota_exhausted", "model_unavailable", "model_not_verified",
-  "quota_pool_unverified", "needs_accessibility", "accessibility_unavailable", "project_in_use"]);
+  "quota_pool_unverified", "needs_accessibility", "accessibility_unavailable", "project_in_use", "foreground_required"]);
 const denial = error => ({ status: "error", error });
 
 function createAutonomousGoals({ store, registry, context, nudge, getLang, planRound, quotaPoolFor, refreshQuota, now = Date.now,
@@ -112,7 +112,8 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
         const preview = await registry.prepareDelegation({ client: c.client, sessionKey: c.session.key,
           ...variant, project: cwd, message: goal }, { future: true });
         if (preview.confirm?.sessionKey && preview.confirm.cwd && sameProject(preview.confirm.cwd, cwd)) {
-          targets.push({ ...exactTarget(preview.confirm), ...(pool ? { pool } : {}), verifiedModel: variant.model });
+          targets.push({ ...exactTarget(preview.confirm), ...(pool ? { pool } : {}), verifiedModel: variant.model,
+            ...(preview.confirm.requestForegroundConsent ? { requestForegroundConsent: true } : {}) });
         }
       }
     }
@@ -158,6 +159,8 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
         `Planner ${scope.planner.model} · ${scope.planner.host}. Up to ${modelRequests} requests, ${modelTokens} token budget. Receives the goal, file metadata, step and quota state${shareReport ? ", and bounded reports that pass the sensitive-data check" : ""}.`));
       if (scope.localChecks) lines.push(say("允许只读运行本项目交付物的本地功能检查。", "Allow read-only local functional checks of the project deliverable."));
     }
+    lines.push(say("Character OS 按执行偏好投递。下属 Agent 自行控制工具，项目检查只允许使用无界面工具。",
+      "Character OS follows the delivery preference. External agents control their own tools. Project checks are limited to headless tools."));
     if (parent) lines.push(say(`续接 ${parent.title} · 基线 ${checkpoint.head}。协调模型会读到继承目标、核验范围及前阶段摘要。`,
       `Continues ${parent.title} at ${checkpoint.head}. The planner receives inherited objectives, verification scope and a prior phase summary.`));
     if (waitHours) lines.push(say(`仅在已核实额度耗尽时等待。等待授权最长 ${waitHours} 小时，执行预算仍为 ${minutes} 分钟。`,
@@ -334,6 +337,13 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
       || store.list().some(row => row.sessionKey === candidate.session.key && row.sessionId && row.turnId
         && row.stage === "completed" && store.get(row.taskId)?.observedExecution?.capabilities?.includes("computer_use"));
     const usable = goal.needsVerificationCapability ? matches.filter(verifiedChecker) : matches;
+    if (registry.inspectDeliveryMode) {
+      await Promise.all(usable.map(async item => {
+        const delivery = await registry.inspectDeliveryMode({ ...item.target, session: item.session });
+        if (!delivery.allowed) item.exclusions.push("foreground_required");
+      }));
+      if (signal.aborted || !valid(store.get(goal.taskId))) return;
+    }
     const candidates = usable.filter(candidate => !candidate.exclusions.length);
     const prior = store.get(goal.workTaskId);
     const other = candidates.filter(item => item.session.key !== prior?.sessionKey);
@@ -374,6 +384,9 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
         return store.update(goal.taskId, { stage: "waiting", retryAt: reset,
           waitingReason: say("等待已批准会话空闲或额度恢复。", "Waiting for an approved conversation or quota reset.") });
       }
+      if (usable.some(item => item.exclusions.includes("foreground_required"))) {
+        return finish(goal, "blocked", "The available approved conversations need foreground interaction. No approved background delivery is available.");
+      }
       return finish(goal, "blocked", goal.needsVerificationCapability
         ? "The artifact is preserved. No other approved conversation has observed or user-declared verification capability."
         : "No approved conversation and model is available within the current quota and project.");
@@ -400,6 +413,7 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
       `Verified project: ${scope.cwd}`, `Acceptance criteria (review the artifact itself): ${scope.success}`,
       access === "write" ? `Only these paths may be changed: ${JSON.stringify(scope.writePaths)}.` : "Inspect without changing any files.",
       scope.publicNetwork ? "Public read-only web research is allowed." : "No network access.",
+      "Do not focus a desktop app, use interactive Computer Use, switch Spaces, or move the system pointer. Use existing headless tools for local checks. If unavailable, report that validation is blocked.",
       "Do not commit, push, deploy, install, publish, access secrets, modify other files or work outside this project. Keep native approvals enabled.",
     ];
     if (round) work.push(`Verified Git branch: ${current.branch || "detached"}; checkpoint: ${current.head}.`,
@@ -437,6 +451,11 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
     const replyOnlyReview = task.client === "antigravity" && task.stage === "reply_observed" && action.purpose === "review"
       && action.access === "read_only" && task.turnId && task.result;
     if (task.stage !== "completed" && !replyOnlyReview) {
+      if (task.stage === "queued" && task.wake === "manual_wake_required" && !goal.waitingReason) {
+        store.update(goal.taskId, { waitingReason: say(
+          "Codex 已接收队列消息，原生回合尚未启动。可手动打开原会话，系统会继续观察。",
+          "Codex acknowledged the queue. Native start is pending. You can open the exact conversation manually while Character OS keeps observing.") });
+      }
       if (task.stage === "awaiting_approval") store.update(goal.taskId, { waitingReason: "Native approval is required." });
       if (task.stage === "reply_observed") finish(goal, "blocked", "The worker replied without a trustworthy native completion signal.");
       return;
@@ -583,7 +602,8 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
       const child = goal.action?.taskId && store.get(goal.action.taskId);
       const stillWaiting = goal.deadline > at && child && (
         (!["completed", "reply_observed", "unconfirmed", "cancelled", ...retryable].includes(child.stage)
-          && (child.stage !== "awaiting_approval" || goal.waitingReason))
+          && (child.stage !== "awaiting_approval" || goal.waitingReason)
+          && !(child.stage === "queued" && child.wake === "manual_wake_required" && !goal.waitingReason))
         || (child.stage === "reply_observed" && goal.observedReviewAnswer === digest(child.result || "") && goal.observedReviewAnswer));
       if (stillWaiting) continue;
       const controller = new AbortController();

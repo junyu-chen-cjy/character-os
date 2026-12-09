@@ -369,6 +369,7 @@ function createChatService({
   memoryExtractor = null,
   getWorkingContext = null,
   getDelegatedTask = null,
+  openDelegatedTaskSession = null,
   listDelegatedTasks = null,
   approvalStore = null,
   onFirstVisibleDelta = null,
@@ -1134,9 +1135,11 @@ function createChatService({
           : detail?.nativeEvidence?.running ? (isChinese() ? "已接手并正在执行" : "Accepted and running")
           : (isChinese() ? "等待原生回合证据" : "Waiting for native turn evidence");
         add("goal:step:" + task.action.number + (detail?.nativeEvidence?.running ? ":running" : detail?.stage === "queued" ? ":queued" : ""),
-          [phase?.[isChinese() ? 0 : 1], active, state].filter(Boolean).join(" · "));
+          [phase?.[isChinese() ? 0 : 1], active, state].filter(Boolean).join(" · "),
+          detail?.sessionId ? [{ id: createMsgId(), tool: "get_task_evidence", status: "done", taskId: detail.taskId, canOpenSession: true }] : null);
       }
-      if (task.waitingReason && task.stage === "running") add("goal:approval:" + task.action?.number, task.waitingReason);
+      if (task.waitingReason && task.stage === "running") add("goal:waiting:" + digest(task.waitingReason), task.waitingReason,
+        detail?.sessionId ? [{ id: createMsgId(), tool: "get_task_evidence", status: "done", taskId: detail.taskId, canOpenSession: true }] : null);
       if (task.waitingReason && task.stage === "waiting" && task.retryAt) {
         add("goal:resources:" + task.nextNumber, task.waitingReason);
       }
@@ -1173,14 +1176,19 @@ function createChatService({
       }
       if (["failed", "paused", "unknown"].includes(task.stage) && task.error) add("runtime:" + task.stage + ":" + task.revision, task.error);
     } else {
+      const nativeLink = task.sessionId ? [{ id: createMsgId(), tool: "get_task_evidence", status: "done", taskId: task.taskId, canOpenSession: true }] : null;
+      if (task.stage === "queued" && task.wake === "manual_wake_required") {
+        add("queue-manual", isChinese() ? "Codex 已接收队列消息。原生执行待确认，可手动打开原会话。"
+          : "Codex acknowledged the queue. Native execution is pending. You can open the original conversation.", nativeLink);
+      }
       if (["started", "awaiting_approval", "completed", "failed", "interrupted", "quota_exhausted", "unknown"].includes(task.stage)) {
-        add(task.stage, progressText(task));
+        add(task.stage, progressText(task), nativeLink);
       }
       if (task.result) {
         const digest = createHash("sha256").update(task.result).digest("hex");
         add("reply:" + digest, `${progressText(task.stage === "completed" ? task : { ...task, stage: "reply_observed" })}
 
-  ${task.result.slice(0, 64000)}`);
+  ${task.result.slice(0, 64000)}`, nativeLink);
       }
       const files = task.artifacts?.filter(item => item.status === "verified_file");
       if (files?.length) {
@@ -1281,8 +1289,24 @@ function createChatService({
     const toolName = plan.toolName || "send_agent_message";
     const tool = toolsRegistry?.[toolName];
     if (!tool || (toolName !== "send_agent_message" && !tool.persistedConfirmation)) throw new ChatError("This plan action is unavailable.");
+    const explicitForeground = provenance.source === "confirmation_card" && payload.foregroundConsent === true;
+    if (payload.approved && confirmation.action === "agent_foreground" && explicitForeground) {
+      confirmation.foregroundGrant = "confirmed";
+    }
+    if (payload.approved && confirmation.goalScope?.targets?.some(target => target.requestForegroundConsent)) {
+      confirmation.goalScope = { ...confirmation.goalScope, targets: confirmation.goalScope.targets.map(target => {
+        const { requestForegroundConsent, ...rest } = target;
+        return requestForegroundConsent && explicitForeground ? { ...rest, foregroundGrant: "confirmed" } : rest;
+      }) };
+    }
+    if (payload.approved && confirmation.decisionChange?.nativeConfirmation?.requestForegroundConsent && explicitForeground) {
+      confirmation.decisionChange = { ...confirmation.decisionChange, nativeConfirmation: {
+        ...confirmation.decisionChange.nativeConfirmation, foregroundGrant: "confirmed",
+      } };
+    }
     if (payload.approved && toolName === "send_agent_message") {
       const key = payload.sessionKey || confirmation.sessionKey;
+      const originalKey = confirmation.sessionKey;
       if (confirmation.choices?.length) {
         const target = confirmation.choices.find(choice => choice.sessionKey === key);
         if (!target || ((confirmation.handoff || confirmation.sourceReport || confirmation.continuesTaskId || confirmation.outputs?.length)
@@ -1291,6 +1315,8 @@ function createChatService({
         }
         Object.assign(confirmation, target);
       }
+      if (key !== originalKey) delete confirmation.foregroundGrant;
+      if (key === originalKey && confirmation.requestForegroundConsent && explicitForeground) confirmation.foregroundGrant = "confirmed";
       if (!confirmation.sessionKey || !toolsRegistry?.send_agent_message) throw new ChatError("The plan has no executable target.");
       if (typeof payload.message === "string") confirmation.message = payload.message.trim();
       if (!confirmation.message || confirmation.message.length > 8000) throw new ChatError("Enter an instruction of up to 8,000 characters.");
@@ -1363,6 +1389,15 @@ function createChatService({
       finish(request, result.status === "ok" ? "done" : "error");
     }).catch(() => finish(request, "error", isChinese() ? "未能确认投递结果。" : "Delivery could not be verified."));
     return updated;
+  }
+
+  async function openTaskSessionFromUi(payload, selectedSessionId) {
+    ensureLoaded();
+    const task = typeof payload?.taskId === "string" && getDelegatedTask?.(payload.taskId);
+    if (!task || !selectedSessionId || locateTaskOrigin(task)?.id !== selectedSessionId) {
+      return { status: "error", error: "The task is not linked to this chat." };
+    }
+    return openDelegatedTaskSession?.(task.taskId);
   }
 
   function confirmTool(payload, { surface, sessionId } = {}) {
@@ -2299,6 +2334,7 @@ function createChatService({
     stopComputerUse: () => { if (active?.computerUse) stop({ sessionId: active.sessionId }); },
     confirmTool,
     openFileFromUi,
+    openTaskSessionFromUi,
     openLink,
     activeProfile,
     planBackgroundGoal,

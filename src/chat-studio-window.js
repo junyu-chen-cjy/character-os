@@ -416,6 +416,9 @@ function createChatStudioWindow({
   });
   handle("send", (payload) => {
     const text = typeof payload === "string" ? payload : payload?.text;
+    if (payload?.sessionId && payload.sessionId !== selectedSessionId) {
+      throw new ChatError(/^zh/i.test(getLang?.() || "") ? "当前聊天已改变，请回到原对话再发送。" : "The selected chat changed. Return to the original conversation to send.");
+    }
     const current = selectedSessionId ? chatService.findSession(selectedSessionId) : null;
     const session = chatService.send(text, {
       sessionId: selectedSessionId || chatService.getSelectedId(),
@@ -473,6 +476,7 @@ function createChatStudioWindow({
   handle("test-model", (input) => chatService.testModel(input));
   handle("confirm-tool", (payload) => chatService.confirmTool(payload, { surface: "studio", sessionId: selectedSessionId }));
   handle("open-file", (payload) => chatService.openFileFromUi(payload));
+  handle("open-task-session", (payload) => chatService.openTaskSessionFromUi(payload, selectedSessionId));
   handle("open-link", (url) => chatService.openLink(url));
   handle("set-ui-prefs", (payload) => {
     const patch = {};

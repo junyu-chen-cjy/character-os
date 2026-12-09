@@ -20,9 +20,26 @@ function summary(s) {
     status: s.status, currentModel: s.currentModel || null, updatedAt: s.updatedAt, canDelegate: s.canDelegate, kind: s.kind };
 }
 
+const { STRICT, permitsForeground, foregroundRequired } = require("./agent-integration/execution-preference");
 function createOrchestratorTools({ registry, platform, adapters, taskStore, refreshTasks, stopTaskSupervision, getQuota,
   projectRoot = path.join(os.homedir(), "Projects"), getLang = () => "en" }) {
   const snapshot = () => registry.refresh();
+  function foregroundAction(name, description, properties, required, execute) {
+    const operation = tool(name, description, properties, required, (_a, ctx) => {
+      const approval = ctx.confirmation;
+      if (approval?.operation !== name || !permitsForeground(registry.getExecutionMode?.(), approval.foregroundGrant)) {
+        return foregroundRequired();
+      }
+      return execute(approval.target);
+    }, async args => {
+      const mode = registry.getExecutionMode?.() || STRICT;
+      if (mode === STRICT) return foregroundRequired();
+      return { confirm: { action: "agent_foreground", operation: name, client: args.client,
+        target: args, requestForegroundConsent: true,
+        message: [description, args.path || args.session_key].filter(Boolean).join("\n") } };
+    });
+    return { ...operation, persistedConfirmation: true };
+  }
   const canonical = async dir => {
     if (!dir || !path.isAbsolute(dir)) return null;
     try { return (await fs.stat(dir)).isDirectory() ? await fs.realpath(dir) : null; } catch { return null; }
@@ -134,6 +151,10 @@ function createOrchestratorTools({ registry, platform, adapters, taskStore, refr
           sameSession: "verified", create: "conditional_registered_project",
           activeSupplement: c.id === "codex" ? "conditional_shared_native_server" : "unsupported",
           interrupt: c.id === "codex" ? "conditional_shared_native_server" : "unsupported",
+          delivery: c.id === "codex" ? "background_queue_existing_exact_thread" : "approved_foreground_only",
+          start: c.id === "codex" ? "conditional_native_resume_or_existing_client" : "native_completion_unknown",
+          sessionCreation: "approved_foreground_only",
+          modelChange: "approved_foreground_only",
           sharedServerAvailable: c.id === "codex" && hasSharedCodexDaemon(),
           completion: c.id === "codex" ? "verified_native_turn" : "unknown_reply_is_observable",
           computerUse: "unverified_per_session", webResearch: "unverified_per_session",
@@ -182,7 +203,7 @@ function createOrchestratorTools({ registry, platform, adapters, taskStore, refr
             evidence.some(turn => turn.capabilities?.includes(name)) ? "observed_in_native_history" : "unknown"])),
           liveTurnControl: adapter?.canControlRunningTurn?.() ? "conditional_shared_native_server" : "unavailable" };
       }),
-    tool("launch_agent", "Open the named desktop client.", { client }, ["client"], a => registry.launchClient(a.client)),
+    foregroundAction("launch_agent", "Open the named desktop client.", { client }, ["client"], a => registry.launchClient(a.client)),
     tool("list_projects", "List or search registered client projects and local Projects folders by name or path.",
       { query: string, client }, [], async a => ({ projects: (await projects()).filter(p =>
         (!a.client || p.clients.includes(a.client)) && (p.name + " " + (p.cwd || "")).toLowerCase()
@@ -194,9 +215,9 @@ function createOrchestratorTools({ registry, platform, adapters, taskStore, refr
         await fs.mkdir(cwd, { mode: 0o700 });
         return { status: "ok", cwd, registered: false };
       }, async a => ({ confirm: { action: "create_project", cwd: newPath(a.name) } })),
-    tool("open_project", "Open an existing project. Codex accepts a local folder. Antigravity opens a draft in a registered project.",
+    foregroundAction("open_project", "Open an existing project. Codex accepts a local folder. Antigravity opens a draft in a registered project.",
       { client, path: string }, ["client","path"], a => openOrDraft(a, false)),
-    tool("create_agent_session", "Open an empty desktop draft in an already registered project ONLY when the user explicitly asks to open a blank chat without sending a task. To delegate a task to a new chat, call send_agent_message with create_new_session=true and project instead so Prepare stays in the background.",
+    foregroundAction("create_agent_session", "Open an empty desktop draft in an already registered project ONLY when the user explicitly asks to open a blank chat without sending a task. To delegate a task to a new chat, call send_agent_message with create_new_session=true and project instead so Prepare stays in the background.",
       { client, path: string }, ["client","path"], a => openOrDraft(a, true)),
     tool("search_agent_sessions", "Search recent client sessions by title, ID, project and time; an explicit Codex title or absolute project path also searches official thread history.",
       { client, query: string, path: string, since: { type: "string", description: "ISO date/time" } }, [], async a => {
@@ -207,7 +228,7 @@ function createOrchestratorTools({ registry, platform, adapters, taskStore, refr
           && [s.title, s.key, s.projectName, s.cwd].join(" ").toLowerCase().includes(String(a.query || "").toLowerCase()))
           .sort((x,y) => y.updatedAt - x.updatedAt).slice(0, 24).map(summary) };
       }),
-    tool("focus_agent_session", "Resume or focus an exact registry session in its client; deep links return open-request acknowledgement.",
+    foregroundAction("focus_agent_session", "Open an exact registry session when the user explicitly requests it.",
       { session_key: string }, ["session_key"], a => a.session_key ? registry.focusTarget({ sessionKey: a.session_key }) : failure("Session key required.")),
     tool("read_session_history", "Preview up to two recent prompt/reply excerpts from the specified conversation for user approval before sharing them with the model.",
       { session_key: string }, ["session_key"], (_a, ctx) => ({ excerpt: ctx.confirmation.message }), async a => {
@@ -238,7 +259,9 @@ function createOrchestratorTools({ registry, platform, adapters, taskStore, refr
         const files = (await verifyOutputs(task.cwd, task.outputs, task.outputBaseline))
           .map(({ name, path, size, status }) => ({ name, path, size, status }));
         return { status: "ok", taskId: task.taskId, stage: task.stage, client: task.client, session: task.sessionKey,
-          turnId: task.turnId, execution: task.observedExecution, delivery: task.deliveryStatus, hasReport: Boolean(task.result),
+          turnId: task.turnId, execution: task.observedExecution, native: task.nativeEvidence,
+          delivery: task.deliveryStatus, deliveryEvidence: task.execution, wake: task.wake,
+          manualSessionViews: task.manualSessionViews, hasReport: Boolean(task.result),
           errors: [task.error, task.handoffError].filter(Boolean), interventions: task.interventions || [], files,
           ...(a.include_git && task.cwd ? { git: await readCheckpoint(task.cwd, true),
             gitEvidence: "Current working tree. Existing changes may come from other work." } : {}) };

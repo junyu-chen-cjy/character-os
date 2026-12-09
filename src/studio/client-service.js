@@ -88,6 +88,7 @@
       // Tools & External Files
       confirmTool: (payload) => call("confirm-tool", payload),
       openFile: (payload) => call("open-file", payload),
+      openTaskSession: (payload) => call("open-task-session", payload),
       openExternalLink: (url) => adapter.openExternalUrl(url),
       copyText: (text) => adapter.copyText(text),
 

@@ -15,6 +15,7 @@ function exactTarget(card) {
     project: card.project || "",
     cwd: card.cwd || "",
     pool: card.quotaPool || "",
+    ...(card.foregroundGrant ? { foregroundGrant: card.foregroundGrant } : {}),
     createNewSession: Boolean(card.isNewSession),
     selection: { model: card.model, effort: card.effort },
     expectedTarget: {
@@ -31,6 +32,7 @@ function targetScope(target) {
   return {
     client: target.client, sessionKey: target.sessionKey, project: target.project || "", cwd: target.cwd || "",
     newSession: Boolean(target.createNewSession), model: target.selection?.model || "", effort: target.selection?.effort || "", pool: target.pool || "",
+    ...(target.foregroundGrant ? { foregroundGrant: target.foregroundGrant } : {}),
   };
 }
 

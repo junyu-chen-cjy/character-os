@@ -17,7 +17,7 @@ const PRODUCT_SETTINGS_CHANNELS = new Set([
 const PRODUCT_SETTINGS_KEYS = new Set([
   "lang", "openAtLogin", "soundMuted", "size", "keepSizeAcrossDisplays",
   "petAlwaysOnTop", "fullscreenAutoHide", "destructiveActionReminder", "permissionBubblesEnabled",
-  "computerUseEnabled", "computerUseRemoteImages",
+  "computerUseEnabled", "computerUseRemoteImages", "agentExecutionMode",
 ]);
 const PRODUCT_AGENT_COMMANDS = new Set([
   "installAgentIntegration", "uninstallAgentIntegration", "setAgentFlag", "setAgentPermissionMode",

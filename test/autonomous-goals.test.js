@@ -17,7 +17,7 @@ const sessions = [
 ];
 
 function fixture({ write = true, oneSession = false, simulate, observe, dispatches = 4, grounded = true,
-  project, collect, planRound, now = Date.now, waitHours, file, preferences } = {}) {
+  project, collect, planRound, now = Date.now, waitHours, file, preferences, inspectDeliveryMode } = {}) {
   const store = createDelegatedTasks({ requireAuthorization: true, now, file });
   const chosen = (oneSession ? sessions.slice(0, 1) : sessions).map(target => project ? { ...target, pool: target.client } : target);
   const scope = { cwd, goal: "Improve the documented usage", success: "Accurate usage example",
@@ -41,6 +41,7 @@ function fixture({ write = true, oneSession = false, simulate, observe, dispatch
       rank: facts => ({ selected: facts.candidates[0] }),
     },
     registry: {
+      inspectDeliveryMode,
       delegateMessage: async args => {
         const goal = store.get(id);
         requests.push({ ...args, purpose: goal.action.purpose });
@@ -50,7 +51,9 @@ function fixture({ write = true, oneSession = false, simulate, observe, dispatch
         const row = { clientId: client, key: sessionKey, cwd };
         assert.throws(() => store.begin(row, "Different message", "", [], taskDetails, args), /outside/);
         const task = store.begin(row, message, "", [], taskDetails, args);
-        store.update(task.taskId, { stage: outcome?.stage || (client === "codex" ? "completed" : "reply_observed"), turnId: `native-${requests.length}`,
+        const queued = outcome?.stage === "queued";
+        store.update(task.taskId, { stage: outcome?.stage || (client === "codex" ? "completed" : "reply_observed"),
+          ...(queued ? { wake: "manual_wake_required" } : { turnId: `native-${requests.length}` }),
           result: goal.action.purpose === "review" ? JSON.stringify({ check: outcome?.wrongCheck ? "old-turn" : goal.action.challenge,
             verdict: outcome?.blocked ? "blocked" : outcome?.issues ? "issues" : "pass", checked: ["README.md"],
             reason: outcome?.blocked ? "The reviewer cannot launch a browser in its sandbox." : undefined,
@@ -72,6 +75,26 @@ function fixture({ write = true, oneSession = false, simulate, observe, dispatch
   }
   return { manager, store, approve, start, requests, runUntil, options };
 }
+
+test("foreground-only candidates are excluded before planning, and a cold queue stays claimed across restart", async () => {
+  const blocked = fixture({ inspectDeliveryMode: async () => ({ allowed: false }), planRound: () => assert.fail("no executable target") });
+  blocked.approve();
+  await blocked.start();
+  assert.match((await blocked.runUntil(goal => goal.stage === "blocked")).error, /foreground interaction/);
+  assert.equal(blocked.requests.length, 0);
+
+  const cold = fixture({ simulate: () => ({ stage: "queued" }), inspectDeliveryMode: async target => ({ allowed: target.client === "codex" }) });
+  cold.approve();
+  await cold.start();
+  const waiting = await cold.runUntil(goal => goal.waitingReason);
+  assert.match(waiting.waitingReason, /acknowledged the queue/);
+  assert.equal(cold.store.get(waiting.action.taskId).turnId, null);
+  const restarted = createAutonomousGoals(cold.options);
+  restarted.drive();
+  await setImmediate();
+  assert.equal(cold.requests.length, 1);
+  assert.equal(cold.store.get(id).action.taskId, waiting.action.taskId);
+});
 
 test("one exact approval covers work and verified review; Antigravity's native state stays unknown", async () => {
   const f = fixture();

@@ -3207,6 +3207,7 @@ const taskStore = createDelegatedTasks({
 });
 const agentRegistry = createAgentRegistry({
   taskStore,
+  getExecutionMode: () => _settingsController.get("agentExecutionMode"),
   getDispatchQuota: args => localAgentTools.get_quota.execute(args),
   onDispatch: () => characterRuntime?.nudge({ delegation: true }),
   getAntigravityConversationIds: () => readAntigravityLocalConversationIds(undefined, Infinity),
@@ -5064,6 +5065,7 @@ const chatService = require("./chat-service").createChatService({
   memoryExtractor,
   getWorkingContext: buildMemoryWorkingContext,
   getDelegatedTask: taskStore.get,
+  openDelegatedTaskSession: agentRegistry.openTaskSession,
   listDelegatedTasks: taskStore.list,
   approvalStore: taskStore,
 });
@@ -5703,6 +5705,7 @@ function buildWorkspaceContextPayload() {
     runtimePaused: taskStore.runtimeSettings().globalPaused === true,
     delegatedTasks: taskStore.list().slice(0, 30).map(task => ({
       ...task, resultPreview: taskStore.get(task.taskId)?.result?.slice(0, 280) || "",
+      ...(task.kind === "goal" ? { current: { taskId: taskStore.get(task.taskId)?.action?.taskId || task.workTaskId } } : {}),
     })),
     system: {
       platform: process.platform,
@@ -5947,7 +5950,8 @@ async function runWorkspaceActionFromDashboard(payload) {
         planning: task.planning, projectEvidence: task.projectEvidence, priorPhase: scope.previousGoalId,
         quotaWait: task.quotaWait && { pool: task.quotaWait.pool, resetAt: task.quotaWait.resetAt },
         approval: approval ? { id: approval.planId, source: approval.source, at: approval.at } : null,
-        current: child ? { taskId: child.taskId, stage: child.stage, turnId: child.turnId, wake: child.wake } : null,
+        current: child ? { taskId: child.taskId, stage: child.stage, turnId: child.turnId, wake: child.wake,
+          delivery: child.execution, manualSessionViews: child.manualSessionViews } : null,
       } };
     }
     const { request, prompt, result, error, authorization, dispatchReceipt, preflight, parentTaskId, nextTaskId, handoffStatus, handoffError, condition, budget, history } = task;
@@ -5958,10 +5962,15 @@ async function runWorkspaceActionFromDashboard(payload) {
         quota: decision.selected.quotaState, modelEvidence: decision.selected.modelState },
       success: decision.success, confidence: decision.confidence, experienceRefs: decision.experienceRefs || [],
     } : null;
-    return { status: "ok", request, prompt, result, error, authorization, dispatchReceipt, preflight, parentTaskId, nextTaskId, handoffStatus, handoffError, condition, budget, history, decision: decisionSummary, experience: experienceCore.evidence(task) };
+    return { status: "ok", request, prompt, result, error, authorization, dispatchReceipt, preflight, parentTaskId, nextTaskId, handoffStatus, handoffError, condition, budget, history, decision: decisionSummary,
+      delivery: task.execution, wake: task.wake, native: task.nativeEvidence, manualSessionViews: task.manualSessionViews,
+      experience: experienceCore.evidence(task) };
   }
   if (type === "stop-task-supervision") {
     return { status: stopTaskSupervision(String(payload.taskId || "")) ? "ok" : "error" };
+  }
+  if (type === "open-task-session") {
+    return agentRegistry.openTaskSession(String(payload.taskId || ""));
   }
   if (type === "focus-registry-session") {
     return agentRegistry.focusTarget({

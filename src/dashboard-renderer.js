@@ -166,6 +166,8 @@ const WS_STRINGS = {
     projectActiveCount: "{n} active",
     projectRecentCount: "{n} recent",
     focusSession: "Focus",
+    taskSessionRequested: "Open requested. The client has yet to confirm the location.",
+    taskSessionUnavailable: "The exact conversation and project could not be verified.",
     remainingShort: "{pct}% left",
     emptyTitle: "Nothing running",
     emptyBody: "Agent sessions appear here as soon as they start.",
@@ -311,6 +313,8 @@ const WS_STRINGS = {
     projectActiveCount: "{n} 个活跃会话",
     projectRecentCount: "{n} 条近期记录",
     focusSession: "跳转",
+    taskSessionRequested: "已请求打开，客户端尚未确认定位。",
+    taskSessionUnavailable: "无法核实原生会话及项目。",
     remainingShort: "剩余 {pct}%",
     emptyTitle: "暂无运行中的会话",
     emptyBody: "Agent 会话一开始就会出现在这里。",
@@ -3184,7 +3188,8 @@ function appendDelegatedTasks(fragment) {
         ["runtimeScope", data.condition && JSON.stringify({ condition: data.condition, budget: data.budget, authorization: data.authorization }, null, 2)],
         ["runtimeScope", data.goal && JSON.stringify(data.goal, null, 2)],
         ["taskDecision", data.decision && JSON.stringify(data.decision, null, 2)],
-        ["taskDispatch", data.dispatchReceipt && JSON.stringify({ approval: data.dispatchReceipt, preflight: data.preflight }, null, 2)],
+        ["taskDispatch", data.dispatchReceipt && JSON.stringify({ approval: data.dispatchReceipt, preflight: data.preflight,
+          delivery: data.delivery, wake: data.wake, native: data.native, manualSessionViews: data.manualSessionViews }, null, 2)],
         ["taskExperience", data.experience && JSON.stringify(Object.fromEntries(Object.entries(data.experience)
           .filter(([key]) => key !== "turnKey")), null, 2)],
         ["runtimeHistory", data.history?.map(run => new Date(run.at).toLocaleString() + " · " + run.status).join("\n")],
@@ -3232,13 +3237,23 @@ function appendDelegatedTasks(fragment) {
       });
       row.append(stop);
     }
-    if (workspaceCtx.agentRegistry?.sessions.some(s => s.key === task.sessionKey && s.canFocus && !s.isBlankDraft)) {
+    if (task.sessionId || task.current?.taskId) {
       const focus = createText("button", "secondary-btn", wt("focusSession"));
       focus.type = "button";
-      focus.addEventListener("click", () => {
-        void window.dashboardAPI?.workspaceAction({ type: "focus-registry-session", clientId: task.client, sessionKey: task.sessionKey });
+      const status = createText("span", "session-meta", "");
+      status.setAttribute("role", "status");
+      focus.addEventListener("click", async event => {
+        if (!event.isTrusted || focus.disabled) return;
+        focus.disabled = true;
+        try {
+          const result = await window.dashboardAPI?.workspaceAction({ type: "open-task-session", taskId: task.taskId });
+          status.textContent = result?.stage === "verified" ? "" : result?.stage === "open_requested"
+            ? wt("taskSessionRequested") : wt("taskSessionUnavailable");
+        } catch {
+          status.textContent = wt("taskSessionUnavailable");
+        } finally { focus.disabled = false; }
       });
-      row.append(focus);
+      row.append(focus, status);
     }
     section.append(row);
   }

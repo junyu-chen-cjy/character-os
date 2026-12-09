@@ -312,7 +312,24 @@ function renderComputerUse(parent) {
 
 core.tabs.agents = { render(parent) {
   pageHeader(parent, "productAgents", "productAgentsSubtitle");
-  section(parent, "productAgents", agents.map(buildAgentRow));
+  const execution = helpers.buildSettingRow({ labelKey: "agentExecutionMode", descriptionKey: "agentExecutionModeDesc" });
+  const executionSelect = helpers.buildSettingsSelect({
+    value: state.snapshot?.agentExecutionMode || "strict-background",
+    options: [
+      { value: "strict-background", label: t("agentExecutionStrict") },
+      { value: "background-first", label: t("agentExecutionPreferred") },
+      { value: "foreground-assist", label: t("agentExecutionAssist") },
+    ],
+    ariaLabel: t("agentExecutionMode"),
+    onChange: async (value) => {
+      const result = await window.settingsAPI.update("agentExecutionMode", value);
+      if (result?.status === "ok") return true;
+      ops.showToast(t("toastSaveFailed") + (result?.message || ""), { error: true });
+      return false;
+    },
+  });
+  execution.controlElement.append(executionSelect.element);
+  section(parent, "productAgents", [execution.element, ...agents.map(buildAgentRow)]);
   section(parent, "sidebarPermissions", [
     switchRow("permissionBubblesEnabled", "productPermissionBubbles"),
     ...(core.readers.readAgentIntegrationInstalled("codex") ? [buildCodexModeRow()] : []),

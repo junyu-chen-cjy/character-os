@@ -7,6 +7,7 @@ const { resolveMacAppBundleFromExecPath, createPlatformAdapter } = require("../s
 const { CODEX_BUNDLE_ID, createCodexAdapter } = require("../src/agent-integration/codex-adapter");
 const { ANTIGRAVITY_BUNDLE_ID, createAntigravityAdapter } = require("../src/agent-integration/antigravity-adapter");
 const { createAgentRegistry } = require("../src/agent-integration/agent-registry");
+const { STRICT, PREFERRED, ASSIST } = require("../src/agent-integration/execution-preference");
 
 function makeStubPlatformAdapter({
   trusted = true,
@@ -264,11 +265,13 @@ describe("Agent Integration v2: Platform, Adapters & Unified Registry", () => {
       now: () => clock,
     });
 
+    let executionMode = STRICT;
     const registry = createAgentRegistry({
       platformAdapter,
       adapters: [codex, agy],
       getHookSnapshot: () => ({ sessions: hookSessions }),
       getPendingPermissions: () => pendingApprovals,
+      getExecutionMode: () => executionMode,
       now: () => clock,
     });
 
@@ -281,17 +284,23 @@ describe("Agent Integration v2: Platform, Adapters & Unified Registry", () => {
     assert.equal(ambig.needsDisambiguation, true);
     assert.equal(ambig.candidates.length, 2);
 
-    // 2. Single Antigravity desktop session produces confirmation with stage = located
+    const request = { client: "antigravity", sessionKey: "antigravity:agy-hook-1", message: "Run check" };
+    assert.equal((await registry.prepareDelegation(request)).deliveryStatus, "foreground_required");
+    assert.equal((await registry.delegateMessage({ ...request, foregroundGrant: "assist" })).deliveryStatus, "foreground_required");
+    executionMode = PREFERRED;
     const prep = await registry.prepareDelegation({ client: "antigravity", message: "Run check" });
     assert.ok(prep.confirm);
+    assert.equal(prep.confirm.requestForegroundConsent, true);
     assert.equal(prep.confirm.bundleId, "com.google.antigravity");
     assert.equal(prep.confirm.sessionKey, "antigravity:agy-hook-1");
+    assert.equal((await registry.delegateMessage(request)).deliveryStatus, "foreground_required");
 
     // 3. Untrusted Accessibility blocks delivery honestly without faking success
     const blocked = await registry.delegateMessage({
       client: "antigravity",
       sessionKey: "antigravity:agy-hook-1",
       message: "Run check",
+      foregroundGrant: "confirmed",
     });
     assert.equal(blocked.status, "error");
     assert.equal(blocked.stage, "failed");
@@ -303,6 +312,7 @@ describe("Agent Integration v2: Platform, Adapters & Unified Registry", () => {
       client: "antigravity",
       sessionKey: "antigravity:agy-hook-1",
       message: "Run check",
+      foregroundGrant: "confirmed",
     });
     assert.equal(delivered.status, "ok");
     assert.equal(delivered.stage, "delivered");
@@ -383,6 +393,7 @@ describe("Agent Integration v2: Platform, Adapters & Unified Registry", () => {
       platformAdapter,
       adapters: [codex],
       getHookSnapshot: () => ({ sessions: hookSessions }),
+      getExecutionMode: () => ASSIST,
       now: () => clock,
     });
 
@@ -390,6 +401,7 @@ describe("Agent Integration v2: Platform, Adapters & Unified Registry", () => {
     const delivered = await registry.delegateMessage({
       client: "codex",
       sessionKey: "codex:active-draft",
+      foregroundGrant: "assist",
       message: "[Character OS 连通性测试] 请仅回复收到，不执行任何任务。",
     });
     assert.equal(delivered.status, "ok");
@@ -443,7 +455,7 @@ describe("Agent Integration v2: Platform, Adapters & Unified Registry", () => {
     assert.equal(ax.trusted, false);
   });
 
-  it("recovers historical Codex threads with explicit model switch via thread/read + deep link + duplicate-title snippet verification", async () => {
+  it("verifies a historical Codex target in the approved foreground transaction without a preceding deep link", async () => {
     const openUrls = [];
     const deliverCalls = [];
     const platformAdapter = makeStubPlatformAdapter({
@@ -515,11 +527,12 @@ describe("Agent Integration v2: Platform, Adapters & Unified Registry", () => {
         projectName: "character-os",
       },
       message: "Ping",
+      allowForeground: true,
       selection: { model: "gpt-6.2-sol", effort: "high" },
     });
 
     assert.equal(res.status, "ok");
-    assert.deepEqual(openUrls, [`codex://threads/${threadId}`]);
+    assert.deepEqual(openUrls, []);
     assert.equal(deliverCalls.length, 1);
     assert.equal(deliverCalls[0].targetId, threadId);
     assert.equal(deliverCalls[0].allowTitleMatch, true);
@@ -536,10 +549,13 @@ describe("Agent Integration v2: Platform, Adapters & Unified Registry", () => {
       installedPaths: { "/Applications/ChatGPT.app": true },
     });
     platformAdapter.deliverDesktopMessage = async (opts) => { deliverCalls.push(opts); return { status: "ok" }; };
+    platformAdapter.openUrl = async () => assert.fail("queue delivery must not use LaunchServices");
 
     const threadId = "01a21e88-a9d3-7043-9c8e-3fe140bda814";
     const codex = createCodexAdapter({
       platformAdapter,
+      findQueueBinary: () => "codex",
+      sharedDaemonAvailable: () => false,
       queryMetadataFn: async () => ({
         status: "ok",
         result: {
@@ -574,14 +590,55 @@ describe("Agent Integration v2: Platform, Adapters & Unified Registry", () => {
         title: "已匹配模型对话",
       },
       message: "Run background check",
+      wakeCodex: true,
       selection: { model: "gpt-6.2-sol", effort: "high" },
     });
 
     assert.equal(res.status, "ok");
     assert.equal(res.deliveryMode, "background");
     assert.equal(res.transport, "codex-queue");
+    assert.equal(res.wake, "manual_wake_required");
     assert.equal(queueCalls.length, 1);
     assert.equal(deliverCalls.length, 0);
+  });
+
+  it("requests native resume once and retains unconfirmed or cold queue state", async () => {
+    const calls = [];
+    const platformAdapter = makeStubPlatformAdapter();
+    platformAdapter.openUrl = async () => assert.fail("background resume must not open a URL");
+    platformAdapter.deliverDesktopMessage = async () => assert.fail("background resume must not open a desktop composer");
+    let fail = false;
+    const adapter = createCodexAdapter({
+      platformAdapter,
+      findQueueBinary: () => "codex",
+      sharedDaemonAvailable: () => true,
+      executeFile: async (_bin, args) => {
+        calls.push(args);
+        if (fail) throw new Error("timeout after request");
+        return { stderr: "Warning: failed to resume" };
+      },
+    });
+    const session = { kind: "desktop", rawSessionId: "01a21e88-a9d3-7043-9c8e-3fe140bda814",
+      source: "app-server", desktopTitle: "Isolated test" };
+    const request = { session, message: "Build isolated artifact", wakeCodex: true };
+    const queued = await adapter.deliverMessage(request);
+    assert.equal(queued.wake, "manual_wake_required");
+    assert.deepEqual(calls, [["queue", `--thread=${session.rawSessionId}`, "--message=Build isolated artifact", "--resume"]]);
+    fail = true;
+    assert.equal((await adapter.deliverMessage(request)).deliveryStatus, "queue_unconfirmed");
+    assert.equal(calls.length, 2);
+  });
+
+  it("verifies a Codex manual link against the task project before opening exactly one existing conversation", async () => {
+    const calls = [];
+    const platformAdapter = makeStubPlatformAdapter();
+    platformAdapter.openUrl = async url => { calls.push(url); return { status: "ok" }; };
+    const rawSessionId = "01a21e88-a9d3-7043-9c8e-3fe140bda814";
+    const adapter = createCodexAdapter({ platformAdapter, readThreadInfoFn: async () => ({ isDesktop: true, cwd: "/approved-project" }) });
+    assert.equal((await adapter.focusExactSession({ rawSessionId, cwd: "/other-project" })).status, "error");
+    assert.equal(calls.length, 0);
+    assert.deepEqual(await adapter.focusExactSession({ rawSessionId, cwd: "/approved-project" }), { status: "ok", verified: false });
+    assert.deepEqual(calls, [`codex://threads/${rawSessionId}`]);
   });
 
   it("keeps Antigravity listModels 100% background-only during Prepare, caches real observed models on Execute, and refuses unavailable models", async () => {
@@ -637,7 +694,7 @@ describe("Agent Integration v2: Platform, Adapters & Unified Registry", () => {
         modelCachePath: cachePath,
         readLocalConversationsFn: () => [],
       });
-      const registry = createAgentRegistry({ platformAdapter, adapters: [agy] });
+      const registry = createAgentRegistry({ platformAdapter, adapters: [agy], getExecutionMode: () => ASSIST });
 
       // 1. Cold Prepare: strictly background-only, NEVER calls inspectModels/activates Antigravity!
       const cold = await agy.listModels({
@@ -672,6 +729,7 @@ describe("Agent Integration v2: Platform, Adapters & Unified Registry", () => {
         client: "antigravity",
         sessionKey: "antigravity:24bb7202-05f9-413f-adb8-7c57a4d0af5a",
         selection: { model: "Gemini 4 Neon", effort: "high" },
+        foregroundGrant: prep.confirm.foregroundGrant,
         message: "Check",
         onStage: (s) => stages.push(s.stage),
       });
@@ -775,7 +833,7 @@ describe("Agent Integration v2: Platform, Adapters & Unified Registry", () => {
       readLocalProjectsFn: () => [{ id: "p1", name: "character-os", cwd: "/Users/cjy/projects/character-os" }],
     });
     const agy = createAntigravityAdapter({ platformAdapter, readLocalConversationsFn: () => [] });
-    const registry = createAgentRegistry({ platformAdapter, adapters: [codex, agy] });
+    const registry = createAgentRegistry({ platformAdapter, adapters: [codex, agy], getExecutionMode: () => ASSIST });
 
     // Prepare new Codex session & new Antigravity session — ZERO deliverDesktopMessage calls!
     const codexPrep = await registry.prepareDelegation({
@@ -822,6 +880,7 @@ describe("Agent Integration v2: Platform, Adapters & Unified Registry", () => {
         sessionKey: codexPrep.confirm.sessionKey,
         project: codexPrep.confirm.project,
         cwd: codexPrep.confirm.cwd,
+        foregroundGrant: codexPrep.confirm.foregroundGrant,
         createNewSession: true,
         selection: { model: "gpt-6.2-sol", effort: "high" },
         message: "New Codex task",
@@ -831,6 +890,7 @@ describe("Agent Integration v2: Platform, Adapters & Unified Registry", () => {
         sessionKey: agyPrep.confirm.sessionKey,
         project: agyPrep.confirm.project,
         cwd: agyPrep.confirm.cwd,
+        foregroundGrant: agyPrep.confirm.foregroundGrant,
         createNewSession: true,
         selection: { model: "Gemini 4 Neon", effort: "high" },
         message: "New Antigravity task",
@@ -886,6 +946,7 @@ describe("Agent Integration v2: Platform, Adapters & Unified Registry", () => {
     const registry = createAgentRegistry({
       platformAdapter,
       adapters: [agy],
+      getExecutionMode: () => ASSIST,
       getRestoreApp: () => ({ pid: 9999, bundleId: "com.google.Chrome" }),
     });
 
@@ -893,6 +954,7 @@ describe("Agent Integration v2: Platform, Adapters & Unified Registry", () => {
     const res = await registry.delegateMessage({
       client: "antigravity",
       sessionKey: "antigravity:11111111-1111-4111-8111-111111111111",
+      foregroundGrant: "assist",
       message: "Ping",
     });
 
@@ -903,7 +965,8 @@ describe("Agent Integration v2: Platform, Adapters & Unified Registry", () => {
     assert.equal(res.focusRestored, true);
     assert.equal(res.restoredAppBundleId, "com.google.Chrome");
     assert.equal(res.foregroundDurationMs, 820);
-    assert.match(res.note, /brief foreground/i);
+    assert.match(res.note, /previous application was restored/i);
+    assert.equal(res.foregroundSwitchCount, null);
   });
 });
 

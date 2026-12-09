@@ -990,6 +990,28 @@
       detailBody.append(resWrap);
     }
 
+    if (step.taskId && (step.canOpenSession || step.tool === "send_agent_message")) {
+      const view = document.createElement("button");
+      view.type = "button";
+      view.className = "quiet-btn is-accent";
+      view.textContent = isZh() ? "查看会话" : "View session";
+      const status = document.createElement("span");
+      status.setAttribute("role", "status");
+      view.addEventListener("click", async event => {
+        if (!event.isTrusted || view.disabled) return;
+        view.disabled = true;
+        try {
+          const result = await client.openTaskSession({ taskId: step.taskId });
+          status.textContent = result?.stage === "verified" ? "" : result?.stage === "open_requested"
+            ? (isZh() ? "已请求打开，客户端尚未确认定位。" : "Open requested. The client has yet to confirm the location.")
+            : (isZh() ? "无法核实原生会话及项目。" : "The exact conversation and project could not be verified.");
+        } catch {
+          status.textContent = isZh() ? "无法打开会话。" : "The conversation could not be opened.";
+        } finally { view.disabled = false; }
+      });
+      detailBody.append(view, status);
+    }
+
     if (["search_files", "get_task_evidence"].includes(step.tool) && Array.isArray(step.files) && step.files.length) {
       const filesWrap = document.createElement("div");
       filesWrap.className = "tool-files-list";
@@ -1062,6 +1084,15 @@
       }
 
       const zhPlan = document.documentElement.lang.startsWith("zh");
+      const foregroundConsent = document.createElement("input");
+      foregroundConsent.type = "checkbox";
+      if (c.requestForegroundConsent || c.goalScope?.targets?.some(target => target.requestForegroundConsent)
+          || c.decisionChange?.nativeConfirmation?.requestForegroundConsent) {
+        const label = document.createElement("label");
+        label.className = "confirm-target-line";
+        label.append(foregroundConsent, zhPlan ? " 允许为上述确认的会话切换前台" : " Allow switching focus for the approved conversations");
+        sheet.append(label);
+      }
       if (c.sourceReport || c.outputs?.length || c.access) {
         const scope = document.createElement("div");
         scope.className = "confirm-target-line";
@@ -1163,6 +1194,7 @@
           sessionId: c.chatSessionId,
           activation: event.detail ? "pointer" : "keyboard_or_accessibility",
           approved: true,
+          foregroundConsent: foregroundConsent.checked,
           message: editable ? msgPreview.value : undefined,
           sessionKey: selector.value || undefined,
           model: editable ? modelInput.value : undefined,
@@ -1896,14 +1928,16 @@
   async function submitComposer() {
     const text = composerInputEl.value.trim();
     if (!text || pendingAction || state?.generating) return;
+    const sessionId = state?.selectedId;
     const prevValue = composerInputEl.value;
     composerInputEl.value = "";
-    if (state?.selectedId) draftsBySession.delete(state.selectedId);
+    if (sessionId) draftsBySession.delete(sessionId);
     syncTextareaHeight();
     autoFollow = true;
-    const res = await runAction(() => client.sendMessage(text));
+    const res = await runAction(() => client.sendMessage(text, { sessionId }));
     if (!res) {
-      composerInputEl.value = prevValue;
+      if (sessionId !== state?.selectedId) draftsBySession.set(sessionId, prevValue);
+      else composerInputEl.value = prevValue;
       syncTextareaHeight();
       syncComposerControls();
     } else {

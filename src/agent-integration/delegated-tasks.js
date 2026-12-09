@@ -9,7 +9,7 @@ const { CODEX_THREAD_ID_RE: uuid } = require("../codex-thread-id");
 const { digest, targetScope, handoffScope, buildHandoffMessage, quoteReport, continuationSlot, goalApprovalMatches } = require("./dispatch-authorization");
 const { verifyOutputs, sameProject } = require("./task-deliverables");
 
-const terminal = new Set(["completed", "failed", "interrupted", "quota_exhausted", "cancelled"]);
+const terminal = new Set(["completed", "failed", "interrupted", "quota_exhausted", "cancelled", "blocked"]);
 const inFlightStages = new Set(["dispatching", "locating", "switching_model"]);
 const readers = { codex: readCodexTurns, antigravity: readAntigravityTurns };
 function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onChange = () => {}, requireAuthorization = false } = {}) {

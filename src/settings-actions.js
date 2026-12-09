@@ -1,5 +1,7 @@
 "use strict";
 
+const { EXECUTION_MODES } = require("./agent-integration/execution-preference");
+
 // ── Settings actions (transport-agnostic) ──
 //
 // Two registries:
@@ -620,6 +622,7 @@ const updateRegistry = {
   fullscreenAutoHide: requireBoolean("fullscreenAutoHide"),
   showPetTelemetry: requireBoolean("showPetTelemetry"),
   computerUseEnabled: requireBoolean("computerUseEnabled"),
+  agentExecutionMode: requireEnum("agentExecutionMode", EXECUTION_MODES),
   computerUseRemoteImages: requireBoolean("computerUseRemoteImages"),
   chatAutoExpandOnSend: requireBoolean("chatAutoExpandOnSend"),
   petAlwaysOnTop: requireBoolean("petAlwaysOnTop"),

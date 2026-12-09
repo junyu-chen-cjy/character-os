@@ -7,6 +7,7 @@ const { fileURLToPath, pathToFileURL } = require("node:url");
 const { CODEX_THREAD_ID_RE } = require("../codex-thread-id");
 const { atomicWriteJson } = require("../quota-credential-store");
 const { comparable, normalizeEffort } = require("./model-selection");
+const { foregroundRequired } = require("./execution-preference");
 
 const ANTIGRAVITY_CLIENT_ID = "antigravity";
 // Standalone Antigravity desktop app — NEVER Google Gemini App (com.google.GeminiMacOS).
@@ -360,7 +361,8 @@ function createAntigravityAdapter({
     return axRes;
   }
 
-  async function deliverMessage({ session, message, selection, restoreApp, createNewSession = false, projectCwd = "", onStage, signal }) {
+  async function deliverMessage({ session, message, selection, restoreApp, createNewSession = false, projectCwd = "", allowForeground = false, onStage, signal }) {
+    if (!allowForeground) return foregroundRequired();
     if (selection?.effort && !normalizeEffort(selection.effort)) {
       return { status: "error", deliveryStatus: "model_not_verified", error: "Unsupported reasoning effort label." };
     }
@@ -435,6 +437,12 @@ function createAntigravityAdapter({
     discover,
     launchClient,
     focusSession,
+    async focusExactSession(session) {
+      if (!session.axSessionId || session.axSessionId !== session.rawSessionId) return { status: "error" };
+      const result = await platformAdapter.focusDesktopSession({ bundleId: ANTIGRAVITY_BUNDLE_ID,
+        clientType: ANTIGRAVITY_CLIENT_ID, targetId: session.axSessionId, targetTitle: session.title });
+      return { status: result?.status || "error", verified: result?.status === "ok" };
+    },
     deliverMessage,
   };
 }

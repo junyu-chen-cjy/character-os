@@ -311,6 +311,23 @@ test("Model reasoning effort capability detection never fabricates unsupported t
   );
 });
 
+test("Studio refuses a composer submission tied to a different chat", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "character-studio-chat-fence-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const h = createDualWindowHarness(dir, { lang: "en" });
+  h.studio.open();
+  const client = h.createStudioClient();
+  await client.init();
+  await client.createSession();
+  const previous = client.getState().selectedId;
+  await client.startTemporaryChat();
+  const current = client.getState();
+  assert.notEqual(current.selectedId, previous);
+  const result = await client.sendMessage("Scoped to the first chat", { sessionId: previous });
+  assert.match(result.error, /selected chat changed/i);
+  assert.equal(client.getState().messages.length, 0);
+});
+
 test("Dual-window shared session, live streaming sync, tool confirmation, stop, and window state persistence", async (t) => {
   const dir = makeTempDir(t);
   let toolExecCount = 0;

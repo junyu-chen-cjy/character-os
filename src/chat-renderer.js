@@ -767,6 +767,14 @@ function renderStepsBlock(steps) {
         meta.append(row);
       }
       const editable = c.action === "send_agent_message";
+      const foregroundConsent = document.createElement("input");
+      foregroundConsent.type = "checkbox";
+      if (c.requestForegroundConsent || c.goalScope?.targets?.some(target => target.requestForegroundConsent)
+          || c.decisionChange?.nativeConfirmation?.requestForegroundConsent) {
+        const label = document.createElement("label");
+        label.append(foregroundConsent, zhPlan ? " 允许为上述确认的会话切换前台" : " Allow switching focus for the approved conversations");
+        meta.append(label);
+      }
       const model = document.createElement("input");
       const effort = document.createElement("input");
       if (editable) {
@@ -827,7 +835,8 @@ function renderStepsBlock(steps) {
         if (typeof window.chat.confirmTool === "function") {
           void window.chat.confirmTool({ stepId: step.id, planId: c.planId, planVersion: c.planVersion, sessionId: c.chatSessionId,
             activation: event.detail ? "pointer" : "keyboard_or_accessibility", approved: true, message: editable ? preview.value : undefined,
-            sessionKey: selector.value, model: editable ? model.value : undefined, effort: editable ? effort.value : undefined });
+            foregroundConsent: foregroundConsent.checked, sessionKey: selector.value,
+            model: editable ? model.value : undefined, effort: editable ? effort.value : undefined });
         }
       });
 

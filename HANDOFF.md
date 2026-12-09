@@ -1,5 +1,12 @@
 # Character OS · 开发交接
 
+## Intelligence Final · 严格后台与项目级验收
+
+- 从 `feature/character-intelligence-v1` 的 `2f1c8c41` 接续。设置默认严格后台，另有后台优先（在确认卡明确同意切换）与已授权前台协助。执行前重新检查偏好，原生后台路径不可用时不会回退到前台。前台协助检测到焦点变化就中止交互，恢复时也检查当前应用。约束适用于 Character OS，实际项目指令要求下属 Agent 用无界面工具，并在功能检查不可用时报告阻塞。
+- Codex 已有精确桌面会话可后台排队。存在共享 App Server 控制套接字时可在同一次队列调用尝试原生恢复。冷会话的启动仍需要原生回合证据，可能需用户通过「查看会话」主动打开。已移除发送后的自动深链，重复投递受原有批准账本约束。Antigravity Desktop 支持后台读取部分状态、配置和报告，投递仍需要获批前台操作，整轮原生终态仍未知。
+- Chat Studio 回执和 Workspace 任务提供精确会话入口。记录投递方式、原生启动证据、队列等待、前台批准和手动请求，焦点、Space 和鼠标无法观测时保留未知。实机尝试发现验收消息落在原聊天；保留历史并补上 Studio 提交与会话身份一致性检查。
+- 本轮 369 项定向测试通过。正式 Chat Studio 用默认 `deepseek-chat` 接受一次隔离项目需求，应用因无可核实的专用会话停在准备阶段，批准、投递及成果均为零。第一代本地 Intelligence 的综合交付门槛仍待验证。环境、各客户端支持范围和受控证据见 [Intelligence Final 验收报告](docs/project/intelligence-final-acceptance.md)。
+
 ## Intelligence 6.8 · 持久项目与主动协调
 
 - 从 `feature/character-intelligence-v1` 的 `a3660b12` 接续。项目阶段沿用 Task Store、Pending Plan 和 Runtime。新聊天可以按目标 ID 或交付物目录定位原项目，继承原始目标、验收条件与已核验文件。迭代使用新确认卡绑定当前 Git 状态和修改范围。暂停、恢复与额度等待均受有效批准和预算约束。主动回执记录关键进展、等待及阻塞原因。

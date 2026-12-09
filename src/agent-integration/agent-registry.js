@@ -1,8 +1,10 @@
 "use strict";
 
 const { verifyOutputs, sameProject } = require("./task-deliverables");
+const { CODEX_THREAD_ID_RE } = require("../codex-thread-id");
 
 const { comparable, normalizeEffort } = require("./model-selection");
+const { STRICT, PREFERRED, ASSIST, permitsForeground, foregroundRequired } = require("./execution-preference");
 
 const DEFAULT_CACHE_TTL_MS = 4_000;
 
@@ -38,6 +40,7 @@ function createAgentRegistry({
   getPendingPermissions = () => [],
   getDispatchQuota = null,
   getRestoreApp = null,
+  getExecutionMode = () => STRICT,
   cacheTtlMs = DEFAULT_CACHE_TTL_MS,
   now = Date.now,
 } = {}) {
@@ -270,6 +273,34 @@ function createAgentRegistry({
     return adapter.focusSession(session);
   }
 
+  async function openTaskSession(taskId) {
+    const root = taskStore?.get(taskId);
+    const task = root?.kind === "goal" ? taskStore.get(root.action?.taskId || root.reviewTaskId || root.workTaskId) : root;
+    const unavailable = { status: "error", error: "An exact native conversation and project could not be verified." };
+    if (!CODEX_THREAD_ID_RE.test(task?.sessionId || "") || !task.cwd) return unavailable;
+    try {
+      const snap = await refresh({ force: true });
+      const matches = snap.sessions.filter(s => s.clientId === task.client && s.kind === "desktop" &&
+        s.rawSessionId === task.sessionId && sameProject(s.cwd, task.cwd));
+      const session = matches.length === 1 ? matches[0] : matches.length === 0 && task.client === "codex"
+        ? { rawSessionId: task.sessionId, cwd: task.cwd } : null;
+      const adapter = adapterMap.get(task.client);
+      if (!session || !adapter?.focusExactSession) return unavailable;
+      const result = await enqueueGuiTransaction(() => adapter.focusExactSession(session));
+      if (result?.status !== "ok") return unavailable;
+      const stage = result.verified ? "verified" : "open_requested";
+      const current = taskStore.get(task.taskId);
+      taskStore.update(task.taskId, { manualSessionViews: {
+        count: (current.manualSessionViews?.count || 0) + 1, lastAt: now(), stage,
+      } });
+      if (task.goalId) {
+        const goal = taskStore.get(task.goalId);
+        if (goal?.kind === "goal") taskStore.update(goal.taskId, { userInterventions: (goal.userInterventions || 0) + 1 });
+      }
+      return { status: "ok", stage };
+    } catch { return unavailable; }
+  }
+
   function resolveRegisteredProject(snap, clientInfo, projectInput) {
     const needle = typeof projectInput === "string" ? projectInput.trim().toLowerCase() : "";
     const registered = (snap.projects || []).filter(p => Array.isArray(p.clients) && p.clients.includes(clientInfo.id));
@@ -488,6 +519,18 @@ function createAgentRegistry({
     return { ...snap, sessions: snap.sessions.map(row => row === session ? { ...row, status: "idle" } : row) };
   }
 
+  async function inspectDeliveryMode({ session, selection, createNewSession, foregroundGrant, catalog }) {
+    const adapter = adapterMap.get(session?.clientId);
+    let needsForeground = true;
+    try {
+      if (adapter?.willRequireForeground) {
+        needsForeground = await adapter.willRequireForeground({ session, selection, createNewSession, catalog }) !== false;
+      }
+    } catch { /* A failed native check cannot authorize a foreground fallback. */ }
+    const mode = getExecutionMode();
+    return { needsForeground, mode, allowed: !needsForeground || permitsForeground(mode, foregroundGrant) };
+  }
+
   async function prepareDelegation(args = {}, { future = false } = {}) {
     const snap = await checkExactReadiness(await refresh({ force: true }), args, { future });
     const resolved = resolveSessionTarget(snap, args);
@@ -586,19 +629,10 @@ function createAgentRegistry({
       }
     }
 
-    let willSwitchForeground = true;
-    if (adapter && typeof adapter.willRequireForeground === "function") {
-      try {
-        willSwitchForeground = Boolean(await adapter.willRequireForeground({
-          session: resolved.session,
-          selection,
-          createNewSession: Boolean(resolved.createNewSession),
-          catalog,
-        }));
-      } catch {
-        willSwitchForeground = true;
-      }
-    }
+    const { needsForeground: willSwitchForeground, mode } = await inspectDeliveryMode({
+      session: resolved.session, selection, createNewSession: Boolean(resolved.createNewSession), catalog,
+    });
+    if (!future && willSwitchForeground && mode === STRICT) return foregroundRequired();
 
     const option = session => ({
       client: session.clientId,
@@ -613,7 +647,7 @@ function createAgentRegistry({
       currentModel: session.currentModel || null,
     });
     const target = option(resolved.session);
-    const choices = [target, ...(args.sessionKey || args.sessionId || resolved.createNewSession ? [] : snap.sessions.filter(session => session.key !== target.sessionKey
+    const choices = [target, ...(mode === STRICT || args.sessionKey || args.sessionId || resolved.createNewSession ? [] : snap.sessions.filter(session => session.key !== target.sessionKey
       && session.kind === "desktop" && session.canDelegate
       && !["running", "awaiting_approval"].includes(session.status)
       && snap.clients.some(client => client.id === session.clientId && client.running)).slice(0, 11).map(option))];
@@ -625,12 +659,14 @@ function createAgentRegistry({
       effort: cleanEffort,
       modelVerification,
       willSwitchForeground,
+      ...(willSwitchForeground && mode === ASSIST ? { foregroundGrant: "assist" } : {}),
+      ...(willSwitchForeground && mode === PREFERRED ? { requestForegroundConsent: true } : {}),
       choices,
       message: resolved.message,
       deliveryMethod: !platformAdapter?.isMac
         ? "unsupported"
         : willSwitchForeground
-          ? "Single foreground transaction with auto-restore"
+          ? (mode === STRICT ? "Foreground required; unavailable in strict background mode" : "Foreground assistance required")
           : "Codex background queue (no foreground switch)",
     } };
   }
@@ -659,13 +695,10 @@ function createAgentRegistry({
     const adapter = adapterMap.get(resolved.client.id);
     if (!adapter) return { status: "error", stage: "failed", error: `No adapter registered for ${resolved.client.id}` };
 
-    const needsForeground = typeof adapter.willRequireForeground === "function"
-      ? Boolean(await adapter.willRequireForeground({
-        session: resolved.session,
-        selection: args.selection,
-        createNewSession: Boolean(resolved.createNewSession),
-      }))
-      : true;
+    const initialMode = await inspectDeliveryMode({ session: resolved.session, selection: args.selection,
+      createNewSession: Boolean(resolved.createNewSession), foregroundGrant: args.foregroundGrant });
+    if (!initialMode.allowed) return foregroundRequired();
+    const needsForeground = initialMode.needsForeground;
 
     const ax = platformAdapter ? platformAdapter.getAccessibilityStatus({ refresh: true }) : { trusted: false };
     if (needsForeground && !ax.trusted) {
@@ -710,11 +743,15 @@ function createAgentRegistry({
         if (windows.some(window => window.remainingPercent <= 0)) {
           return failedPreflight("quota_exhausted", `The verified quota pool ${pool} is exhausted. Review an alternative rather than changing the approved model.`);
         }
+        const finalMode = await inspectDeliveryMode({ session: checked.session, selection: args.selection,
+          createNewSession: Boolean(checked.createNewSession), foregroundGrant: args.foregroundGrant });
+        if (!finalMode.allowed || (finalMode.needsForeground && !needsForeground)) return foregroundRequired();
+        const mayAssist = finalMode.needsForeground && permitsForeground(getExecutionMode(), args.foregroundGrant);
         args.signal?.throwIfAborted();
         const ts = now();
         let task;
         let outcome;
-        const restoreApp = args.restoreApp || (typeof getRestoreApp === "function" ? getRestoreApp() : null);
+        const restoreApp = mayAssist && (args.restoreApp || (typeof getRestoreApp === "function" ? getRestoreApp() : null));
 
         const reportStage = (info) => {
           const nextStage = typeof info === "string" ? info : info?.stage;
@@ -750,7 +787,8 @@ function createAgentRegistry({
           if (resolved.client.id === "antigravity" && !resolved.session.rawSessionId) {
             knownIds.push(...(getAntigravityConversationIds?.() || []).map(row => row.id));
           }
-          task = taskStore?.begin(resolved.session, resolved.message, args.originalRequest || resolved.message, knownIds, {
+          if (mayAssist && !permitsForeground(getExecutionMode(), args.foregroundGrant)) return foregroundRequired();
+          task = taskStore?.begin(checked.session, resolved.message, args.originalRequest || resolved.message, knownIds, {
             priorTurnIds,
             ...(outputBaseline ? { outputBaseline } : {}),
             authorization: { client: resolved.client.id, sessionKey: resolved.session.key,
@@ -759,13 +797,14 @@ function createAgentRegistry({
             ...(args.taskDetails || {}),
           }, { ...args, checkpoint: args.handoffCheckpoint });
           outcome = await adapter.deliverMessage({
-            session: resolved.session,
+            session: checked.session,
             message: resolved.message,
             selection: args.selection,
             restoreApp,
             createNewSession: Boolean(resolved.createNewSession),
             projectCwd: args.cwd || resolved.session.cwd || "",
             wakeCodex: args.wakeCodex === true,
+            allowForeground: mayAssist,
             onStage: reportStage,
             signal: args.signal,
           });
@@ -778,11 +817,15 @@ function createAgentRegistry({
           const uncertain = ["submit_not_verified", "queue_unconfirmed", "timeout"].includes(outcome?.deliveryStatus) || !outcome?.deliveryStatus;
           deliveryUncertain = uncertain;
           const stage = outcome?.deliveryStatus === "delivered" ? (outcome.transport === "codex-queue" ? "queued" : "delivered") : outcome?.deliveryStatus === "cancelled" ? "cancelled"
-            : uncertain ? "unconfirmed" : "failed";
+            : outcome?.deliveryStatus === "foreground_required" ? "blocked" : uncertain ? "unconfirmed" : "failed";
           taskStore.update(task.taskId, { stage, error: outcome?.error || "",
             deliveryStatus: outcome?.deliveryStatus || "unknown", deliveryTransport: outcome?.transport || null,
             ...(outcome?.deliveryStatus === "delivered" ? { submissionAcknowledgedAt: now() } : {}),
             ...(outcome.wake ? { wake: outcome.wake } : {}),
+            execution: { mode: finalMode.mode, transport: outcome?.transport || null,
+              foregroundApproved: mayAssist, foregroundSwitches: outcome?.foregroundSwitchCount ?? null,
+              spaceSwitches: null, mouseMoves: null, focusRestored: outcome?.focusRestored ?? null,
+              deliveryMode: outcome?.deliveryMode ?? null },
             ...(outcome?.selectedModel?.model ? { observedExecution: {
               model: outcome.selectedModel.model, effort: outcome.selectedModel.effort || null, modelSource: "native_selection",
             } } : {}),
@@ -793,7 +836,7 @@ function createAgentRegistry({
           const deliveryMode = outcome.deliveryMode || (outcome.transport === "codex-queue" ? "background" : "foreground");
           const foregroundSwitchCount = Number.isFinite(outcome.foregroundSwitchCount)
             ? outcome.foregroundSwitchCount
-            : (deliveryMode === "background" ? 0 : 1);
+            : null;
           delegations.set(resolved.session.key, {
             stage: "delivered",
             clientId: resolved.client.id,
@@ -838,14 +881,17 @@ function createAgentRegistry({
             isNewSession: Boolean(resolved.createNewSession),
             project: resolved.session.projectName || "",
             note: outcome.transport === "codex-queue"
-              ? "Codex acknowledged queueing the prompt in the background for the exact thread (0 foreground switches). Check the task record for execution evidence."
+              ? (outcome.wake === "manual_wake_required"
+                ? "Codex queued the message. Exact native start is pending; opening the existing session may be required."
+                : "Codex queued the message in the background. Exact native start is pending.")
               : deliveryMode === "brief_foreground_restored"
-                ? `Prompt observed in the desktop conversation after ${foregroundSwitchCount} brief foreground switch, and your previous app focus was restored. Check the task record for execution evidence.`
+                ? "Prompt observed in the desktop conversation. The previous application was restored."
                 : "Prompt observed in the desktop conversation. Check the task record for execution evidence.",
           };
         }
 
-        const finalStage = outcome?.deliveryStatus === "cancelled" ? "cancelled" : deliveryUncertain ? "unconfirmed" : "failed";
+        const finalStage = outcome?.deliveryStatus === "cancelled" ? "cancelled" : outcome?.deliveryStatus === "foreground_required"
+          ? "blocked" : deliveryUncertain ? "unconfirmed" : "failed";
         const modelError = outcome?.deliveryStatus === "model_not_verified" && outcome.selectedModel?.model
           ? `${outcome.error} The observed selection was ${outcome.selectedModel.model}${outcome.selectedModel.effort ? " / " + outcome.selectedModel.effort : ""}. It can be considered in a new approval.`
           : outcome?.error || "Failed to deliver message to desktop session.";
@@ -886,6 +932,9 @@ function createAgentRegistry({
     launchClient,
     focusTarget,
     prepareDelegation,
+    inspectDeliveryMode,
+    openTaskSession,
+    getExecutionMode,
     delegateMessage,
     getAccessibilityStatus: (opts) => platformAdapter?.getAccessibilityStatus(opts),
     openAccessibilitySettings: () => platformAdapter?.openAccessibilitySettings(),

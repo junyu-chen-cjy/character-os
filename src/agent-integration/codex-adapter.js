@@ -11,6 +11,8 @@ const { promisify } = require("node:util");
 const { isPersistedCodexTranscript } = require("../codex-session-persistence");
 const { CODEX_THREAD_ID_RE } = require("../codex-thread-id");
 const { comparable, matchesModel, normalizeEffort } = require("./model-selection");
+const { foregroundRequired } = require("./execution-preference");
+const { sameProject } = require("./task-deliverables");
 const { isCodexDesktopOriginator } = require("../../hooks/codex-originator");
 const execFileAsync = promisify(execFile);
 
@@ -320,6 +322,8 @@ function createCodexAdapter({
   readThreadInfoFn = readCodexThreadInfo,
   readTurnsFn = readCodexTurns,
   executeFile = execFileAsync,
+  findQueueBinary = findCodexBinary,
+  sharedDaemonAvailable = hasSharedCodexDaemon,
   readLocalProjectsFn = readCodexLocalProjects,
   queryProjectsFn = queryCodexProjects,
   focusHookSessionFn = null,
@@ -647,7 +651,7 @@ function createCodexAdapter({
     if (createNewSession || session?.isBlankDraft) return true;
     const hasThreadUuid = Boolean(session?.rawSessionId && CODEX_THREAD_ID_RE.test(session.rawSessionId));
     const canQueue = session?.kind === "desktop" && hasThreadUuid && (session.source?.startsWith("app-server") || session.source === "hook");
-    if (!canQueue) return true;
+    if (!canQueue || !findQueueBinary()) return true;
     const explicit = Boolean(selection?.model || selection?.effort);
     if (!explicit) return false;
     try {
@@ -667,7 +671,7 @@ function createCodexAdapter({
     }
   }
 
-  async function deliverMessage({ session, message, selection, verifyOnly = false, restoreApp, createNewSession = false, projectCwd = "", wakeCodex = false, onStage, signal }) {
+  async function deliverMessage({ session, message, selection, verifyOnly = false, restoreApp, createNewSession = false, projectCwd = "", wakeCodex = false, allowForeground = false, onStage, signal }) {
     const hasThreadUuid = !createNewSession && Boolean(session?.rawSessionId && CODEX_THREAD_ID_RE.test(session.rawSessionId));
     const canQueue = !createNewSession && session?.kind === "desktop" && hasThreadUuid && (session.source?.startsWith("app-server") || session.source === "hook");
     const explicit = Boolean(selection?.model || selection?.effort);
@@ -727,33 +731,28 @@ function createCodexAdapter({
         if (matchesModel(wantedNorm, savedSelection)) {
           if (session.isCurrentVisible) {
             const liveSnap = await platformAdapter.inspectDesktopApp({ bundleId: CODEX_BUNDLE_ID, clientType: "codex" });
-            alreadyMatches = Boolean(liveSnap?.currentModel && matchesModel(wantedNorm, liveSnap.currentModel));
+            alreadyMatches = Boolean(liveSnap?.activeSessionId === session.rawSessionId
+              && liveSnap.currentModel && matchesModel(wantedNorm, liveSnap.currentModel));
           } else {
             alreadyMatches = true;
           }
         }
       }
-      const queueBinary = alreadyMatches && findCodexBinary();
+      const queueBinary = alreadyMatches && findQueueBinary();
       if (queueBinary) {
         if (typeof onStage === "function") onStage({ stage: "locating" });
-        const resume = wakeCodex && hasSharedCodexDaemon();
+        const resume = wakeCodex && sharedDaemonAvailable();
+        let result;
         try {
           signal?.throwIfAborted();
-          await executeFile(queueBinary, ["queue", `--thread=${session.rawSessionId}`, `--message=${message}`, ...(resume ? ["--resume"] : [])],
+          result = await executeFile(queueBinary, ["queue", `--thread=${session.rawSessionId}`, `--message=${message}`, ...(resume ? ["--resume"] : [])],
             { timeout: 8000, ...(signal ? { signal } : {}) });
         } catch {
           return { status: "error", deliveryStatus: "queue_unconfirmed", error: "Codex queue acknowledgement unavailable. Inspect the thread before retrying." };
         }
-        let wake = resume ? "daemon_resume_requested" : "queue_only";
-        // This opens the exact pre-authorized conversation without activating
-        // its app. A wake failure never causes a second queue submission.
-        if (wakeCodex && !resume && !session.isCurrentVisible && !signal?.aborted) {
-          try {
-            const url = `codex://threads/${session.rawSessionId}`;
-            const opening = await platformAdapter.openUrl(url, { background: true, signal });
-            wake = opening.status === "ok" ? "background_open_requested" : "background_open_unavailable";
-          } catch { wake = "background_open_unavailable"; }
-        }
+        const resumeWarning = /\b(warn(?:ing)?|fail(?:ed|ure)?|could not|unable)\b/i.test(result?.stderr || "");
+        const wake = resume && !resumeWarning ? "daemon_resume_requested"
+          : !session.isCurrentVisible || resumeWarning ? "manual_wake_required" : "queue_only";
         return {
           status: "ok", deliveryStatus: "delivered", deliveryMode: "background", foregroundSwitchCount: 0,
           transport: "codex-queue", wake,
@@ -762,6 +761,7 @@ function createCodexAdapter({
       }
     }
 
+    if (!allowForeground) return foregroundRequired();
     if (typeof onStage === "function") onStage({ stage: "locating" });
     let targetId;
     let targetTitle = createNewSession ? "" : (threadInfo?.name || threadInfo?.title || session?.desktopTitle || session?.title || "");
@@ -782,9 +782,6 @@ function createCodexAdapter({
           }
         }
       }
-      signal?.throwIfAborted();
-      const opened = await platformAdapter.openUrl(`codex://threads/${targetId}`);
-      if (opened?.status !== "ok") return { status: "error", deliveryStatus: "session_mismatch", error: "Could not open the exact Codex desktop thread." };
     }
     if (explicit && typeof onStage === "function") onStage({ stage: "switching_model" });
 
@@ -822,6 +819,15 @@ function createCodexAdapter({
     } catch { return false; }
   }
 
+  async function focusExactSession(session) {
+    const info = await readThreadInfoFn(session.rawSessionId);
+    if (!info?.isDesktop || !sameProject(info.cwd, session.cwd)) return { status: "error" };
+    const opened = await platformAdapter.openUrl(`codex://threads/${session.rawSessionId}`);
+    if (opened?.status !== "ok") return { status: "error" };
+    const live = await platformAdapter.inspectDesktopApp({ bundleId: CODEX_BUNDLE_ID, clientType: "codex" }).catch(() => null);
+    return { status: "ok", verified: live?.activeSessionId === session.rawSessionId };
+  }
+
   return {
     id: CODEX_CLIENT_ID,
     name: "Codex",
@@ -837,6 +843,7 @@ function createCodexAdapter({
     discover,
     launchClient,
     focusSession,
+    focusExactSession,
     deliverMessage,
   };
 }

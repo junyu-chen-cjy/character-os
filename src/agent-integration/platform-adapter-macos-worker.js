@@ -216,8 +216,8 @@ function createAxRuntime({ persistent = false } = {}) {
       return { restored: false, reason: "no_target" };
     }
     const current = getFrontmostApp();
-    if (expectedCurrentPid && current && current.pid !== expectedCurrentPid) {
-      return { restored: false, reason: "user_switched_app", currentBundleId: current.bundleId || "" };
+    if (expectedCurrentPid && current?.pid !== expectedCurrentPid) {
+      return { restored: false, reason: "foreground_changed_or_unknown", currentBundleId: current?.bundleId || "" };
     }
     if (current && targetApp.pid && current.pid === targetApp.pid) {
       return { restored: true, reason: "already_frontmost", bundleId: targetApp.bundleId || current.bundleId || "" };
@@ -240,8 +240,11 @@ function createAxRuntime({ persistent = false } = {}) {
         if (nowFront && ((targetApp.pid && nowFront.pid === targetApp.pid) || (targetApp.bundleId && nowFront.bundleId === targetApp.bundleId))) {
           return { restored: true, bundleId: nowFront.bundleId || targetApp.bundleId || "" };
         }
+        if (expectedCurrentPid && nowFront?.pid !== expectedCurrentPid) {
+          return { restored: false, reason: "foreground_changed_or_unknown", currentBundleId: nowFront?.bundleId || "" };
+        }
       }
-      if (targetApp.bundleId) {
+      if (targetApp.bundleId && (!expectedCurrentPid || getFrontmostApp()?.pid === expectedCurrentPid)) {
         try { execFileSync("/usr/bin/open", ["-b", targetApp.bundleId], { timeout: 3000 }); } catch {}
         sleepSync(80);
         const afterOpen = getFrontmostApp();
@@ -1297,11 +1300,7 @@ function deliverMessage(ax, {
 
   const callerPrevApp = ax.getFrontmostApp();
   const wasFrontmost = ax.isAppFrontmost(axApp);
-  const restoreTarget = (!wasFrontmost && restoreApp && restoreApp.pid && restoreApp.pid !== running.pid)
-    ? restoreApp
-    : (!wasFrontmost && callerPrevApp && callerPrevApp.pid && callerPrevApp.pid !== running.pid)
-      ? callerPrevApp
-      : null;
+  const restoreTarget = wasFrontmost ? null : callerPrevApp || restoreApp || null;
 
   let prevClipboard = null;
   let clipboardTouched = false;
@@ -1317,7 +1316,6 @@ function deliverMessage(ax, {
       for (let i = 0; i < 16 && !isCancelled(); i++) {
         sleepSync(80);
         if (ax.isAppFrontmost(axApp)) break;
-        if (i === 6 || i === 11) ax.activateRunningApp(running, bundleId, axApp);
       }
     }
     if (!ax.isAppFrontmost(axApp)) {
@@ -1487,13 +1485,9 @@ function deliverMessage(ax, {
     }
 
     if (!ax.isAppFrontmost(axApp)) {
-      ax.activateRunningApp(running, bundleId, axApp);
-      sleepSync(260);
-      const focused = inspectSnapshot(ax, snapOpts);
-      if (!ax.isAppFrontmost(axApp) || !sameTarget(focused)) {
-        for (const w of wins) ax.release(w.el);
-        return { status: "error", deliveryStatus: "activation_failed", error: "The verified conversation lost foreground focus before opening its composer." };
-      }
+      for (const w of wins) ax.release(w.el);
+      outcome = { status: "error", deliveryStatus: "activation_failed", error: "The foreground changed before opening the target composer." };
+      return outcome;
     }
     if (verifyOnly) {
       const actual = inspectSnapshot(ax, snapOpts);
@@ -1528,6 +1522,7 @@ function deliverMessage(ax, {
         isFocused = ax.getBool(composer, "AXFocused") === true;
       }
       if (!isFocused && frame) {
+        if (!ax.isAppFrontmost(axApp)) return { status: "error", deliveryStatus: "focus_changed", error: "Focus changed before selecting the composer." };
         ax.clickAt(frame.x + Math.min(frame.width * 0.5, 120), frame.y + Math.min(frame.height * 0.5, 24));
         sleepSync(150);
         isFocused = ax.getBool(composer, "AXFocused") === true;
@@ -1564,6 +1559,9 @@ function deliverMessage(ax, {
         clipboardTouched = true;
         sleepSync(50);
         if (isCancelled()) return { status: "error", deliveryStatus: "cancelled", error: "Stopped before pasting the message." };
+        if (!ax.isAppFrontmost(axApp) || !ax.getBool(composer, "AXFocused")) {
+          return { status: "error", deliveryStatus: "focus_changed", error: "Focus changed before pasting the message." };
+        }
         ax.sendKey(KEYCODE_V, K_CG_EVENT_FLAG_MASK_COMMAND);
         for (let i = 0; i < 10 && !isCancelled(); i++) {
           sleepSync(90);
@@ -1651,7 +1649,7 @@ function deliverMessage(ax, {
     }
     ax.release(axApp);
     if (outcome && typeof outcome === "object") {
-      outcome.foregroundSwitchCount = activatedByUs ? 1 : 0;
+      outcome.foregroundSwitchCount = null;
       outcome.foregroundDurationMs = foregroundDurationMs;
       outcome.focusRestored = Boolean(restoreOutcome?.restored);
       outcome.focusRestoreReason = restoreOutcome?.reason || "";

@@ -747,6 +747,8 @@ function createAgentTools({
         approvedInstruction: confirmation.message,
         originalRequest,
         signal,
+        foregroundGrant: confirmation.foregroundGrant,
+        wakeCodex: confirmation.client === "codex",
         taskDetails: {
           ...(chatOrigin ? { chatOrigin } : {}),
           ...(decisionId ? { decisionId } : {}),
