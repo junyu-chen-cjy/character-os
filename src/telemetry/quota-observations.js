@@ -1,25 +1,14 @@
 "use strict";
 
 const { fingerprint } = require("./core");
-const { resolveCodexRateLimitProvider, resolveCodexModelQuotaProvider,
-  CODEX_SPARK_QUOTA_PROVIDER } = require("../../hooks/codex-rate-limits");
+const { resolveCodexRateLimitProvider, CODEX_SPARK_QUOTA_PROVIDER } = require("../../hooks/codex-rate-limits");
 const { antigravityPoolForGroup } = require("../quota-view-model");
+const { codexPool, antigravityPool } = require("./usage-dimensions");
 
 const DAY = 86_400_000;
 const MINUTE = 60_000;
 const WINDOWS = [300, 10080];
 const POOLS = ["codex", "codex-spark", "antigravity-gemini", "antigravity-claude-gpt", "gemini-chat"];
-
-function codexPool(model) {
-  const provider = resolveCodexModelQuotaProvider(model);
-  return provider === CODEX_SPARK_QUOTA_PROVIDER ? "codex-spark" : provider ? "codex" : null;
-}
-
-function antigravityPool(model) {
-  if (/^Gemini\b/i.test(model)) return "antigravity-gemini";
-  if (/^(Claude|GPT)\b/i.test(model)) return "antigravity-claude-gpt";
-  return null;
-}
 
 function codexObservations(limits, { at, model, quotaAccount, quotaProfile, sessionId }) {
   const provider = resolveCodexRateLimitProvider(limits, { model });

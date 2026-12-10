@@ -7,6 +7,8 @@ const { GEMINI_CHAT_SOURCE } = require("../gemini-chat-quota");
 const { GEMINI_ANTIGRAVITY_QUOTA_SOURCE } = require("../antigravity-usage-reader");
 const { DAY, MINUTE, POOLS, WINDOWS, codexPool, antigravityPool, normalizeObservation } = require("./quota-observations");
 const { buildCycles, groupedCycles, estimate, trend, mapMetrics, taskUsageRange, taskUsageEvidence } = require("./quota-statistics");
+const { selectQuotaWindow, accountWindowUsage } = require("./quota-window");
+const { parseAt } = require("./query");
 
 const OBSERVATIONS = "quota_observations";
 const HISTORY = "quota_cycles";
@@ -95,8 +97,30 @@ function createQuotaIntelligence({ store, telemetry, getQuotas, getCompletedTurn
     }).slice(0, 8);
   }
 
+  function resolveWindow(args, at = now()) {
+    const minutes = args.window === "weekly" ? 10080 : args.window === "short" ? 300 : null;
+    const resetAt = args.reset_at == null ? null : parseAt(args.reset_at);
+    if (!POOLS.includes(args.pool) || !minutes || (resetAt !== null && !Number.isFinite(resetAt))
+      || (args.account != null && !/^[a-f0-9]{32}$/i.test(args.account)) || (args.plan != null && !/^[a-z_]{1,32}$/.test(args.plan))) {
+      return { status: "error", code: "invalid_quota_selector", error: "Choose an exact pool and short or weekly window. Optional reset_at is an ISO timestamp from quota observations, account an opaque reference, and plan the observed subscription label." };
+    }
+    const points = read(at).byPool.get(args.pool + ":" + minutes) || [];
+    return selectQuotaWindow(points, { at, minutes, pool: args.pool, resetAt, account: args.account, plan: args.plan, defaultProfile });
+  }
+
   function report(args = {}, { internal = false } = {}) {
     const at = now();
+    if (args.view === "window") {
+      if (args.model || args.effort || args.tier || args.task_type) return { status: "error", error: "A whole-pool debit cannot be allocated to a model subset. Use models, compare or history for cohorts." };
+      const selection = resolveWindow(args, at);
+      if (selection.status !== "ok") return selection;
+      const parallel = args.window === "weekly" && selection.verified && selection.window.state === "open"
+        ? resolveWindow({ window: "short", pool: args.pool, account: selection.window.account, plan: selection.window.plan }, at) : null;
+      return { ...accountWindowUsage(selection, telemetry, at),
+        parallelShortWindow: parallel?.status === "ok" ? { minutes: parallel.window.minutes,
+          localResetAt: parallel.window.localResetAt, usedPercent: parallel.window.meter.usedPercent,
+          stale: parallel.window.meter.stale } : null };
+    }
     const days = args.days ?? 30;
     const compareDays = args.compare_days ?? (days === 7 ? 7 : 30);
     const baselineEnd = args.baseline_end == null ? null : Date.parse(args.baseline_end);
@@ -249,7 +273,7 @@ function createQuotaIntelligence({ store, telemetry, getQuotas, getCompletedTurn
     });
   }
 
-  return { observe, maintain, report, advisory, turnDebit };
+  return { observe, maintain, report, advisory, turnDebit, resolveWindow };
 }
 
 function matches(work, args) {

@@ -5005,6 +5005,7 @@ const personalAgentTools = {
     taskStore,
     getQuota: localAgentTools.get_quota.execute,
     getQuotaAnalysis: quotaIntelligence.report,
+    getQuotaWindow: quotaIntelligence.resolveWindow,
     getTurnDebit: quotaIntelligence.turnDebit,
     awareness: agentAwareness,
   }),

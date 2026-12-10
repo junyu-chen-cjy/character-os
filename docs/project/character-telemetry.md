@@ -20,6 +20,10 @@ Visible output rates use observed streaming text and a lightweight estimate of t
 
 ## Quota Intelligence
 
+Query ranges are half-open. Explicit `start` and `end` take precedence over ordinary presets. Date-only values are local calendar dates. Use an ISO 8601 offset or `Z` for timestamps. `7d` keeps the legacy seven local dates including today. `rolling_7d` is the last 168 hours. `calendar_week` begins on the local Monday. `quota_window` resolves an observed provider reset using the requested pool, duration, and an optional opaque account and reset reference. Results report both the requested and executed ranges, retention and latest matching usage. Grouped history accepts up to three bounded dimensions and keeps reference-priced usage and unknown rates separate.
+
+The quota tool's `window` view accounts for the usage between two settled observations in a single verified native subscription window. Each endpoint comes from the same account, pool and reset. The window start is inferred from the native reset and reported duration. The current meter may be newer than the usage comparison. Allowance estimates divide the verified local usage or its priced subtotal by the aligned observed debit. Weekly estimates use `30/7` for a 30-day equivalent. Quantization bounds cover meter rounding only. Unpriced models, unresolved counter boundaries, other devices and independent short-cycle constraints can change the actual usable capacity. Retention limits the raw telemetry available for historical windows.
+
 Quota Intelligence adds two tables to the existing Telemetry SQLite database. The observation table retains up to 32 days and 160,000 rows. The cycle table retains up to 400 days and 24,000 summaries. Archived cycles drop session, turn and matched task references. The usage and generation retention policies stay at 30 local days. Quota persistence uses the same WAL, bounded flush and hourly maintenance. All calculation is local. Existing quota refresh and log discovery cadences continue. The initial Codex replay reads the eligible existing rollouts once and leaves the original token counters intact.
 
 ### Measurement

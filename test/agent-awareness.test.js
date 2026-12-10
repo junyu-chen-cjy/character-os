@@ -98,6 +98,10 @@ test("an explicitly requested Codex surface survives a broader model tool argume
   const awareness = createAgentAwareness({ now: () => at, rollout: { recent: async () => [desktop, cli] } });
   const turn = await awareness.locate({ client: "codex", scope: "last_finished" }, { originalRequest: "只查看 Codex CLI 的最近回合" });
   assert.equal(turn.identity.nativeTurnId, "cli");
+  const { requestedClient } = require("../src/agent-integration/agent-identity");
+  assert.equal(requestedClient("codex", "统计全部 Codex 用量。旧报告说 Codex CLI 可能漏报，请说明覆盖。"), "codex");
+  assert.equal(requestedClient("codex", "只看 Codex CLI。"), "codex-cli");
+  assert.equal(requestedClient("codex", "比较 Codex CLI 与 Codex Desktop 的用量。"), "codex");
 });
 
 test("approved native excerpt is reusable only for the same text and chat", async () => {

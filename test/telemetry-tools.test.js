@@ -44,7 +44,9 @@ test("usage sums once, exposes sources and scope counts, and groups, ranks and p
   assert.equal(today.latestUsage.tokens.total, 0);
   assert.equal(today.generation.live.currentActiveSessions, 0);
   const histories = core.query.usage({ period: "7d", view: "groups", group_by: "agent", limit: 1 });
-  assert.deepEqual(histories.items, [{ key: "antigravity", totalTokens: 320, usageRecords: 1 }]);
+  assert.deepEqual(histories.items.map(({ key, totalTokens, usageRecords }) => ({ key, totalTokens, usageRecords })),
+    [{ key: "antigravity", totalTokens: 320, usageRecords: 1 }]);
+  assert.equal(histories.items[0].apiEquivalent.unpricedRecords, 1);
   assert.deepEqual(core.query.usage({ period: "7d", view: "groups", group_by: "agent", offset: histories.nextOffset }).items
     .map(row => row.key), ["codex", "character"]);
   assert.equal(core.query.usage({ client: "codex", project: codex.projectId, session: codex.sessionId, effort: "high" }).tokens.total, 120);
@@ -69,6 +71,11 @@ test("custom and calendar windows are half-open, bounded, and distinguish zeros 
   const result = core.query.usage(args);
   assert.equal(result.coverage.toExclusive, args.end);
   assert.equal(result.tokens.total, 6);
+  assert.equal(core.query.usage({ ...args, period: "7d" }).coverage.period, "custom");
+  assert.equal(core.query.usage({ ...args, period: "7d" }).tokens.total, 6);
+  assert.equal(core.query.usage({ period: "7d", start: args.start }).code, "invalid_time_range");
+  assert.equal(Date.parse(core.query.usage({ period: "rolling_7d" }).coverage.from), at + 1 - 7 * 86_400_000);
+  assert.equal(new Date(core.query.usage({ period: "calendar_week" }).coverage.from).getDay(), 1);
   assert.deepEqual(result.points.slice(0, 3).map(bucket => bucket.tokens), [1, 2, null]);
   assert.deepEqual(core.query.usage({ ...args, mode: "cumulative" }).points.slice(0, 3).map(bucket => bucket.tokens), [1, 3, 3]);
   const yesterday = new Date(2026, 10, 29, 19).getTime();
@@ -78,6 +85,33 @@ test("custom and calendar windows are half-open, bounded, and distinguish zeros 
   assert.equal(core.query.usage({ start: "2020-06-01", end: "2020-07-01" }).status, "error");
   assert.equal(core.query.usage({ period: "30d", view: "trend", bucket: "5s" }).points.length, 30);
   assert.equal(core.query.usage({ period: "1m", view: "trend" }).points.length, 12);
+});
+
+test("a date range in the current request replaces an omitted interval and keeps client, group metrics and session identity", async () => {
+  const core = make();
+  const registry = tools(core);
+  const t = new Date(2026, 10, 30, 10).getTime();
+  spend(core, { ...codex, model: "gpt-6.2-sol" }, "priced", t, { input: 400, cached: 100, output: 30, total: 440 });
+  spend(core, { ...codex, model: "unknown-rate", effort: "low" }, "unpriced", t + 1, { input: 50, cached: 0, output: 100, total: 150 });
+  spend(core, ag, "outside-client", t, { total: 90 });
+  const history = await registry.query_telemetry_history.prepareConfirmation({ period: "7d", view: "groups",
+    group_by: ["model", "effort"], sort_by: "output" }, { originalRequest: "统计 2026-11-30 至 2026-12-01 Codex 的用量" });
+  assert.equal(history.requestRange, "explicit_user_text");
+  assert.equal(history.coverage.period, "custom");
+  assert.equal(history.coverage.requestedFrom, new Date(2026, 10, 30).toISOString());
+  assert.equal(history.coverage.requestedToExclusive, new Date(2026, 11, 1).toISOString());
+  assert.equal(history.filters.client, "codex");
+  assert.deepEqual(history.items[0].key, { model: "unknown-rate", effort: "low" });
+  assert.equal(history.items[1].tokens.uncached, 300);
+  assert.equal(history.tokens.total, 590);
+  assert.equal(history.reportedTotalMinusInputAndOutput, 10);
+  assert.equal(history.apiEquivalent.usd, null);
+  assert.ok(history.apiEquivalent.pricedSubtotalUSD > 0);
+  const session = await registry.get_task_usage.execute({ client: "codex", session: codexId, model: "gpt-6.2-sol",
+    start: "2026-11-30", end: "2026-12-01", period: "7d" });
+  assert.equal(session.scope, "session");
+  assert.equal(session.coverage.period, "custom");
+  assert.equal(session.tokens.total, 440);
 });
 
 test("generation keeps incompatible rates and TTFT scopes separate with weighted and request-level timing", () => {

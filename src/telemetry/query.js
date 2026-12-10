@@ -1,6 +1,9 @@
 "use strict";
 
 const { sampleFor, summarize: summarizeGeneration } = require("./generation-trend");
+const { usagePool, reconcileTokens } = require("./usage-dimensions");
+const { usageReference } = require("./quota-api-reference");
+const { timeContext } = require("../chat-clock");
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -10,7 +13,11 @@ const BUCKETS = { "5s": 5000, "15s": 15000, "1m": MINUTE, "5m": 5 * MINUTE, "10m
 const DEFAULT_BUCKETS = [
   ["5s", MINUTE], ["15s", 5 * MINUTE], ["1m", 15 * MINUTE], ["5m", HOUR], ["10m", 6 * HOUR], ["1h", DAY],
 ];
-const GROUPS = { agent: "agent", client: "client", model: "model", effort: "effort", project: "projectId", session: "sessionId" };
+const GROUPS = { agent: "agent", client: "client", model: "model", effort: "effort", project: "projectId", session: "sessionId",
+  account: "quotaAccount", tier: "quotaTier", turn: "quotaTurn", pool: usagePool };
+const FILTERS = ["client", "model", "effort", "project", "session", "account", "profile", "pool", "tier", "turn_id"];
+const SORT_METRICS = ["total", "input", "uncached", "cached", "output", "reasoning", "api_reference", "records"];
+const windowFormat = "Supply both start and end as local YYYY-MM-DD or ISO 8601 with Z or a UTC offset. Start is inclusive and end is exclusive.";
 
 const BASES = {
   "codex-item-timing": {
@@ -24,7 +31,7 @@ const BASES = {
   },
   "character-visible-stream": { visible: "estimated visible SSE text / time between its first and last visible increments" },
 };
-const USAGE_BASIS = "Total is the sum of reported total counters. Input and output are summed independently where available and may not add up to the reported total. Cached input is a subset of input and reasoning a subset of output. Cache hit rate = cacheCoverage.pairedCachedInputTokens / cacheCoverage.pairedInputTokens, using only paired records. This ratio does not describe input's share of total tokens. The tool has no pricing, billing, quota or compute-cost data.";
+const USAGE_BASIS = "Reported total is summed independently of recorded input and output. Cached input is part of input and reasoning is part of output. Cache hit rate uses paired cached and input counters. API reference is priced classified usage only, independent of subscription debit.";
 const HISTORY_NOTE = "Null means unavailable. Zero means an observed zero. Empty buckets have no recorded usage. Cumulative totals only include recorded data.";
 const SPEED_BASIS = "Only compare rates with the same source, metric and accuracy. Mean = sum of attributable output / sum of the corresponding effective durations; concurrent requests retain their individual durations. Latest and maximum are request averages, not instantaneous rates.";
 const iso = value => value == null ? null : new Date(value).toISOString();
@@ -33,29 +40,34 @@ const sum = (a, b) => b == null ? a : (a ?? 0) + b;
 const invalid = error => ({ status: "error", error });
 
 function parseAt(value) {
+  if (typeof value !== "string") return NaN;
   if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     const [year, month, day] = value.split("-").map(Number);
     const date = new Date(year, month - 1, day);
     if (date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day) return date.getTime();
-  } else if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)) {
+  } else if (/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)) {
     if (Number.isFinite(parseAt(value.slice(0, 10)))) return Date.parse(value);
   }
   return NaN;
 }
 
 function createWindow(args, now, localDay, retentionDays) {
-  const period = args.period ?? ((args.start != null || args.end != null) ? "custom" : "today");
+  const custom = args.start !== undefined || args.end !== undefined;
+  const period = custom ? "custom" : args.period ?? "today";
+  const weekDay = (new Date(now).getDay() + 6) % 7;
   const start = period === "today" ? localDay(now)
     : period === "yesterday" ? localDay(now, -1)
-      : period === "7d" || period === "30d" ? localDay(now, 1 - parseInt(period, 10))
-        : Object.hasOwn(PERIODS, period) ? now + 1 - PERIODS[period]
-          : period === "custom" && typeof args.start === "string" ? parseAt(args.start) : NaN;
+      : period === "calendar_week" ? localDay(now, -weekDay)
+        : period === "rolling_7d" ? now + 1 - 7 * DAY
+          : period === "7d" || period === "30d" ? localDay(now, 1 - parseInt(period, 10))
+            : Object.hasOwn(PERIODS, period) ? now + 1 - PERIODS[period]
+              : period === "custom" ? parseAt(args.start) : NaN;
   const end = period === "yesterday" ? localDay(now)
     : period === "custom" && typeof args.end === "string" ? parseAt(args.end) : now + 1;
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || start > now
-      || (period === "custom" && (!args.start || !args.end))
-      || (period !== "custom" && (args.start != null || args.end != null))) {
-    return invalid("Choose a supported period or a custom start and end as local YYYY-MM-DD or timezone-qualified ISO timestamps.");
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || start > now || (period === "custom" && (!args.start || !args.end))) {
+    return { ...invalid("Invalid query range. " + windowFormat), code: "invalid_time_range", requested: {
+      period: args.period ?? null, start: args.start ?? null, end: args.end ?? null,
+    }, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone };
   }
   const cutoff = localDay(now, 1 - retentionDays);
   const from = Math.max(start, cutoff);
@@ -72,6 +84,11 @@ function matches(row, args) {
     && (!identity(args.model) || identity(args.model) === identity(row.model))
     && (!identity(args.effort) || identity(args.effort) === identity(row.effort))
     && (!identity(args.session) || identity(args.session) === identity(row.sessionId))
+    && (!identity(args.turn_id) || identity(args.turn_id) === identity(row.quotaTurn))
+    && (!identity(args.account) || identity(args.account) === identity(row.quotaAccount))
+    && (!identity(args.profile) || identity(args.profile) === identity(row.quotaProfile))
+    && (!identity(args.pool) || identity(args.pool) === identity(usagePool(row)))
+    && (!identity(args.tier) || identity(args.tier) === identity(row.quotaTier))
     && (!project || project === identity(row.projectId) || project === identity(row.project));
 }
 
@@ -79,13 +96,18 @@ function inWindow(row, { from, to }) {
   return row.at >= from && row.at < to;
 }
 
-function coverage(window, first, last, matched) {
+function coverage(window, first, last, firstMatch, matched) {
+  const clock = timeContext(window.now);
+  const local = at => clock.format(at)?.local ?? null;
   return {
     period: window.period, from: iso(window.from), toExclusive: iso(window.to),
-    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    retentionStarts: iso(window.cutoff), earliestObserved: iso(first), latestObserved: iso(last), latestMatching: iso(matched),
+    timeZone: clock.now.timeZone, utcOffset: clock.now.offset,
+    local: { from: local(window.from), toExclusive: local(window.to), requestedFrom: local(window.requestedFrom),
+      requestedToExclusive: local(window.requestedTo), latestMatching: local(matched) },
+    retentionStarts: iso(window.cutoff), earliestObserved: iso(first), latestObserved: iso(last),
+    earliestMatching: iso(firstMatch), latestMatching: iso(matched),
     state: matched == null ? "no_matching_records" : first > window.from ? "starts_after_range_begin" : "records_present",
-    ...(window.clipped ? { requestedFrom: iso(window.requestedFrom), requestedToExclusive: iso(window.requestedTo) } : {}),
+    requestedFrom: iso(window.requestedFrom), requestedToExclusive: iso(window.requestedTo), clipped: window.clipped,
     coverageDoesNotEstablishContinuity: true,
   };
 }
@@ -94,6 +116,7 @@ function scan(rows, window, args) {
   let first = null;
   let last = null;
   let latest = null;
+  let earliest = null;
   const selected = [];
   for (const row of rows) {
     if (row.at < window.cutoff || row.at > window.now) continue;
@@ -101,9 +124,15 @@ function scan(rows, window, args) {
     last = Math.max(last ?? row.at, row.at);
     if (!inWindow(row, window) || !matches(row, args)) continue;
     selected.push(row);
+    earliest = Math.min(earliest ?? row.at, row.at);
     latest = Math.max(latest ?? row.at, row.at);
   }
-  return { selected, coverage: coverage(window, first, last, latest) };
+  return { selected, coverage: coverage(window, first, last, earliest, latest) };
+}
+
+function queryFilters(args) {
+  return Object.fromEntries(FILTERS.flatMap(name => !identity(args[name]) ? [] : [[name,
+    name === "project" && !/^[a-f0-9]{32}$/i.test(args[name]) ? "user_supplied_label" : args[name]]]));
 }
 
 function paginate(rows, args, maximum = 16) {
@@ -141,7 +170,8 @@ function summarizeUsage(summarize, rows, accuracy) {
   }
   const reportedTotalMinusInputAndOutput = [tokens.total, tokens.input, tokens.output].every(value => value != null)
     ? tokens.total - tokens.input - tokens.output : null;
-  return { tokens, reportedTotalMinusInputAndOutput, cacheHitRate: cacheRate, cacheCoverage, usageRecordsByScope,
+  return { tokens, reportedTotalMinusInputAndOutput, pairedTokenReconciliation: reconcileTokens(rows),
+    cacheHitRate: cacheRate, cacheCoverage, usageRecordsByScope,
     requestOutcomesWhereInstrumented: requests,
     sources: sources.map(source => ({ source, accuracy: accuracy[source] ?? null })),
     latestUsage: latest ? usageRow(latest, accuracy) : null };
@@ -178,8 +208,9 @@ function createTelemetryQueries({ usage, generation, summarize, live, now, local
     const window = windowFor(args);
     if (window.error) return window;
     const { selected: rows, coverage: observed } = scan(usage(), window, args);
-    const result = { status: "ok", coverage: observed, basis: USAGE_BASIS, ...summarizeUsage(summarize, rows, accuracy) };
-    if (!args.view) return result;
+    const result = { status: "ok", asOf: iso(window.now), filters: queryFilters(args), coverage: observed, basis: USAGE_BASIS,
+      ...summarizeUsage(summarize, rows, accuracy), apiEquivalent: usageReference(rows) };
+    if (!args.view || args.view === "summary") return result;
     if (args.view === "requests") {
       const records = rows.slice().sort((a, b) => b.at - a.at || a.id.localeCompare(b.id));
       const page = paginate(records, args, 10);
@@ -187,19 +218,29 @@ function createTelemetryQueries({ usage, generation, summarize, live, now, local
         note: "Rows are provider requests, transcript steps or counter deltas as marked by scope." };
     }
     if (args.view === "groups") {
-      const field = Object.hasOwn(GROUPS, args.group_by) ? GROUPS[args.group_by] : null;
-      if (!field) return invalid("Choose agent, client, model, effort, project or session as group_by.");
+      const dimensions = Array.isArray(args.group_by) ? [...new Set(args.group_by)] : [args.group_by];
+      if (!dimensions.length || dimensions.length > 3 || dimensions.some(dim => !Object.hasOwn(GROUPS, dim))) {
+        return invalid("Choose one to three group_by dimensions: " + Object.keys(GROUPS).join(", ") + ".");
+      }
+      const sortBy = args.sort_by ?? "total";
+      if (!SORT_METRICS.includes(sortBy)) return invalid("Unsupported sort_by metric. Use " + SORT_METRICS.join(", ") + ".");
       const groups = new Map();
       for (const row of rows) {
-        const key = row[field] ?? null;
-        if (!groups.has(key)) groups.set(key, { key, totalTokens: null, usageRecords: 0 });
-        const item = groups.get(key);
-        item.totalTokens = sum(item.totalTokens, row.tokens.total);
-        if (Object.values(row.tokens).some(value => value != null)) item.usageRecords++;
+        const by = Object.fromEntries(dimensions.map(dim => [dim, typeof GROUPS[dim] === "function" ? GROUPS[dim](row) : row[GROUPS[dim]] ?? null]));
+        const key = JSON.stringify(by);
+        if (!groups.has(key)) groups.set(key, { by, rows: [] });
+        groups.get(key).rows.push(row);
       }
-      const items = [...groups.values()].sort((a, b) => (b.totalTokens ?? -1) - (a.totalTokens ?? -1)
-        || String(a.key).localeCompare(String(b.key)));
-      return { ...result, groupBy: args.group_by, ...paginate(items, args) };
+      const items = [...groups.values()].map(({ by, rows }) => {
+        const { tokens, cacheRate } = summarize(rows);
+        return { key: dimensions.length === 1 ? by[dimensions[0]] : by, totalTokens: tokens.total, tokens, cacheHitRate: cacheRate,
+          usageRecords: rows.filter(row => Object.values(row.tokens).some(Number.isFinite)).length, apiEquivalent: usageReference(rows) };
+      });
+      const orderValue = row => sortBy === "records" ? row.usageRecords : sortBy === "api_reference"
+        ? row.apiEquivalent?.usd : row.tokens[sortBy];
+      items.sort((a, b) => (orderValue(b) ?? -1) - (orderValue(a) ?? -1)
+        || JSON.stringify(a.key).localeCompare(JSON.stringify(b.key)));
+      return { ...result, groupBy: args.group_by, sortBy, ...paginate(items, args) };
     }
     if (args.view !== "trend" || (args.mode && args.mode !== "interval" && args.mode !== "cumulative")) {
       return invalid("Choose trend, groups or requests, and interval or cumulative mode for a trend.");
@@ -269,7 +310,7 @@ function createTelemetryQueries({ usage, generation, summarize, live, now, local
         groups.get(key).samples.push(sample);
       }
     }
-    const result = { status: "ok", coverage: observed, basis: SPEED_BASIS };
+    const result = { status: "ok", asOf: iso(window.now), filters: queryFilters(args), coverage: observed, basis: SPEED_BASIS };
     if (args.view === "requests") {
       const page = paginate(requests.sort((a, b) => b.atMs - a.atMs || a.id.localeCompare(b.id) || a.metric.localeCompare(b.metric)), args, 10);
       return { ...result, ...page, items: page.items.map(({ atMs, ...row }) => row) };
@@ -328,4 +369,4 @@ function createTelemetryQueries({ usage, generation, summarize, live, now, local
   return { usage: usageQuery, generation: generationQuery, summary, projectNames };
 }
 
-module.exports = { createTelemetryQueries, matches };
+module.exports = { createTelemetryQueries, matches, createWindow, parseAt, queryFilters, GROUPS, SORT_METRICS };

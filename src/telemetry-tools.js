@@ -1,23 +1,34 @@
 "use strict";
 
 const { projectFromPath } = require("./telemetry/core");
-const { sessionRef } = require("./agent-integration/agent-identity");
+const { sessionRef, turnRef, requestedClient } = require("./agent-integration/agent-identity");
 const { publicActivity } = require("./agent-integration/agent-awareness");
-const { matches } = require("./telemetry/query");
+const { matches, GROUPS, SORT_METRICS } = require("./telemetry/query");
 const { createTaskUsageQuery } = require("./telemetry/task-usage");
+const { explicitUsageRange, requestedQuotaWindow } = require("./telemetry/query-request");
 
 const text = description => ({ type: "string", description });
 const enumText = (description, values) => ({ ...text(description), enum: values });
+const quotaSelector = {
+  pool: enumText("Exact shared quota pool. For quota_window this is required.", ["codex", "codex-spark", "antigravity-gemini", "antigravity-claude-gpt", "gemini-chat"]),
+  window: enumText("Native quota cycle for period=quota_window.", ["short", "weekly"]),
+  reset_at: text("Optional exact reset timestamp from an observed past quota window, or omit for current."),
+  account: text("Optional opaque verified subscription account reference from a prior quota result."),
+  plan: text("Native plan label such as plus, only with quota_window. Independent API is not a plan."),
+};
 const windowArgs = {
-  period: enumText("Default: today. Today, yesterday, 7d and 30d use local calendar days; 1d is the trailing 24 hours.",
-    ["today", "yesterday", "1m", "5m", "15m", "1h", "6h", "1d", "7d", "30d", "custom"]),
+  period: enumText("Default today. 7d is seven local calendar dates including today; rolling_7d is trailing 168 hours; calendar_week starts Monday locally. quota_window uses a real provider reset. Explicit start and end take precedence over calendar periods.",
+    ["today", "yesterday", "1m", "5m", "15m", "1h", "6h", "1d", "7d", "30d", "rolling_7d", "calendar_week", "custom", "quota_window"]),
   start: text("Custom inclusive start, local YYYY-MM-DD or timezone-qualified ISO timestamp."),
   end: text("Custom exclusive end, local YYYY-MM-DD or timezone-qualified ISO timestamp."),
   client: text("Exact client ID (e.g. codex-desktop) or family (codex, antigravity, character). Omit for all."),
   model: text("Exact recorded model ID."),
   effort: text("Exact recorded reasoning effort."),
   project: text("Exact project ID from a grouping or a project basename explicitly provided by the user. Never pass a file path."),
-  session: text("Exact opaque Telemetry sessionId from a previous query."),
+  session: text("Exact opaque Telemetry sessionId, or a native session ID with a specific client."),
+  turn_id: text("Exact opaque turn reference, or a native turn ID together with its session."),
+  tier: enumText("Recorded native service tier.", ["standard", "fast", "other"]),
+  ...quotaSelector,
 };
 const pageArgs = {
   limit: { type: "integer", minimum: 1, maximum: 16, description: "Maximum items per page (default 8; request pages capped at 10)." },
@@ -32,7 +43,7 @@ const status = (error) => ({ status: "error", error });
 
 function tool(name, description, properties, execute, prepareConfirmation) {
   return { name, description, parameters: { type: "object", properties, additionalProperties: false },
-    timeoutMs: 10_000, execute, ...(prepareConfirmation ? { prepareConfirmation } : {}) };
+    timeoutMs: 10_000, retryRead: true, execute, ...(prepareConfirmation ? { prepareConfirmation } : {}) };
 }
 
 function telemetrySessionId(session) {
@@ -52,8 +63,8 @@ function taskMetadata(task) {
 }
 
 function withProjectNames(run, namesFor) {
-  return async args => {
-    const result = await run(args);
+  return async (args, ctx) => {
+    const result = await run(args, ctx);
     if (result.status === "error" || args.include_project_names !== true) return result;
     const projectNames = namesFor(result);
     const names = Object.entries(projectNames);
@@ -70,15 +81,63 @@ function approvedResult(_args, { confirmation } = {}) {
   return confirmation?.telemetryResult ?? status("Project names require user approval.");
 }
 
-function createTelemetryTools({ telemetry, getLive, getRegistrySnapshot, taskStore, getQuota, getQuotaAnalysis, getTurnDebit, awareness }) {
+function createTelemetryTools({ telemetry, getLive, getRegistrySnapshot, taskStore, getQuota, getQuotaAnalysis, getQuotaWindow, getTurnDebit, awareness }) {
   const { query } = telemetry;
-  const summarize = args => query.summary(args, getLive());
-  const history = args => query.usage({ ...args, view: args.view ?? "trend" });
-  const historyNames = result => result.groupBy === "project"
-    ? query.projectNames(result.items.map(item => item.key)) : {};
+  function bindUsage(run, { nativeScope = false } = {}) {
+    return (input = {}, ctx) => {
+      const { quotaWindow: _ignored, requestRange: _ignoredRange, ...args } = input;
+      const request = ctx?.originalRequest;
+      const namedClients = [...new Set(String(request || "").toLowerCase().match(/\b(?:codex|antigravity)\b/g) || [])];
+      const requested = requestedClient(args.client || (namedClients.length === 1 && namedClients[0]), request);
+      if (requested) args.client = requested;
+      const quota = requestedQuotaWindow(request);
+      const explicit = args.start !== undefined || args.end !== undefined;
+      if (args.period === "quota_window") {
+        if (explicit) return status("Choose quota_window or explicit start/end. A native quota window uses the observed provider reset.");
+        const selection = getQuotaWindow?.({ ...quota, ...args });
+        if (!selection) return status("Real quota window resolution is unavailable.");
+        if (selection.status !== "ok") return selection;
+        if (!selection.verified) return { status: "error", code: "quota_account_unverified", window: selection.window,
+          error: "A window is visible but its subscription account is not linked to local usage. Use an unscoped client query only for separate client totals." };
+        const { from, to, latest, window } = selection;
+        Object.assign(args, { period: "custom", start: new Date(from).toISOString(), end: new Date(to).toISOString(),
+          account: latest.account, profile: latest.scope, pool: window.pool, quotaWindow: window });
+      } else {
+        if (args.plan || args.window || args.reset_at) return status("Use period=quota_window with a plan or native reset selector.");
+        if (quota && ["7d", "rolling_7d", "30d", "calendar_week"].includes(args.period) && !explicit) {
+          return { status: "error", code: "quota_window_required", error: "Calendar periods do not match observed provider quota windows.",
+            retryWith: { period: "quota_window", ...quota }, alternative: { tool: "query_quota_intelligence", view: "window", ...quota } };
+        }
+        const range = !quota && !explicit && explicitUsageRange(request);
+        if (range && (!nativeScope || !args.scope || ["session", "project", "interval"].includes(args.scope))) {
+          Object.assign(args, range, { period: "custom", requestRange: "explicit_user_text" });
+        }
+      }
+      if (!nativeScope) {
+        const opaque = /^[a-f0-9]{32}$/i;
+        if (args.session && !opaque.test(args.session)) {
+          args.session = sessionRef(args.client?.split("-")[0], args.session);
+          if (!args.session) return status("Use an opaque session reference or supply the native session ID with its client.");
+        }
+        if (args.turn_id && !opaque.test(args.turn_id)) {
+          args.turn_id = turnRef(args.session, args.turn_id);
+          if (!args.turn_id) return status("Use an opaque turn reference or supply a session with the native turn ID.");
+        }
+      }
+      const decorate = result => !result.coverage && !args.quotaWindow ? result : ({ ...result,
+        ...(args.quotaWindow ? { quotaWindow: args.quotaWindow } : {}),
+        ...(args.requestRange ? { requestRange: args.requestRange } : {}) });
+      const result = run(args, ctx);
+      return result?.then ? result.then(decorate) : decorate(result);
+    };
+  }
+  const summarize = bindUsage(args => query.summary(args, getLive()));
+  const history = bindUsage(args => query.usage({ ...args, view: args.view ?? "trend" }));
+  const historyNames = result => [result.groupBy].flat().includes("project")
+    ? query.projectNames(result.items.map(item => typeof item.key === "object" ? item.key?.project : item.key)) : {};
 
   async function work(args) {
-    const options = Object.fromEntries(Object.keys(windowArgs).filter(key => args[key] !== undefined).map(key => [key, args[key]]));
+    const options = Object.fromEntries([...Object.keys(windowArgs), "profile"].filter(key => args[key] !== undefined).map(key => [key, args[key]]));
     const usage = query.usage({ ...options, view: "groups", group_by: "agent", limit: 4 });
     if (usage.status === "error") return usage;
     const projects = query.usage({ ...options, view: "groups", group_by: "project", limit: 6 });
@@ -170,6 +229,7 @@ function createTelemetryTools({ telemetry, getLive, getRegistrySnapshot, taskSto
     tool("get_task_usage",
       "Find and calculate actual token usage for an active Agent run, latest turn, exact task or native turn, entire session, interval or project. Use scope=turn for a follow-up about a previously identified turn. Use scope=current only for work now running, or last_finished for the latest completed turn. Use codex-cli or codex-desktop when the user names that client. Cache hit rate uses total input as its denominator. totalExcludingCachedInput subtracts cached input from the reported total. Unknown or estimated attribution must be disclosed.",
       {
+        ...windowArgs,
         scope: enumText("Current run, latest native turn, last finished even when idle, exact turn/task, entire session, project or interval.",
           ["current", "latest", "last_finished", "turn", "session", "project", "interval"]),
         client: windowArgs.client,
@@ -177,16 +237,17 @@ function createTelemetryTools({ telemetry, getLive, getRegistrySnapshot, taskSto
         task_id: text("An exact Character OS delegation or project goal ID, if known."),
         turn_id: text("An exact native or returned opaque turn reference, if known."),
         project: text("Explicit project path, project label or opaque project ID. The tool returns only opaque project references."),
-        period: windowArgs.period, start: windowArgs.start, end: windowArgs.end,
-      }, taskUsage),
+      }, bindUsage(taskUsage, { nativeScope: true })),
     tool("get_telemetry_summary",
       "Read recorded local token usage, cache hit rate, request/step counts, latest usage, measured generation and TTFT, and current activity. Call only for a relevant user request. Null means unknown.",
       windowArgs, summarize),
     tool("query_telemetry_history",
-      "Analyze recorded local token consumption. Use view=groups with group_by=agent for Codex/Antigravity totals, model/project/session for highest spend; groups sort by total. Use trend for interval/cumulative or requests for paged usage records. Retention is up to 30 local days. No logs, prompts, fees or subscription quota.",
+      "Use for filtered historical totals, API-equivalent reference values, and grouped model, effort, or session comparisons. Reference price is not a bill. Give exact start and end for explicit dates, or quota_window with pool/window for a native allowance cycle. Inspect returned coverage and filters before using totals. Use the quota tool's window view for capacity, not a rolling usage extrapolation.",
       { ...windowArgs, ...pageArgs,
-        view: enumText("Default trend. Requests can include counter deltas or transcript steps as labelled.", ["trend", "groups", "requests"]),
-        group_by: enumText("Group dimension when view=groups.", ["agent", "client", "model", "effort", "project", "session"]),
+        view: enumText("Use summary for one interval total; default trend. Requests can include counter deltas or transcript steps.", ["summary", "trend", "groups", "requests"]),
+        group_by: { anyOf: [enumText("Single grouping dimension.", Object.keys(GROUPS)),
+          { type: "array", items: { type: "string", enum: Object.keys(GROUPS) }, minItems: 1, maxItems: 3 }] },
+        sort_by: enumText("Sort metric when view=groups; defaults to reported total.", SORT_METRICS),
         mode: enumText("Trend display, default interval.", ["interval", "cumulative"]),
         bucket: enumText("Optional trend granularity, enlarged automatically to bound result size.", ["5s", "15s", "1m", "5m", "10m", "1h", "1d"]),
         include_project_names: shareProjectNames },
@@ -198,12 +259,12 @@ function createTelemetryTools({ telemetry, getLive, getRegistrySnapshot, taskSto
         group_by: enumText("Split averages for a performance comparison within compatible bases.", ["model", "effort", "model_effort"]),
         view: enumText("Default summary. Requests show output counts and measured duration for each sample.", ["summary", "requests"]),
         include_live: { type: "boolean", description: "Include separate current observations (default true); not part of historical aggregates." } },
-      args => query.generation({ ...args, view: args.view === "summary" ? undefined : args.view }, getLive())),
+      bindUsage(args => query.generation({ ...args, view: args.view === "summary" ? undefined : args.view }, getLive()))),
     tool("get_work_summary",
       "Combine observed Agent/session activity, persisted task states, recent outcomes, recorded token usage and current service quotas. Query for a user-requested work report. Use get_task_result or read_session_history with confirmation to inspect actual content. Do not infer completion from usage or a reply. Useful when advising which model/agent to use next, with model availability checked separately.",
       { ...windowArgs, include_project_names: shareProjectNames,
         include_session_refs: { type: "boolean", description: "Include verified desktop session keys only when the user asked to inspect a transcript using the approval-gated read_session_history." } },
-      approvedResult, withProjectNames(work, workNames)),
+      approvedResult, withProjectNames(bindUsage(work), workNames)),
   ];
   if (awareness) {
     tools.unshift(tool("get_agent_activity",
@@ -225,12 +286,13 @@ function createTelemetryTools({ telemetry, getLive, getRegistrySnapshot, taskSto
   }
   if (getQuotaAnalysis) {
     tools.push(tool("query_quota_intelligence",
-      "Read measured subscription capacity, tokens per percentage point, remaining work and historical changes. Use view=compare for cross-model, effort, service-tier and cross-vendor questions. Use view=history and the metric for historical changes. Report only the returned comparable cohorts, sample counts and confidence. USD uses the fixed reference tariff. No evidence means unknown; never rank quality, value or subscription cost from native tokens. Short and weekly limits are independent.",
+      "Use view=window for the actual current or specified subscription reset cycle, aligned observed debit and usage, full and remaining capacity, and a workload-based 30-day weekly equivalent. Use history or compare for historical comparable cohorts. Unknown fields must stay unknown. Never combine short and weekly limits, or extrapolate monthly capacity from daily spend.",
       {
         pool: enumText("Select exact pool or provider family.", ["all", "codex", "codex-spark", "antigravity",
           "antigravity-gemini", "antigravity-claude-gpt", "gemini-chat"]),
         window: enumText("Quota reset period.", ["all", "short", "weekly"]),
-        view: enumText("Select an analysis.", ["summary", "models", "history", "compare"]),
+        view: enumText("Window uses a single exact pool and short/weekly duration. Other views analyze cohorts.", ["summary", "models", "history", "compare", "window"]),
+        account: quotaSelector.account, plan: quotaSelector.plan, reset_at: quotaSelector.reset_at,
         metric: enumText("Historical metric, default newWork. taskSpend uses exactly attributed completed task debits.",
           ["gross", "uncached", "output", "newWork", "apiReference", "taskSpend"]),
         model: { type: "string", description: "Exact model identifier observed in telemetry." },
@@ -242,7 +304,13 @@ function createTelemetryTools({ telemetry, getLive, getRegistrySnapshot, taskSto
         baseline_end: { type: "string", description: "Optional end date of a fixed historical comparison window, ISO 8601." },
         expected_tokens: { type: "integer", minimum: 1, description: "Gross token budget for a similar workload." },
         limit: { type: "integer", minimum: 1, maximum: 4, description: "Maximum cohorts per window." },
-      }, args => getQuotaAnalysis(args)));
+      }, (args, ctx) => {
+        const selection = requestedQuotaWindow(ctx?.originalRequest);
+        if (selection && [undefined, "summary", "window"].includes(args.view) && !args.model && !args.effort && !args.tier) {
+          return getQuotaAnalysis({ ...args, ...selection, view: "window" });
+        }
+        return getQuotaAnalysis(args);
+      }));
   }
   return Object.fromEntries(tools.map(item => [item.name, item]));
 }
@@ -264,4 +332,10 @@ function isQuotaAnalysisRequest(text) {
   return quota && /capacity|shrink|shrunk|reduc|cut\b|efficien|equiv|samples?|tokens?|remaining work|spend|trend|value|compare|容量|缩水|縮水|效率|等效|样本|樣本|消耗|置信|可信|趋势|趨勢|还能|還能|价值|價值|性价比|性價比|比较|比較/i.test(text);
 }
 
-module.exports = { createTelemetryTools, isQuotaAnalysisRequest, isTaskUsageRequest };
+function isUsageHistoryRequest(text) {
+  return /\bquery_telemetry_history\b/i.test(text) ||
+    (/\btokens?\b|用量|消耗|非缓存输入|非快取輸入|\b(?:cost|usage|spend|uncached input|output tokens)\b|费用|費用|API\s*等效/i.test(text)
+      && /历史|歷史|统计|統計|比较|比較|最近|过去|過去|昨天|今天|区间|區間|分别|分別|趋势|趨勢|\b(?:between|from|today|yesterday|compare|history|last|breakdown)\b/i.test(text));
+}
+
+module.exports = { createTelemetryTools, isQuotaAnalysisRequest, isTaskUsageRequest, isUsageHistoryRequest };

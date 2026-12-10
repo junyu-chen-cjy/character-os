@@ -21,7 +21,7 @@ const { digest, planOperations } = require("./agent-integration/dispatch-authori
 const { verifyOutputs } = require("./agent-integration/task-deliverables");
 const { parseReview } = require("./agent-integration/goal-evidence");
 const { isDecisionRequest, LIMITS: DECISION_LIMITS } = require("./decision-context");
-const { isQuotaAnalysisRequest, isTaskUsageRequest } = require("./telemetry-tools");
+const { isQuotaAnalysisRequest, isTaskUsageRequest, isUsageHistoryRequest } = require("./telemetry-tools");
 const { clockPrompt, timeContext, isClockQuestion, requestedEpoch } = require("./chat-clock");
 const { runAgentTurn } = require("./personal-agent-core");
 const { desktopIntent: classifyDesktop } = require("./computer-use/request-scope");
@@ -89,8 +89,11 @@ function routeCurrentGoal(text, agentReference) {
   const usageEligible = !continuation && !collaboration && !autonomous && !goalControl && !experience && !memory;
   if (usageEligible && isTaskUsageRequest(text)) return { taskUsage: true };
   const reportQuestion = /^(?:(?:请|請|please)\s*)?(?:刚才|剛才|之前|上次|为什么|為什麼|如何|怎么|怎麼|what did|why did|how did)/i.test(text.trim());
-  const desktop = continuation || collaboration || autonomous || goalControl || projectIteration || experience || memory || delegating || reportQuestion
+  const observedDesktop = continuation || collaboration || autonomous || goalControl || projectIteration || experience || memory || delegating || reportQuestion
     ? null : classifyDesktop(text);
+  const aggregateRequest = isQuotaAnalysisRequest(text) || isUsageHistoryRequest(text);
+  const desktop = aggregateRequest && observedDesktop && !["open", "focus", "apps", "front", "display", "screenshot", "click", "type",
+    "newDocument", "scroll", "system", "shortcut"].some(key => observedDesktop[key]) ? null : observedDesktop;
   if (!desktop && usageEligible && agentReference && isTaskUsageRequest(text, { hasTurnReference: true })) return { taskUsage: true };
   const directPlan = delegating && !continuation && !experience && !memory && !/prepare_decision_plan|先推荐|只推荐|只起草|draft only|recommendation only/i.test(text)
     && /确认卡|批准卡|批准两步|一次批准|send_agent_message|approval card/i.test(text);
@@ -1510,8 +1513,11 @@ function createChatService({
     const quotaAnalysis = !regenerate && !taskUsage && !desktopIntent && !delegationIntent && !collaboration && !autonomous && !goalControl && !projectIteration
       && !memoryIntent && !experienceIntent && !requiredDecisionTool && Boolean(toolsRegistry?.query_quota_intelligence)
       && isQuotaAnalysisRequest(latestUserText);
+    const historyAnalysis = !regenerate && !taskUsage && !quotaAnalysis && !desktopIntent && !delegationIntent && !collaboration && !autonomous
+      && !goalControl && !projectIteration && !decisionIntent && !memoryIntent && !experienceIntent && !requiredDecisionTool
+      && Boolean(toolsRegistry?.query_telemetry_history) && isUsageHistoryRequest(latestUserText);
     const observeAgent = !regenerate && !desktopIntent && !delegationIntent && !collaboration && !autonomous && !goalControl
-      && !projectIteration && !decisionIntent && !experienceIntent && !memoryIntent && !quotaAnalysis && !taskUsage
+      && !projectIteration && !decisionIntent && !experienceIntent && !memoryIntent && !quotaAnalysis && !taskUsage && !historyAnalysis
       && Boolean(toolsRegistry?.get_agent_activity) && (agentReference || /\b(?:codex|antigravity)\b/i.test(latestUserText))
       && /刚才|剛才|刚刚|剛剛|最新|这轮|這輪|最近|上一轮|状态|狀態|正在|回复|回覆|回答|模型|档位|檔位|进展|進展|开始|開始|结束|結束|完成|\b(current|running|latest|recent|reply|answer|finished|model|started|ended)\b/i.test(latestUserText);
     const isolatedTask = desktopIntent || delegationIntent || collaboration || autonomous || goalControl || projectIteration || decisionIntent || memoryIntent || (experienceIntent && SIDE_EFFECT_TOOLS.has(experienceIntent));
@@ -1700,7 +1706,7 @@ function createChatService({
       "get_work_summary", "get_quota", "query_quota_intelligence", "search_memory", "list_memory", "control_runtime", "list_runtime_tasks", "send_agent_message"]);
     const toolScope = observeAgent ? new Set(["get_agent_activity", "read_session_history", "get_task_usage", "get_task_result"])
       : requireTaskUsage ? new Set(["get_task_usage", "get_agent_activity", "read_session_history", "list_chat_agent_tasks",
-      "get_work_summary", "list_autonomous_goals", "query_quota_intelligence"])
+      "get_work_summary", "list_autonomous_goals", "query_quota_intelligence", "query_telemetry_history"])
       : goalControl ? new Set(["control_autonomous_goal", "list_autonomous_goals"])
       : projectIteration === "status" ? new Set(["list_autonomous_goals", "get_work_summary", "get_task_usage"])
       : autonomous ? new Set(["prepare_autonomous_goal", "list_projects", "get_decision_context", "search_memory", "list_memory"])
@@ -1710,7 +1716,8 @@ function createChatService({
         : continuation || directPlan ? new Set([continuation ? "prepare_agent_followup" : "send_agent_message", "list_chat_agent_tasks",
           "get_decision_context", "list_delegated_tasks", "list_agent_sessions", "search_agent_sessions", "get_agent_status",
           "list_agent_models", "get_agent_session_configuration", "list_projects", "get_quota"])
-          : decisionIntent ? decisionTools : quotaAnalysis ? new Set(["query_quota_intelligence", "get_task_usage"]) : null;
+          : decisionIntent ? decisionTools : quotaAnalysis || historyAnalysis ? new Set(["query_quota_intelligence", "get_task_usage",
+            "query_telemetry_history", "get_telemetry_summary", "query_generation_metrics", "get_quota"]) : null;
     const effectiveRegistry = desktopIntent ? desktopTools : regenerate
       ? (allowReadOnlyTools ? buildReadOnlyRegistry(toolsRegistry) : null)
       : toolScope ? Object.fromEntries(Object.entries(toolsRegistry || {}).filter(([key]) => toolScope.has(key))) : toolsRegistry;
@@ -1799,7 +1806,8 @@ function createChatService({
           onComputerUse: () => { request.computerUse = true; },
         },
         registry: effectiveRegistry,
-        ...(requireTaskUsage ? { requiredReadTool: "get_task_usage" } : quotaAnalysis ? { requiredReadTool: "query_quota_intelligence" } : {}),
+        ...(requireTaskUsage ? { requiredReadTool: "get_task_usage" } : quotaAnalysis ? { requiredReadTool: "query_quota_intelligence" }
+          : historyAnalysis ? { requiredReadTool: "query_telemetry_history" } : {}),
         ...(projectIteration === "status" && effectiveRegistry.list_autonomous_goals ? { requiredReadTool: "list_autonomous_goals" } : {}),
         ...(desktopIntent ? { maxLoops: 7 } : {}),
         ...(decisionIntent || directPlan || collaboration || autonomous || goalControl ? { decisionBudget: DECISION_LIMITS, requiredDecisionTool, maxLoops: DECISION_LIMITS.planningRounds } : {}),

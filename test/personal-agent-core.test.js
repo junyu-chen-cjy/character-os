@@ -94,6 +94,37 @@ describe("Phase B1: chat-provider tool_calls streaming & Agent Core loop", () =>
     assert.equal(stepsLog[stepsLog.length - 1][0].status, "done");
   });
 
+  it("lets a failed required lookup recover with a distinct read and skips exact invalid repeats", async () => {
+    let rounds = 0;
+    let invalidCalls = 0;
+    const call = (id, name) => ({ id, type: "function", function: { name, arguments: "{}" } });
+    const answer = await runAgentTurn({
+      messages: [{ role: "user", content: "Find the actual range" }],
+      requiredReadTool: "range",
+      registry: {
+        range: { name: "range", retryRead: true, execute: async () => {
+          invalidCalls++;
+          return { status: "error", code: "invalid_time_range", error: "Supply exact bounds." };
+        } },
+        fallback: { name: "fallback", retryRead: true, execute: async () => ({ status: "ok", observedRange: true }) },
+      },
+      streamReplyFn: async ({ messages, toolChoice, onDelta }) => {
+        if (++rounds === 1) {
+          assert.equal(toolChoice.function.name, "range");
+          return { toolCalls: [call("a", "range")] };
+        }
+        assert.equal(toolChoice, undefined);
+        if (rounds === 2) return { toolCalls: [call("b", "range"), call("c", "fallback")] };
+        assert.equal(JSON.parse(messages.at(-1).content).observedRange, true);
+        onDelta("Verified range");
+        return { content: "Verified range" };
+      },
+    });
+    assert.equal(invalidCalls, 1);
+    assert.equal(answer.text, "Verified range");
+    assert.equal(answer.readEvidenceMissing, undefined);
+  });
+
   it("resumes an excerpt lookup with an explicit grant and discards pending approval narration", async () => {
     let round = 0;
     let visible = "";

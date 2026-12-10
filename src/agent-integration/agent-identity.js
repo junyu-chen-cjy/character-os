@@ -30,9 +30,14 @@ function turnIdentity(client, nativeSession, nativeTurn) {
 }
 
 function requestedClient(client, text) {
-  const input = typeof text === "string" ? text : "";
-  const cli = /\bcodex[ -]+cli\b/i.test(input);
-  const desktop = /\bcodex[ -]+desktop\b|\bCodex\s*桌面(?:端|版)?/i.test(input);
+  const input = typeof text === "string" ? text.replace(/```[\s\S]*?```|`[^`]*`|^>.*$/gm, "") : "";
+  const directTarget = /(?:^|[。！？!?；;\n])\s*(?:【[^】]+】\s*)?(?:(?:请|請|帮我|幫我|为我|现在|現在|当前|當前|please|currently)\s*)?(?:(?:只|仅|僅|仅限|僅限)\s*)?(?:(?:看|查看|查一下|查询|查詢|统计|統計|计算|計算|查|读取|讀取|汇总|彙總|show|inspect|query|check|look at)\s*(?:only\s+)?)?\bcodex\s*[- ]?\s*(cli\b|desktop\b|桌面(?:端|版)?)/gi;
+  const trailingRestriction = /(?:只看|只统计|只統計|仅限|僅限|限定|only)\s*\bcodex\s*[- ]?\s*(cli\b|desktop\b|桌面(?:端|版)?)/gi;
+  const surfaces = [...input.matchAll(directTarget), ...input.matchAll(trailingRestriction)]
+    .map(match => match[1].toLowerCase() === "cli" ? "cli" : "desktop");
+  const cli = surfaces.includes("cli");
+  const desktop = surfaces.includes("desktop");
+  if (cli && /\bcodex\s*[- ]?\s*(?:desktop\b|桌面)/i.test(input) || desktop && /\bcodex\s*[- ]?\s*cli\b/i.test(input)) return client;
   return cli === desktop ? client : cli ? "codex-cli" : "codex-desktop";
 }
 

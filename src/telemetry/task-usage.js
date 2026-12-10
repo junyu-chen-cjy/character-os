@@ -2,8 +2,8 @@
 
 const { sessionRef, turnRef, requestedClient } = require("../agent-integration/agent-identity");
 const { projectFromPath, INPUTS, HISTORY_DAYS } = require("./core");
-const { referenceValue } = require("./quota-api-reference");
-const { matches } = require("./query");
+const { usageReference } = require("./quota-api-reference");
+const { matches, queryFilters } = require("./query");
 const { timeContext } = require("../chat-clock");
 
 const MINUTE = 60_000;
@@ -20,38 +20,34 @@ function latestBurst(rows, at, active) {
   return { from: rows[i].at, rows: rows.slice(i), quietGapMs: rows[i].at - rows[i - 1].at };
 }
 
-function apiEquivalent(rows) {
-  const priced = rows.map(row => row.model && referenceValue(row.model, row.tokens, null)).filter(Boolean);
-  if (!priced.length) return null;
-  return {
-    usd: priced.length === rows.length ? priced.reduce((sum, item) => sum + item.usd, 0) : null,
-    pricedRecords: priced.length, totalRecords: rows.length, tariff: priced[0].tariff,
-    sources: [...new Set(priced.map(item => item.source))],
-    basis: "Fixed public standard text rates for recorded uncached input, cached input and output. Reasoning is part of output when reported.",
-  };
-}
-
 function createTaskUsageQuery({ telemetry, getRegistrySnapshot, getLive, taskStore, getTurnDebit, locateTurn, now = Date.now }) {
   return async function queryTaskUsage(args = {}, context = {}) {
     const at = now();
+    const hasWindow = args.period !== undefined || args.start !== undefined || args.end !== undefined;
     let scope = args.scope || (args.turn_id || args.task_id ? "turn" : args.project ? "project"
-      : args.start || args.end || args.period ? "interval" : context.agentReference && !args.session ? "turn" : "current");
+      : args.session ? "session" : hasWindow ? "interval" : context.agentReference ? "turn" : "current");
     const client = requestedClient(args.client, context.originalRequest);
     const family = typeof client === "string" ? client.toLowerCase().split("-")[0] : "";
     const task = args.task_id ? taskStore?.get?.(args.task_id) : null;
-    const queryWindow = args.period || args.start || args.end
+    const queryWindow = hasWindow
       ? telemetry.query.usage({ period: args.period, start: args.start, end: args.end }) : null;
     if (queryWindow?.status === "error") return queryWindow;
     const earliest = queryWindow ? Date.parse(queryWindow.coverage.from) : -Infinity;
     const upper = Math.min(at, queryWindow ? Date.parse(queryWindow.coverage.toExclusive) - 1 : at);
     const clock = timeContext(at);
-    const unknown = (reason, extra) => ({ status: "ok", attribution: "unknown", scope, asOf: iso(at), localAsOf: clock.now, reason, ...extra });
+    const queryMeta = { filters: queryFilters({ ...args, client }), ...(queryWindow ? { coverage: queryWindow.coverage } : {}) };
+    const unknown = (reason, extra) => ({ status: "ok", attribution: "unknown", scope, asOf: iso(at), localAsOf: clock.now, ...queryMeta,
+      ...(queryWindow ? { coverage: { ...queryWindow.coverage, state: "no_attributed_records", earliestMatching: null, latestMatching: null,
+        local: { ...queryWindow.coverage.local, latestMatching: null } } } : {}),
+      reason, ...extra });
     if (args.task_id && (!task || (task.kind && scope !== "project"))) return unknown("No matching delegation record.");
     if (task && !task.kind && !task.turnId && !task.nativeEvidence?.accepted && !args.turn_id && !["interval", "session", "project"].includes(scope)) {
       return unknown("The delegation has no acknowledged execution boundary yet.", { taskId: task.taskId, taskStage: task.stage });
     }
     const raw = [...telemetry.quotaUsage()].filter(row => row.at <= at);
-    const usage = raw.filter(row => row.scope !== "turn" && INPUTS.some(key => row.tokens[key] != null)).sort((a, b) => a.at - b.at);
+    const dimensions = { model: args.model, effort: args.effort, tier: args.tier, pool: args.pool, account: args.account, profile: args.profile };
+    const usage = raw.filter(row => row.scope !== "turn" && INPUTS.some(key => row.tokens[key] != null) && matches(row, dimensions)
+      && (!args.quotaWindow || !["reset", "last"].includes(row.quotaCounter))).sort((a, b) => a.at - b.at);
     const clientMatch = row => client ? matches(row, { client }) : row.agent !== "character";
     const externalTurn = !["project", "interval", "session"].includes(scope) && family !== "character";
     const located = externalTurn ? (context.nativeTarget || (locateTurn ? await locateTurn({ ...args, client, scope }, context) : null)) : null;
@@ -66,6 +62,7 @@ function createTaskUsageQuery({ telemetry, getRegistrySnapshot, getLive, taskSto
 
     function summarize(rows, extra) {
       const { tokens, sampledAt, sources, cacheRate, cacheCoverage } = telemetry.summarizeUsage(rows);
+      const earliestMatching = rows.reduce((min, row) => Math.min(min, row.at), Infinity);
       const completeTotals = rows.every(row => [row.tokens.total, row.tokens.input, row.tokens.output].every(Number.isFinite));
       const completeCache = rows.every(row => [row.tokens.total, row.tokens.cached].every(Number.isFinite));
       const groups = new Map();
@@ -75,14 +72,17 @@ function createTaskUsageQuery({ telemetry, getRegistrySnapshot, getLive, taskSto
         groups.get(key).push(row);
       }
       return {
-        status: "ok", scope, asOf: iso(at), localAsOf: clock.now, ...extra, lastUsageAt: iso(sampledAt),
-        usageRecords: rows.length, tokens, sources, cacheHitRate: cacheRate, cacheCoverage, apiEquivalent: apiEquivalent(rows),
+        status: "ok", scope, asOf: iso(at), localAsOf: clock.now, ...queryMeta,
+        ...(queryWindow ? { coverage: { ...queryWindow.coverage, earliestMatching: iso(earliestMatching), latestMatching: iso(sampledAt),
+          local: { ...queryWindow.coverage.local, latestMatching: clock.format(sampledAt)?.local ?? null } } } : {}),
+        ...extra, lastUsageAt: iso(sampledAt),
+        usageRecords: rows.length, tokens, sources, cacheHitRate: cacheRate, cacheCoverage, apiEquivalent: usageReference(rows),
         totalExcludingCachedInput: completeCache && tokens.total >= tokens.cached ? tokens.total - tokens.cached : null,
         reportedTotalMinusInputAndOutput: completeTotals ? tokens.total - tokens.input - tokens.output : null,
         missingTokenFields: Object.fromEntries(INPUTS.map(key => [key, rows.filter(row => row.tokens[key] == null).length])),
         byExecutor: [...groups.values()].slice(0, 10).map(group => ({
           agent: group[0].agent, model: group[0].model, effort: group[0].effort, usageRecords: group.length,
-          tokens: telemetry.summarizeUsage(group).tokens, apiEquivalent: apiEquivalent(group),
+          tokens: telemetry.summarizeUsage(group).tokens, apiEquivalent: usageReference(group),
         })),
       };
     }
@@ -202,7 +202,9 @@ function createTaskUsageQuery({ telemetry, getRegistrySnapshot, getLive, taskSto
     const rows = [...exact, ...estimated];
     const native = target?.nativeUsage;
     const recordedTotal = rows.reduce((sum, row) => sum + (row.tokens.total || 0), 0);
-    const useNative = !queryWindow && ((native?.scope === "native_turn_counter" && native.tokens.total >= recordedTotal)
+    const nativeDimensionsVerified = (!args.model && !args.effort || target && matches(target, { model: args.model, effort: args.effort }))
+      && !args.tier && !args.pool && !args.account && !args.profile;
+    const useNative = !queryWindow && nativeDimensionsVerified && ((native?.scope === "native_turn_counter" && native.tokens.total >= recordedTotal)
       || (native?.scope === "observed_model_steps" && !rows.length && native.tokens));
     const measured = useNative ? [{ agent: selected.client, model: target.model, effort: target.effort,
       at: native.at, tokens: native.tokens, source: native.source }] : rows;

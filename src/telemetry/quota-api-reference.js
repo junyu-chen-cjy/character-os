@@ -14,9 +14,9 @@ const rates = new Map([
 ]);
 
 function referenceValue(model, tokens, difference) {
-  const id = model.toLowerCase().replace(/-(minimal|low|medium|high|xhigh|max|ultra)$/, "");
+  const id = String(model || "").toLowerCase().replace(/-(minimal|low|medium|high|xhigh|max|ultra)$/, "");
   const rate = rates.get(id);
-  if (!rate || [tokens.uncached, tokens.cached, tokens.output].some(value => value === null)) return null;
+  if (!rate || ![tokens.uncached, tokens.cached, tokens.output].every(Number.isFinite)) return null;
   const [uncached, cached, output, source] = rate;
   return {
     usd: (tokens.uncached * uncached + tokens.cached * cached + tokens.output * output) / 1e6,
@@ -24,4 +24,31 @@ function referenceValue(model, tokens, difference) {
   };
 }
 
-module.exports = { referenceValue };
+function usageReference(rows) {
+  const eligible = rows.filter(row => Object.values(row.tokens).some(Number.isFinite));
+  if (!eligible.length) return null;
+  let subtotal = 0;
+  let priced = 0;
+  let unpricedReportedTokens = null;
+  const unpricedModels = new Set();
+  const sources = new Set();
+  let tariff = null;
+  for (const row of eligible) {
+    const price = referenceValue(row.model, row.tokens, null);
+    if (price) {
+      subtotal += price.usd;
+      priced++;
+      sources.add(price.source);
+      tariff = price.tariff;
+    } else {
+      unpricedModels.add(row.model || "unknown");
+      if (Number.isFinite(row.tokens.total)) unpricedReportedTokens = (unpricedReportedTokens ?? 0) + row.tokens.total;
+    }
+  }
+  return { usd: priced === eligible.length ? subtotal : null, pricedSubtotalUSD: priced ? subtotal : null,
+    pricedRecords: priced, unpricedRecords: eligible.length - priced, totalRecords: eligible.length,
+    unpricedReportedTokens, unpricedModels: [...unpricedModels].slice(0, 12), tariff,
+    sources: [...sources], basis: "Fixed public standard text API reference, not a bill. Prices only classified uncached input, cached input and output. Reported total differences are not priced." };
+}
+
+module.exports = { referenceValue, usageReference };

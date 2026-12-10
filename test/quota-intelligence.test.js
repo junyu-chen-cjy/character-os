@@ -54,6 +54,45 @@ test("keeps rounded flat debit with usage until the meter catches up, and preser
   assert.equal(report.apiReference.unpricedNativeDifference, 2000);
 });
 
+test("extrapolates only settled same-account usage in the actual weekly window and keeps unpriced value separate", async () => {
+  const telemetry = createTelemetry({ now: () => time });
+  const reset = time + DAY;
+  const start = reset - 7 * DAY;
+  const base = start + MINUTE;
+  const end = time - 5 * MINUTE;
+  const points = [observation(base, 0, { reset, minutes: 10080 }), observation(end, 25, { reset, minutes: 10080 }),
+    observation(time - MINUTE, 28, { reset, minutes: 10080 }),
+    observation(end, 70, { reset, minutes: 10080, source: "codex-app-server", account: null, scope: null, plan: null })];
+  for (const [i, row] of [usage(start), usage(base + MINUTE), usage(end, { model: "gpt-unpriced" }),
+    usage(end, { quotaAccount: fingerprint("other") }), usage(end, { quotaCounter: "reset" }),
+    usage(end, { quotaAccount: undefined }), usage(end + 1), usage(end, { agent: "character", source: "character-api" }),
+    usage(end, { agent: "antigravity", source: "antigravity-transcript" }), usage(end, { quotaNonSubscription: true }),
+  ].entries()) telemetry.record({ ...row, id: fingerprint("aligned", i) });
+  const runtime = createQuotaIntelligence({ telemetry, now: () => time, getQuotas: () => [],
+    store: { readQuota: table => table === "quota_observations" ? points : [], saveQuota() {} } });
+  const report = runtime.report({ view: "window", window: "weekly", pool: "codex", plan: "plus" });
+  assert.equal(report.window.from, new Date(start).toISOString());
+  assert.equal(report.window.localFrom, require("../src/chat-clock").timeContext(time).format(start).local);
+  assert.equal(report.window.meter.usedPercent, 28);
+  assert.equal(report.window.meter.remainingPercent, 72);
+  assert.equal(report.observed.debitPoints, 25);
+  assert.equal(report.observed.throughInclusive, new Date(end).toISOString());
+  assert.equal(report.observed.localThroughInclusive, require("../src/chat-clock").timeContext(time).format(end).local);
+  assert.equal(report.usage.tokens.total, 212000);
+  assert.equal(report.usage.reportedTotalMinusInputAndOutput, 2000);
+  assert.equal(report.usage.apiEquivalent.usd, null);
+  assert.equal(report.usage.apiEquivalent.unpricedRecords, 1);
+  assert.deepEqual(report.coverage.excluded, { unresolvedCounterBoundary: 1, unverifiedAccount: 1 });
+  assert.equal(report.projection.fullWindowTokens.estimate, 848000);
+  assert.equal(report.projection.monthlyWindows, 30 / 7);
+  assert.ok(report.projection.monthlyPricedUSD.estimate > report.projection.fullWindowPricedUSD.estimate);
+  const tools = createTelemetryTools({ telemetry, getQuotaAnalysis: runtime.report, getQuotaWindow: runtime.resolveWindow });
+  const result = await tools.query_telemetry_history.prepareConfirmation({ period: "quota_window", pool: "codex", window: "weekly", plan: "plus", view: "summary" });
+  assert.equal(result.quotaWindow.from, report.window.from);
+  assert.equal(result.tokens.total, 530000); // Generic window usage includes observed counters through now.
+  assert.equal(result.filters.account, account);
+});
+
 test("keeps resets, simultaneous conflicting observations, unexplained debits and uncertain counter data out of samples", () => {
   const start = time - 4 * 60 * MINUTE;
   const reset = time - 3 * 60 * MINUTE;
