@@ -14,6 +14,8 @@ const { refOf, projectHeads, projectSummary, resolveProject, inheritedContext,
 const MINUTE = 60_000;
 const PLANNING_OUTPUT = 1200;
 const HOUR = 60 * MINUTE;
+const MAX_PROJECT_MINUTES = 120;
+const BACKGROUND_RECHECK_MS = 10_000;
 const activeStages = new Set(["waiting", "running"]);
 const retryable = new Set(["failed", "quota_exhausted", "interrupted", "blocked"]);
 const unsettledDelivery = new Set(["unconfirmed", "reply_observed"]);
@@ -55,10 +57,14 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
       return { ...denial("Choose an exact project path, artifact folder or goal ID."),
         projects: projectHeads(goals).slice(0, 8).map(projectSummary) };
     }
-    if (parent && (activeStages.has(parent.stage) || (args.project && !sameProject(args.project.replace(/^~(?=\/)/, os.homedir()), parent.cwd)))) {
-      return denial("Select the original project and pause its active phase before approving another phase.");
+    if (parent && activeStages.has(parent.stage)) {
+      return denial("Pause the active project phase before approving another phase.");
     }
-    const project = String(parent?.cwd || args.project || "").trim().replace(/^~(?=\/)/, os.homedir());
+    const requestedProject = String(args.project || "").trim().replace(/^~(?=\/)/, os.homedir());
+    if (parent && requestedProject && requestedProject !== path.basename(parent.cwd) && !sameProject(requestedProject, parent.cwd)) {
+      return denial(`The selected project is at ${parent.cwd}. Use that exact directory for its next phase.`);
+    }
+    const project = parent?.cwd || requestedProject;
     const success = String(args.success || parent?.scope.success || "").trim();
     if (!goal || goal.length > 2000 || !project || !success || success.length > 500) return denial("Specify a bounded goal, an exact project, and observable success criteria.");
     const reviewOnly = /(?:只|仅|僅)(?:读|讀|复核|複核|验证|驗證|检查|檢查)|\bread[- ]only\b|\bverify only\b/i.test(goal);
@@ -75,12 +81,13 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
     if (projectMode && (!ctx.goalPlanner || !planRound)) return denial("Choose a configured Character planning model.");
     const dispatches = args.max_delegations ?? (projectMode ? 6 : 4);
     const minutes = args.max_minutes ?? 15;
+    const maxMinutes = projectMode ? MAX_PROJECT_MINUTES : 30;
     const reworks = args.max_reworks ?? (writePaths.length && dispatches >= 4 ? 1 : 0);
     const modelRequests = projectMode ? args.max_planning_requests ?? dispatches : 0;
     const modelTokens = projectMode ? args.max_planning_tokens ?? 36_000 : 0;
-    if (!Number.isInteger(dispatches) || dispatches < 2 || dispatches > 6 || !Number.isInteger(minutes) || minutes < 1 || minutes > 30
+    if (!Number.isInteger(dispatches) || dispatches < 2 || dispatches > 6 || !Number.isInteger(minutes) || minutes < 1 || minutes > maxMinutes
         || !Number.isInteger(reworks) || reworks < 0 || reworks > 2 || reworks * 2 + 2 > dispatches) {
-      return denial("Choose 2–6 dispatches, 1–30 minutes and enough dispatches for every requested rework and recheck.");
+      return denial(`Choose 2–6 dispatches, 1–${maxMinutes} active minutes and enough dispatches for every requested rework and recheck.`);
     }
     if (projectMode && (!Number.isInteger(modelRequests) || modelRequests < 2 || modelRequests > dispatches
         || !Number.isInteger(modelTokens) || modelTokens < 4000 || modelTokens > 36_000)) {
@@ -308,10 +315,15 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
       return { error: "The approved project planning budget was reached." };
     }
     const planning = { ...old, requests: old.requests + 1, reservedTokens: old.reservedTokens + reservation, inFlight: true };
-    store.update(goal.taskId, { planning });
     signal.throwIfAborted();
     const response = await planRound({ profile: scope.planner, sessionId: goal.chatOrigin.sessionId, project: scope.cwd,
-      messages, maxOutputTokens: PLANNING_OUTPUT, signal });
+      messages, maxOutputTokens: PLANNING_OUTPUT, signal,
+      beforeRequest() {
+        signal.throwIfAborted();
+        if (!valid(store.get(goal.taskId))) throw new Error("The project approval is no longer active.");
+        store.update(goal.taskId, { planning });
+      },
+    });
     if (signal.aborted || !valid(store.get(goal.taskId))) return {};
     const tokens = response.usage?.total;
     store.update(goal.taskId, { planning: { ...planning, inFlight: false,
@@ -413,6 +425,11 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
           waitingReason: say("等待已批准会话空闲或额度恢复。", "Waiting for an approved conversation or quota reset.") });
       }
       if (usable.some(item => item.exclusions.includes("foreground_required"))) {
+        if (scope.planner && goal.backgroundRecheck !== goal.nextNumber && now() + BACKGROUND_RECHECK_MS < goal.deadline) {
+          return store.update(goal.taskId, { stage: "waiting", retryAt: now() + BACKGROUND_RECHECK_MS,
+            backgroundRecheck: goal.nextNumber,
+            waitingReason: say("正在重新检查已授权会话能否后台投递。", "Rechecking background delivery for the approved conversation.") });
+        }
         return finish(goal, "blocked", "The available approved conversations need foreground interaction. No approved background delivery is available.");
       }
       return finish(goal, "blocked", goal.needsVerificationCapability
@@ -428,7 +445,11 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
           || (purpose === "review" && !withinProjectScope(goal.reviewBaseline, current, []))) {
         return finish(goal, "blocked", "The verified project changed outside the approved scope before planning.");
       }
-      try { round = await projectInstruction(goal, current, selected, signal); } catch {
+      try { round = await projectInstruction(goal, current, selected, signal); } catch (error) {
+        if (error.code === "PLANNING_CREDENTIAL_UNAVAILABLE" && !signal.aborted && valid(store.get(goal.taskId))) {
+          return finish(goal, "paused", say("无法读取中心模型凭据。处理系统钥匙串提示后可继续本阶段。",
+            "The planning credential is unavailable. Resume this phase after resolving the system credential prompt."));
+        }
         round = { error: "The approved planning request failed or timed out. Inspect the goal before continuing." };
       }
       if (signal.aborted || !valid(store.get(goal.taskId))) return;
@@ -713,7 +734,7 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
     ...(prepareConfirmation ? { prepareConfirmation, persistedConfirmation: true } : {}),
   });
   const startTool = tool("prepare_autonomous_goal",
-    "Create one approval for a bounded project phase. For an explicit project iteration, the app resolves the original project across chats and inherits its success criteria and file list if omitted. Use write_paths=[] when the user asks only to verify. Limit otherwise to the smallest necessary change. Set max_wait_hours only when the user expressly requests waiting for quota. Do not choose a client or model unless the user did.",
+    "Create one approval for a bounded project phase. For an explicit project iteration, the app resolves the original project across chats and inherits its success criteria and file list if omitted. Use write_paths=[] when the user asks only to verify. Limit otherwise to the smallest necessary change. max_minutes is the active budget for the whole phase (up to 120 for planned projects, otherwise 30). Set max_wait_hours only when the user expressly requests waiting for quota. Do not choose a client or model unless the user did.",
     { project: str, success: str, write_paths: array, verify_paths: array, client: str, session_key: str, model: str, effort: str,
       capability: str, policy: str, public_network: { type: "boolean" }, share_report: { type: "boolean" },
       project_mode: { type: "boolean" }, local_checks: { type: "boolean" },

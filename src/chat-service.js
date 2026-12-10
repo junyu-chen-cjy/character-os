@@ -808,17 +808,33 @@ function createChatService({
       identity: digest([profile.id, profile.baseUrl, profile.model, profile.effort || ""]) };
   }
 
-  async function planBackgroundGoal({ profile: approved, sessionId, project, messages, maxOutputTokens, signal }) {
+  async function planBackgroundGoal({ profile: approved, sessionId, project, messages, maxOutputTokens, signal, beforeRequest }) {
     // The credential stays inside ChatService. A profile switch cannot move project data to another endpoint.
     ensureLoaded();
     const profile = settings.profiles.filter(p => !approved.profileId || p.id === approved.profileId)
       .map(p => ({ ...p, effort: approved.effort || "" }))
       .find(p => goalPlannerProfile(p).identity === approved.identity);
     if (!profile) throw new ChatError("The approved planning profile was deleted or its model or endpoint changed.");
+    signal?.throwIfAborted();
+    let apiKey;
+    try {
+      apiKey = decryptKey(profile);
+    } catch (error) {
+      throw new ChatError(error.message, { code: "PLANNING_CREDENTIAL_UNAVAILABLE" });
+    }
+    // The system prompt can block Electron's main thread. Let expired timers run
+    // before marking the request as possibly sent or transmitting project data.
+    await new Promise(resolve => setTimeout(resolve, 0));
+    signal?.throwIfAborted();
+    if (!settings.profiles.some(p => p.id === profile.id && p.encryptedKey === profile.encryptedKey
+      && goalPlannerProfile({ ...p, effort: approved.effort || "" }).identity === approved.identity)) {
+      throw new ChatError("The approved planning profile or credential changed before the request.");
+    }
+    beforeRequest?.();
     const observer = telemetry && createCharacterObserver(telemetry, { sessionId, project, model: profile.model, effort: profile.effort });
     let usage = null;
     const result = await streamReply({
-      endpoint: parseEndpoint(profile.baseUrl), apiKey: decryptKey(profile), model: profile.model, reasoningEffort: profile.effort,
+      endpoint: parseEndpoint(profile.baseUrl), apiKey, model: profile.model, reasoningEffort: profile.effort,
       messages, maxOutputTokens, signal, allowUsageRetry: false,
       telemetry: {
         start(options) {
@@ -1416,8 +1432,11 @@ function createChatService({
       decisionMessageId: decisionMessage?.id || null, stepId: plan.stepId, toolName,
       ...provenance, decision: payload.approved ? "approved" : "cancelled",
       expiresAt: at + (toolName === "send_agent_message" ? 24 * 60
-        : toolName === "prepare_autonomous_goal" && confirmation.goalScope?.waitHours
-          ? confirmation.goalScope.waitHours * 60 + confirmation.goalScope.budget.minutes : 30) * 60_000,
+        : toolName === "prepare_autonomous_goal" && confirmation.goalScope
+          ? confirmation.goalScope.waitHours
+            ? confirmation.goalScope.waitHours * 60 + confirmation.goalScope.budget.minutes
+            : Math.max(30, confirmation.goalScope.budget.minutes)
+          : 30) * 60_000,
       operations: payload.approved ? planOperations(confirmation) : {},
     })) return session;
     updateSessionInPlace(updated);

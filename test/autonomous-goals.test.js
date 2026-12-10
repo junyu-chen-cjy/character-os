@@ -17,7 +17,7 @@ const sessions = [
 ];
 
 function fixture({ write = true, oneSession = false, simulate, observe, dispatches = 4, grounded = true, shareReport = false, cliReview = false,
-  project, collect, planRound, now = Date.now, waitHours, file, preferences, inspectDeliveryMode } = {}) {
+  project, collect, planRound, beforePlan, now = Date.now, waitHours, file, preferences, inspectDeliveryMode } = {}) {
   const store = createDelegatedTasks({ requireAuthorization: true, now, file });
   const chosen = (oneSession ? sessions.slice(0, 1) : sessions).map(target =>
     ({ ...target, ...(project ? { pool: target.client } : {}),
@@ -36,7 +36,12 @@ function fixture({ write = true, oneSession = false, simulate, observe, dispatch
     store.recordPlanDecision({ ...origin, at, expiresAt: at + 600_000 + (waitHours || 0) * 3600_000, source: "confirmation_card",
       decision: "approved", operations: planOperations(confirmation) });
   }
-  const options = { store, now, nudge() {}, observe: observe || (async () => snapshot), checkFindings: async () => grounded, planRound,
+  const options = { store, now, nudge() {}, observe: observe || (async () => snapshot), checkFindings: async () => grounded,
+    planRound: planRound && (async request => {
+      await beforePlan?.();
+      request.beforeRequest();
+      return planRound(request);
+    }),
     context: {
       collect: async () => ({ candidates: chosen.map(target => ({ client: target.client,
         session: { key: target.sessionKey, cwd }, exclusions: [], ...collect?.(target) })), preferences }),
@@ -270,6 +275,65 @@ test("an uncertain persisted planning request stops without automatic replay", a
   f.store.update(id, { planning: { requests: 1, inFlight: true } });
   assert.match((await f.runUntil(g => g.stage === "blocked")).error, /No automatic replay/);
   assert.equal(f.requests.length, 0);
+});
+
+test("a credential failure before transmission consumes no planning or delivery and can resume", async () => {
+  let unlocked = false;
+  const f = fixture({ project: { modelRequests: 2, modelTokens: 10000 },
+    beforePlan() {
+      if (!unlocked) throw Object.assign(new Error("Keychain unavailable"), { code: "PLANNING_CREDENTIAL_UNAVAILABLE" });
+    },
+    planRound: async () => ({ content: '{"instruction":"Check the approved artifact."}' }),
+  });
+  f.approve();
+  await f.start();
+  const paused = await f.runUntil(goal => goal.stage === "paused");
+  assert.match(paused.error, /credential is unavailable/);
+  assert.equal(paused.planning, undefined);
+  assert.equal(f.requests.length, 0);
+  unlocked = true;
+  const restarted = createAutonomousGoals(f.options);
+  assert.equal(restarted.control(id, "resume"), true);
+  const completed = await f.runUntil(goal => goal.stage === "completed", restarted);
+  assert.equal(completed.planning.requests, 2);
+  assert.equal(f.requests.length, 2);
+});
+
+test("a planned goal rechecks background availability before spending or delivering", async () => {
+  let clock = Date.now();
+  let allowed = false;
+  const f = fixture({ project: { modelRequests: 2, modelTokens: 10000 }, now: () => clock,
+    inspectDeliveryMode: async () => ({ allowed }),
+    planRound: async () => ({ content: '{"instruction":"Check the approved artifact."}' }),
+  });
+  f.approve();
+  await f.start();
+  const waiting = await f.runUntil(goal => goal.retryAt);
+  assert.equal(waiting.planning, undefined);
+  assert.equal(f.requests.length, 0);
+  allowed = true;
+  clock = waiting.retryAt;
+  const completed = await f.runUntil(goal => goal.stage === "completed");
+  assert.equal(completed.planning.requests, 2);
+  assert.equal(f.requests.length, 2);
+});
+
+test("an explicitly planned phase can approve two hours without relaxing the one-shot limit", async () => {
+  const project = require("node:fs").realpathSync(require("node:os").tmpdir());
+  const candidate = { client: "codex", model: "approved-codex", effort: "high", exclusions: [],
+    session: { key: "codex:one", cwd: project } };
+  const goal = createAutonomousGoals({
+    store: createDelegatedTasks(), observe: async () => snapshot, planRound: async () => assert.fail("preview only"),
+    context: { collect: async () => ({ candidates: [candidate] }) },
+    registry: { prepareDelegation: async () => ({ confirm: { client: "codex", sessionKey: candidate.session.key,
+      cwd: project, selection: { model: candidate.model, effort: candidate.effort } } }) },
+  });
+  const context = { autonomousRequested: true, originalRequest: "Work on this project",
+    goalPlanner: { identity: "fixture", model: "approved-model" } };
+  const args = { project, success: "Evidence is checked", verify_paths: ["README.md"] };
+  assert.equal((await goal.prepare({ ...args, project_mode: true, max_minutes: 120 }, context)).confirm.goalScope.budget.minutes, 120);
+  assert.match((await goal.prepare({ ...args, project_mode: true, max_minutes: 121 }, context)).error, /1–120/);
+  assert.match((await goal.prepare({ ...args, max_minutes: 31 }, context)).error, /1–30/);
 });
 
 test("a native clipped review requires the exact remaining prompt, byte count and current challenge", async () => {
