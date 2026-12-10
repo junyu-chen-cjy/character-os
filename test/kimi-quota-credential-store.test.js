@@ -135,3 +135,40 @@ test("forget removes only the local ciphertext and is idempotent", () => withTem
   assert.equal(store.forget(), false);
   assert.deepEqual(store.inspect(), { configured: false, decryptable: false });
 }));
+
+test("credential store caches decrypted key per ciphertext and clears on save, forget or clearCache", () => withTempDir((dir) => {
+  const recordPath = path.join(dir, "credential.json");
+  let decryptCalls = 0;
+  let seq = 0;
+  const uuids = [
+    "123e4567-e89b-42d3-a456-426614174010",
+    "123e4567-e89b-42d3-a456-426614174011",
+  ];
+  const store = createKimiQuotaCredentialStore({
+    recordPath,
+    safeStorage: strongSafeStorage({
+      decryptString: (value) => {
+        decryptCalls++;
+        return value.toString("utf8").replace(/^wrapped:/, "");
+      },
+    }),
+    randomUUID: () => uuids[seq++],
+  });
+  store.save("sk-first");
+  assert.equal(decryptCalls, 0);
+  assert.equal(store.load().apiKey, "sk-first");
+  assert.equal(store.load().apiKey, "sk-first");
+  assert.equal(store.inspect().decryptable, true);
+  assert.equal(decryptCalls, 1, "repeated load/inspect calls must not re-decrypt unchanged ciphertext");
+
+  store.save("sk-second");
+  assert.equal(store.load().apiKey, "sk-second");
+  assert.equal(decryptCalls, 2);
+
+  store.clearCache();
+  assert.equal(store.load().apiKey, "sk-second");
+  assert.equal(decryptCalls, 3);
+
+  store.forget();
+  assert.equal(store.load(), null);
+}));

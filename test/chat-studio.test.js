@@ -973,3 +973,23 @@ test("decision requests preserve ordinary context and park a new exact decision 
   assert.deepEqual(wire[2].messages.filter(m => m.role === "user").map(m => m.content), ["An ordinary previous goal.", continuation]);
   assert.ok(!wire[2].tools.some(item => ["read_task_experience", "get_task_result"].includes(item.function.name)));
 });
+
+test("Chat Studio keeps global error banner outside hidden empty transcript and guards IME Enter without post-commit swallow", () => {
+  const html = fs.readFileSync(path.resolve(__dirname, "../src/studio/studio.html"), "utf8");
+  const transcriptStart = html.indexOf('id="transcript-column"');
+  const composerDockStart = html.indexOf('class="composer-dock"');
+  const globalErrorIdx = html.indexOf('id="global-error"');
+  assert.ok(transcriptStart > 0 && composerDockStart > transcriptStart, "expected transcript-column before composer-dock");
+  assert.ok(
+    globalErrorIdx > composerDockStart,
+    "global-error banner must live inside composer-dock so empty-chat errors are never hidden by transcript-column",
+  );
+
+  for (const rel of ["../src/studio/studio-app.js", "../src/chat-renderer.js"]) {
+    const src = fs.readFileSync(path.resolve(__dirname, rel), "utf8");
+    assert.ok(src.includes("imeSawKey229Commit"), `${rel} must distinguish Chromium 229 commit from unkeyed WebKit compositionend`);
+    assert.ok(src.includes('addEventListener("blur"'), `${rel} must reset IME composing state on blur`);
+    assert.ok(src.includes('addEventListener("compositioncancel"'), `${rel} must reset IME composing state on compositioncancel`);
+    assert.ok(!/lastCompositionEndAt\s*<\s*(?:50|60)\b/.test(src), `${rel} must not blindly swallow post-commit Enter for 50-60ms`);
+  }
+});

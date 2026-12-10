@@ -349,7 +349,15 @@ let autoFollow = true;
 let isProgrammaticScroll = false;
 let scrollRafId = null;
 let imeComposing = false;
-let lastCompositionEndAt = 0;
+let imeSawKey229Commit = false;
+let lastUnkeyedCompositionEndAt = 0;
+const WEBKIT_SAME_TICK_COMMIT_MS = 16;
+
+function resetImeState() {
+  imeComposing = false;
+  imeSawKey229Commit = false;
+  lastUnkeyedCompositionEndAt = 0;
+}
 
 function t(key) {
   const dict = STRINGS[currentLang] || STRINGS.en;
@@ -1459,26 +1467,60 @@ el("composer").addEventListener("submit", event => {
 
 messageInput.addEventListener("compositionstart", () => {
   imeComposing = true;
+  imeSawKey229Commit = false;
+  lastUnkeyedCompositionEndAt = 0;
   window.chat.imeCandidates?.(true);
 });
 messageInput.addEventListener("compositionupdate", () => window.chat.imeCandidates?.(true));
 messageInput.addEventListener("compositionend", () => {
   imeComposing = false;
   window.chat.imeCandidates?.(false);
-  lastCompositionEndAt = Date.now();
+  lastUnkeyedCompositionEndAt = imeSawKey229Commit ? 0 : Date.now();
+  imeSawKey229Commit = false;
   syncTextareaHeight();
   updateComposer();
 });
+messageInput.addEventListener("compositioncancel", () => {
+  resetImeState();
+  window.chat.imeCandidates?.(false);
+});
+messageInput.addEventListener("blur", () => {
+  if (imeComposing) window.chat.imeCandidates?.(false);
+  resetImeState();
+});
 
-messageInput.addEventListener("input", () => {
+messageInput.addEventListener("input", (event) => {
+  if (imeComposing && event.isComposing === false) {
+    resetImeState();
+    window.chat.imeCandidates?.(false);
+  }
   syncTextareaHeight();
   updateComposer();
 });
 
 messageInput.addEventListener("keydown", event => {
-  if (event.key === "Enter" && !event.shiftKey) {
-    // Protect macOS Chinese/Japanese IME candidate commit Enter from submitting.
-    if (event.isComposing || imeComposing || event.keyCode === 229 || Date.now() - lastCompositionEndAt < 50) {
+  if ((imeComposing || event.isComposing) && event.keyCode === 229) {
+    if (
+      event.key === "Enter"
+      || event.code === "Enter"
+      || event.code === "NumpadEnter"
+      || event.key === " "
+      || event.code === "Space"
+      || /^Digit[1-9]$/.test(event.code || "")
+    ) {
+      imeSawKey229Commit = true;
+    }
+  }
+  const isEnterKey = event.key === "Enter" || event.code === "Enter" || event.code === "NumpadEnter";
+  if (isEnterKey && !event.shiftKey && !event.altKey) {
+    // Protect macOS Chinese/Japanese IME candidate commit Enter from submitting,
+    // without swallowing the real post-commit Enter press in Chromium/Electron.
+    if (
+      event.isComposing
+      || imeComposing
+      || event.keyCode === 229
+      || (lastUnkeyedCompositionEndAt > 0 && Date.now() - lastUnkeyedCompositionEndAt < WEBKIT_SAME_TICK_COMMIT_MS)
+    ) {
       return;
     }
     event.preventDefault();

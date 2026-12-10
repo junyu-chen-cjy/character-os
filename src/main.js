@@ -2749,8 +2749,9 @@ displayedVisualProjection = createDisplayedVisualProjection({
     petWindowRuntime.reloadWindowWebContents(win);
   },
 });
+const _deepseekBalanceCredentialStore = createDeepseekBalanceCredentialStore({ safeStorage });
 const _deepseekBalanceRuntime = createDeepseekBalanceRuntime({
-  credentialStore: createDeepseekBalanceCredentialStore({ safeStorage }),
+  credentialStore: _deepseekBalanceCredentialStore,
   client: createDeepseekBalanceClient(),
   getSettingsSnapshot: () => _settingsController.getSnapshot(),
   setCollectionEnabled: (enabled) => _settingsController.applyCommand(
@@ -2764,8 +2765,12 @@ _settingsController.subscribeKey("deepseekBalanceCollectionEnabled", () => {
   _deepseekBalanceRuntime.onSettingsChanged();
 });
 _settingsController.subscribeKey("agents", () => _deepseekBalanceRuntime.onSettingsChanged());
-app.on("before-quit", () => _deepseekBalanceRuntime.dispose());
+app.on("before-quit", () => {
+  _deepseekBalanceRuntime.dispose();
+  _deepseekBalanceCredentialStore.clearCache();
+});
 const _kimiQuotaCredentialStore = createKimiQuotaCredentialStore({ safeStorage });
+app.on("before-quit", () => _kimiQuotaCredentialStore.clearCache());
 const _kimiQuotaRuntime = createKimiQuotaRuntime({
   credentialStore: _kimiQuotaCredentialStore,
   client: createKimiQuotaClient({ appVersion: app.getVersion() }),
@@ -5077,6 +5082,7 @@ const chatService = require("./chat-service").createChatService({
   listDelegatedTasks: taskStore.list,
   approvalStore: taskStore,
 });
+app.on("before-quit", () => chatService.clearCredentialCache());
 
 const chatStudioWindow = require("./chat-studio-window").createChatStudioWindow({
   app,

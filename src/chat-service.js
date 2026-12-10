@@ -406,6 +406,7 @@ function createChatService({
   let draftSelected = false;
   const listeners = new Set();
   const unreadableKeys = new WeakSet();
+  const decryptedKeyCache = new Map();
   const ephemeralMsgIds = new WeakMap();
 
   function resolveLang() {
@@ -859,6 +860,9 @@ function createChatService({
       defaultId: settings.defaultId || profile.id,
       profiles,
     });
+    if (!existing || existing.encryptedKey !== profile.encryptedKey) {
+      decryptedKeyCache.delete(profile.id);
+    }
     return publicProfileWithKeyStatus(profile);
   }
 
@@ -898,16 +902,31 @@ function createChatService({
     const selectedId = settings.selectedId === id ? profiles[0]?.id || null : settings.selectedId;
     const defaultId = settings.defaultId === id ? profiles[0]?.id || null : settings.defaultId;
     persistProfiles({ ...settings, selectedId, defaultId, profiles });
+    decryptedKeyCache.delete(id);
+  }
+
+  function clearCredentialCache() {
+    decryptedKeyCache.clear();
   }
 
   function decryptKey(profile) {
-    if (!profile.encryptedKey) return "";
+    if (!profile.encryptedKey) {
+      if (profile?.id) decryptedKeyCache.delete(profile.id);
+      return "";
+    }
+    const cached = profile?.id ? decryptedKeyCache.get(profile.id) : null;
+    if (cached && cached.encryptedKey === profile.encryptedKey) {
+      unreadableKeys.delete(profile);
+      return cached.apiKey;
+    }
     requireSecureStorage();
     try {
       const key = safeStorage.decryptString(Buffer.from(profile.encryptedKey, "base64"));
+      if (profile?.id) decryptedKeyCache.set(profile.id, { encryptedKey: profile.encryptedKey, apiKey: key });
       unreadableKeys.delete(profile);
       return key;
     } catch {
+      if (profile?.id) decryptedKeyCache.delete(profile.id);
       unreadableKeys.add(profile);
       notifyChanged("key-unreadable");
       throw new ChatError(
@@ -2408,6 +2427,7 @@ function createChatService({
     setModelEffort,
     setDefaultModel,
     deleteModel,
+    clearCredentialCache,
     listModels,
     testModel,
     buildCompanionSnapshot,

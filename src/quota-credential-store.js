@@ -105,6 +105,37 @@ function createQuotaCredentialStore(config, options = {}) {
     ? options.randomUUID
     : crypto.randomUUID;
   const randomBytes = options.randomBytes || crypto.randomBytes;
+  let cachedEntry = null;
+
+  function clearCache() {
+    cachedEntry = null;
+  }
+
+  function decryptRecord(record, { wrapDecryptError = false } = {}) {
+    if (cachedEntry
+        && cachedEntry.credentialId === record.credentialId
+        && cachedEntry.ciphertext === record.ciphertext) {
+      return cachedEntry.apiKey;
+    }
+    selectedBackend(safeStorage);
+    let plaintext;
+    try {
+      plaintext = safeStorage.decryptString(Buffer.from(record.ciphertext, "base64"));
+    } catch (cause) {
+      cachedEntry = null;
+      if (wrapDecryptError) {
+        throw makeError(STORAGE_UNAVAILABLE, `system credential storage could not decrypt the ${secretName}`, cause);
+      }
+      throw cause;
+    }
+    const apiKey = validateApiKey(plaintext);
+    cachedEntry = {
+      credentialId: record.credentialId,
+      ciphertext: record.ciphertext,
+      apiKey,
+    };
+    return apiKey;
+  }
 
   function readRecord() {
     let raw;
@@ -125,11 +156,12 @@ function createQuotaCredentialStore(config, options = {}) {
 
   function inspect() {
     const record = readRecord();
-    if (!record) return { configured: false, decryptable: false };
+    if (!record) {
+      cachedEntry = null;
+      return { configured: false, decryptable: false };
+    }
     try {
-      selectedBackend(safeStorage);
-      const plaintext = safeStorage.decryptString(Buffer.from(record.ciphertext, "base64"));
-      validateApiKey(plaintext);
+      decryptRecord(record);
       return {
         configured: true,
         decryptable: true,
@@ -164,16 +196,13 @@ function createQuotaCredentialStore(config, options = {}) {
 
   function load() {
     const record = readRecord();
-    if (!record) return null;
-    selectedBackend(safeStorage);
-    let apiKey;
-    try {
-      apiKey = safeStorage.decryptString(Buffer.from(record.ciphertext, "base64"));
-    } catch (cause) {
-      throw makeError(STORAGE_UNAVAILABLE, `system credential storage could not decrypt the ${secretName}`, cause);
+    if (!record) {
+      cachedEntry = null;
+      return null;
     }
+    const apiKey = decryptRecord(record, { wrapDecryptError: true });
     return {
-      apiKey: validateApiKey(apiKey),
+      apiKey,
       credentialId: record.credentialId,
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
@@ -202,6 +231,7 @@ function createQuotaCredentialStore(config, options = {}) {
     };
     validateRecord(record);
     atomicWriteJson(recordPath, record, { fs: fsImpl, randomBytes });
+    cachedEntry = null;
     return {
       credentialId: record.credentialId,
       replaced: Boolean(previous),
@@ -210,6 +240,7 @@ function createQuotaCredentialStore(config, options = {}) {
   }
 
   function forget() {
+    cachedEntry = null;
     try {
       fsImpl.unlinkSync(recordPath);
       return true;
@@ -219,7 +250,7 @@ function createQuotaCredentialStore(config, options = {}) {
     }
   }
 
-  return { inspect, inspectMetadata, load, save, forget, recordPath };
+  return { inspect, inspectMetadata, load, save, forget, clearCache, recordPath };
 }
 
 module.exports = { atomicWriteJson, createQuotaCredentialStore, isCredentialId };

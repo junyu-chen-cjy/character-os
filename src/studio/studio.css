@@ -1473,7 +1473,9 @@ math {
 }
 
 .global-error-banner {
-  margin-top: 12px;
+  width: 100%;
+  max-width: var(--reading-max);
+  margin: 0 auto 8px;
   padding: 9px 12px;
   border-radius: 8px;
   border: 1px solid rgba(236, 106, 120, 0.32);

@@ -415,3 +415,69 @@ test("a task-usage follow-up carries the clarification and pairs fresh read-only
   assert.match(requestBodies[3].messages[0].content, /Prior local tool evidence/);
   assert.deepEqual(requestBodies[3].messages.slice(-3).map(m => m.content), [followup, "已记录 420 Token。", breakdown]);
 });
+
+test("ChatService caches decrypted API keys in memory per ciphertext and clears on update, delete or exit", { timeout: 2000 }, async t => {
+  const { createChatService } = require("../src/chat-service");
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "character-chat-keycache-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  let decryptCalls = 0;
+  const seenAuth = [];
+  t.mock.method(globalThis, "fetch", async (_url, request) => {
+    seenAuth.push(request.headers.Authorization);
+    return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(Buffer.from(event("ok")));
+        controller.enqueue(Buffer.from("data: [DONE]\n\n"));
+        controller.close();
+      },
+    }));
+  });
+  const chat = createChatService({
+    app: { getPath: () => directory },
+    getLang: () => "zh",
+    safeStorage: {
+      isEncryptionAvailable: () => true,
+      encryptString: value => Buffer.from(`enc:${value}`, "utf8"),
+      decryptString: buf => {
+        decryptCalls++;
+        return buf.toString("utf8").replace(/^enc:/, "");
+      },
+    },
+  });
+  const saved = chat.saveModel({ baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat", systemPrompt: "", apiKey: "sk-key-one", clearKey: false });
+  assert.equal(decryptCalls, 0);
+  const idle = async () => {
+    for (let i = 0; chat.isGenerating() && i < 80; i++) await new Promise(resolve => setTimeout(resolve, 5));
+    assert.equal(chat.isGenerating(), false);
+  };
+  const s1 = chat.send("turn 1");
+  await idle();
+  chat.send("turn 2", { sessionId: s1.id });
+  await idle();
+  chat.regenerate({ sessionId: s1.id });
+  await idle();
+  assert.equal(decryptCalls, 1, "consecutive chat turns must reuse main-process decrypted key cache");
+  assert.deepEqual(seenAuth, ["Bearer sk-key-one", "Bearer sk-key-one", "Bearer sk-key-one"]);
+
+  // Updating non-key fields keeps the cache valid
+  chat.saveModel({ id: saved.id, baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat", systemPrompt: "brief", apiKey: "", clearKey: false });
+  chat.send("turn 3", { sessionId: s1.id });
+  await idle();
+  assert.equal(decryptCalls, 1);
+
+  // Rotating the API key invalidates the cache and decrypts the new ciphertext once
+  chat.saveModel({ id: saved.id, baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat", systemPrompt: "", apiKey: "sk-key-two", clearKey: false });
+  chat.send("turn 4", { sessionId: s1.id });
+  await idle();
+  chat.send("turn 5", { sessionId: s1.id });
+  await idle();
+  assert.equal(decryptCalls, 2);
+  assert.equal(seenAuth.at(-1), "Bearer sk-key-two");
+
+  // Explicit cache wipe (used on app before-quit) forces next read to decrypt again
+  chat.clearCredentialCache();
+  chat.send("turn 6", { sessionId: s1.id });
+  await idle();
+  assert.equal(decryptCalls, 3);
+  assert.equal(fs.readFileSync(path.join(directory, "chat/model.json"), "utf8").includes("sk-key"), false);
+});

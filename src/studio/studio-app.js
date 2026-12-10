@@ -461,7 +461,18 @@
 
   // IME State
   let imeComposing = false;
-  let lastCompositionEndAt = 0;
+  let imeSawKey229Commit = false;
+  let lastUnkeyedCompositionEndAt = 0;
+  const WEBKIT_SAME_TICK_COMMIT_MS = 16;
+
+  // Action error kept separate from state.notice so background snapshots don't wipe it
+  let actionError = "";
+
+  function resetImeState() {
+    imeComposing = false;
+    imeSawKey229Commit = false;
+    lastUnkeyedCompositionEndAt = 0;
+  }
 
   // Memory Drawer State
   let memoryDrawerOpen = false;
@@ -517,11 +528,17 @@
     }
   }
 
-  function showGlobalError(msg = "") {
+  function renderGlobalError() {
     const banner = el("global-error");
     if (!banner) return;
+    const msg = actionError || state?.notice || "";
     banner.hidden = !msg;
-    banner.textContent = msg || "";
+    banner.textContent = msg;
+  }
+
+  function showGlobalError(msg = "") {
+    actionError = typeof msg === "string" ? msg : "";
+    renderGlobalError();
   }
 
   async function runAction(fn) {
@@ -1614,7 +1631,7 @@
     const emptyStage = el("empty-stage");
     const transcriptCol = el("transcript-column");
 
-    if (messages.length === 0 && !state.notice) {
+    if (messages.length === 0) {
       emptyStage.hidden = false;
       transcriptCol.hidden = true;
       transcriptListEl.replaceChildren();
@@ -1904,6 +1921,8 @@
       composerInputEl.value = draftsBySession.get(next.selectedId) || "";
       editingMessageId = null;
       editingDraftText = "";
+      actionError = "";
+      resetImeState();
       syncTextareaHeight();
     }
     state = next;
@@ -1914,7 +1933,7 @@
     syncTopbarAndShell();
     renderSidebar();
     renderTranscript();
-    showGlobalError(state.notice || "");
+    renderGlobalError();
     syncComposerControls();
     if (memoryDrawerOpen) {
       renderMemoryOverview();
@@ -1952,26 +1971,68 @@
 
   composerInputEl.addEventListener("compositionstart", () => {
     imeComposing = true;
+    imeSawKey229Commit = false;
+    lastUnkeyedCompositionEndAt = 0;
   });
   composerInputEl.addEventListener("compositionend", () => {
     imeComposing = false;
-    lastCompositionEndAt = Date.now();
+    // Chromium/Electron dispatches keydown(keyCode=229, isComposing=true) BEFORE
+    // compositionend with no trailing Enter keydown; only arm a tiny same-tick guard
+    // when compositionend arrived without a preceding 229 commit key (WebKit compat).
+    lastUnkeyedCompositionEndAt = imeSawKey229Commit ? 0 : Date.now();
+    imeSawKey229Commit = false;
     syncTextareaHeight();
     syncComposerControls();
   });
-  composerInputEl.addEventListener("input", () => {
+  composerInputEl.addEventListener("compositioncancel", () => {
+    resetImeState();
+  });
+  composerInputEl.addEventListener("blur", () => {
+    resetImeState();
+  });
+  composerInputEl.addEventListener("input", (e) => {
+    if (imeComposing && e.isComposing === false) {
+      resetImeState();
+    }
+    if (actionError) showGlobalError("");
     syncTextareaHeight();
     syncComposerControls();
   });
   composerInputEl.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      // Strictly guard Chinese / Japanese / Korean IME composition & candidate commit!
-      if (e.isComposing || imeComposing || e.keyCode === 229 || Date.now() - lastCompositionEndAt < 60) {
+    if ((imeComposing || e.isComposing) && e.keyCode === 229) {
+      if (
+        e.key === "Enter"
+        || e.code === "Enter"
+        || e.code === "NumpadEnter"
+        || e.key === " "
+        || e.code === "Space"
+        || /^Digit[1-9]$/.test(e.code || "")
+      ) {
+        imeSawKey229Commit = true;
+      }
+    }
+    const isEnterKey = e.key === "Enter" || e.code === "Enter" || e.code === "NumpadEnter";
+    if (isEnterKey && !e.shiftKey && !e.altKey) {
+      // Strictly guard Chinese / Japanese / Korean IME composition & candidate commit,
+      // without swallowing the real post-commit Enter press in Chromium/Electron!
+      if (
+        e.isComposing
+        || imeComposing
+        || e.keyCode === 229
+        || (lastUnkeyedCompositionEndAt > 0 && Date.now() - lastUnkeyedCompositionEndAt < WEBKIT_SAME_TICK_COMMIT_MS)
+      ) {
         return;
       }
       e.preventDefault();
       void submitComposer();
     }
+  });
+
+  el("composer-form").addEventListener("click", (e) => {
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target || target === composerInputEl) return;
+    if (target.closest("button, input, textarea, select, a, label")) return;
+    composerInputEl.focus({ preventScroll: true });
   });
 
   el("composer-form").addEventListener("submit", (e) => {
