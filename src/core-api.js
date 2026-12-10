@@ -93,7 +93,9 @@ function readBody(req, schema) {
 }
 
 function matchRoute(pathname, method) {
-  const segments = pathname.slice(BASE.length).split("/").filter(Boolean);
+  let segments;
+  try { segments = pathname.slice(BASE.length).split("/").filter(Boolean).map(decodeURIComponent); }
+  catch { throw badInput("Invalid request path encoding."); }
   let matched = false;
   for (const route of methods) {
     if (route.segments.length !== segments.length) continue;
@@ -185,7 +187,7 @@ function createCoreApi({ directory, ...services }) {
       pendingSnapshot = null;
       try {
         const agents = JSON.stringify(source.sessions?.filter(isLocalSession)
-          .map(row => [row.agentId, row.sessionId, row.state, row.badge, row.updatedAt]));
+          .map(row => [row.agentId, row.id, row.state, row.badge, row.updatedAt]));
         if (agents !== lastAgents) {
           lastAgents = agents;
           publish("agents.changed", "registry", "local", {});
@@ -248,7 +250,7 @@ function createCoreApi({ directory, ...services }) {
         throw new ApiError(404, "API_VERSION_UNSUPPORTED", "Use the /api/v1 API.");
       }
       const url = new URL(req.url, "http://127.0.0.1");
-      if (url.hash || rawPath.includes("%")) throw badInput("Invalid request path.");
+      if (url.hash) throw badInput("Invalid request path.");
       const { route, params } = matchRoute(rawPath, req.method);
       if (![route.scope].flat().some(scope => principal.scopes.includes(scope))) {
         throw new ApiError(403, "SCOPE_REQUIRED", "This local credential lacks the required scope.");

@@ -78,7 +78,14 @@ test("Core API and Studio services share chat and confirmation state over the lo
       },
     }));
   });
-  api = createCoreApi({ directory, chat, tasks, tools, telemetry: { subscribe: () => () => {} } });
+  api = createCoreApi({
+    directory, chat, tasks, tools, telemetry: { subscribe: () => () => {} },
+    registry: { refresh: async () => ({ sessions: [] }) },
+    getHookSessions: () => [
+      { id: "local-session", agentId: "codex", displayTitle: "Local session", profileId: "local" },
+      { id: "remote-session", agentId: "codex", displayTitle: "Remote session", profileId: "remote-test" },
+    ],
+  });
   const server = http.createServer(api.handle);
   t.after(() => { api.close(); server.closeAllConnections(); server.close(); });
   server.listen(0, "127.0.0.1");
@@ -89,6 +96,8 @@ test("Core API and Studio services share chat and confirmation state over the lo
   assert.equal((await fetch(rootUrl)).status, 401);
   assert.equal((await fetch(rootUrl, { headers: { Origin: "https://fixture.test" } })).status, 403);
   await assert.rejects(client.request("GET", "/memory"), { status: 403, code: "SCOPE_REQUIRED" });
+  const sessions = (await client.request("GET", "/agents/sessions")).data.items;
+  assert.deepEqual(sessions, [{ id: "local-session", agentId: "codex", title: "Local session", kind: "hook" }]);
   const model = (await client.request("GET", "/models")).data.profiles[0];
   assert.equal(model.model, "fixture");
   assert.equal(model.systemPrompt, undefined);
@@ -136,5 +145,5 @@ test("Core API and Studio services share chat and confirmation state over the lo
     }
   }
   assert.equal(tasks.listGoals().length, 1);
-  assert.equal((await client.request("GET", "/projects/" + accepted.data.projectId)).data.stage, "completed");
+  assert.equal((await client.request("GET", "/projects/" + encodeURIComponent(accepted.data.projectId))).data.stage, "completed");
 });

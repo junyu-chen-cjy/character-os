@@ -4,7 +4,7 @@ const { ApiError } = require("./core-api-access");
 const { redactTokenStrings } = require("./chat-service");
 
 const TERMINAL_GOALS = new Set(["completed", "blocked", "cancelled", "revoked"]);
-const TERMINAL_TASKS = new Set(["completed", "interrupted", "failed", "quota_exhausted"]);
+const TERMINAL_TASKS = new Set(["completed", "interrupted", "failed", "quota_exhausted", "cancelled", "blocked"]);
 const PRIVATE_EVENT = /^(?:reply:|goal:review-blocked:|runtime:)/;
 const CORE_TEXT = /\bcos_v1_[A-Za-z0-9_-]{43}\b/g;
 const isLocalSession = row => !row.headless && (!row.profileId || row.profileId === "local") && !row.host && !row.wslDistro;
@@ -274,7 +274,11 @@ function createCoreService({ chat, tasks, goals, registry, tools, quota, memory,
         pendingApprovalCount: row.pendingApprovals?.length || 0,
       }));
       const hooks = getHookSessions().filter(isLocalSession)
-        .map(row => ({ ...pick(row, ["agentId", "sessionId", "badge", "state", "updatedAt", "title"]), kind: "hook" }));
+        .map(row => ({
+          ...pick(row, ["id", "agentId", "badge", "state", "updatedAt"]),
+          title: row.displayTitle || row.sessionTitle || "",
+          kind: "hook",
+        }));
       return page([...desktop, ...hooks].filter(row => !query.client || (row.clientId || row.agentId) === query.client), query);
     },
     activity: async ({ query }) => statusChecked(await tools.get_agent_activity.execute(query)),
