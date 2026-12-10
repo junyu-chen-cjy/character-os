@@ -1,5 +1,29 @@
 # Intelligence Final · 后台执行与项目级验收
 
+## 2026-12-11 雾杉独立项目
+
+**结论为未通过。** 正式安装版与 `ed85fce8` 的交接业务文件一致，沿用进程 83223，严格后台模式。已通过一次项目批准并收到阻塞回执，未启动下游项目工作。
+
+- 新建专用桌面会话 `01a260f9-10fc-7151-9f15-b0d0b65ae9e4`，初始回合只确认目录。隔离 Git 根目录为 `/Users/cjy/Documents/Codex/2026-12-11/character-final-fir-1211`，空提交 `43e6584`，无远程。验收目标为正计时、倒计时、暂停恢复、历史及本地持久化。写入和核验范围仅为 `outputs/` 下的 `index.html`、`styles.css`、`app.js` 和 `README.md`。限本地无界面检查，最多 4 次委托、1 次返工、12 分钟。
+- 首次规划用尽工具预算。原生最近列表和按目录检索均未返回这条会话，精确 ID 读取与标题搜索成功。验收员通过另一只读聊天 `2fa08f68` 的 `search_agent_sessions` 核实标题、ID、目录。原项目聊天的「重新生成」没有执行工具，随后经正常发送路径重提相同目标一次。模型曾调用不可用的 `list_agent_sessions`，随后通过 `get_decision_context` 和 `prepare_autonomous_goal` 取得确认卡。此准备过程有人工干预。
+- 01:25:03（北京时间）原聊天 `0484e863` 记录一次 Studio 确认卡批准。唯一获批目标是该 Codex 会话、`gpt-6.2-sol / high`、`codex` 额度池。决策记录为额度可用。Antigravity 没有绑定到此目录的可用会话。任务 `goal:c5ecba8e-34df-4b9d-b028-aee5e4a6ce7d` 在创建后 654 毫秒进入 `blocked`，原聊天收到无获准后台路径的通知。没有触发额度等待。
+
+| 核验项 | 真实结果 |
+| --- | --- |
+| 项目授权、批准后额外指令 | 1、0 |
+| 下游 Prompt、委托、重复投递、跨 Agent 交接 | 均为 0。专用会话仅有初始化回合 |
+| 自动复核、返工、实际交付物 | 均为 0。Git 基线未变，输出目录为空 |
+| 中心模型 | 配置为 `deepseek-chat`，请求记录上报 `deepseek-flash`。项目聊天 10 次 API 调用共 62,865 Token，另一个只读定位聊天 2 次共 35,912 Token |
+| 前台与后台 | 未发生项目投递或前台协助。阻塞早于关闭 Studio 后的执行观察，无法验证持续运行、前台变化数、Space 或鼠标移动 |
+
+### 阻塞证据
+
+安装包内决策、协调、注册表和 Codex 适配器四个文件与源码逐字节一致。`src/decision-context.js` 将候选会话投影为 key、项目、目录、状态和模型。`src/agent-integration/autonomous-goals.js` 直接将该摘要传给 `inspectDeliveryMode`。`src/agent-integration/agent-registry.js` 依赖 `clientId` 选择适配器，缺失时保守判为需要前台。Codex 队列检查还依赖 `kind`、`rawSessionId` 和 `source`。
+
+同一真实 ID、目录、模型目录和严格后台偏好下，只读检查使用原摘要时返回 `needsForeground=true, allowed=false`，带上已核验的桌面会话字段后返回 `needsForeground=false, allowed=true`。这是投递前的条件对照。没有调用队列，也未证明冷会话能够后台唤醒。未发现共享 App Server 控制通道。该终态无法通过暂停恢复操作重新启动，保留原授权与任务记录，不做第二次批准。
+
+## 2026-12-10 首次项目验收
+
 验收日期为 2026 年 12 月 10 日（北京时间）。功能基线为 `feature/character-intelligence-v1` 的 `2f1c8c41`。正式应用位于 `/Applications/Character OS.app`。本轮结论为**后台边界及队列防重复通过受控验证，真实完整交付受阻**。
 
 ## 已实现的后台边界
