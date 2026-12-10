@@ -1,5 +1,7 @@
 "use strict";
 
+const { sessionRef } = require("./agent-integration/agent-identity");
+
 const path = require("node:path");
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
@@ -240,6 +242,7 @@ function createAgentTools({
       id: s.sessionId || s.key,
       sessionId: s.sessionId,
       rawSessionId: s.rawSessionId,
+      telemetrySessionId: sessionRef(s.clientId, s.rawSessionId),
       agentId: s.agentId,
       client: s.clientId,
       clientName: s.clientName,
@@ -411,7 +414,8 @@ function createAgentTools({
       const matched = (snap.sessions || [])
         .filter((s) => {
           if (sessionKey && s.key !== sessionKey) return false;
-          if (sessionId && s.sessionId !== sessionId && s.rawSessionId !== sessionId && s.key !== sessionId) return false;
+          if (sessionId && s.sessionId !== sessionId && s.rawSessionId !== sessionId && s.key !== sessionId
+              && sessionRef(s.clientId, s.rawSessionId) !== sessionId) return false;
           if (agentFilter && s.clientId !== agentFilter) return false;
           if (projectFilter) {
             const hay = `${s.projectName || ""} ${s.cwd || ""} ${s.title || ""}`.toLowerCase();

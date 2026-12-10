@@ -5,6 +5,8 @@ const os = require("node:os");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
 const { CODEX_THREAD_ID_RE: uuid } = require("../codex-thread-id");
+const { antigravityStepTokens } = require("../telemetry/antigravity");
+const { INPUTS } = require("../telemetry/core");
 
 function matchesClippedReview(expected, observed, challenge) {
   if (!uuid.test(challenge || "") || !expected.includes(challenge) || !observed.includes(challenge)) return false;
@@ -49,6 +51,10 @@ async function readAntigravityTurns(id, limit = 3, root = path.join(os.homedir()
         });
       }
       const turn = turns.at(-1);
+      const stepAt = Date.parse(step.created_at);
+      if (turn && Number.isFinite(stepAt) && stepAt >= turn.startedAt) {
+        turn.lastObservedAt = Math.max(turn.lastObservedAt ?? turn.startedAt, stepAt);
+      }
       if (turn && step.type === "PLANNER_RESPONSE" && ((Number.isSafeInteger(step.step_index) && step.step_index <= Number(turn.turnId))
           || Date.parse(step.created_at) < turn.startedAt)) continue;
       if (turn && step.type === "PLANNER_RESPONSE" && step.source === "MODEL" && step.status === "DONE") {
@@ -60,7 +66,10 @@ async function readAntigravityTurns(id, limit = 3, root = path.join(os.homedir()
         if (steps.every(row => Number.isInteger(row.step_index)
             && Number.isSafeInteger(row.input_tokens) && row.input_tokens >= 0
             && Number.isSafeInteger(row.output_tokens) && row.output_tokens >= 0)) {
-          turn.usage = { scope: "observed_model_steps", source: "antigravity-transcript", steps: steps.length,
+          const counts = steps.map(antigravityStepTokens);
+          const tokens = Object.fromEntries(INPUTS.map(key => [key, counts.every(row => Number.isFinite(row?.[key]))
+            ? counts.reduce((sum, row) => sum + row[key], 0) : null]));
+          turn.usage = { scope: "observed_model_steps", source: "antigravity-transcript", steps: steps.length, at: turn.lastObservedAt, tokens,
             input: steps.reduce((sum, row) => sum + row.input_tokens, 0),
             output: steps.reduce((sum, row) => sum + row.output_tokens, 0) };
         } else turn.usage = null;

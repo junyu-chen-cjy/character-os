@@ -2,6 +2,8 @@
 
 const { randomUUID } = require("node:crypto");
 const { ChatError, streamReply: defaultStreamReply } = require("./chat-provider");
+const { clockPrompt } = require("./chat-clock");
+const { digest } = require("./agent-integration/dispatch-authorization");
 
 const DEFAULT_MAX_LOOPS = 8;
 const DEFAULT_TOOL_TIMEOUT_MS = 20_000;
@@ -11,6 +13,7 @@ const AGENT_SYSTEM_PROMPT = [
   "You are Character OS, a concise local personal AI control center running on the user's computer.",
   "Use the registered tools whenever the user asks about local files, AI service quotas, or Coding Agent clients/sessions (Codex Desktop, standalone Antigravity App, etc.).",
   "Use get_task_usage for a specific Agent run or project and for follow-up questions about its token use. Infer the intended scope and known session from the latest request and preceding context. For the current run call it before asking for an ID or timestamp. Keep whole-session totals separate, report estimated or incomplete coverage, and do not reuse a historical snapshot as current.",
+  "For current or recent external Agent activity use get_agent_activity. For the latest finished turn set scope=last_finished even if the client is idle. Use scope=turn for the exact turn this chat has just identified. To read the actual answer use read_session_history, which handles the approval and native fallback. If a tool reports missing evidence, continue with a distinct supported lookup or explain the concrete limitation. Do not repeat the same failed call or ask the user to translate IDs or timestamps.",
   "For an empirical subscription capacity, quota burn, remaining work or possible quota change, use query_quota_intelligence. Keep each independent window and comparable workload together. State the observed span, usable sample count and uncertainty. A possible change is local statistical evidence with alternative explanations, never a confirmed provider change. Quote only measured or returned estimates.",
   "Use view=compare for model, reasoning effort, service tier or subscription comparisons. Evidence can show one cohort and still be insufficient for a comparison. State the tariff version and unknown subscription value. For persistent projects, list_autonomous_goals reads observed status. For an explicit iteration use prepare_autonomous_goal, which resolves and inherits the original project. Continue with the new approval rather than resending earlier steps. Ordinary questions do not create monitored work.",
   "When the user asks about AI token usage, history, cache, generation performance or a work report, call the appropriate telemetry tool. Use query_telemetry_history group_by=agent for client-family totals, or group_by=model/project for top spend. Only query telemetry on a relevant user request. Explain missing data and estimated tokens. Cache hit rate uses the paired cached/input values in cacheCoverage and is distinct from input divided by total. Use the reported total, even when summed input and output differ. If reportedTotalMinusInputAndOutput is nonzero, state that difference or use the reported total without an additive breakdown. Do not infer what is billed, discounted, charged against quota, or reprocessed from those counters. Do not rank speeds across different generation bases or attribute differences between incomparable values to a specific cause.",
@@ -123,6 +126,14 @@ async function runAgentTurn({
     ...(systemParts.length ? [{ role: "system", content: systemParts.join("\n\n") }] : []),
     ...messages.map((m) => ({ role: m.role, content: m.content })),
   ];
+  function wireMessages() {
+    const time = clockPrompt();
+    return loopMessages[0]?.role === "system"
+      ? [{ ...loopMessages[0], content: time + "\n\n" + loopMessages[0].content }, ...loopMessages.slice(1)]
+      : [{ role: "system", content: time }, ...loopMessages];
+  }
+  const rejectedReads = new Set();
+  const resilientReads = new Set(["get_agent_activity", "get_task_usage", "read_session_history"]);
 
   const steps = [];
   let delegationConfirmationShown = false;
@@ -137,6 +148,7 @@ async function runAgentTurn({
   let requirePlanNextRound = false;
   let attemptedRequiredTool = false;
   let readEvidence = false;
+  let transcriptDeclined = false;
 
   const emitStep = (step) => {
     if (Object.hasOwn(registry, step.tool) && registry[step.tool]?.computerUse) {
@@ -179,7 +191,7 @@ async function runAgentTurn({
         model,
         reasoningEffort,
         apiKey,
-        messages: loopMessages,
+        messages: wireMessages(),
         tools: toolsEnabled ? toolSchemas : undefined,
         maxOutputTokens: decisionBudget?.outputTokensPerRound,
         toolChoice: (requiredReadTool && !readEvidence) || requirePlanNextRound
@@ -209,7 +221,7 @@ async function runAgentTurn({
           model,
           reasoningEffort,
           apiKey,
-          messages: loopMessages,
+          messages: wireMessages(),
           signal,
           onDelta: handleDelta,
           onReasoning,
@@ -298,6 +310,13 @@ async function runAgentTurn({
       }
 
       const args = parsed.value;
+      const readKey = resilientReads.has(toolName) ? digest([toolName, args]) : null;
+      if (readKey && (rejectedReads.has(readKey) || (toolName === "read_session_history" && transcriptDeclined))) {
+        const skipped = { status: "error", error: "This lookup with the same arguments has already failed. Use new evidence or report its limitation." };
+        emitStep({ id: stepId, tool: toolName, status: "error", error: skipped.error });
+        loopMessages.push({ role: "tool", tool_call_id: wireId, content: serializeToolOutput(skipped) });
+        continue;
+      }
       emitStep({ id: stepId, tool: toolName, status: "running", stage: toolName === "send_agent_message" ? "preparing" : undefined, args });
 
       let toolResult;
@@ -311,6 +330,7 @@ async function runAgentTurn({
           signal?.throwIfAborted();
           if (!confirmation?.confirm && confirmation?.proceed !== true) {
             toolResult = confirmation || { status: "error", error: "Could not prepare confirmation." };
+            if (readKey && toolResult.status === "error") rejectedReads.add(readKey);
             emitStep({ id: stepId, tool: toolName, status: ["error", "cancelled", "unverified", "unsupported", "not_executed", "partial"].includes(toolResult.status) ? toolResult.status : "done", args, result: toolResult, error: toolResult.error });
             loopMessages.push({
               role: "tool",
@@ -347,6 +367,8 @@ async function runAgentTurn({
               throw new ChatError("Generation stopped.", { code: "ABORTED" });
             }
             if (!approved) {
+              if (readKey) rejectedReads.add(readKey);
+              if (toolName === "read_session_history") transcriptDeclined = true;
               tool.onConfirmationDeclined?.(turnContext);
               toolResult = { status: "cancelled", reason: "user-declined" };
               emitStep({ id: stepId, tool: toolName, status: "cancelled", args, result: toolResult });
@@ -428,6 +450,7 @@ async function runAgentTurn({
         return { steps, localText: toolResult.localText };
       }
       const finalStatus = ["error", "cancelled", "unverified", "unsupported", "not_executed", "partial"].includes(toolResult?.status) ? toolResult.status : "done";
+      if (readKey && (["error", "unknown", "ambiguous"].includes(toolResult?.status) || toolResult?.attribution === "unknown")) rejectedReads.add(readKey);
       if (toolName === requiredReadTool && toolResult?.status === "ok") readEvidence = true;
       emitStep({
         id: stepId,

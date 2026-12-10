@@ -1,0 +1,139 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { test } = require("node:test");
+const { createCodexRolloutReader } = require("../src/agent-integration/codex-rollout-turns");
+const { readCodexTurns } = require("../src/agent-integration/codex-adapter");
+const { createAgentAwareness } = require("../src/agent-integration/agent-awareness");
+const { turnIdentity } = require("../src/agent-integration/agent-identity");
+const { createTelemetry, fingerprint } = require("../src/telemetry/core");
+const { createTaskUsageQuery } = require("../src/telemetry/task-usage");
+const { timeContext, requestedEpoch } = require("../src/chat-clock");
+
+const at = 1796835972000;
+const sid = "01982292-19e8-7481-aecc-be8e16424770";
+const turnId = "01982292-19e8-7481-aecc-be8e16424771";
+
+test("a failed Codex App Server read uses the verified rollout and returns final text and native counter", async t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "character-native-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const day = path.join(home, "sessions", "2026", "12", "09");
+  fs.mkdirSync(day, { recursive: true });
+  const event = (type, payload, offset = 0) => JSON.stringify({ timestamp: new Date(at + offset).toISOString(), type, payload });
+  fs.writeFileSync(path.join(day, `rollout-2026-12-09T17-00-00-${sid}.jsonl`), [
+    event("session_meta", { id: sid, originator: "codex_cli_rs", cwd: "/fixture" }),
+    event("event_msg", { type: "task_started", turn_id: turnId, started_at: at / 1000 }),
+    event("response_item", { type: "message", role: "user", content: [{ type: "input_text", text: "Original request" }] }, 100),
+    event("turn_context", { turn_id: turnId, model: "gpt-6.2-sol", effort: "high" }, 200),
+    event("response_item", { type: "message", role: "assistant", phase: "commentary", content: [{ type: "output_text", text: "Private progress" }] }, 300),
+    event("token_usage_record", { thread_id: sid, turn_id: turnId,
+      turn_token_usage: { input_tokens: 75, cached_input_tokens: 33, output_tokens: 10, reasoning_output_tokens: 4, total_tokens: 85 } }, 900),
+    event("event_msg", { type: "task_complete", turn_id: turnId, last_agent_message: "Final native answer", completed_at: at / 1000 + 1 }, 1000),
+  ].join("\n") + "\n");
+  const source = createCodexRolloutReader({ profiles: [{ home }], now: () => at + 1100 });
+  const [turn] = await readCodexTurns(sid, 2, { query: async () => ({ status: "timeout" }), readLocal: source.read });
+  assert.equal(turn.status, "completed");
+  assert.equal(turn.prompt, "Original request");
+  assert.equal(turn.answer, "Final native answer");
+  assert.equal(turn.usage.tokens.total, 85);
+  assert.equal(turn.usage.tokens.uncached, 42);
+  assert.equal(turn.completedAt, at + 1000);
+  assert.doesNotMatch(JSON.stringify(turn), /Private progress/);
+
+  fs.writeFileSync(path.join(day, `rollout-2026-12-09T17-00-00-${turnId}.jsonl`), [
+    event("session_meta", { id: turnId, originator: "Codex Desktop", source: { subagent: { other: "guardian" } } }),
+    event("event_msg", { type: "task_started", turn_id: turnId }, 1500),
+    event("event_msg", { type: "task_complete", turn_id: turnId, last_agent_message: "Internal review" }, 2000),
+  ].join("\n") + "\n");
+  assert.deepEqual((await source.recent()).map(session => session.rawSessionId), [sid]);
+  await assert.rejects(readCodexTurns(turnId, 1, {
+    query: async () => ({ status: "ok", result: { data: [{ id: turnId, status: "completed" }] } }), readLocal: source.read,
+  }), { code: "CODEX_INTERNAL_TRANSCRIPT" });
+});
+
+test("idle lookup keeps the newest finished native turn even before usage arrives", async () => {
+  const old = { turnId: "old", startedAt: at - 40_000, completedAt: at - 35_000, status: "completed" };
+  const fresh = { turnId, startedAt: at - 2_000, completedAt: at - 50, status: "completed", answer: "Fresh" };
+  const awareness = createAgentAwareness({ now: () => at,
+    registry: { refresh: async () => ({ sessions: [{ key: `codex:${sid}`, rawSessionId: sid, clientId: "codex", status: "idle" }] }) },
+    rollout: { recent: async () => [{ rawSessionId: sid, turns: [fresh, old] }] } });
+  const core = createTelemetry({ now: () => at });
+  const oldIdentity = turnIdentity("codex", sid, old.turnId);
+  core.record({ id: fingerprint("old"), sessionId: oldIdentity.sessionId, quotaTurn: oldIdentity.turnRef,
+    agent: "codex", at: at - 36_000, source: "codex-rollout", tokens: { total: 12000 } });
+  const query = createTaskUsageQuery({ telemetry: core, now: () => at, locateTurn: awareness.locate });
+  const result = await query({ client: "codex", scope: "current" });
+  assert.equal(result.scope, "last_finished");
+  assert.equal(result.identity.nativeTurnId, turnId);
+  assert.equal(result.attribution, "unknown");
+  assert.equal(result.tokens, undefined);
+  const mapped = await awareness.locate({ session: oldIdentity.sessionId }, {});
+  assert.equal(mapped.identity.nativeSessionId, sid);
+  assert.equal(mapped.identity.sessionId, oldIdentity.sessionId);
+});
+
+test("an explicitly requested Codex surface survives a broader model tool argument", async () => {
+  const cli = { rawSessionId: sid, kind: "cli", turns: [{ turnId: "cli", status: "completed", completedAt: at - 1000 }] };
+  const desktop = { rawSessionId: turnId, kind: "desktop", turns: [{ turnId: "desktop", status: "completed", completedAt: at - 10 }] };
+  const awareness = createAgentAwareness({ now: () => at, rollout: { recent: async () => [desktop, cli] } });
+  const turn = await awareness.locate({ client: "codex", scope: "last_finished" }, { originalRequest: "只查看 Codex CLI 的最近回合" });
+  assert.equal(turn.identity.nativeTurnId, "cli");
+});
+
+test("approved native excerpt is reusable only for the same text and chat", async () => {
+  const { createOrchestratorTools } = require("../src/orchestrator-tools");
+  let answer = "Test answer";
+  const identity = turnIdentity("codex", sid, turnId);
+  const tools = createOrchestratorTools({ registry: {}, adapters: {},
+    awareness: { locate: async () => ({ status: "ok", identity, answer, source: "codex-rollout" }) } });
+  const tool = tools.read_session_history;
+  const originalChat = { sessionId: "original" };
+  const preview = await tool.prepareConfirmation({}, originalChat);
+  assert.equal(preview.confirm.message, answer);
+  assert.equal(tool.execute({}, { ...originalChat, confirmation: preview.confirm }).excerpt, answer);
+  assert.equal((await tool.prepareConfirmation({}, originalChat)).excerpt, answer);
+  assert.ok((await tool.prepareConfirmation({}, { sessionId: "other" })).confirm);
+  answer = "Changed response";
+  assert.ok((await tool.prepareConfirmation({}, originalChat)).confirm);
+});
+
+test("local time conversion respects Shanghai rollover and daylight saving changes", () => {
+  const clock = timeContext(at, "Asia/Shanghai");
+  assert.equal(clock.now.utc, "2026-12-09T17:06:12.000Z");
+  assert.equal(clock.now.local, "2026-12-10 01:06:12");
+  assert.equal(clock.now.offset, "UTC+08:00");
+  assert.equal(clock.format(at - 120_000).ageMs, 120_000);
+  const us = timeContext(at, "America/New_York");
+  assert.equal(us.now.offset, "UTC-05:00");
+  assert.equal(us.format(Date.parse("2026-07-01T12:00:00Z")).offset, "UTC-04:00");
+  assert.equal(requestedEpoch("1796835972000 这个 Epoch 是几点？"), at);
+});
+
+test("both chat views share an unsent draft and only publish it after the first message", t => {
+  const { createChatService } = require("../src/chat-service");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "character-draft-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const ledgerDraft = "linked-empty";
+  const historyFile = path.join(dir, "chat", "history.json");
+  fs.mkdirSync(path.dirname(historyFile));
+  const empty = id => ({ id, title: "", messages: [], createdAt: at, updatedAt: at });
+  fs.writeFileSync(historyFile, JSON.stringify({ version: 1, selectedId: "legacy-empty",
+    sessions: [empty("legacy-empty"), empty(ledgerDraft), { ...empty("other"), attachments: ["retained"] },
+      { ...empty("old"), title: "Previous conversation", messages: [{ role: "user", text: "Actual history" }] }] }));
+  const srv = createChatService({ app: { getPath: () => dir }, hasChatReferences: id => id === ledgerDraft });
+  const view = { markdownRenderer: { render: x => x }, renderedCache: new Map() };
+  const draft = srv.create();
+  assert.equal(srv.create().id, draft.id);
+  assert.equal(srv.getSelectedId(), draft.id);
+  assert.equal(srv.buildStudioSnapshot(view).selectedId, draft.id);
+  assert.equal(srv.buildCompanionSnapshot(view).selectedId, draft.id);
+  assert.deepEqual(srv.buildStudioSnapshot(view).sessions.map(x => x.id), [ledgerDraft, "other", "old"]);
+  assert.equal(JSON.parse(fs.readFileSync(historyFile)).sessions.some(x => x.id === draft.id), false);
+  srv.send("现在几点？", { sessionId: draft.id });
+  assert.equal(srv.buildCompanionSnapshot(view).sessions.filter(x => x.id === draft.id).length, 1);
+  assert.match(srv.findSession(draft.id).messages.at(-1).text, /UTC/);
+  assert.equal(srv.findSession("old").messages[0].text, "Actual history");
+});

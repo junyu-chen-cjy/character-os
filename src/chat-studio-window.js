@@ -268,7 +268,7 @@ function createChatStudioWindow({
       sidebarCollapsed: studioState.sidebarCollapsed,
       isFullscreen,
     });
-    if (snap.selectedId && snap.session && !snap.session.temporary && snap.selectedId !== studioState.lastSessionId) {
+    if (snap.selectedId && snap.session?.messageCount && !snap.session.temporary && snap.selectedId !== studioState.lastSessionId) {
       saveStudioState({ lastSessionId: snap.selectedId });
     }
     selectedSessionId = snap.selectedId;
@@ -316,7 +316,7 @@ function createChatStudioWindow({
           const currentSession = selectedSessionId ? chatService.findSession(selectedSessionId) : null;
           if (!currentSession?.temporary || event.surface === "studio") {
             selectedSessionId = event.sessionId;
-            saveStudioState({ lastSessionId: event.sessionId });
+            if (!event.draft) saveStudioState({ lastSessionId: event.sessionId });
           }
         } else {
           selectedSessionId = event.sessionId;
@@ -374,7 +374,7 @@ function createChatStudioWindow({
   handle("select-session", (id) => {
     const session = chatService.select(id);
     selectedSessionId = session.id;
-    if (!session.temporary) saveStudioState({ lastSessionId: session.id });
+    if (!session.temporary && session.messages.length) saveStudioState({ lastSessionId: session.id });
     return { id: session.id };
   });
   handle("create-session", (opts) => {
@@ -385,7 +385,7 @@ function createChatStudioWindow({
       currentSessionId: selectedSessionId,
     });
     selectedSessionId = session.id;
-    if (!session.temporary) saveStudioState({ lastSessionId: session.id });
+    if (!session.temporary && session.messages.length) saveStudioState({ lastSessionId: session.id });
     return { id: session.id, temporary: Boolean(session.temporary) };
   });
   handle("rename-session", (payload) => chatService.renameSession(payload));
@@ -622,7 +622,7 @@ function createChatStudioWindow({
       const sess = chatService.findSession(options.sessionId);
       if (sess && !sess.temporary) {
         chatService.select(sess.id);
-        saveStudioState({ lastSessionId: sess.id });
+        if (sess.messages.length) saveStudioState({ lastSessionId: sess.id });
       }
     } else if (!selectedSessionId) {
       const targetId = resolveTargetSessionId();

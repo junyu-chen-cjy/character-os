@@ -5,6 +5,8 @@ const path = require("node:path");
 const os = require("node:os");
 const { readCodexTurns, hasSharedCodexDaemon } = require("./agent-integration/codex-adapter");
 const { readAntigravityTurns } = require("./agent-integration/antigravity-turns");
+const { turnIdentity } = require("./agent-integration/agent-identity");
+const { digest } = require("./agent-integration/dispatch-authorization");
 const { readCheckpoint } = require("./agent-integration/delegation-handoff");
 const { verifyOutputs } = require("./agent-integration/task-deliverables");
 
@@ -17,13 +19,24 @@ function tool(name, description, properties, required, execute, prepareConfirmat
 }
 function summary(s) {
   return { session_key: s.key, title: s.title, client: s.clientId, project: s.projectName, cwd: s.cwd,
+    identity: turnIdentity(s.clientId, s.rawSessionId),
     status: s.status, currentModel: s.currentModel || null, updatedAt: s.updatedAt, canDelegate: s.canDelegate, kind: s.kind };
 }
 
 const { STRICT, permitsForeground, foregroundRequired } = require("./agent-integration/execution-preference");
 function createOrchestratorTools({ registry, platform, adapters, taskStore, refreshTasks, stopTaskSupervision, getQuota,
-  projectRoot = path.join(os.homedir(), "Projects"), getLang = () => "en" }) {
+  awareness, projectRoot = path.join(os.homedir(), "Projects"), getLang = () => "en" }) {
   const snapshot = () => registry.refresh();
+  const approvedExcerpts = new Map();
+  function rememberExcerpt(confirmation, sessionId) {
+    if (!sessionId || !confirmation?.approvalKey) return;
+    approvedExcerpts.set(sessionId + ":" + confirmation.approvalKey, Date.now());
+    if (approvedExcerpts.size > 128) approvedExcerpts.delete(approvedExcerpts.keys().next().value);
+  }
+  function excerptAlreadyApproved(key, sessionId) {
+    const at = approvedExcerpts.get(sessionId + ":" + key);
+    return Number.isFinite(at) && Date.now() - at < 60 * 60_000;
+  }
   function foregroundAction(name, description, properties, required, execute) {
     const operation = tool(name, description, properties, required, (_a, ctx) => {
       const approval = ctx.confirmation;
@@ -230,8 +243,27 @@ function createOrchestratorTools({ registry, platform, adapters, taskStore, refr
       }),
     foregroundAction("focus_agent_session", "Open an exact registry session when the user explicitly requests it.",
       { session_key: string }, ["session_key"], a => a.session_key ? registry.focusTarget({ sessionKey: a.session_key }) : failure("Session key required.")),
-    tool("read_session_history", "Preview up to two recent prompt/reply excerpts from the specified conversation for user approval before sharing them with the model.",
-      { session_key: string }, ["session_key"], (_a, ctx) => ({ excerpt: ctx.confirmation.message }), async a => {
+    tool("read_session_history", "Read the actual final answer of a specified or latest Agent turn. No session ID is needed for the latest or last finished turn. Leave content unset to read the answer only. Preview exact text for approval once per excerpt in this chat before sharing it with the model.",
+      { session_key: string, client: { type: "string", enum: ["codex", "codex-cli", "codex-desktop", "antigravity"] }, session: string, turn_id: string,
+        scope: { type: "string", enum: ["latest", "last_finished", "turn"] },
+        content: { type: "string", enum: ["answer", "prompt", "both"] } }, [], (_a, ctx) => {
+        const card = ctx.confirmation;
+        rememberExcerpt(card, ctx.sessionId);
+        return { status: "ok", excerpt: card.message, identity: card.identity, source: card.source, time: card.time };
+      }, async (a, ctx) => {
+        if (awareness) {
+          const result = await awareness.locate({ ...a, scope: a.scope || (a.turn_id || ctx.agentReference ? "turn" : "latest") }, ctx);
+          if (result.status !== "ok") return { ...failure(result.reason), checked: result.checked };
+          const { answer, prompt, identity, source, time } = result;
+          const message = a.content === "prompt" ? prompt?.slice(0, 1800)
+            : a.content === "both" ? [prompt?.slice(0, 600), answer?.slice(0, 1800)].filter(Boolean).join("\n\n")
+              : answer?.slice(0, 2400);
+          if (!message) return { ...failure("The exact turn is visible, but the requested text was unavailable."), identity, source, time };
+          const approvalKey = digest([identity, message]);
+          if (excerptAlreadyApproved(approvalKey, ctx.sessionId)) return { status: "ok", excerpt: message, identity, source, time };
+          return { confirm: { action: "share_excerpt", client: identity.client, sessionTitle: result.title,
+            message, approvalKey, identity, source, time } };
+        }
         const s = await sessionFor(a.session_key);
         if (!s?.rawSessionId || s.kind !== "desktop") return failure("No verified desktop transcript ID.");
         const read = { codex: readCodexTurns, antigravity: readAntigravityTurns }[s.clientId];

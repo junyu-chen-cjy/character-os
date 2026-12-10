@@ -3,7 +3,7 @@
 const { desktopIntent } = require("./computer-use/request-scope");
 
 const tokenCost = text => Math.ceil(Buffer.byteLength(text) / 3) + 12;
-const historicalReadTools = new Set(["get_task_usage", "get_work_summary", "get_telemetry_summary",
+const historicalReadTools = new Set(["get_agent_activity", "get_task_usage", "get_work_summary", "get_telemetry_summary",
   "query_telemetry_history", "query_quota_intelligence", "get_quota", "list_autonomous_goals",
   "get_task_evidence", "list_chat_agent_tasks", "get_agent_status", "list_agent_sessions"]);
 

@@ -33,6 +33,12 @@ function isCodexCliOriginator(value) {
   return CODEX_CLI_ORIGINATORS.has(normalizeCodexOriginator(value));
 }
 
+function isCodexDesktopSession(originator, source) {
+  // The bundled CLI can inherit the desktop originator. A native exec/CLI
+  // source takes precedence over that launch environment label.
+  return !["exec", "cli", "mcp"].includes(normalizeCodexOriginator(source)) && isCodexDesktopOriginator(originator);
+}
+
 function isCodexPlaceholderSessionId(value) {
   if (typeof value !== "string") return false;
   return CODEX_PLACEHOLDER_SESSION_ID_SET.has(value.trim().toLowerCase());
@@ -43,5 +49,6 @@ module.exports = {
   CODEX_PLACEHOLDER_SESSION_IDS,
   isCodexCliOriginator,
   isCodexDesktopOriginator,
+  isCodexDesktopSession,
   isCodexPlaceholderSessionId,
 };

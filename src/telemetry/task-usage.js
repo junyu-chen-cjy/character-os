@@ -1,28 +1,16 @@
 "use strict";
 
-const { CODEX_THREAD_ID_RE } = require("../codex-thread-id");
-const { fingerprint, projectFromPath, INPUTS, HISTORY_DAYS } = require("./core");
+const { sessionRef, turnRef, requestedClient } = require("../agent-integration/agent-identity");
+const { projectFromPath, INPUTS, HISTORY_DAYS } = require("./core");
 const { referenceValue } = require("./quota-api-reference");
 const { matches } = require("./query");
+const { timeContext } = require("../chat-clock");
 
 const MINUTE = 60_000;
 const IDLE_GAP = 10 * MINUTE;
 const RECENT_ACTIVITY = 20 * MINUTE;
-const OPAQUE = /^[a-f0-9]{32}$/;
 const liveStatuses = new Set(["running", "awaiting_approval"]);
 const iso = value => Number.isFinite(value) ? new Date(value).toISOString() : null;
-
-function sessionRef(client, value) {
-  if (typeof value !== "string" || !value.trim()) return null;
-  const id = value.trim().toLowerCase().replace(/^(?:codex|antigravity)(?::(?:cli|desktop))?:/, "");
-  if (OPAQUE.test(id)) return id;
-  if (client === "character") return fingerprint("character", id);
-  return CODEX_THREAD_ID_RE.test(id) && ["codex", "antigravity"].includes(client) ? fingerprint(client, id) : null;
-}
-
-function turnRef(session, turn) {
-  return session && turn ? (OPAQUE.test(turn) ? turn : fingerprint(session, "turn", turn)) : null;
-}
 
 function latestBurst(rows, at, active) {
   if (rows.length < 2 || (active && at - rows.at(-1).at > RECENT_ACTIVITY)) return null;
@@ -43,35 +31,43 @@ function apiEquivalent(rows) {
   };
 }
 
-function createTaskUsageQuery({ telemetry, getRegistrySnapshot, getLive, taskStore, getTurnDebit, now = Date.now }) {
+function createTaskUsageQuery({ telemetry, getRegistrySnapshot, getLive, taskStore, getTurnDebit, locateTurn, now = Date.now }) {
   return async function queryTaskUsage(args = {}, context = {}) {
     const at = now();
-    const scope = args.scope || (args.turn_id || args.task_id ? "turn" : args.project ? "project"
-      : args.start || args.end || args.period ? "interval" : "current");
-    const family = typeof args.client === "string" ? args.client.toLowerCase().split("-")[0] : "";
+    let scope = args.scope || (args.turn_id || args.task_id ? "turn" : args.project ? "project"
+      : args.start || args.end || args.period ? "interval" : context.agentReference && !args.session ? "turn" : "current");
+    const client = requestedClient(args.client, context.originalRequest);
+    const family = typeof client === "string" ? client.toLowerCase().split("-")[0] : "";
     const task = args.task_id ? taskStore?.get?.(args.task_id) : null;
     const queryWindow = args.period || args.start || args.end
       ? telemetry.query.usage({ period: args.period, start: args.start, end: args.end }) : null;
     if (queryWindow?.status === "error") return queryWindow;
     const earliest = queryWindow ? Date.parse(queryWindow.coverage.from) : -Infinity;
     const upper = Math.min(at, queryWindow ? Date.parse(queryWindow.coverage.toExclusive) - 1 : at);
-    const unknown = (reason, extra) => ({ status: "ok", attribution: "unknown", scope, asOf: iso(at), reason, ...extra });
+    const clock = timeContext(at);
+    const unknown = (reason, extra) => ({ status: "ok", attribution: "unknown", scope, asOf: iso(at), localAsOf: clock.now, reason, ...extra });
     if (args.task_id && (!task || (task.kind && scope !== "project"))) return unknown("No matching delegation record.");
     if (task && !task.kind && !task.turnId && !task.nativeEvidence?.accepted && !args.turn_id && !["interval", "session", "project"].includes(scope)) {
       return unknown("The delegation has no acknowledged execution boundary yet.", { taskId: task.taskId, taskStage: task.stage });
     }
     const raw = [...telemetry.quotaUsage()].filter(row => row.at <= at);
     const usage = raw.filter(row => row.scope !== "turn" && INPUTS.some(key => row.tokens[key] != null)).sort((a, b) => a.at - b.at);
-    const clientMatch = row => args.client ? matches(row, { client: args.client }) : row.agent !== "character";
-    const explicitSession = args.session || (task?.sessionId && !task.kind ? task.sessionId : null);
+    const clientMatch = row => client ? matches(row, { client }) : row.agent !== "character";
+    const externalTurn = !["project", "interval", "session"].includes(scope) && family !== "character";
+    const located = externalTurn ? (context.nativeTarget || (locateTurn ? await locateTurn({ ...args, client, scope }, context) : null)) : null;
+    if (located?.status === "ambiguous") return unknown(located.reason, { candidates: located.candidates });
+    const target = located?.status === "ok" ? located : null;
+    if (target?.fallbackFrom === "current") scope = "last_finished";
+    const explicitSession = target?.identity.sessionId || args.session || (task?.sessionId && !task.kind ? task.sessionId : null);
     const selectedSession = ["character", "codex", "antigravity"].includes(family) ? sessionRef(family, explicitSession)
       : task?.client && explicitSession ? sessionRef(task.client, explicitSession) : null;
     const sessionCandidates = new Set(explicitSession && !selectedSession
       ? ["codex", "antigravity", "character"].map(client => sessionRef(client, explicitSession)).filter(Boolean) : []);
 
     function summarize(rows, extra) {
-      const { tokens, sampledAt, sources } = telemetry.summarizeUsage(rows);
+      const { tokens, sampledAt, sources, cacheRate, cacheCoverage } = telemetry.summarizeUsage(rows);
       const completeTotals = rows.every(row => [row.tokens.total, row.tokens.input, row.tokens.output].every(Number.isFinite));
+      const completeCache = rows.every(row => [row.tokens.total, row.tokens.cached].every(Number.isFinite));
       const groups = new Map();
       for (const row of rows) {
         const key = JSON.stringify([row.agent, row.model, row.effort]);
@@ -79,8 +75,9 @@ function createTaskUsageQuery({ telemetry, getRegistrySnapshot, getLive, taskSto
         groups.get(key).push(row);
       }
       return {
-        status: "ok", scope, asOf: iso(at), ...extra, lastUsageAt: iso(sampledAt),
-        usageRecords: rows.length, tokens, sources, apiEquivalent: apiEquivalent(rows),
+        status: "ok", scope, asOf: iso(at), localAsOf: clock.now, ...extra, lastUsageAt: iso(sampledAt),
+        usageRecords: rows.length, tokens, sources, cacheHitRate: cacheRate, cacheCoverage, apiEquivalent: apiEquivalent(rows),
+        totalExcludingCachedInput: completeCache && tokens.total >= tokens.cached ? tokens.total - tokens.cached : null,
         reportedTotalMinusInputAndOutput: completeTotals ? tokens.total - tokens.input - tokens.output : null,
         missingTokenFields: Object.fromEntries(INPUTS.map(key => [key, rows.filter(row => row.tokens[key] == null).length])),
         byExecutor: [...groups.values()].slice(0, 10).map(group => ({
@@ -139,7 +136,10 @@ function createTaskUsageQuery({ telemetry, getRegistrySnapshot, getLive, taskSto
       return sessionRef(record?.client, record?.sessionId);
     }).filter(Boolean));
 
-    const requestedTurn = args.turn_id || task?.turnId;
+    const requestedTurn = target?.identity.nativeTurnId || args.turn_id || task?.turnId;
+    if (target && !sessionMap.has(target.identity.sessionId)) {
+      sessionMap.set(target.identity.sessionId, { sessionId: target.identity.sessionId, client: target.identity.client, marks: new Map(), at: 0 });
+    }
     const currentEvidence = info => {
       const latest = [...info.marks.values()].sort((a, b) => b.at - a.at)[0];
       return active.has(info.sessionId) && (!latest?.to || info.at > latest.to + MINUTE);
@@ -147,31 +147,46 @@ function createTaskUsageQuery({ telemetry, getRegistrySnapshot, getLive, taskSto
     let candidates = [...sessionMap.values()].filter(info => {
       if (explicitSession && !(info.sessionId === selectedSession || sessionCandidates.has(info.sessionId))) return false;
       return !requestedTurn || info.marks.has(turnRef(info.sessionId, requestedTurn))
-        || (task && !task.kind && info.sessionId === sessionRef(task.client, task.sessionId));
-    }).sort((a, b) => b.at - a.at);
+        || (task && !task.kind && info.sessionId === sessionRef(task.client, task.sessionId))
+        || (target && info.sessionId === target.identity.sessionId);
+    });
+    const chronology = info => Math.max(0, ...[...info.marks.values()].map(row => scope === "last_finished"
+      ? row.to || 0 : row.from || row.to || row.at));
+    if (scope === "last_finished" && !target) candidates = candidates.filter(info => chronology(info));
+    if (located?.status === "unknown" && ["latest", "last_finished"].includes(scope) && !explicitSession && !requestedTurn) {
+      return unknown(located.reason);
+    }
+    candidates.sort((a, b) => chronology(b) - chronology(a) || b.at - a.at);
     if (scope === "current" && !explicitSession && !requestedTurn) {
       candidates = candidates.filter(currentEvidence);
       const here = candidates.filter(info => linked.has(info.sessionId));
       if (here.length === 1) candidates = here;
+      if (!candidates.length) {
+        scope = "last_finished";
+        if (located?.status === "unknown") return unknown(located.reason);
+        candidates = [...sessionMap.values()].filter(info => chronology(info)).sort((a, b) => chronology(b) - chronology(a));
+      }
     }
     if (!candidates.length) return unknown(scope === "current"
-      ? "No active Agent session with matching local records. Use latest for the most recent recorded work."
-      : "No matching local turn records.");
+      ? "No active Agent session with matching local records."
+      : located?.reason || "No matching local turn records.");
     if ((scope === "current" || explicitSession || requestedTurn) && candidates.length > 1) return unknown(
       "Several Agent runs match this request.", { candidates: candidates.slice(0, 6).map(info =>
         ({ sessionId: info.sessionId, client: info.client, lastObserved: iso(info.at) })) });
 
     const selected = candidates[0];
-    const marks = [...selected.marks.values()].sort((a, b) => b.at - a.at);
+    const marks = [...selected.marks.values()].filter(row => scope !== "last_finished" || target || row.to)
+      .sort((a, b) => scope === "last_finished" ? (b.to || 0) - (a.to || 0) : (b.from || b.to || b.at) - (a.from || a.to || a.at));
     const execution = task?.observedExecution;
     const lastMark = marks[0];
     const mark = requestedTurn ? selected.marks.get(turnRef(selected.sessionId, requestedTurn))
       : scope === "current" && lastMark?.to ? null : lastMark;
-    const from = execution?.startedAt ?? mark?.from ?? (task && task.nativeEvidence?.accepted ? task.sentAt : null);
-    const end = execution?.completedAt ?? mark?.to ?? null;
+    const from = target?.nativeStartedAt ?? execution?.startedAt ?? mark?.from ?? (task && task.nativeEvidence?.accepted ? task.sentAt : null);
+    const end = target?.nativeCompletedAt ?? execution?.completedAt ?? mark?.to ?? null;
     const ref = requestedTurn ? turnRef(selected.sessionId, requestedTurn) : mark?.ref;
     const sessionRows = usage.filter(row => row.sessionId === selected.sessionId && row.at >= earliest && row.at <= upper);
-    const last = Math.min(end ?? upper, upper);
+    const transcriptLimit = selected.client === "antigravity" && target ? (target.nativeObservedThrough ?? from) : null;
+    const last = Math.min(end ?? transcriptLimit ?? upper, upper);
     const exact = ref ? sessionRows.filter(row => row.quotaTurn === ref
       && row.at <= Math.min(upper, end == null ? upper : end + MINUTE) && (!Number.isFinite(from) || row.at >= from)) : [];
     let estimated = Number.isFinite(from) ? sessionRows.filter(row => !row.quotaTurn && row.at >= from && row.at <= last) : [];
@@ -185,16 +200,27 @@ function createTaskUsageQuery({ telemetry, getRegistrySnapshot, getLive, taskSto
       estimated = burst?.rows.filter(row => !row.quotaTurn) || [];
     }
     const rows = [...exact, ...estimated];
-    if (!rows.length) return unknown("No token observations can be assigned to this run yet.", {
-      sessionId: selected.sessionId, client: selected.client, turnRef: ref, startedAt: iso(from), completedAt: iso(end),
+    const native = target?.nativeUsage;
+    const recordedTotal = rows.reduce((sum, row) => sum + (row.tokens.total || 0), 0);
+    const useNative = !queryWindow && ((native?.scope === "native_turn_counter" && native.tokens.total >= recordedTotal)
+      || (native?.scope === "observed_model_steps" && !rows.length && native.tokens));
+    const measured = useNative ? [{ agent: selected.client, model: target.model, effort: target.effort,
+      at: native.at, tokens: native.tokens, source: native.source }] : rows;
+    if (!measured.length) return unknown("The exact run has no attributable token observations yet.", {
+      identity: target?.identity || { sessionId: selected.sessionId, client: selected.client, turnRef: ref },
+      nativeStatus: target?.nativeStatus, startedAt: iso(from), completedAt: iso(end),
+      localTimes: { started: clock.format(from), completed: clock.format(end) },
     });
     const weakCounters = rows.filter(row => ["reset", "last"].includes(row.quotaCounter)).length;
     const quota = getTurnDebit?.({ sessionId: selected.sessionId, turnRef: ref, from, to: last }) || [];
-    return summarize(rows, {
-      attribution: estimated.length || weakCounters ? "estimated_interval" : "exact_turn_records",
-      identity: { taskId: task?.taskId ?? null, sessionId: selected.sessionId, turnRef: ref ?? null, client: selected.client },
-      startedAt: iso(from), completedAt: iso(end), measuredFrom: iso(rows.reduce((min, row) => Math.min(min, row.at), Infinity)),
-      through: iso(last), running: Number.isFinite(end) ? false : active.has(selected.sessionId) ? true : null,
+    return summarize(measured, {
+      attribution: useNative ? native.scope : estimated.length || weakCounters ? "estimated_interval" : "exact_turn_records",
+      identity: { taskId: task?.taskId ?? null, sessionId: selected.sessionId, turnRef: ref ?? null, client: selected.client, ...target?.identity },
+      ...(target?.fallbackFrom ? { fallbackFrom: target.fallbackFrom, note: target.note } : {}),
+      nativeStatus: target?.nativeStatus,
+      localTimes: { started: clock.format(from), completed: clock.format(end), lastUsage: clock.format(measured.at(-1)?.at) },
+      startedAt: iso(from), completedAt: iso(end), measuredFrom: iso(measured.reduce((min, row) => Math.min(min, row.at), Infinity)),
+      through: iso(last), running: Number.isFinite(end) ? false : target?.currentEvidence || active.has(selected.sessionId) ? true : null,
       attributionEvidence: {
         taggedRecords: exact.length, timeAssignedRecords: estimated.length, counterResetOrUnbasedRecords: weakCounters,
         precedingIdleGapMs: burst?.quietGapMs ?? null, concurrentObservedSessions: Math.max(0, active.size - Number(active.has(selected.sessionId))),

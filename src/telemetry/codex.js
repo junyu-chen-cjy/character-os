@@ -2,7 +2,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { isCodexDesktopOriginator } = require("../../hooks/codex-originator");
+const { isCodexDesktopSession } = require("../../hooks/codex-originator");
 const { HISTORY_DAYS, ACTIVE_MS, RECENT_STEP_ACTIVE_MS, count, estimateVisibleTokens, stamp, fingerprint, label, projectFromPath, sourceMetric, tokenCounts } = require("./core");
 const { directories } = require("./jsonl-reader");
 const { mergeWindows } = require("./generation");
@@ -146,7 +146,7 @@ function ingestCodex(telemetry, rawId, state, event, {
   if (event.type === "session_meta") {
     if (String(payload.id || "").toLowerCase() !== rawId.toLowerCase()) return { rejected: true };
     return { ...state, ...projectFromPath(payload.cwd),
-      client: isCodexDesktopOriginator(payload.originator) ? "codex-desktop" : "codex-cli",
+      client: isCodexDesktopSession(payload.originator, payload.source) ? "codex-desktop" : "codex-cli",
       limit: count(payload.context_window),
       quotaAccount: payload.account_scoped === true && payload.model_provider === "openai"
         && typeof payload.creator_account_id === "string" && payload.creator_account_id.length > 0

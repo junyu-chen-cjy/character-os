@@ -1,6 +1,8 @@
 "use strict";
 
-const { fingerprint, projectFromPath } = require("./telemetry/core");
+const { projectFromPath } = require("./telemetry/core");
+const { sessionRef } = require("./agent-integration/agent-identity");
+const { publicActivity } = require("./agent-integration/agent-awareness");
 const { matches } = require("./telemetry/query");
 const { createTaskUsageQuery } = require("./telemetry/task-usage");
 
@@ -34,9 +36,7 @@ function tool(name, description, properties, execute, prepareConfirmation) {
 }
 
 function telemetrySessionId(session) {
-  return session.rawSessionId && ["codex", "antigravity"].includes(session.clientId)
-    ? fingerprint(session.clientId, session.rawSessionId.toLowerCase())
-    : null;
+  return sessionRef(session.clientId, session.rawSessionId);
 }
 
 function taskMetadata(task) {
@@ -70,7 +70,7 @@ function approvedResult(_args, { confirmation } = {}) {
   return confirmation?.telemetryResult ?? status("Project names require user approval.");
 }
 
-function createTelemetryTools({ telemetry, getLive, getRegistrySnapshot, taskStore, getQuota, getQuotaAnalysis, getTurnDebit }) {
+function createTelemetryTools({ telemetry, getLive, getRegistrySnapshot, taskStore, getQuota, getQuotaAnalysis, getTurnDebit, awareness }) {
   const { query } = telemetry;
   const summarize = args => query.summary(args, getLive());
   const history = args => query.usage({ ...args, view: args.view ?? "trend" });
@@ -165,18 +165,20 @@ function createTelemetryTools({ telemetry, getLive, getRegistrySnapshot, taskSto
     return query.projectNames([...new Set(ids.filter(Boolean))].slice(0, 12));
   }
 
+  const taskUsage = createTaskUsageQuery({ telemetry, getRegistrySnapshot, getLive, taskStore, getTurnDebit, locateTurn: awareness?.locate });
   const tools = [
     tool("get_task_usage",
-      "Find and calculate actual token usage for an active Agent run, latest turn, exact task or native turn, entire session, interval or project. For a current Codex run or a follow-up asking how many tokens it has used, call with scope=current and client=codex even if the user has not supplied an ID or start time. Totals, token categories, observed models, time coverage, quota evidence and API equivalent come from local records. Unknown or estimated attribution must be disclosed. Use scope=session only if the user asks for the entire session.",
+      "Find and calculate actual token usage for an active Agent run, latest turn, exact task or native turn, entire session, interval or project. Use scope=turn for a follow-up about a previously identified turn. Use scope=current only for work now running, or last_finished for the latest completed turn. Use codex-cli or codex-desktop when the user names that client. Cache hit rate uses total input as its denominator. totalExcludingCachedInput subtracts cached input from the reported total. Unknown or estimated attribution must be disclosed.",
       {
-        scope: enumText("Current run, latest recorded work, exact turn/task, entire session, project, or chosen interval.", ["current", "latest", "turn", "session", "project", "interval"]),
+        scope: enumText("Current run, latest native turn, last finished even when idle, exact turn/task, entire session, project or interval.",
+          ["current", "latest", "last_finished", "turn", "session", "project", "interval"]),
         client: windowArgs.client,
         session: text("Exact native or opaque session reference, if known."),
         task_id: text("An exact Character OS delegation or project goal ID, if known."),
         turn_id: text("An exact native or returned opaque turn reference, if known."),
         project: text("Explicit project path, project label or opaque project ID. The tool returns only opaque project references."),
         period: windowArgs.period, start: windowArgs.start, end: windowArgs.end,
-      }, createTaskUsageQuery({ telemetry, getRegistrySnapshot, getLive, taskStore, getTurnDebit })),
+      }, taskUsage),
     tool("get_telemetry_summary",
       "Read recorded local token usage, cache hit rate, request/step counts, latest usage, measured generation and TTFT, and current activity. Call only for a relevant user request. Null means unknown.",
       windowArgs, summarize),
@@ -203,6 +205,24 @@ function createTelemetryTools({ telemetry, getLive, getRegistrySnapshot, taskSto
         include_session_refs: { type: "boolean", description: "Include verified desktop session keys only when the user asked to inspect a transcript using the approval-gated read_session_history." } },
       approvedResult, withProjectNames(work, workNames)),
   ];
+  if (awareness) {
+    tools.unshift(tool("get_agent_activity",
+      "Read a real current, latest or last finished Codex or Antigravity turn, even if the user initiated it directly and the app is idle. Returns linked native and telemetry IDs, progress, local times, model, recorded usage and whether an answer exists. Read actual answer text via read_session_history with its existing permission. Use scope=last_finished for 刚刚结束, or scope=turn to reuse this chat's exact reference. Do not use the latest telemetry record as a proxy for the latest turn.",
+      { client: enumText("Choose codex-cli or codex-desktop when the user specifies the surface, or codex for both.",
+          ["codex", "codex-cli", "codex-desktop", "antigravity"]),
+        session: text("Native or telemetry session reference, if the user specified one."),
+        turn_id: text("Native or telemetry turn reference, if known."),
+        scope: enumText("Default latest. Ask for last_finished when the user means the last completed turn.", ["current", "latest", "last_finished", "turn"]) },
+      async (args, ctx) => {
+        const result = await awareness.locate(args, ctx);
+        if (result.status !== "ok") return result;
+        const usage = await taskUsage({ client: result.identity.client, scope: "turn" }, { ...ctx, nativeTarget: result });
+        return { ...publicActivity(result), usage: { attribution: usage.attribution, tokens: usage.tokens, scope: usage.scope,
+          cacheHitRate: usage.cacheHitRate, cacheCoverage: usage.cacheCoverage,
+          totalExcludingCachedInput: usage.totalExcludingCachedInput,
+          usageRecords: usage.usageRecords, reason: usage.reason, lastUsageAt: usage.lastUsageAt, quota: usage.quota } };
+      }));
+  }
   if (getQuotaAnalysis) {
     tools.push(tool("query_quota_intelligence",
       "Read measured subscription capacity, tokens per percentage point, remaining work and historical changes. Use view=compare for cross-model, effort, service-tier and cross-vendor questions. Use view=history and the metric for historical changes. Report only the returned comparable cohorts, sample counts and confidence. USD uses the fixed reference tariff. No evidence means unknown; never rank quality, value or subscription cost from native tokens. Short and weekly limits are independent.",

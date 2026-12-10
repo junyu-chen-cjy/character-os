@@ -127,9 +127,10 @@ test("stops generation, restores chat history, and never returns the saved key",
   t.mock.method(globalThis, "fetch", async (_url, request) => {
     signal = request.signal;
     assert.equal(request.headers.Authorization, "Bearer fixture-key");
-    assert.deepEqual(JSON.parse(request.body).messages, [
-      { role: "system", content: "Be brief." }, { role: "user", content: "hello" },
-    ]);
+    const messages = JSON.parse(request.body).messages;
+    assert.equal(messages[0].role, "system");
+    assert.match(messages[0].content, /System time:[\s\S]*Be brief\./);
+    assert.deepEqual(messages.slice(1), [{ role: "user", content: "hello" }]);
     return new Response(new ReadableStream({
       start(controller) {
         controller.enqueue(Buffer.from(event('**partial** <script>alert(1)</script> ![image](https://example.test/pixel)')));
@@ -152,7 +153,7 @@ test("stops generation, restores chat history, and never returns the saved key",
   assert.equal(state.messages[0].text, "hello");
   assert.equal(state.messages[1].status, "stopped");
   assert.match(state.messages[1].html, /partial/);
-  assert.equal(restored.invoke("create").state.sessions.length, 2);
+  assert.equal(restored.invoke("create").state.sessions.length, 1);
   assert.equal(restored.invoke("select", state.selectedId).state.messages.length, 2);
 
   const newEndpoint = restored.invoke("save-model", {

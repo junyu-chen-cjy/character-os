@@ -4947,9 +4947,13 @@ app.whenReady().then(() => {
   powerMonitor.on("resume", characterRuntime.resume);
 }).catch(error => console.warn("[character-runtime] startup failed:", error.code || error.name));
 
+const agentAwareness = require("./agent-integration/agent-awareness").createAgentAwareness({
+  registry: agentRegistry, taskStore, profiles: codexProfiles,
+  getLive: () => liveSnapshot(telemetry, _state.getLastSessionSnapshot().sessions),
+});
 const orchestratorTools = require("./orchestrator-tools").createOrchestratorTools({
   registry: agentRegistry, platform: platformAdapter, adapters: { codex: codexAdapter, antigravity: antigravityAdapter },
-  taskStore, refreshTasks: refreshDelegatedTasks, stopTaskSupervision, getQuota: localAgentTools.get_quota.execute,
+  taskStore, refreshTasks: refreshDelegatedTasks, stopTaskSupervision, getQuota: localAgentTools.get_quota.execute, awareness: agentAwareness,
   getLang: () => lang,
 });
 const experienceCore = require("./experience-core").createExperienceCore({ memory: memoryCore, store: taskStore });
@@ -5002,6 +5006,7 @@ const personalAgentTools = {
     getQuota: localAgentTools.get_quota.execute,
     getQuotaAnalysis: quotaIntelligence.report,
     getTurnDebit: quotaIntelligence.turnDebit,
+    awareness: agentAwareness,
   }),
   ...require("./memory/tools").createMemoryTools({ memoryCore }),
 };
@@ -5066,6 +5071,7 @@ const chatService = require("./chat-service").createChatService({
   memoryExtractor,
   getWorkingContext: buildMemoryWorkingContext,
   getDelegatedTask: taskStore.get,
+  hasChatReferences: taskStore.hasChatReferences,
   openDelegatedTaskSession: agentRegistry.openTaskSession,
   listDelegatedTasks: taskStore.list,
   approvalStore: taskStore,

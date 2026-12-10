@@ -11,21 +11,27 @@ const { directories } = require("./jsonl-reader");
 const SOURCE = "antigravity-transcript";
 const LOG_PARTS = [".system_generated", "logs", "transcript.jsonl"];
 
-function ingestAntigravity(telemetry, rawId, client, step) {
-  if (step?.type !== "PLANNER_RESPONSE" || step.source !== "MODEL" || step.status !== "DONE") return;
-  const { step_index: index, created_at: timestamp } = step;
-  const at = stamp(timestamp);
-  if (at === null || count(index) === null) return;
+function antigravityStepTokens(step) {
   const uncached = count(step.input_tokens);
   const cached = count(step.cache_read_tokens);
   const output = count(step.output_tokens);
-  if (uncached === null && cached === null && output === null) return;
+  if (uncached === null && cached === null && output === null) return null;
 
   const input = uncached !== null && cached !== null ? uncached + cached : null;
   const tokens = tokenCounts({ input, cached, output, reasoning: step.thinking_tokens,
     total: input !== null && output !== null ? input + output : null });
   // A partial step may supply a native uncached count without a cache field.
   tokens.uncached = uncached;
+  return tokens;
+}
+
+function ingestAntigravity(telemetry, rawId, client, step) {
+  if (step?.type !== "PLANNER_RESPONSE" || step.source !== "MODEL" || step.status !== "DONE") return;
+  const { step_index: index, created_at: timestamp } = step;
+  const at = stamp(timestamp);
+  if (at === null || count(index) === null) return;
+  const tokens = antigravityStepTokens(step);
+  if (!tokens) return;
 
   const sessionId = fingerprint("antigravity", rawId.toLowerCase());
   const model = label(step.model);
@@ -38,7 +44,7 @@ function ingestAntigravity(telemetry, rawId, client, step) {
   telemetry.record({ ...meta, id: fingerprint(sessionId, index, at), at, tokens, source: SOURCE, scope: "step" });
   telemetry.session(meta, at, {
     usage: sourceMetric(tokens, SOURCE, at, "step"),
-    context: sourceMetric(input === null ? null : { used: input, window: null, fraction: null }, SOURCE, at, "step-input"),
+    context: sourceMetric(tokens.input === null ? null : { used: tokens.input, window: null, fraction: null }, SOURCE, at, "step-input"),
     recentActiveUntil: at + RECENT_STEP_ACTIVE_MS,
   });
 }
@@ -75,4 +81,4 @@ function antigravitySources(telemetry, home = os.homedir(), now = Date.now) {
   });
 }
 
-module.exports = { antigravitySources, ingestAntigravity };
+module.exports = { antigravitySources, ingestAntigravity, antigravityStepTokens };

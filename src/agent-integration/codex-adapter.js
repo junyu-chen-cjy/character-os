@@ -12,8 +12,10 @@ const { isPersistedCodexTranscript } = require("../codex-session-persistence");
 const { CODEX_THREAD_ID_RE } = require("../codex-thread-id");
 const { comparable, matchesModel, normalizeEffort } = require("./model-selection");
 const { foregroundRequired } = require("./execution-preference");
+const { createCodexRolloutReader } = require("./codex-rollout-turns");
 const { sameProject } = require("./task-deliverables");
-const { isCodexDesktopOriginator } = require("../../hooks/codex-originator");
+const { isCodexDesktopSession } = require("../../hooks/codex-originator");
+const { classifySessionMeta, ROLE_SUBAGENT } = require("../../hooks/codex-subagent-fields");
 const execFileAsync = promisify(execFile);
 
 const CODEX_CLIENT_ID = "codex";
@@ -160,14 +162,15 @@ async function queryCodexAppServerThreads({ limit = 20, searchTerm, cwd, ...opti
   const { status, result } = await queryCodexMetadata("thread/list", { limit, sortKey: "updated_at", searchTerm, cwd }, options);
   const list = Array.isArray(result?.data) ? result.data : [];
   const threads = list
-    .filter((t) => t && typeof t.id === "string")
+    .filter((t) => t && typeof t.id === "string"
+      && classifySessionMeta({ ...t, parent_thread_id: t.parentThreadId ?? t.parent_thread_id }) !== ROLE_SUBAGENT)
     .map((t) => ({
       id: t.id,
       title: String(t.name || t.preview || "").replace(/\s+/g, " ").trim().slice(0, 120),
       cwd: typeof t.cwd === "string" ? t.cwd : "",
       projectName: projectNameFromPath(t.cwd),
       originator: String(t.originator || ""),
-      kind: isCodexDesktopOriginator(t.originator)
+      kind: isCodexDesktopSession(t.originator, t.source)
         ? "desktop"
         : "cli",
       model: typeof t.model === "string" ? t.model : "",
@@ -191,7 +194,7 @@ async function readCodexThreadInfo(threadId, options = {}) {
     title: String(thread.name || thread.preview || "").replace(/\s+/g, " ").trim().slice(0, 120),
     cwd: typeof thread.cwd === "string" ? thread.cwd : "",
     originator: String(thread.originator || ""),
-    isDesktop: isCodexDesktopOriginator(thread.originator),
+    isDesktop: isCodexDesktopSession(thread.originator, thread.source),
     model: typeof thread.model === "string" ? thread.model : "",
     effort: typeof thread.reasoningEffort === "string" ? thread.reasoningEffort : "",
   };
@@ -241,39 +244,57 @@ async function readCodexTurnEnd(threadId, wantedIds) {
   return markers;
 }
 
+const localRollouts = createCodexRolloutReader();
+
 async function readCodexTurns(threadId, limit = 3, {
   query = queryCodexMetadata,
   readEnd = readCodexTurnEnd,
+  readLocal = localRollouts.read,
   observeExecution = false,
+  signal,
 } = {}) {
   if (!CODEX_THREAD_ID_RE.test(threadId)) throw new Error("Invalid Codex thread ID.");
-  const reply = await query("thread/turns/list", {
+  const reply = await Promise.resolve().then(() => query("thread/turns/list", {
     threadId, limit, sortDirection: "desc", itemsView: "full",
+  }, { experimentalApi: true, sharedDaemon: hasSharedCodexDaemon(), timeoutMs: 3200, signal })).catch(() => ({ status: "error" }));
+  signal?.throwIfAborted();
+  const local = await readLocal(threadId, limit, { signal, fullText: !observeExecution }).catch(error => {
+    if (error?.code === "CODEX_INTERNAL_TRANSCRIPT") throw error;
+    return [];
   });
-  if (reply.status !== "ok" || !Array.isArray(reply.result?.data)) throw new Error("Codex turn history unavailable.");
+  signal?.throwIfAborted();
+  if (reply.status !== "ok" || !Array.isArray(reply.result?.data) || !reply.result.data.length) {
+    if (local.length) return local;
+    throw new Error("Codex App Server and verified local rollout did not provide turn history.");
+  }
   // A fresh stdio app-server reports an active, partly persisted turn as interrupted.
   const observed = new Set(reply.result.data.filter(turn => turn.status === "interrupted"
     || (observeExecution && ["completed", "failed"].includes(turn.status))).map(turn => turn.id));
-  const markers = observed.size ? await readEnd(threadId, observed) : new Map();
-  return reply.result.data.map(turn => {
+  const missing = new Set([...observed].filter(id => !local.some(turn => turn.turnId === id && turn.completedAt)));
+  const markers = missing.size ? await readEnd(threadId, missing) : new Map();
+  const combined = new Map(local.map(turn => [turn.turnId, turn]));
+  for (const turn of reply.result.data) {
     const items = turn.items || [];
     const user = items.find(i => i.type === "userMessage");
     const answer = items.findLast(i => i.type === "agentMessage" && (!i.phase || i.phase === "final_answer"));
     const errorCode = turn.error?.codexErrorInfo;
     const marker = markers.get(turn.id);
+    const fallback = combined.get(turn.id);
     let status = turn.status;
     if (status === "interrupted") {
-      status = marker?.type === "task_complete" ? "completed" : marker?.type === "turn_aborted" ? "interrupted" : "unknown";
+      status = fallback?.completedAt ? fallback.status
+        : marker?.type === "task_complete" ? "completed" : marker?.type === "turn_aborted" ? "interrupted" : "unknown";
     }
     if (status === "failed" && (errorCode === "usageLimitExceeded" || errorCode === "quotaExceeded")) {
       status = "quota_exhausted";
     }
-    return {
-      turnId: turn.id, status, startedAt: typeof turn.startedAt === "number" ? turn.startedAt * 1000 : null,
+    combined.set(turn.id, {
+      ...fallback, source: fallback ? "codex-app-server+rollout" : "codex-app-server",
+      turnId: turn.id, status, startedAt: typeof turn.startedAt === "number" ? turn.startedAt * 1000 : fallback?.startedAt ?? null,
       completedAt: typeof turn.completedAt === "number" ? turn.completedAt * 1000
-        : typeof marker?.completed_at === "number" ? marker.completed_at * 1000 : null,
-      model: typeof marker?.model === "string" ? marker.model : null,
-      effort: typeof marker?.effort === "string" ? marker.effort : null,
+        : fallback?.completedAt ?? (typeof marker?.completed_at === "number" ? marker.completed_at * 1000 : null),
+      model: fallback?.model ?? (typeof marker?.model === "string" ? marker.model : null),
+      effort: fallback?.effort ?? (typeof marker?.effort === "string" ? marker.effort : null),
       capabilities: [...new Set(items.flatMap(item => {
         if (item.type === "webSearch") return ["web_research"];
         if (item.type === "fileChange" && item.status === "completed") return ["project_files"];
@@ -282,10 +303,12 @@ async function readCodexTurns(threadId, limit = 3, {
         return [];
       }))],
       error: turn.error?.message || "",
-      prompt: (user?.content || []).filter(c => c.type === "text").map(c => c.text).join("\n"),
-      answer: answer?.text || (typeof marker?.last_agent_message === "string" ? marker.last_agent_message : ""),
-    };
-  });
+      prompt: (user?.content || []).filter(c => c.type === "text").map(c => c.text).join("\n") || fallback?.prompt || "",
+      answer: fallback?.answer || answer?.text || (typeof marker?.last_agent_message === "string" ? marker.last_agent_message : ""),
+    });
+  }
+  return [...combined.values()].sort((a, b) => (b.startedAt || b.completedAt || b.lastObservedAt || 0)
+    - (a.startedAt || a.completedAt || a.lastObservedAt || 0)).slice(0, limit);
 }
 
 function hasSharedCodexDaemon() {

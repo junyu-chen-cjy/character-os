@@ -375,7 +375,9 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
       quality: feedback?.verdict === "accepted" || (feedback?.verdict === "rejected" && feedback.cause === "result_quality")
         ? feedback.verdict : null, rework: feedback?.rework ?? null }];
   });
-  return { begin, captureBaseline, captureWatch, update, list, refresh, pending, stop, claimHandoff, attachHandoff,
+  const hasChatReferences = id => load().some(row => row.sessionId === id || row.chatOrigin?.sessionId === id
+    || row.chatOrigin?.branchId === id || row.handoff?.chatOrigin?.sessionId === id || row.sourceChatId === id);
+  return { begin, captureBaseline, captureWatch, update, list, refresh, pending, stop, claimHandoff, attachHandoff, hasChatReferences,
     revokeHandoff, listDecisions, listGoals, get, append, runtimeSettings, getApproval, recordPlanDecision, requireAuthorization,
     watchHandoffAbort, recoverInterruptedDispatches, claimControl, finishControl, listQuotaTurns };
 }
