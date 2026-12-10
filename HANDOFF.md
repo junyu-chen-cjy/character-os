@@ -5,7 +5,8 @@
 - 从冻结提交 `1361f1e1` 建立 `feature/character-core-api-v1`，Intelligence 分支保留该提交。实现 checkpoint 为 `3995cdcd`。Electron 主进程在现有回环监听器提供 `/api/v1` JSON 与 SSE，复用 Studio 的 ChatService、记忆、Task Store、Runtime、Agent Registry、Telemetry 和 Quota Intelligence。独立客户端由本机账号创建带范围的 Bearer 凭据。确认卡按聊天和版本绑定，HTTP 执行请求有持久幂等记录，原生投递继续由原授权账本约束。接口、离线 OpenAPI 导出、重连及 VPS 设备配对方向见 [Core API v1](docs/project/core-api-v1.md)。
 - 独立终端客户端实测身份校验、未认证 HTTP 401、浏览器 Origin HTTP 403、60 条既有聊天和 Codex／Antigravity 会话。默认 `deepseek-chat` 实际流式返回 `cedar orbit`，同一聊天追问返回 `cedar`。同键重发返回原消息 ID。上海时间 04:00 前后的实际快照显示 Codex 短窗／周窗为 55%／93%，Antigravity Gemini 为 100%／71%，Claude/GPT 为 100%／94%。7 天历史查询返回五类客户端分组，Codex 短窗容量接口返回 `ok`。
 - 只读 CSV 项目验收生成两张同范围确认卡。拒绝第一张未建项目，批准第二张后重复键重放、换键重复决定被拒绝。SSE 从等待态断开，重连读到后台运行快照并重放定位、入队事件。项目 `goal:3d2bd055-6dac-46ef-b388-ff496a115358` 只入队一次，六分钟内未出现原生开跑或终态，按原授权截止变为 `blocked` 并写回原聊天。第二条独立只读委托 `38f7d56e-1913-43fa-b964-27c2aaa01c26` 入队，Codex 原生 daemon 报已有活动写入者。手动打开精确会话后仍未看到原生回合。实际完成报告和成功交付回执是本轮未通过的验收项。没有重新投递已有任务，也没有继续开发计时器。
-- 实机 Studio 显示同一份两轮聊天、项目受阻回执和队列任务回执。关闭 Studio 后，API 仍可读四条聊天消息和容量估计。最终安装的 `Character OS Local Development` 签名 CDHash 为 `ae7d41361c84eb38f996ccdc9b70cd1b3245c0aa`。原签名要求一致，四个 Helper 验证通过，`/state` 返回 HTTP 200，包内 11 个本轮业务源码与 checkpoint 逐字节一致。首次真实模型解密等待 macOS 钥匙串，系统解除等待后完成两轮。62 项定向测试通过。Windows 和 Linux 的独立客户端与签名安装仍待实机验证。
+- 实机 Studio 显示同一份两轮聊天、项目受阻回执和队列任务回执。关闭 Studio 后，API 仍可读四条聊天消息和容量估计。首次真实模型解密等待 macOS 钥匙串，系统解除等待后完成两轮。62 项定向测试通过。最终 checkpoint `5358461e` 补齐 hook 会话 ID 和已编码项目 ID，两个 Core API 定向用例复验通过。最终安装的 `Character OS Local Development` 签名 CDHash 为 `da6e8c11d2ceb20675ba535196ed71a795e9f259`，指定签名要求一致，四个 Helper 核验通过，`/state` 返回 HTTP 200，包内 11 个本轮业务源码逐字节一致。应用重启后旧 SSE 游标返回 `reset`，原聊天、批准记录及项目状态可重新读取。Windows 和 Linux 的独立客户端与安装仍待实机验证。
+- 自动审批拒绝向另一条冷会话新增验收投递，要求用户明确授权该目标。当前待验证项是原生执行启动、实际交付与成功回执。
 
 ## Intelligence Final 5 · 本地 Intelligence v1 有条件冻结
 
