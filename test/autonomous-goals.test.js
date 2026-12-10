@@ -16,10 +16,12 @@ const sessions = [
   { client: "antigravity", sessionKey: "antigravity:two", cwd, selection: { model: "approved-antigravity" } },
 ];
 
-function fixture({ write = true, oneSession = false, simulate, observe, dispatches = 4, grounded = true, shareReport = false,
+function fixture({ write = true, oneSession = false, simulate, observe, dispatches = 4, grounded = true, shareReport = false, cliReview = false,
   project, collect, planRound, now = Date.now, waitHours, file, preferences, inspectDeliveryMode } = {}) {
   const store = createDelegatedTasks({ requireAuthorization: true, now, file });
-  const chosen = (oneSession ? sessions.slice(0, 1) : sessions).map(target => project ? { ...target, pool: target.client } : target);
+  const chosen = (oneSession ? sessions.slice(0, 1) : sessions).map(target =>
+    ({ ...target, ...(project ? { pool: target.client } : {}),
+      ...(cliReview && target.client === "antigravity" ? { projectReviewOnly: true } : {}) }));
   const scope = { cwd, goal: "Improve the documented usage", success: "Accurate usage example",
     writePaths: write ? ["README.md"] : [], verifyPaths: ["README.md"], openablePaths: [],
     targets: chosen, policy: "balanced", shareReport, wakeCodex: true,
@@ -46,7 +48,7 @@ function fixture({ write = true, oneSession = false, simulate, observe, dispatch
         const goal = store.get(id);
         requests.push({ ...args, purpose: goal.action.purpose });
         const outcome = simulate?.(args, goal);
-        if (outcome?.unclaimed) return { deliveryStatus: outcome.unclaimed };
+        if (outcome?.unclaimed) return { deliveryStatus: outcome.unclaimed, error: outcome.error };
         const { client, sessionKey, message, taskDetails } = args;
         const row = { clientId: client, key: sessionKey, cwd };
         assert.throws(() => store.begin(row, "Different message", "", [], taskDetails, args), /outside/);
@@ -221,6 +223,23 @@ test("an exhausted native turn can pass changed files to review without replayin
   assert.equal(planning[1].priorTurn.report, null);
   assert.match(planning[1].issue, /quota_exhausted/);
   assert.match(f.requests[1].message, /priorOutcome":"quota_exhausted"/);
+});
+
+test("a verified unsubmitted CLI review resumes the same approved slot after target discovery is repaired", async () => {
+  let available = false;
+  const f = fixture({ cliReview: true, simulate: args => args.client === "antigravity" && !available
+    ? { unclaimed: "failed", error: `Target session "${args.sessionKey}" was not found. Call list_agent_sessions first.` } : undefined });
+  f.approve();
+  await f.start();
+  await f.runUntil(goal => goal.stage === "blocked");
+  assert.equal(Object.keys(f.store.getApproval("approval").consumed).length, 1);
+  available = true;
+  const restarted = createAutonomousGoals(f.options);
+  const final = await f.runUntil(goal => goal.stage === "completed", restarted);
+  assert.equal(final.dispatchCount, 2);
+  assert.deepEqual(f.requests.map(r => r.purpose), ["work", "review", "review"]);
+  assert.equal(f.requests[1].message, f.requests[2].message);
+  assert.equal(final.preflightRecovery.outcome, "resumed_unsubmitted_review");
 });
 
 test("project quota waits for all exhausted windows and refreshes before spending on a planning call", async () => {

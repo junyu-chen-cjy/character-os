@@ -21,7 +21,7 @@ function matchesClippedReview(expected, observed, challenge) {
 }
 
 async function readAntigravityTurns(id, limit = 3, root = path.join(os.homedir(), ".gemini", "antigravity", "brain"),
-  { excerptScope = "both", turnId } = {}) {
+  { excerptScope = "both", turnId, cliReview = false } = {}) {
   if (!uuid.test(id)) throw new Error("Invalid desktop conversation ID.");
   const includePrompt = excerptScope === "prompt" || excerptScope === "both";
   const includeAnswer = excerptScope === "answer" || excerptScope === "both";
@@ -63,6 +63,11 @@ async function readAntigravityTurns(id, limit = 3, root = path.join(os.homedir()
       if (turn && Number.isFinite(stepAt) && stepAt >= turn.startedAt) {
         turn.lastObservedAt = Math.max(turn.lastObservedAt ?? turn.startedAt, stepAt);
       }
+      if (cliReview && turn && step.type === "GENERIC" && step.status === "ERROR"
+          && Number.isSafeInteger(step.step_index) && step.step_index > Number(turn.turnId)
+          && stepAt >= turn.startedAt && /permission check failed|denied permission/i.test(String(step.content || "").slice(0, 1200))) {
+        turn.permissionBlocked = true;
+      }
       if (turn && step.type === "PLANNER_RESPONSE" && ((Number.isSafeInteger(step.step_index) && step.step_index <= Number(turn.turnId))
           || Date.parse(step.created_at) < turn.startedAt)) continue;
       if (turn && step.type === "PLANNER_RESPONSE" && step.source === "MODEL" && step.status === "DONE") {
@@ -103,10 +108,12 @@ function matchesReviewReceipt(task, turn, action, sessionId) {
       || turn.startedAt < Math.floor(task.sentAt / 1000) * 1000
       || turn.startedAt > task.submissionAcknowledgedAt + 5000 || !turn.inputIdentity) return false;
   const lines = turn.prompt.split("\n");
-  return lines[0].trim() === marker || lines.at(-1).trim() === marker;
+  const firstRequestLine = lines[0].trim() === "<USER_REQUEST>" ? lines[1]?.trim() : lines[0].trim();
+  return lines[0].trim() === marker || lines.at(-1).trim() === marker
+    || (task.deliveryTransport === "antigravity-cli-review" && firstRequestLine === `/plan ${marker}`);
 }
 
 const readAntigravityCliTurns = (id, limit) =>
-  readAntigravityTurns(id, limit, path.join(os.homedir(), ".gemini", "antigravity-cli", "brain"));
+  readAntigravityTurns(id, limit, path.join(os.homedir(), ".gemini", "antigravity-cli", "brain"), { cliReview: true });
 
 module.exports = { readAntigravityTurns, readAntigravityCliTurns, matchesClippedReview, matchesReviewReceipt };

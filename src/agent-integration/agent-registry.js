@@ -935,8 +935,8 @@ function createAgentRegistry({
     });
   }
 
-  function refreshForTarget({ project, sessionKey }) {
-    return refresh({ force: true, project, sessionKeys: sessionKey ? [sessionKey] : undefined });
+  function refreshForTarget({ project, cwd, sessionKey }) {
+    return refresh({ force: true, project: cwd || project, sessionKeys: sessionKey ? [sessionKey] : undefined });
   }
 
   return {

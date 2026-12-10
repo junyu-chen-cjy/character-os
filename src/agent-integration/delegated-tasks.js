@@ -289,6 +289,10 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
     const { id, turn, latest } = matches[0];
     const live = scoped.find(s => s.rawSessionId === id);
     let stage = terminal.has(turn.status) || ["reply_observed", "unknown"].includes(turn.status) ? turn.status : "started";
+    const cliPermissionBlocked = cliReview && reviewChallenge && !turn.answer && turn.permissionBlocked
+      && current.deliveryTransport === "antigravity-cli-review" && current.deliveryStatus === "delivered"
+      && current.submissionAcknowledgedAt >= turn.startedAt;
+    if (cliPermissionBlocked) stage = "failed";
     if (latest && live?.status === "awaiting_approval" && ["started", "unknown"].includes(stage) && live.updatedAt >= turn.startedAt) {
       stage = "awaiting_approval";
     }
@@ -318,7 +322,8 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
         ? { handoffStatus: "paused", handoffError: "Reply received. Native completion is unverified; approve a separate next action if appropriate." } : {}),
       ...(current.handoff && ["failed", "interrupted", "quota_exhausted"].includes(stage)
         ? { handoffStatus: "paused", handoffError: "The first task did not complete." } : {}),
-      error: turn.error || (stage === "failed" ? "Client reported turn failure." : "") });
+      error: cliPermissionBlocked ? "Antigravity CLI read the project, but its native permission checks blocked review commands before a final report."
+        : turn.error || (stage === "failed" ? "Client reported turn failure." : "") });
   }
   function refresh(sessions, recent = [], { since = -Infinity, signal } = {}) {
     if (refreshing) return refreshing;

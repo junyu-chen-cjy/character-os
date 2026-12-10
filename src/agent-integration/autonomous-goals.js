@@ -31,6 +31,21 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
       && goalApprovalMatches(store.getApproval(goal.chatOrigin?.planId), goal.chatOrigin, goal.scope, now());
   }
 
+  function canRecoverCliLookup(goal) {
+    if (goal?.stage !== "blocked") return false;
+    const { action, chatOrigin } = goal;
+    const previous = [...(goal.preflightRecoveries || []), goal.preflightRecovery].filter(Boolean);
+    if (previous.some(item => item.error === goal.error) || goal.deadline <= now()
+        || action?.purpose !== "review" || action.access !== "read_only" || !action.target?.projectReviewOnly
+        || action.taskId || ![
+          `Target session "${action.target.sessionKey}" was not found. Call list_agent_sessions first.`,
+          "Session or project changed since confirmation.",
+        ].includes(goal.error)) return false;
+    const approval = store.getApproval(chatOrigin?.planId);
+    return goalApprovalMatches(approval, chatOrigin, goal.scope, now())
+      && !approval.consumed?.[`goal:${action.number}`];
+  }
+
   async function prepare(args, ctx) {
     if (ctx.isTemporary || !ctx.autonomousRequested) return denial("An autonomous goal needs an explicit execution request in a persistent chat.");
     const goal = String(ctx.originalRequest || "").trim();
@@ -592,6 +607,22 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
 
   async function advanceGoal(initial, signal) {
     let goal = store.get(initial.taskId);
+    if (goal && canRecoverCliLookup(goal)) {
+      const current = await observe(goal.scope.cwd, goal.scope.verifyPaths);
+      if (signal.aborted || store.runtimeSettings().globalPaused || !canRecoverCliLookup(store.get(goal.taskId))) return;
+      const history = [...(goal.preflightRecoveries || []), goal.preflightRecovery].filter(Boolean);
+      if (!withinProjectScope(goal.reviewBaseline, current, [])) {
+        store.update(goal.taskId, { preflightRecoveries: history,
+          preflightRecovery: { at: now(), error: goal.error, outcome: "workspace_changed" } });
+        return;
+      }
+      // A missing lookup never entered Task Store's atomic dispatch claim.
+      // Continue the existing read-only action without another plan or a write replay.
+      store.update(goal.taskId, { stage: "running", endedAt: null, error: "", waitingReason: "",
+        preflightRecoveries: history,
+        preflightRecovery: { at: now(), error: goal.error, outcome: "resumed_unsubmitted_review" } });
+      goal = store.get(goal.taskId);
+    }
     if (!valid(goal)) {
       if (!signal.aborted && activeStages.has(goal?.stage) && !store.runtimeSettings().globalPaused) {
         const prior = goal.action?.taskId && store.get(goal.action.taskId);
@@ -639,7 +670,7 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
 
   function drive({ signal } = {}) {
     const at = now();
-    const goals = store.listGoals().filter(goal => activeStages.has(goal.stage));
+    const goals = store.listGoals().filter(goal => activeStages.has(goal.stage) || canRecoverCliLookup(goal));
     const projects = [];
     for (const goal of goals) {
       if (signal?.aborted || store.runtimeSettings().globalPaused) break;

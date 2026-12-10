@@ -327,6 +327,7 @@ function createAntigravityAdapter({
       if (!model || !inferQuotaGroup(model)) return null;
       return { key: `antigravity:cli:${row.id}`, sessionId: row.id, rawSessionId: row.id, clientId: ANTIGRAVITY_CLIENT_ID,
         clientName: "Antigravity CLI", agentId: "antigravity-cli", kind: "cli", projectReviewOnly: true,
+        isBlankDraft: false,
         title: `Antigravity CLI · ${row.id.slice(0, 8)}`, cwd: row.cwd, projectName: projectNameFromPath(row.cwd),
         status: row.idle ? "idle" : "running", updatedAt: row.updatedAt, canDelegate: true,
         currentModel: { model }, source: "antigravity-cli-index" };
