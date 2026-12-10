@@ -612,13 +612,14 @@ describe("Agent Integration v2: Platform, Adapters & Unified Registry", () => {
       platformAdapter,
       findQueueBinary: () => "codex",
       sharedDaemonAvailable: () => true,
+      readThreadInfoFn: async id => ({ id, isDesktop: true, cwd: "/isolated" }),
       executeFile: async (_bin, args) => {
         calls.push(args);
         if (fail) throw new Error("timeout after request");
         return { stderr: "Warning: failed to resume" };
       },
     });
-    const session = { kind: "desktop", rawSessionId: "01a21e88-a9d3-7043-9c8e-3fe140bda814",
+    const session = { kind: "desktop", rawSessionId: "01a21e88-a9d3-7043-9c8e-3fe140bda814", cwd: "/isolated",
       source: "app-server", desktopTitle: "Isolated test" };
     const request = { session, message: "Build isolated artifact", wakeCodex: true };
     const queued = await adapter.deliverMessage(request);
@@ -626,6 +627,10 @@ describe("Agent Integration v2: Platform, Adapters & Unified Registry", () => {
     assert.deepEqual(calls, [["queue", `--thread=${session.rawSessionId}`, "--message=Build isolated artifact", "--resume"]]);
     fail = true;
     assert.equal((await adapter.deliverMessage(request)).deliveryStatus, "queue_unconfirmed");
+    assert.equal(calls.length, 2);
+    const moved = { ...session, cwd: "/another-project" };
+    assert.equal(await adapter.willRequireForeground({ session: moved }), true);
+    assert.equal((await adapter.deliverMessage({ ...request, session: moved })).deliveryStatus, "foreground_required");
     assert.equal(calls.length, 2);
   });
 

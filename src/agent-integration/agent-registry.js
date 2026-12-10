@@ -179,9 +179,14 @@ function createAgentRegistry({
     }));
   }
 
-  async function refresh({ force = false } = {}) {
+  async function refresh({ force = false, project, sessionKeys } = {}) {
+    const scoped = Boolean(project || sessionKeys?.length);
+    if (scoped && inFlightRefresh) {
+      await inFlightRefresh;
+      return refresh({ force, project, sessionKeys });
+    }
     const current = now();
-    if (!force && latestSnapshot.updatedAt > 0 && current - latestSnapshot.updatedAt < cacheTtlMs) {
+    if (!scoped && !force && latestSnapshot.updatedAt > 0 && current - latestSnapshot.updatedAt < cacheTtlMs) {
       return latestSnapshot;
     }
     if (inFlightRefresh) return inFlightRefresh;
@@ -195,7 +200,7 @@ function createAgentRegistry({
       const results = await Promise.all(
         Array.from(adapterMap.values()).map(async (adapter) => {
           try {
-            return await adapter.discover({ hookSessions, pendingApprovals, force });
+            return await adapter.discover({ hookSessions, pendingApprovals, force, project, sessionKeys });
           } catch (err) {
             return {
               client: {
@@ -532,7 +537,7 @@ function createAgentRegistry({
   }
 
   async function prepareDelegation(args = {}, { future = false } = {}) {
-    const snap = await checkExactReadiness(await refresh({ force: true }), args, { future });
+    const snap = await checkExactReadiness(await refreshForTarget(args), args, { future });
     const resolved = resolveSessionTarget(snap, args);
     if (resolved.error) return { status: "error", error: resolved.error };
     if (resolved.needsDisambiguation) return resolved;
@@ -674,7 +679,7 @@ function createAgentRegistry({
   async function delegateMessage(args = {}) {
     args.signal?.throwIfAborted();
     const isNewSessionHint = Boolean(args.createNewSession || (typeof args.sessionKey === "string" && /^[^:]+:new-session:/.test(args.sessionKey)));
-    const snap = await checkExactReadiness(await refresh({ force: true }), args);
+    const snap = await checkExactReadiness(await refreshForTarget(args), args);
     const resolved = resolveSessionTarget(snap, { ...args, createNewSession: isNewSessionHint });
     if (resolved.error) return { status: "error", stage: "failed", error: resolved.error };
     if (resolved.needsDisambiguation) return resolved;
@@ -718,7 +723,7 @@ function createAgentRegistry({
     return enqueueClient(resolved.client.id, async () => {
       const executeTransaction = async () => {
         args.signal?.throwIfAborted();
-        const fresh = await checkExactReadiness(await refresh({ force: true }), args);
+        const fresh = await checkExactReadiness(await refreshForTarget(args), args);
         const checked = resolveSessionTarget(fresh, { ...args, createNewSession: isNewSessionHint });
         const failedPreflight = (deliveryStatus, error) => ({ status: "error", stage: "failed", deliveryStatus, error });
         if (checked.error || !checked.session?.canDelegate || checked.session.kind !== "desktop"
@@ -924,6 +929,10 @@ function createAgentRegistry({
 
       return needsForeground ? enqueueGuiTransaction(executeTransaction) : executeTransaction();
     });
+  }
+
+  function refreshForTarget({ project, sessionKey }) {
+    return refresh({ force: true, project, sessionKeys: sessionKey ? [sessionKey] : undefined });
   }
 
   return {

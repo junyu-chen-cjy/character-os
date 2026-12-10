@@ -7,6 +7,30 @@ const { createDecisionTools } = require("../src/decision-tools");
 const { createDelegatedTasks } = require("../src/agent-integration/delegated-tasks");
 const { advanceHandoffs } = require("../src/agent-integration/delegation-handoff");
 const { runAgentTurn } = require("../src/personal-agent-core");
+const { createAgentRegistry } = require("../src/agent-integration/agent-registry");
+
+test("project decisions refresh scoped sessions and preserve native identity through background preflight", async () => {
+  const cwd = "/fixture";
+  const session = { key: "codex:exact", clientId: "codex", kind: "desktop", rawSessionId: "exact",
+    source: "app-server", canDelegate: true, cwd, status: "idle" };
+  const client = { id: "codex", running: true, controls: ["confirmed_send"] };
+  const registry = createAgentRegistry({ adapters: [{
+    id: "codex",
+    discover: async ({ project, sessionKeys }) => ({ client, sessions: project === cwd
+      && (!sessionKeys || sessionKeys.includes(session.key)) ? [session] : [] }),
+    willRequireForeground: async ({ session: target }) => !(target.rawSessionId === session.rawSessionId
+      && target.kind === session.kind && target.source === session.source),
+  }] });
+  const context = createDecisionContext({ registry, capabilities: async () => [client], store: createDelegatedTasks() });
+  assert.equal((await registry.refresh()).sessions.length, 0);
+  const visible = await context.collect({ project: cwd });
+  assert.equal(visible.candidates[0].session.key, session.key);
+  assert.equal(visible.candidates[0].session.rawSessionId, undefined);
+  const internal = await context.collect({ project: cwd, sessionKeys: [session.key] }, { nativeSessions: true });
+  assert.equal((await registry.inspectDeliveryMode({ session: internal.candidates[0].session })).allowed, true);
+  assert.equal((await context.collect({ project: cwd, sessionKeys: ["codex:elsewhere"] },
+    { nativeSessions: true })).candidates[0].session, undefined);
+});
 
 function harness() {
   let at = Date.parse("2026-12-05T16:00:00Z");

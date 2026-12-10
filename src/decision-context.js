@@ -5,6 +5,8 @@ const CAPABILITIES = ["coding", "frontend", "review", "project_status", "compute
 const LIMITS = Object.freeze({ planningRounds: 5, outputTokensPerRound: 1800, estimatedInputTokens: 72000,
   externalDispatches: 1, replans: 2, authorizationMinutes: 30 });
 const { readCheckpoint } = require("./agent-integration/delegation-handoff");
+const { sameProject } = require("./agent-integration/task-deliverables");
+const path = require("node:path");
 const { codexPool } = require("./telemetry/quota-observations");
 
 const normalized = value => String(value || "").trim().toLowerCase();
@@ -41,15 +43,20 @@ function createDecisionContext({ registry, capabilities, models, getCharacterMod
   function quotaAdvisory(candidate, capability) {
     try { return getQuotaAdvisory?.({ ...candidate, pool: candidate.quotaPool, capability }) ?? []; } catch { return []; }
   }
-  async function collect(args = {}, { inspectModels = false } = {}) {
+  async function collect(args = {}, { inspectModels = false, nativeSessions = false } = {}) {
     const at = now();
-    const [snapshot, clients] = await Promise.all([registry.refresh(), capabilities()]);
+    const projectPath = (args.project || "").trim();
+    const [snapshot, clients] = await Promise.all([
+      registry.refresh({ project: path.isAbsolute(projectPath) ? projectPath : undefined,
+        sessionKeys: args.sessionKeys || (args.session_key ? [args.session_key] : undefined) }),
+      capabilities(),
+    ]);
     const preferences = store.runtimeSettings().decisionPreferences || [];
     const project = normalized(args.project);
     const poolFilter = normalized(args.pool);
     const relevantSessions = snapshot.sessions.filter(s => s.kind === "desktop" && s.canDelegate && !s.isBlankDraft
       && (!args.sessionKeys || args.sessionKeys.includes(s.key))
-      && (!project || [s.cwd, s.projectName].some(value => equal(value, project))));
+      && (!project || (path.isAbsolute(projectPath) ? sameProject(s.cwd, projectPath) : equal(s.projectName, project))));
     const candidates = await Promise.all(clients.slice(0, 8).map(async client => {
       const options = relevantSessions.filter(s => s.clientId === client.id)
         .sort((a, b) => Number(b.key === args.session_key) - Number(a.key === args.session_key)
@@ -95,7 +102,7 @@ function createDecisionContext({ registry, capabilities, models, getCharacterMod
       ].filter(Boolean);
       const effort = args.effort || session?.currentModel?.effort || session?.effort || null;
       const quotaAnalysis = quotaAdvisory({ client: client.id, model, effort, quotaPool }, required);
-      return { client: client.id, status: client.status, workStatus: client.workStatus, session: session && {
+      return { client: client.id, status: client.status, workStatus: client.workStatus, session: nativeSessions ? session : session && {
         key: session.key, project: session.projectName, cwd: session.cwd, status: session.status,
         currentModel: session.currentModel || (selected ? { model: selected, effort: session.effort || null } : null),
       }, model, effort, modelState, quotaPool, quotaAnalysis,

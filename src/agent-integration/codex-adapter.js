@@ -158,8 +158,10 @@ async function queryCodexProjects() {
     .map(root => ({ id: project.id, name: project.name, cwd: root.path })));
 }
 
-async function queryCodexAppServerThreads({ limit = 20, searchTerm, cwd, ...options } = {}) {
-  const { status, result } = await queryCodexMetadata("thread/list", { limit, sortKey: "updated_at", searchTerm, cwd }, options);
+async function queryCodexAppServerThreads({ limit = 20, searchTerm, cwd, includedThreadIds, useStateDbOnly, ...options } = {}) {
+  const { status, result } = await queryCodexMetadata("thread/list", {
+    limit, sortKey: "updated_at", searchTerm, cwd, includedThreadIds, useStateDbOnly,
+  }, options);
   const list = Array.isArray(result?.data) ? result.data : [];
   const threads = list
     .filter((t) => t && typeof t.id === "string"
@@ -194,7 +196,8 @@ async function readCodexThreadInfo(threadId, options = {}) {
     title: String(thread.name || thread.preview || "").replace(/\s+/g, " ").trim().slice(0, 120),
     cwd: typeof thread.cwd === "string" ? thread.cwd : "",
     originator: String(thread.originator || ""),
-    isDesktop: isCodexDesktopSession(thread.originator, thread.source),
+    isDesktop: isCodexDesktopSession(thread.originator, thread.source)
+      && classifySessionMeta({ ...thread, parent_thread_id: thread.parentThreadId ?? thread.parent_thread_id }) !== ROLE_SUBAGENT,
     model: typeof thread.model === "string" ? thread.model : "",
     effort: typeof thread.reasoningEffort === "string" ? thread.reasoningEffort : "",
   };
@@ -395,13 +398,18 @@ function createCodexAdapter({
     return cachedThreads;
   }
 
-  async function discover({ hookSessions = [], pendingApprovals = [], force = false } = {}) {
+  async function discover({ hookSessions = [], pendingApprovals = [], force = false, project, sessionKeys = [] } = {}) {
     const appPath = resolveAppPath();
     const installed = Boolean(appPath);
-    const [desktop, threads, knownProjects] = await Promise.all([
+    const ids = sessionKeys.filter(key => key.startsWith("codex:")).map(key => key.slice(6))
+      .filter(id => CODEX_THREAD_ID_RE.test(id)).slice(0, 40);
+    const scoped = ids.length ? { includedThreadIds: ids, limit: ids.length }
+      : path.isAbsolute(project || "") ? { cwd: project, limit: 40 } : null;
+    const [desktop, threads, knownProjects, scopedThreads] = await Promise.all([
       platformAdapter.inspectDesktopApp({ bundleId: CODEX_BUNDLE_ID, clientType: "codex" }),
       getThreads({ force }),
       getLocalProjects(false),
+      scoped && queryThreadsFn({ ...scoped, useStateDbOnly: true }).catch(() => null),
     ]);
 
     const localProjects = knownProjects;
@@ -472,7 +480,12 @@ function createCodexAdapter({
     const activeTitleLower = String(desktop?.activeConversationTitle || "").trim().toLowerCase();
     const sidebarSet = new Set((desktop?.sidebarSessions || []).map((s) => s.title.toLowerCase()));
 
-    for (const thread of [...threads, ...searchedThreads.filter(t => !threads.some(recent => recent.id === t.id))]) {
+    const threadById = new Map(searchedThreads.map(thread => [thread.id, thread]));
+    for (const thread of threads) threadById.set(thread.id, thread);
+    for (const thread of scopedThreads?.threads || []) {
+      if (ids.length ? ids.includes(thread.id) : sameProject(thread.cwd, project)) threadById.set(thread.id, thread);
+    }
+    for (const thread of threadById.values()) {
       const bareThreadId = stripCodexPrefix(thread.id);
       const hook = hookById.get(bareThreadId) || hookById.get(thread.id) || null;
       if (hook) {
@@ -681,11 +694,12 @@ function createCodexAdapter({
     const canQueue = session?.kind === "desktop" && hasThreadUuid && (session.source?.startsWith("app-server") || session.source === "hook");
     if (!canQueue || !findQueueBinary()) return true;
     const explicit = Boolean(selection?.model || selection?.effort);
-    if (!explicit) return false;
     try {
       const info = await readThreadInfoFn(session.rawSessionId);
-      if (!info?.isDesktop || !info.model) return true;
-      const modelCatalog = catalog || await listModels();
+      if (!matchesNativeSession(info, session)) return true;
+      if (!explicit) return false;
+      if (!info.model) return true;
+      const modelCatalog = catalog || await listModels(session);
       const matched = (modelCatalog?.models || []).find(m => [m.id, m.name].some(v => comparable(v) === comparable(info.model)));
       const savedSelection = { model: matched?.name || info.model, effort: info.effort || "" };
       const wanted = { model: selection.model || "", effort: normalizeEffort(selection.effort) };
@@ -693,10 +707,18 @@ function createCodexAdapter({
         const wantedChoice = (modelCatalog?.models || []).find(m => [m.id, m.name].some(v => comparable(v) === comparable(selection.model)));
         if (wantedChoice) wanted.model = wantedChoice.name;
       }
-      return !matchesModel(wanted, savedSelection);
+      if (!matchesModel(wanted, savedSelection)) return true;
+      if (!session.isCurrentVisible) return false;
+      const live = await platformAdapter.inspectDesktopApp({ bundleId: CODEX_BUNDLE_ID, clientType: "codex" });
+      return live?.activeSessionId !== session.rawSessionId || !matchesModel(wanted, live.currentModel);
     } catch {
       return true;
     }
+  }
+
+  function matchesNativeSession(info, session) {
+    return info?.isDesktop && info.id === session.rawSessionId
+      && (!session.cwd || sameProject(info.cwd, session.cwd));
   }
 
   async function deliverMessage({ session, message, selection, verifyOnly = false, restoreApp, createNewSession = false, projectCwd = "", wakeCodex = false, allowForeground = false, onStage, signal }) {
@@ -740,14 +762,14 @@ function createCodexAdapter({
     }
     if (verifyOnly && !explicit) return { status: "error", error: "Specify a model or effort to verify." };
 
-    if (hasThreadUuid && !session?.isBlankDraft && (explicit || !session?.desktopTitle)) {
+    if (hasThreadUuid && !session?.isBlankDraft && (canQueue || explicit || !session?.desktopTitle)) {
       try { threadInfo = await readThreadInfoFn(session.rawSessionId); } catch {}
     }
 
     // Priority 1 (True background): `codex queue` works without stealing foreground focus
     // whenever no model/effort change is requested OR the thread's verified saved (and visible, if open)
     // model + effort ALREADY match the requested selection.
-    if (canQueue && !verifyOnly) {
+    if (canQueue && !verifyOnly && matchesNativeSession(threadInfo, session)) {
       let alreadyMatches = !explicit;
       if (explicit && threadInfo?.isDesktop && threadInfo.model) {
         const savedMatched = catalogModels.find(m => [m.id, m.name].some(v => comparable(v) === comparable(threadInfo.model)));

@@ -311,7 +311,8 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
       await refreshQuota([...new Set(scope.targets.map(target => target.client))]);
       if (signal.aborted || !valid(store.get(goal.taskId))) return;
     }
-    const facts = await context.collect({ project: scope.cwd, capability, sessionKeys: scope.targets.map(target => target.sessionKey) });
+    const facts = await context.collect({ project: scope.cwd, capability, sessionKeys: scope.targets.map(target => target.sessionKey) },
+      { nativeSessions: true });
     if (signal.aborted || !valid(store.get(goal.taskId))) return;
     const matches = facts.candidates.flatMap(candidate => {
       if (!candidate.session || !sameProject(candidate.session.cwd, scope.cwd)) return [];
