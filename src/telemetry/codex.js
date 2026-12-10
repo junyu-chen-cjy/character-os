@@ -131,6 +131,15 @@ function cumulativeDelta(previous, next, last) {
   return tokenCounts(delta);
 }
 
+function sameUsageCounts(a, b) {
+  return Boolean(a && b && a.total !== null && a.total === b.total
+    && a.input === b.input && a.cached === b.cached && a.output === b.output);
+}
+
+function isPhantomCompactionCounts(tokens) {
+  return Boolean(tokens && tokens.input === 0 && tokens.output === 0 && tokens.total > 0);
+}
+
 function attribution(rawId, state) {
   return { sessionId: fingerprint("codex", rawId.toLowerCase()), agent: "codex",
     client: state.client || "codex", model: state.model, effort: state.effort,
@@ -143,6 +152,7 @@ function ingestCodex(telemetry, rawId, state, event, {
   const at = stamp(event.timestamp);
   const payload = event.payload;
   if (at === null || !payload || state.rejected) return state;
+  if (event.type === "compacted") return { ...state, afterCompacted: true };
   if (event.type === "session_meta") {
     if (String(payload.id || "").toLowerCase() !== rawId.toLowerCase()) return { rejected: true };
     return { ...state, ...projectFromPath(payload.cwd),
@@ -232,16 +242,23 @@ function ingestCodex(telemetry, rawId, state, event, {
       recentActiveUntil: state.active === false ? 0 : at + RECENT_STEP_ACTIVE_MS,
       usage,
     });
-    return { ...state, latestAt: at, usage, cumulative: total.total === null ? state.cumulative : total,
-      nativeTotal: total.total };
+    const keepCumulative = state.tcDiverged || state.afterCompacted || total.total === null;
+    return { ...state, latestAt: at, usage,
+      cumulative: keepCumulative ? state.cumulative : total,
+      nativeTotal: total.total,
+      lastNativeUsage: tokens.total !== null ? { at, ...tokens } : state.lastNativeUsage };
   }
   if (kind !== "token_count" || !payload.info) return state;
   const info = payload.info;
   const includesReasoning = info.last_usage_includes_reasoning === true;
   const total = codexTokens(info.total_token_usage);
   const last = codexTokens(info.last_token_usage, includesReasoning);
-  const matchesNative = total.total !== null && total.total === state.nativeTotal;
-  const delta = matchesNative ? null : cumulativeDelta(state.cumulative, total, last);
+  const matchesNativeUsage = Boolean(state.lastNativeUsage && at >= state.lastNativeUsage.at - 5_000
+    && at <= state.lastNativeUsage.at + 300_000 && sameUsageCounts(last, state.lastNativeUsage));
+  const matchesNative = (total.total !== null && total.total === state.nativeTotal) || matchesNativeUsage;
+  const skipDelta = matchesNative || state.afterCompacted || isPhantomCompactionCounts(last);
+  const rawDelta = skipDelta ? null : cumulativeDelta(state.cumulative, total, last);
+  const delta = isPhantomCompactionCounts(rawDelta) ? null : rawDelta;
   if (delta) {
     const quotaCounter = !state.cumulative ? "last" : total.total < state.cumulative.total ? "reset" : "delta";
     telemetry.record({ ...meta, ...usageMeta, quotaCounter, id: fingerprint(sessionId, "cumulative", at, total), at,
@@ -260,8 +277,13 @@ function ingestCodex(telemetry, rawId, state, event, {
     usage,
     context: sampledContext,
   });
+  const tcDiverged = Boolean(state.tcDiverged
+    || (matchesNativeUsage && total.total !== null && state.nativeTotal !== null && total.total !== state.nativeTotal));
   return { ...state, limit: window, latestAt: at, usage, context: sampledContext,
-    cumulative: total.total === null ? state.cumulative : total };
+    cumulative: total.total === null ? state.cumulative : total,
+    afterCompacted: false,
+    tcDiverged,
+    lastNativeUsage: matchesNative ? null : state.lastNativeUsage };
 }
 
 function codexSources(profiles, telemetry, now = Date.now, observeQuota) {

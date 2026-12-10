@@ -103,7 +103,7 @@ function coverage(window, first, last, firstMatch, matched) {
     period: window.period, from: iso(window.from), toExclusive: iso(window.to),
     timeZone: clock.now.timeZone, utcOffset: clock.now.offset,
     local: { from: local(window.from), toExclusive: local(window.to), requestedFrom: local(window.requestedFrom),
-      requestedToExclusive: local(window.requestedTo), latestMatching: local(matched) },
+      requestedToExclusive: local(window.requestedTo), earliestMatching: local(firstMatch), latestMatching: local(matched) },
     retentionStarts: iso(window.cutoff), earliestObserved: iso(first), latestObserved: iso(last),
     earliestMatching: iso(firstMatch), latestMatching: iso(matched),
     state: matched == null ? "no_matching_records" : first > window.from ? "starts_after_range_begin" : "records_present",

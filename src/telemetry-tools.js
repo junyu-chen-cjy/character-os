@@ -5,7 +5,7 @@ const { sessionRef, turnRef, requestedClient } = require("./agent-integration/ag
 const { publicActivity } = require("./agent-integration/agent-awareness");
 const { matches, GROUPS, SORT_METRICS } = require("./telemetry/query");
 const { createTaskUsageQuery } = require("./telemetry/task-usage");
-const { explicitUsageRange, requestedQuotaWindow } = require("./telemetry/query-request");
+const { explicitUsageRange, requestedQuotaWindow, explicitCalendarOrRollingPeriod } = require("./telemetry/query-request");
 
 const text = description => ({ type: "string", description });
 const enumText = (description, values) => ({ ...text(description), enum: values });
@@ -104,7 +104,7 @@ function createTelemetryTools({ telemetry, getLive, getRegistrySnapshot, taskSto
           account: latest.account, profile: latest.scope, pool: window.pool, quotaWindow: window });
       } else {
         if (args.plan || args.window || args.reset_at) return status("Use period=quota_window with a plan or native reset selector.");
-        if (quota && ["7d", "rolling_7d", "30d", "calendar_week"].includes(args.period) && !explicit) {
+        if (quota && ["7d", "rolling_7d", "30d", "calendar_week"].includes(args.period) && !explicit && !explicitCalendarOrRollingPeriod(request)) {
           return { status: "error", code: "quota_window_required", error: "Calendar periods do not match observed provider quota windows.",
             retryWith: { period: "quota_window", ...quota }, alternative: { tool: "query_quota_intelligence", view: "window", ...quota } };
         }

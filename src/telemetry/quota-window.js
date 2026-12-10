@@ -108,6 +108,8 @@ function accountWindowUsage(selection, telemetry, at) {
     coverage: Object.keys(excluded).length || apiEquivalent?.unpricedRecords ? "verified_subset" : "verified_local_usage",
     tokensPerPoint: scale(tokens.total, 1), fullWindowTokens: scale(tokens.total, 100), remainingTokens: scale(tokens.total, remaining),
     pricedUSDPerPoint: scale(priced, 1), fullWindowPricedUSD: scale(priced, 100), remainingPricedUSD: scale(priced, remaining),
+    fourWeekTokens: window.minutes === 10080 ? scale(tokens.total, 400) : null,
+    fourWeekPricedUSD: window.minutes === 10080 ? scale(priced, 400) : null,
     monthlyWindows, monthlyTokens: monthlyWindows ? scale(tokens.total, 100 * monthlyWindows) : null,
     monthlyPricedUSD: monthlyWindows ? scale(priced, 100 * monthlyWindows) : null,
   } };

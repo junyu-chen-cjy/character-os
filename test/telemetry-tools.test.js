@@ -273,3 +273,25 @@ test("round and task consumption route to attribution before subscription capaci
   assert.equal(isTaskUsageRequest("排除缓存后还剩多少？", { hasTurnReference: true }), true);
   assert.equal(isTaskUsageRequest("What percentage of input was cached?", { hasTurnReference: true }), true);
 });
+
+test("explicit rolling_7d comparison with a quota window is allowed and local timestamps cover earliest/last usage", async () => {
+  const core = make();
+  spend(core, codex, "win", at - 2 * 60_000, { input: 200, cached: 100, output: 50, total: 250 });
+  const registry = tools(core);
+  const compareCtx = { originalRequest: "对比当前 Codex 真实周额度窗口和滚动最近 7 天（rolling 7 days）的 Codex 用量有什么区别？" };
+  const rollingRes = await registry.query_telemetry_history.prepareConfirmation({ period: "rolling_7d", client: "codex", view: "summary" }, compareCtx);
+  assert.equal(rollingRes.status, "ok");
+  assert.equal(rollingRes.tokens.total, 250);
+  assert.ok(rollingRes.coverage.local.earliestMatching);
+  assert.ok(rollingRes.coverage.local.latestMatching);
+
+  const pureQuotaCtx = { originalRequest: "估算当前 Codex 周额度窗口的完整容量" };
+  const rejected = await registry.query_telemetry_history.prepareConfirmation({ period: "rolling_7d", client: "codex", view: "summary" }, pureQuotaCtx);
+  assert.equal(rejected.status, "error");
+  assert.equal(rejected.code, "quota_window_required");
+
+  const sessRes = await registry.get_task_usage.execute({ scope: "session", client: "codex", session: codexId });
+  assert.equal(sessRes.status, "ok");
+  assert.ok(sessRes.localLastUsageAt);
+  assert.equal(sessRes.localLastUsageAt, require("../src/chat-clock").timeContext(at).format(at - 2 * 60_000).local);
+});

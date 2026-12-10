@@ -152,6 +152,39 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
   if (typeof onChange === "function") listeners.add(onChange);
   let version = 0;
   let usageVersion = 0;
+  let dedupedCache = { version: -1, rows: [] };
+
+  function sameCodexTokens(a, b) {
+    return Boolean(a && b && a.total !== null && a.total === b.total
+      && a.input === b.input && a.cached === b.cached && a.output === b.output);
+  }
+
+  function activeRecords() {
+    if (dedupedCache.version === usageVersion) return dedupedCache.rows;
+    const ordered = [...records.values()].sort((a, b) => a.at - b.at
+      || Number(a.scope === "counter-delta") - Number(b.scope === "counter-delta"));
+    const lastReqBySession = new Map();
+    const kept = [];
+    for (const row of ordered) {
+      if (row.agent === "codex" && row.source === "codex-rollout") {
+        if (row.scope === "request") {
+          lastReqBySession.set(row.sessionId, { row, matched: false });
+        } else if (row.scope === "counter-delta") {
+          const tokens = row.tokens;
+          if (tokens.input === 0 && tokens.output === 0 && tokens.total > 0) continue;
+          const previous = lastReqBySession.get(row.sessionId);
+          if (previous && !previous.matched && row.at >= previous.row.at
+              && row.at <= previous.row.at + 300_000 && sameCodexTokens(tokens, previous.row.tokens)) {
+            previous.matched = true;
+            continue;
+          }
+        }
+      }
+      kept.push(row);
+    }
+    dedupedCache = { version: usageVersion, rows: kept };
+    return kept;
+  }
 
   function notifyChange(kind) {
     version += 1;
@@ -386,7 +419,7 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
     ) : null;
     const options = { client: new Map(), model: new Map(), effort: new Map(), projectId: new Map() };
     const byAgentRows = new Map();
-    for (const row of records.values()) {
+    for (const row of activeRecords()) {
       if (row.at < starts[0] || row.at >= starts[days]) continue;
       for (const key of Object.keys(options)) {
         if (row[key]) options[key].set(row[key], key === "projectId" ? row.project : row[key]);
@@ -456,7 +489,7 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
     let globalEarliestAt = null;
     let earliestMatchedAt = null;
 
-    for (const row of records.values()) {
+    for (const row of activeRecords()) {
       if (INPUTS.some(k => row.tokens[k] !== null)) {
         if (globalEarliestAt === null || row.at < globalEarliestAt) globalEarliestAt = row.at;
       }
@@ -580,9 +613,9 @@ function createTelemetry({ now = Date.now, onRecord = () => {}, onChange = null 
   }
 
   const query = createTelemetryQueries({
-    usage: () => records.values(), generation: generation.records, summarize, live, now, localDay, retentionDays: HISTORY_DAYS, accuracy: SOURCES,
+    usage: activeRecords, generation: generation.records, summarize, live, now, localDay, retentionDays: HISTORY_DAYS, accuracy: SOURCES,
   });
-  return { record: setRecord, annotateQuotaUsage, quotaUsage: () => records.values(), summarizeUsage: summarize, usageVersion: () => usageVersion,
+  return { record: setRecord, annotateQuotaUsage, quotaUsage: activeRecords, summarizeUsage: summarize, usageVersion: () => usageVersion,
     session, visible, live, throughput, history, consumption, query, prune, subscribe, version: () => version };
 }
 

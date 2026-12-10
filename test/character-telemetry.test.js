@@ -569,3 +569,55 @@ test("hoverSnapshot preserves completed request speed separately from live rate 
   assert.equal(splitHover.characterLive.model, "deepseek-chat");
   assert.ok(splitHover.characterLive.rate > 0);
 });
+
+test("post-compaction Codex rollouts and persisted duplicate counter-deltas do not double-count", () => {
+  const now = Date.now();
+  const telemetry = createTelemetry({ now: () => now });
+  const counts = (input, cached, output, reasoning) => ({ input_tokens: input, cached_input_tokens: cached,
+    output_tokens: output, reasoning_output_tokens: reasoning, total_tokens: input + output });
+  let state = {};
+  function event(type, payload, at) {
+    state = ingestCodex(telemetry, RAW, state, { type, payload, timestamp: new Date(at).toISOString() });
+  }
+  const req1 = counts(1000, 800, 50, 10);
+  const comp = counts(4000, 3000, 100, 20);
+  const threadAfterComp = counts(5000, 3800, 150, 30);
+  const req2 = counts(600, 500, 40, 5);
+  const threadAfterReq2 = counts(5600, 4300, 190, 35);
+  const tcAfterReq2 = counts(1600, 1300, 90, 15);
+
+  event("session_meta", { id: RAW, cwd: "/private/projects/Example", originator: "Codex Desktop" }, now - 5000);
+  event("token_usage_record", { thread_id: RAW, response_id: "r1", usage: req1, thread_token_usage: req1 }, now - 4000);
+  event("event_msg", { type: "token_count", info: { total_token_usage: req1, last_token_usage: req1, last_usage_includes_reasoning: true } }, now - 3995);
+  event("compacted", { window_number: 2 }, now - 3000);
+  event("token_usage_record", { thread_id: RAW, response_id: "r-comp", usage: comp, thread_token_usage: threadAfterComp }, now - 2998);
+  event("event_msg", { type: "token_count", info: {
+    total_token_usage: req1,
+    last_token_usage: { input_tokens: 0, cached_input_tokens: 0, output_tokens: 0, reasoning_output_tokens: 0, total_tokens: 53321 },
+    last_usage_includes_reasoning: true,
+  } }, now - 2990);
+  event("token_usage_record", { thread_id: RAW, response_id: "r2", usage: req2, thread_token_usage: threadAfterReq2 }, now - 2000);
+  event("event_msg", { type: "token_count", info: { total_token_usage: tcAfterReq2, last_token_usage: req2, last_usage_includes_reasoning: true } }, now - 1995);
+
+  assert.equal(telemetry.history().tokens.total, 1050 + 4100 + 640);
+  assert.equal(telemetry.query.usage({ period: "today", view: "summary" }).usageRecordsByScope.request, 3);
+  assert.equal(telemetry.query.usage({ period: "today", view: "summary" }).usageRecordsByScope["counter-delta"], undefined);
+
+  // Already-persisted duplicates and phantom compaction rows from older DBs are deduplicated on read
+  // while non-duplicate legacy counter-deltas remain intact.
+  const restored = createTelemetry({ now: () => now });
+  const sid = fingerprint("codex", RAW);
+  restored.record({ id: fingerprint("req-1"), sessionId: sid, agent: "codex", client: "codex-desktop",
+    source: "codex-rollout", scope: "request", at: now - 2000, tokens: { input: 600, cached: 500, output: 40, total: 640 } }, { restore: true });
+  restored.record({ id: fingerprint("dup-1"), sessionId: sid, agent: "codex", client: "codex-desktop",
+    source: "codex-rollout", scope: "counter-delta", quotaCounter: "delta", at: now - 1995,
+    tokens: { input: 600, cached: 500, output: 40, total: 640 } }, { restore: true });
+  restored.record({ id: fingerprint("phantom-1"), sessionId: sid, agent: "codex", client: "codex-desktop",
+    source: "codex-rollout", scope: "counter-delta", quotaCounter: "delta", at: now - 1500,
+    tokens: { input: 0, cached: 0, output: 0, total: 53321 } }, { restore: true });
+  restored.record({ id: fingerprint("legacy-1"), sessionId: fingerprint("codex", "legacy-only"), agent: "codex", client: "codex-cli",
+    source: "codex-rollout", scope: "counter-delta", quotaCounter: "delta", at: now - 1000,
+    tokens: { input: 100, cached: 0, output: 20, total: 120 } }, { restore: true });
+  assert.equal(restored.query.usage({ period: "today", view: "summary" }).tokens.total, 760);
+  assert.deepEqual(restored.query.usage({ period: "today", view: "summary" }).usageRecordsByScope, { request: 1, "counter-delta": 1 });
+});

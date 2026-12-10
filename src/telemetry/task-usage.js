@@ -38,7 +38,7 @@ function createTaskUsageQuery({ telemetry, getRegistrySnapshot, getLive, taskSto
     const queryMeta = { filters: queryFilters({ ...args, client }), ...(queryWindow ? { coverage: queryWindow.coverage } : {}) };
     const unknown = (reason, extra) => ({ status: "ok", attribution: "unknown", scope, asOf: iso(at), localAsOf: clock.now, ...queryMeta,
       ...(queryWindow ? { coverage: { ...queryWindow.coverage, state: "no_attributed_records", earliestMatching: null, latestMatching: null,
-        local: { ...queryWindow.coverage.local, latestMatching: null } } } : {}),
+        local: { ...queryWindow.coverage.local, earliestMatching: null, latestMatching: null } } } : {}),
       reason, ...extra });
     if (args.task_id && (!task || (task.kind && scope !== "project"))) return unknown("No matching delegation record.");
     if (task && !task.kind && !task.turnId && !task.nativeEvidence?.accepted && !args.turn_id && !["interval", "session", "project"].includes(scope)) {
@@ -74,8 +74,9 @@ function createTaskUsageQuery({ telemetry, getRegistrySnapshot, getLive, taskSto
       return {
         status: "ok", scope, asOf: iso(at), localAsOf: clock.now, ...queryMeta,
         ...(queryWindow ? { coverage: { ...queryWindow.coverage, earliestMatching: iso(earliestMatching), latestMatching: iso(sampledAt),
-          local: { ...queryWindow.coverage.local, latestMatching: clock.format(sampledAt)?.local ?? null } } } : {}),
-        ...extra, lastUsageAt: iso(sampledAt),
+          local: { ...queryWindow.coverage.local, earliestMatching: clock.format(earliestMatching)?.local ?? null,
+            latestMatching: clock.format(sampledAt)?.local ?? null } } } : {}),
+        ...extra, lastUsageAt: iso(sampledAt), localLastUsageAt: clock.format(sampledAt)?.local ?? null,
         usageRecords: rows.length, tokens, sources, cacheHitRate: cacheRate, cacheCoverage, apiEquivalent: usageReference(rows),
         totalExcludingCachedInput: completeCache && tokens.total >= tokens.cached ? tokens.total - tokens.cached : null,
         reportedTotalMinusInputAndOutput: completeTotals ? tokens.total - tokens.input - tokens.output : null,

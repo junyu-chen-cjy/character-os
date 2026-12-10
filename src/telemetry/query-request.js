@@ -32,4 +32,9 @@ function requestedQuotaWindow(request) {
   return { pool, window: weekly ? "weekly" : "short", ...(plan ? { plan } : {}) };
 }
 
-module.exports = { explicitUsageRange, requestedQuotaWindow };
+function explicitCalendarOrRollingPeriod(request) {
+  const text = String(request || "");
+  return /滚动|滾動|\brolling(?:[_\s-]*7d|[_\s-]+(?:7|seven)\s*days?)?\b|自然周|自然週|日历|日曆|\bcalendar[_\s-]*week\b|(?:最近|过去|過去|近)\s*(?:7|七|30|三十)\s*天|\b(?:last|past)\s+(?:7|30)\s+days?\b/i.test(text);
+}
+
+module.exports = { explicitUsageRange, requestedQuotaWindow, explicitCalendarOrRollingPeriod };

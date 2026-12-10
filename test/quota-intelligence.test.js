@@ -84,8 +84,10 @@ test("extrapolates only settled same-account usage in the actual weekly window a
   assert.equal(report.usage.apiEquivalent.unpricedRecords, 1);
   assert.deepEqual(report.coverage.excluded, { unresolvedCounterBoundary: 1, unverifiedAccount: 1 });
   assert.equal(report.projection.fullWindowTokens.estimate, 848000);
+  assert.equal(report.projection.fourWeekTokens.estimate, 3392000);
+  assert.equal(report.projection.fourWeekPricedUSD.estimate, Number((report.projection.fullWindowPricedUSD.estimate * 4).toPrecision(4)));
   assert.equal(report.projection.monthlyWindows, 30 / 7);
-  assert.ok(report.projection.monthlyPricedUSD.estimate > report.projection.fullWindowPricedUSD.estimate);
+  assert.ok(report.projection.monthlyPricedUSD.estimate > report.projection.fourWeekPricedUSD.estimate);
   const tools = createTelemetryTools({ telemetry, getQuotaAnalysis: runtime.report, getQuotaWindow: runtime.resolveWindow });
   const result = await tools.query_telemetry_history.prepareConfirmation({ period: "quota_window", pool: "codex", window: "weekly", plan: "plus", view: "summary" });
   assert.equal(result.quotaWindow.from, report.window.from);
