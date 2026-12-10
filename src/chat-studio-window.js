@@ -467,8 +467,8 @@ function createChatStudioWindow({
     const targetId = (typeof payload === "object" && payload?.sessionId) || selectedSessionId;
     chatService.setSessionMemory(enabled, { sessionId: targetId });
   });
-  handle("select-model", (id) => chatService.selectModel(id));
-  handle("set-effort", (payload) => chatService.setModelEffort(payload));
+  handle("select-model", (payload) => chatService.selectModel(payload?.id || payload, payload?.sessionId || selectedSessionId || undefined));
+  handle("set-effort", (payload) => chatService.setModelEffort({ ...payload, sessionId: payload?.sessionId || selectedSessionId || undefined }));
   handle("save-model", (model) => chatService.saveModel(model));
   handle("delete-model", (payload) => chatService.deleteModel(payload));
   handle("default-model", (id) => chatService.setDefaultModel(id));

@@ -19,6 +19,14 @@ const textOf = p => (Array.isArray(p.content) ? p.content : [])
   .filter(v => v?.type === (p.role === "user" ? "input_text" : "output_text"))
   .map(v => typeof v.text === "string" ? v.text : "").join("\n").slice(0, 64_000);
 
+function codexTerminalStatus(event, error) {
+  if (event === "turn_aborted") return "interrupted";
+  if (!error) return "completed";
+  const code = error.codex_error_info ?? error.codexErrorInfo;
+  return typeof code === "string" && ["usagelimitexceeded", "quotaexceeded"].includes(code.replaceAll("_", "").toLowerCase())
+    ? "quota_exhausted" : "failed";
+}
+
 // Only structural events and user/final-assistant text go into the result.
 // No tool contents, progress messages, or reasoning are returned.
 function projectTurns(lines, id, meta, limit, { excerptScope = "both", turnId } = {}) {
@@ -60,7 +68,9 @@ function projectTurns(lines, id, meta, limit, { excerptScope = "both", turnId } 
       if (!turn) continue;
       turn.startedAt ??= dateMs(p.started_at, null);
       turn.completedAt = dateMs(p.completed_at, at);
-      turn.status = p.type === "task_complete" ? "completed" : "interrupted";
+      turn.status = codexTerminalStatus(p.type, p.error);
+      if (turn.status === "quota_exhausted") turn.error = "Codex reported a usage limit for this turn.";
+      if (turn.status === "failed") turn.error = "Codex reported an error for this turn.";
       if (includeAnswer && selected(turn) && turn.status === "completed" && typeof p.last_agent_message === "string") {
         turn.answer = p.last_agent_message.slice(0, 64_000);
       }
@@ -169,4 +179,4 @@ function createCodexRolloutReader({ profiles = loadCodexProfiles(), now = Date.n
   return { read, recent };
 }
 
-module.exports = { createCodexRolloutReader };
+module.exports = { createCodexRolloutReader, codexTerminalStatus };

@@ -77,8 +77,8 @@
       stopGeneration: (sessionId) => call("stop", { sessionId }),
 
       // Models & Capabilities
-      selectModel: (id) => call("select-model", id),
-      setReasoningEffort: (id, effort) => call("set-effort", { id, effort }),
+      selectModel: (id, sessionId) => call("select-model", { id, sessionId }),
+      setReasoningEffort: (id, effort, sessionId) => call("set-effort", { id, effort, sessionId }),
       saveModelProfile: (profile) => call("save-model", profile),
       deleteModelProfile: (id) => call("delete-model", { id, confirmed: true }),
       setDefaultModel: (id) => call("default-model", id),

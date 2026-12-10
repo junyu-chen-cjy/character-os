@@ -1,7 +1,7 @@
 "use strict";
 
 const { randomUUID } = require("node:crypto");
-const { count, fingerprint, label, tokenCounts, estimateVisibleTokens, sourceMetric } = require("./core");
+const { count, fingerprint, label, projectFromPath, tokenCounts, estimateVisibleTokens, sourceMetric } = require("./core");
 
 function chatUsage(usage) {
   if (!usage || typeof usage !== "object") return null;
@@ -15,9 +15,9 @@ function chatUsage(usage) {
   return Object.values(tokens).some(value => value !== null) ? tokens : null;
 }
 
-function createCharacterObserver(telemetry, { sessionId, model, effort, retry: userRetry = false }) {
+function createCharacterObserver(telemetry, { sessionId, project, model, effort, retry: userRetry = false }) {
   const meta = { sessionId: fingerprint("character", sessionId), model, effort,
-    agent: "character", client: "character-os" };
+    ...projectFromPath(project), agent: "character", client: "character-os" };
 
   return {
     start({ retry = false } = {}) {

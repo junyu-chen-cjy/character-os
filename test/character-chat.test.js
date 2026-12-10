@@ -9,6 +9,9 @@ const { test } = require("node:test");
 const { pathToFileURL } = require("node:url");
 const { parseEndpoint, streamReply } = require("../src/chat-provider");
 const { createChatWindow } = require("../src/chat-window");
+const { createChatService } = require("../src/chat-service");
+const { digest } = require("../src/agent-integration/dispatch-authorization");
+const { projectFromPath } = require("../src/telemetry/core");
 
 function event(delta) {
   return `data: ${JSON.stringify({ choices: [{ delta: { content: delta } }] })}\r\n\r\n`;
@@ -163,6 +166,70 @@ test("stops generation, restores chat history, and never returns the saved key",
 });
 
 const sseFrame = data => `data: ${JSON.stringify(data)}\n\n`;
+
+test("chat choices persist independently and background projects keep their approved provider and effort", async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "character-chat-models-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const requests = [];
+  const records = [];
+  t.mock.method(globalThis, "fetch", async (url, req) => {
+    requests.push({ url: String(url), ...JSON.parse(req.body) });
+    return new Response(streamOf(event("fixture reply") + "data: [DONE]\n\n"));
+  });
+  const open = () => createChatService({
+    app: { getPath: () => directory },
+    telemetry: { session() {}, visible() {}, record: row => records.push(row) },
+  });
+  const service = open();
+  const defaults = { systemPrompt: "", apiKey: "", clearKey: false };
+  const alpha = service.saveModel({ ...defaults, baseUrl: "https://alpha.example/v1", model: "gpt-6-fixture-a" });
+  const beta = service.saveModel({ ...defaults, baseUrl: "https://beta.example/v1", model: "gpt-6-fixture-b" });
+  const snap = (s, id) => s.buildStudioSnapshot({ selectedSessionId: id, renderedCache: new Map(),
+    markdownRenderer: { render: text => text } });
+  async function send(s, id, msg) {
+    s.send(msg, { sessionId: id });
+    for (let i = 0; s.isGenerating() && i < 100; i++) await new Promise(resolve => setImmediate(resolve));
+    assert.equal(s.isGenerating(), false);
+  }
+
+  const first = service.create();
+  service.setModelEffort({ id: alpha.id, effort: "high", sessionId: first.id });
+  await send(service, first.id, "first chat context");
+  const second = service.create();
+  service.selectModel(beta.id, second.id);
+  service.setModelEffort({ id: beta.id, effort: "low", sessionId: second.id });
+  await send(service, second.id, "second chat context");
+  assert.equal(snap(service, first.id).model.effort, "high");
+  assert.equal(snap(service, second.id).model.effort, "low");
+
+  service.selectModel(beta.id, first.id);
+  await send(service, first.id, "continue first chat");
+  assert.equal(requests.at(-1).model, beta.model);
+  assert.ok(requests.at(-1).messages.some(m => m.content === "first chat context"));
+  assert.ok(!requests.at(-1).messages.some(m => m.content === "second chat context"));
+  service.setDefaultModel(beta.id);
+  const restarted = open();
+  assert.equal(snap(restarted, second.id).model.effort, "low");
+  assert.equal(snap(restarted, restarted.create().id).model.id, beta.id);
+  const binding = (profile, effort) => ({ profileId: profile.id, effort,
+    identity: digest([profile.id, profile.baseUrl, profile.model, effort]) });
+  const one = binding(alpha, "high");
+  const two = binding(beta, "low");
+  const plan = (profile, sessionId, project, marker) => restarted.planBackgroundGoal({ profile, sessionId, project,
+    messages: [{ role: "user", content: marker }], maxOutputTokens: 200 });
+  await Promise.all([plan(one, first.id, "/fixture/alpha", "plan one"), plan(two, second.id, "/fixture/beta", "plan two")]);
+  for (const [expected, label, effort] of [[alpha, "one", "high"], [beta, "two", "low"]]) {
+    const call = requests.find(r => r.messages.some(m => m.content === `plan ${label}`));
+    assert.equal(call.url, `${expected.baseUrl}/chat/completions`);
+    assert.equal(call.model, expected.model);
+    assert.equal(call.reasoning_effort, effort);
+  }
+  assert.ok(records.some(row => row.projectId === projectFromPath("/fixture/alpha").projectId && row.model === alpha.model));
+  assert.ok(records.some(row => row.projectId === projectFromPath("/fixture/beta").projectId && row.model === beta.model));
+  restarted.saveModel({ ...defaults, id: alpha.id, baseUrl: "https://changed.example/v1", model: alpha.model });
+  await assert.rejects(plan(one, first.id, "/fixture/alpha", "wrong destination"), /endpoint changed/);
+  assert.ok(!requests.some(r => r.url.includes("changed.example")));
+});
 
 test("chat continues to receive separated stream phases while hidden or switched away", { timeout: 3000 }, async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "character-chat-progress-"));

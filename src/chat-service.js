@@ -596,6 +596,7 @@ function createChatService({
       createdAt: now,
       updatedAt: now,
       ...(temporary ? { temporary: true, memoryDisabled: true } : (memoryDisabled ? { memoryDisabled: true } : {})),
+      modelSelection: modelSelection(activeProfile(null)),
       messages: [],
     };
   }
@@ -760,6 +761,7 @@ function createChatService({
       updatedAt: now,
       ...(source.temporary ? { temporary: true, memoryDisabled: true } : {}),
       ...(source.memoryDisabled ? { memoryDisabled: true } : {}),
+      modelSelection: source.modelSelection || modelSelection(activeProfile(source)),
       parentSessionId: source.id,
       branchedFromMessageId: upToMessageId || getMessageId(source.messages[cutoffIdx]),
       messages: clonedMessages,
@@ -789,21 +791,31 @@ function createChatService({
     }
   }
 
-  function activeProfile() {
+  function activeProfile(session = findSession(getSelectedId())) {
     ensureLoaded();
-    return settings.profiles.find((p) => p.id === settings.selectedId) || DEFAULT_PROFILE;
+    const selected = session?.modelSelection;
+    const profile = settings.profiles.find(p => p.id === selected?.id);
+    if (profile) return EFFORTS.has(selected.effort) ? { ...profile, effort: selected.effort } : profile;
+    return selected?.id ? DEFAULT_PROFILE : settings.profiles.find(p => p.id === settings.defaultId) || DEFAULT_PROFILE;
+  }
+
+  function modelSelection(profile) {
+    return profile.id ? { id: profile.id, effort: profile.effort || "" } : undefined;
   }
 
   function goalPlannerProfile(profile) {
-    return { model: profile.model, effort: profile.effort || "", host: new URL(parseEndpoint(profile.baseUrl)).host,
+    return { profileId: profile.id, model: profile.model, effort: profile.effort || "", host: new URL(parseEndpoint(profile.baseUrl)).host,
       identity: digest([profile.id, profile.baseUrl, profile.model, profile.effort || ""]) };
   }
 
-  async function planBackgroundGoal({ profile: approved, sessionId, messages, maxOutputTokens, signal }) {
+  async function planBackgroundGoal({ profile: approved, sessionId, project, messages, maxOutputTokens, signal }) {
     // The credential stays inside ChatService. A profile switch cannot move project data to another endpoint.
-    const profile = activeProfile();
-    if (goalPlannerProfile(profile).identity !== approved.identity) throw new ChatError("The approved planning profile changed.");
-    const observer = telemetry && createCharacterObserver(telemetry, { sessionId, model: profile.model, effort: profile.effort });
+    ensureLoaded();
+    const profile = settings.profiles.filter(p => !approved.profileId || p.id === approved.profileId)
+      .map(p => ({ ...p, effort: approved.effort || "" }))
+      .find(p => goalPlannerProfile(p).identity === approved.identity);
+    if (!profile) throw new ChatError("The approved planning profile was deleted or its model or endpoint changed.");
+    const observer = telemetry && createCharacterObserver(telemetry, { sessionId, project, model: profile.model, effort: profile.effort });
     let usage = null;
     const result = await streamReply({
       endpoint: parseEndpoint(profile.baseUrl), apiKey: decryptKey(profile), model: profile.model, reasoningEffort: profile.effort,
@@ -866,16 +878,23 @@ function createChatService({
     return publicProfileWithKeyStatus(profile);
   }
 
-  function selectModel(id) {
-    ensureLoaded();
+  function selectModel(id, sessionId = getSelectedId()) {
     const profile = savedProfile(id);
-    persistProfiles({ ...settings, selectedId: profile.id });
+    const target = sessionId ? findSession(sessionId) : create();
+    if (!target) throw new ChatError("Chat not found.");
+    if (target.modelSelection?.id !== profile.id) {
+      updateSessionInPlace({ ...target, modelSelection: modelSelection(profile) });
+      notifyChanged("session-model-updated", { sessionId: target.id });
+    }
     return publicProfileWithKeyStatus(profile);
   }
 
-  function setModelEffort({ id, effort } = {}) {
+  function setModelEffort({ id, effort, sessionId = getSelectedId() } = {}) {
     ensureLoaded();
-    const target = id ? savedProfile(id) : savedProfile(settings.selectedId);
+    const session = sessionId ? findSession(sessionId) : create();
+    if (!session) throw new ChatError("Chat not found.");
+    const target = activeProfile(session);
+    if (!target.id || (id && id !== target.id)) throw new ChatError("The chat's selected model changed.");
     const nextEffort = typeof effort === "string" ? effort.trim() : "";
     if (!EFFORTS.has(nextEffort)) throw new ChatError("Unsupported reasoning effort.");
     const supported = getSupportedReasoningEfforts(target);
@@ -883,8 +902,8 @@ function createChatService({
       throw new ChatError("This model does not support the requested reasoning effort.");
     }
     const updated = { ...target, effort: nextEffort };
-    const profiles = settings.profiles.map((p) => (p.id === target.id ? updated : p));
-    persistProfiles({ ...settings, profiles });
+    updateSessionInPlace({ ...session, modelSelection: modelSelection(updated) });
+    notifyChanged("session-model-updated", { sessionId: session.id });
     return publicProfileWithKeyStatus(updated);
   }
 
@@ -1811,6 +1830,7 @@ function createChatService({
         memoryContextPrompt,
         turnContext: {
           sessionId: session.id,
+          characterModel: { model: profile.model, effort: profile.effort || null, source: "current chat request" },
           agentReference,
           autonomousRequested: autonomous,
           goalPlanner: autonomous ? goalPlannerProfile(profile) : null,
@@ -1985,7 +2005,7 @@ function createChatService({
       if (response) return appendLocalExchange(existing, text.trim(), response);
     }
 
-    const profile = activeProfile();
+    const profile = activeProfile(existing);
     if (!profile.baseUrl || !profile.model) throw new ChatError("Configure your model before sending.");
     const endpoint = parseEndpoint(profile.baseUrl);
     const apiKey = decryptKey(profile);
@@ -2004,6 +2024,7 @@ function createChatService({
     const contextMessages = [...previous.messages, message];
     const updatedSession = {
       ...previous,
+      modelSelection: modelSelection(profile),
       pendingPlan: undefined,
       archived: false,
       updatedAt: Date.now(),
@@ -2033,14 +2054,13 @@ function createChatService({
   } = {}) {
     ensureLoaded();
     if (active) throw new ChatError("Stop the current reply before sending another message.");
-    const profile = activeProfile();
+    const session = findSession(sessionId || history.selectedId);
+    if (!session || !session.messages.length) throw new ChatError("There is no earlier message to retry.");
+    const profile = activeProfile(session);
     if (!profile.baseUrl || !profile.model) throw new ChatError("Configure your model before sending.");
     const endpoint = parseEndpoint(profile.baseUrl);
     const apiKey = decryptKey(profile);
     const isRemoteEndpoint = !isLocalEndpointUrl(endpoint);
-
-    const session = findSession(sessionId || history.selectedId);
-    if (!session || !session.messages.length) throw new ChatError("There is no earlier message to retry.");
 
     let userIdx = -1;
     let replacedAssistant = null;
@@ -2113,14 +2133,14 @@ function createChatService({
     if (typeof text !== "string" || !text.trim() || text.length > 32000) {
       throw new ChatError("Enter a message of up to 32,000 characters.");
     }
-    const profile = activeProfile();
+    const session = findSession(sessionId || history.selectedId);
+    if (!session) throw new ChatError("Chat not found.");
+    const profile = activeProfile(session);
     if (!profile.baseUrl || !profile.model) throw new ChatError("Configure your model before sending.");
     const endpoint = parseEndpoint(profile.baseUrl);
     const apiKey = decryptKey(profile);
     const isRemoteEndpoint = !isLocalEndpointUrl(endpoint);
 
-    const session = findSession(sessionId || history.selectedId);
-    if (!session) throw new ChatError("Chat not found.");
     const idx = session.messages.findIndex((m) => getMessageId(m) === messageId && m.role === "user");
     if (idx < 0) throw new ChatError("User message not found.");
 
@@ -2205,7 +2225,7 @@ function createChatService({
         ...(liveMemFeedback ? { memoryFeedback: liveMemFeedback } : {}),
       });
     }
-    const activePub = publicProfileWithKeyStatus(activeProfile());
+    const activePub = publicProfileWithKeyStatus(activeProfile(session));
     const q = String(historyQuery || "").toLowerCase();
     return {
       revision,
@@ -2333,7 +2353,7 @@ function createChatService({
     const tempList = Array.from(temporarySessions.values()).filter(matchesQuery).map(mapSessionMeta);
     const persistentFiltered = history.sessions.filter(matchesQuery).map(mapSessionMeta);
 
-    const activePub = publicProfileWithKeyStatus(activeProfile());
+    const activePub = publicProfileWithKeyStatus(activeProfile(targetSession));
     const identity = memoryCore ? memoryCore.getIdentity() : null;
     const memSummary = memoryCore ? memoryCore.getSummary({ isRemoteEndpoint: false }) : null;
     let sessionMemories = [];

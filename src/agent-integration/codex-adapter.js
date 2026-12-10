@@ -12,7 +12,7 @@ const { isPersistedCodexTranscript } = require("../codex-session-persistence");
 const { CODEX_THREAD_ID_RE } = require("../codex-thread-id");
 const { comparable, matchesModel, normalizeEffort } = require("./model-selection");
 const { foregroundRequired } = require("./execution-preference");
-const { createCodexRolloutReader } = require("./codex-rollout-turns");
+const { createCodexRolloutReader, codexTerminalStatus } = require("./codex-rollout-turns");
 const { sameProject } = require("./task-deliverables");
 const { isCodexDesktopSession } = require("../../hooks/codex-originator");
 const { classifySessionMeta, ROLE_SUBAGENT } = require("../../hooks/codex-subagent-fields");
@@ -285,17 +285,15 @@ async function readCodexTurns(threadId, limit = 3, {
     const items = turn.items || [];
     const user = items.find(i => i.type === "userMessage");
     const answer = items.findLast(i => i.type === "agentMessage" && (!i.phase || i.phase === "final_answer"));
-    const errorCode = turn.error?.codexErrorInfo;
     const marker = markers.get(turn.id);
     const fallback = combined.get(turn.id);
     let status = turn.status;
     if (status === "interrupted") {
       status = fallback?.completedAt ? fallback.status
-        : marker?.type === "task_complete" ? "completed" : marker?.type === "turn_aborted" ? "interrupted" : "unknown";
+        : marker ? codexTerminalStatus(marker.type, marker.error) : "unknown";
     }
-    if (status === "failed" && (errorCode === "usageLimitExceeded" || errorCode === "quotaExceeded")) {
-      status = "quota_exhausted";
-    }
+    if (status === "failed" && turn.error) status = codexTerminalStatus("task_complete", turn.error);
+    if (status === "completed" && ["quota_exhausted", "failed"].includes(fallback?.status)) status = fallback.status;
     combined.set(turn.id, {
       ...fallback, source: fallback ? "codex-app-server+rollout" : "codex-app-server",
       turnId: turn.id, status, startedAt: typeof turn.startedAt === "number" ? turn.startedAt * 1000 : fallback?.startedAt ?? null,
@@ -310,7 +308,7 @@ async function readCodexTurns(threadId, limit = 3, {
             && /^(?:mcp__)?(?:computer[_-]use|cua|cua_repl)(?:__|$)/i.test(item.server || "")) return ["computer_use"];
         return [];
       }))],
-      error: turn.error?.message || "",
+      error: fallback?.error || (status === "quota_exhausted" ? "Codex reported a usage limit for this turn." : turn.error?.message || ""),
       prompt: (user?.content || []).filter(c => c.type === "text").map(c => c.text).join("\n") || fallback?.prompt || "",
       answer: fallback?.answer || answer?.text || (typeof marker?.last_agent_message === "string" ? marker.last_agent_message : ""),
     });

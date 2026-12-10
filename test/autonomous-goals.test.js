@@ -58,7 +58,7 @@ function fixture({ write = true, oneSession = false, simulate, observe, dispatch
             verdict: outcome?.blocked ? "blocked" : outcome?.issues ? "issues" : "pass", checked: ["README.md"],
             reason: outcome?.blocked ? "The reviewer cannot launch a browser in its sandbox." : undefined,
             checks: outcome?.blocked ? [] : ["Checked the actual deliverable"],
-            findings: outcome?.issues ? [{ path: "README.md", excerpt: "Run example", issue: "The example omits a required argument." }] : [] }) : "Work result" });
+            findings: outcome?.issues ? [{ path: "README.md", excerpt: "Run example", issue: "The example omits a required argument." }] : [] }) : (outcome?.report ?? "Work result") });
         return { status: "ok", taskId: task.taskId };
       },
     },
@@ -193,6 +193,30 @@ test("project coordination plans a new working turn for missing evidence and han
   assert.match(f.requests[2].message, /Specific instruction 3/);
   assert.equal(finished.planning.reportedTokens, 600);
   assert.equal(finished.projectEvidence.checkpoint, "commit");
+});
+
+test("an exhausted native turn can pass changed files to review without replaying the write", async () => {
+  let exists = false;
+  const planning = [];
+  const f = fixture({ project: { modelRequests: 2, modelTokens: 36_000 },
+    observe: async () => exists ? snapshot : { ...snapshot, files: { "README.md": { state: "absent" } } },
+    simulate: (_args, goal) => {
+      if (goal.action.purpose !== "work") return;
+      exists = true;
+      return { stage: "quota_exhausted", report: "" };
+    },
+    planRound: async ({ messages }) => {
+      planning.push(JSON.parse(messages[1].content));
+      return { content: '{"instruction":"Inspect the verified project files"}' };
+    },
+  });
+  f.approve();
+  await f.start();
+  const done = await f.runUntil(goal => goal.stage === "completed");
+  assert.equal(done.steps[0].evidence, "quota_exhausted_with_local_files");
+  assert.deepEqual(f.requests.map(i => [i.purpose, i.taskDetails.access]), [["work", "write"], ["review", "read_only"]]);
+  assert.equal(planning[1].priorTurn.report, null);
+  assert.match(planning[1].issue, /usage limit/);
 });
 
 test("project quota waits for all exhausted windows and refreshes before spending on a planning call", async () => {

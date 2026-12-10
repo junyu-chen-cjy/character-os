@@ -2114,6 +2114,7 @@
     hdr.textContent = t("modelMenuHeader");
     frag.append(hdr);
 
+    const targetSessionId = state.selectedId;
     for (const m of state.models || []) {
       const item = document.createElement("button");
       item.type = "button";
@@ -2129,7 +2130,7 @@
       item.append(left, right);
       item.addEventListener("click", async () => {
         closeAllPopovers();
-        await runAction(() => client.selectModel(m.id));
+        await runAction(() => client.selectModel(m.id, targetSessionId));
       });
       frag.append(item);
     }
@@ -2382,7 +2383,7 @@
 
   el("topbar-effort").addEventListener("change", (e) => {
     if (!state?.model?.id) return;
-    void runAction(() => client.setReasoningEffort(state.model.id, e.target.value));
+    void runAction(() => client.setReasoningEffort(state.model.id, e.target.value, state.selectedId));
   });
 
   el("btn-setup-configure").addEventListener("click", () => {
@@ -2978,7 +2979,7 @@
       return;
     }
     const savedId = res?.data?.id || input.id || state?.model?.id || "";
-    if (savedId) await client.selectModel(savedId);
+    if (savedId) await client.selectModel(savedId, state?.selectedId);
     closeModelModal();
   });
 

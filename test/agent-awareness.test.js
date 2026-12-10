@@ -17,6 +17,24 @@ const at = 1796835972000;
 const sid = "01982292-19e8-7481-aecc-be8e16424770";
 const turnId = "01982292-19e8-7481-aecc-be8e16424771";
 
+test("a Codex rollout limit remains exhausted even when App Server labels its terminal marker completed", async t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "character-native-quota-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const day = path.join(home, "sessions", "2026", "12", "09");
+  fs.mkdirSync(day, { recursive: true });
+  fs.writeFileSync(path.join(day, `rollout-2026-12-09T17-00-00-${sid}.jsonl`), [
+    { type: "session_meta", payload: { id: sid, originator: "Codex Desktop" } },
+    { type: "event_msg", payload: { type: "task_complete", turn_id: turnId, last_agent_message: null,
+      error: { codex_error_info: "usage_limit_exceeded", message: "Native usage limit" } } },
+  ].map(row => JSON.stringify({ timestamp: new Date(at).toISOString(), ...row })).join("\n") + "\n");
+  const source = createCodexRolloutReader({ profiles: [{ home }], now: () => at });
+  const [turn] = await readCodexTurns(sid, 1, { readLocal: source.read,
+    query: async () => ({ status: "ok", result: { data: [{ id: turnId, status: "completed", items: [] }] } }) });
+  assert.equal(turn.status, "quota_exhausted");
+  assert.match(turn.error, /usage limit/);
+  assert.equal(turn.answer, "");
+});
+
 test("a failed Codex App Server read uses the verified rollout and returns final text and native counter", async t => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "character-native-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));

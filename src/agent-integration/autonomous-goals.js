@@ -154,9 +154,16 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
       scope.wakeCodex && "May wake the exact Codex conversation.",
     ];
     if (scope.planner) {
+      const plannerLabel = [scope.planner.model, scope.planner.effort, scope.planner.host].filter(Boolean).join(" · ");
       lines.push(say(
-        `协调模型 ${scope.planner.model} · ${scope.planner.host}，最多 ${modelRequests} 次请求，${modelTokens} Token 预算。发送目标、文件元数据、步骤及额度状态${shareReport ? "，可附通过敏感内容检查的短报告" : ""}。`,
-        `Planner ${scope.planner.model} · ${scope.planner.host}. Up to ${modelRequests} requests, ${modelTokens} token budget. Receives the goal, file metadata, step and quota state${shareReport ? ", and bounded reports that pass the sensitive-data check" : ""}.`));
+        `协调模型 ${plannerLabel}，最多 ${modelRequests} 次请求，${modelTokens} Token 预算。发送目标、文件元数据、步骤及额度状态${shareReport ? "，可附通过敏感内容检查的短报告" : ""}。`,
+        `Planner ${plannerLabel}. Up to ${modelRequests} requests, ${modelTokens} token budget. Receives the goal, file metadata, step and quota state${shareReport ? ", and bounded reports that pass the sensitive-data check" : ""}.`));
+      if (parent?.scope.planner && parent.scope.planner.identity !== scope.planner.identity) {
+        const old = parent.scope.planner;
+        const oldLabel = [old.model, old.effort, old.host].filter(Boolean).join(" · ");
+        lines.push(say(`前一阶段使用 ${oldLabel}。批准后，本阶段按上方配置规划。`,
+          `The previous phase used ${oldLabel}. Approval binds this phase to the planner shown above.`));
+      }
       if (scope.localChecks) lines.push(say("允许只读运行本项目交付物的本地功能检查。", "Allow read-only local functional checks of the project deliverable."));
     }
     lines.push(say("Character OS 按执行偏好投递。下属 Agent 自行控制工具，项目检查只允许使用无界面工具。",
@@ -285,7 +292,7 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
     const planning = { ...old, requests: old.requests + 1, reservedTokens: old.reservedTokens + reservation, inFlight: true };
     store.update(goal.taskId, { planning });
     signal.throwIfAborted();
-    const response = await planRound({ profile: scope.planner, sessionId: goal.chatOrigin.sessionId,
+    const response = await planRound({ profile: scope.planner, sessionId: goal.chatOrigin.sessionId, project: scope.cwd,
       messages, maxOutputTokens: PLANNING_OUTPUT, signal });
     if (signal.aborted || !valid(store.get(goal.taskId))) return {};
     const tokens = response.usage?.total;
@@ -448,10 +455,13 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
     if (!task) return finish(goal, "blocked", "The claimed delegation is missing. No automatic retry.");
     if (task.stage === "unconfirmed") return finish(goal, "blocked", "Delivery acknowledgement is uncertain. Inspect the exact conversation.");
     if (task.stage === "cancelled") return finish(goal, "blocked", "The external delivery stopped before submission.");
-    if (retryable.has(task.stage)) return reroute(goal, action, task, task.error || `Native task ${task.stage}.`, task.stage === "quota_exhausted");
+    const quotaArtifact = task.stage === "quota_exhausted" && task.turnId && scope.planner && action.access === "write";
+    if (retryable.has(task.stage) && !quotaArtifact) {
+      return reroute(goal, action, task, task.error || `Native task ${task.stage}.`, task.stage === "quota_exhausted");
+    }
     const replyOnlyReview = task.client === "antigravity" && task.stage === "reply_observed" && action.purpose === "review"
       && action.access === "read_only" && task.turnId && task.result;
-    if (task.stage !== "completed" && !replyOnlyReview) {
+    if (task.stage !== "completed" && !replyOnlyReview && !quotaArtifact) {
       if (task.stage === "queued" && task.wake === "manual_wake_required" && !goal.waitingReason) {
         store.update(goal.taskId, { waitingReason: say(
           "Codex 已接收队列消息，原生回合尚未启动。可手动打开原会话，系统会继续观察。",
@@ -461,7 +471,7 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
       if (task.stage === "reply_observed") finish(goal, "blocked", "The worker replied without a trustworthy native completion signal.");
       return;
     }
-    if (!task.turnId || !task.result) return finish(goal, "blocked", "The corresponding native report is unavailable.");
+    if (!task.turnId) return finish(goal, "blocked", "The corresponding native turn is unavailable.");
     const current = await observe(scope.cwd, scope.verifyPaths);
     if (signal.aborted || !valid(store.get(goal.taskId))) return;
     if (!withinProjectScope(goal.baseline, current, scope.writePaths)
@@ -469,6 +479,11 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
       return finish(goal, "blocked", "Git checkpoint or working-tree changes exceed the approved scope, or files changed during review.");
     }
     const missing = scope.verifyPaths.filter(name => current.files[name]?.state !== "file" || !current.files[name].size);
+    const hasChangedFiles = scope.verifyPaths.some(name => !sameEvidence(goal.baseline.files[name], current.files[name]));
+    const artifactOnly = !missing.length && hasChangedFiles && (quotaArtifact
+      || (!task.result && scope.planner && action.purpose !== "review" && task.stage === "completed"));
+    if (quotaArtifact && !artifactOnly) return reroute(goal, action, task, task.error || "Codex quota was exhausted.", true);
+    if (!task.result && !artifactOnly) return finish(goal, "blocked", "The corresponding native report is unavailable.");
     if (action.purpose !== "review") {
       if (scope.planner && missing.length && goal.nextNumber < scope.budget.dispatches) {
         return store.update(goal.taskId, { purpose: "work", action: null, lastTaskId: task.taskId,
@@ -480,8 +495,12 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
       if (signal.aborted || !valid(store.get(goal.taskId))) return;
       return store.update(goal.taskId, { purpose: "review", action: null, reviewBaseline: current, workTaskId: task.taskId,
         lastTaskId: task.taskId, waitingReason: "", artifacts, outputs: scope.openablePaths,
+        ...(artifactOnly ? { lastAdjustment: quotaArtifact
+          ? "The native turn hit its usage limit after changing the required files. Verify the changed artifacts independently."
+          : "The native turn ended without a final report. Verify the changed artifacts independently." } : {}),
         changedPaths: scope.verifyPaths.filter(name => !sameEvidence(goal.baseline.files[name], current.files[name])),
-        steps: [...goal.steps, outcomeStep(action, task, "native_report_and_local_files")] });
+        steps: [...goal.steps, outcomeStep(action, task, quotaArtifact ? "quota_exhausted_with_local_files"
+          : artifactOnly ? "native_completion_and_local_files" : "native_report_and_local_files")] });
     }
     const review = parseReview(task.result, action, scope.verifyPaths);
     const steps = [...goal.steps, outcomeStep(action, task, review ? `review_${review.verdict}` : "unverified_review")];

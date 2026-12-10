@@ -306,7 +306,8 @@ function createChatWindow({
   });
   handle("stop", () => chatService.stop());
   handle("save-model", (model) => chatService.saveModel(model));
-  handle("select-model", (id) => chatService.selectModel(id));
+  handle("select-model", (payload) => chatService.selectModel(payload?.id || payload, payload?.sessionId));
+  handle("set-effort", (payload) => chatService.setModelEffort(payload));
   handle("default-model", (id) => chatService.setDefaultModel(id));
   handle("test-model", (input) => chatService.testModel(input));
   handle("delete-model", (payload) => chatService.deleteModel(payload));

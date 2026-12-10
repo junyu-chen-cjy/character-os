@@ -1129,7 +1129,9 @@ function renderModelPicker() {
   el("model-label").textContent = label;
   picker.ariaLabel = `${t("chatModelsHeading")} · ${label}`;
   picker.title = state.model.model ? `${label} · ${state.model.model}` : t("addModel");
-  const key = JSON.stringify([currentLang, state.model.id, state.defaultModelId, state.models.map(p => [p.id, p.name, p.model])]);
+  const sessionId = state.selectedId;
+  const key = JSON.stringify([currentLang, sessionId, state.model.id, state.model.effort, state.model.supportedEfforts,
+    state.defaultModelId, state.models.map(p => [p.id, p.name, p.model])]);
   if (key === modelOptionsKey) return;
   modelOptionsKey = key;
   const choices = state.models.map(profile => {
@@ -1142,7 +1144,7 @@ function renderModelPicker() {
     button.title = profile.model;
     if (selected) button.setAttribute("aria-current", "true");
     button.addEventListener("click", async () => {
-      if (await action(() => window.chat.selectModel(profile.id))) {
+      if (await action(() => window.chat.selectModel(profile.id, sessionId))) {
         setModelPickerOpen(false);
         messageInput.focus({ preventScroll: true });
       }
@@ -1154,6 +1156,20 @@ function renderModelPicker() {
     empty.className = "hint";
     empty.textContent = t("noModels");
     choices.push(empty);
+  }
+  if (state.model.supportedEfforts?.length) {
+    const profile = state.model;
+    const effort = document.createElement("select");
+    effort.setAttribute("aria-label", t("reasoningEffort"));
+    for (const value of ["", ...profile.supportedEfforts]) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = value || t("providerDefault");
+      effort.append(option);
+    }
+    effort.value = profile.effort || "";
+    effort.addEventListener("change", () => action(() => window.chat.setReasoningEffort(profile.id, effort.value, sessionId)));
+    choices.push(effort);
   }
   el("model-options").replaceChildren(...choices);
 }

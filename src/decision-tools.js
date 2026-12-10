@@ -59,7 +59,7 @@ function createDecisionTools({ context, store, registry, delegate, nudge, getLan
     return { client, session, model, effort, modelState, pools, quotaState, exclusions, preferences, status, limits };
   }
   async function routeWithEvidence(args, ctx = {}) {
-    const facts = await context.collect(args, { inspectModels: true });
+    const facts = await context.collect(args, { inspectModels: true, characterModel: ctx.characterModel });
     return { facts, routing: context.rank(facts, args, { useExperience: !ctx.chatMemoryDisabled }) };
   }
   function record({ facts, routing, goal, ctx, details = {} }) {
@@ -92,7 +92,7 @@ function createDecisionTools({ context, store, registry, delegate, nudge, getLan
   }
 
   add("get_decision_context", "Read bounded real decision context for a task. Includes native session and model evidence, current quota windows, measured telemetry, task stages and user preferences. This does not authorize action.",
-    route, [], args => context.collect(args, { inspectModels: true }));
+    route, [], (args, ctx) => context.collect(args, { inspectModels: true, characterModel: ctx?.characterModel }));
 
   add("recommend_agent", "Rank exact available desktop executors from native state, model evidence, quota and user preferences. Honor an explicit client/model/effort; return alternatives with reasons if unavailable. This never dispatches.",
     route, [], async (args, ctx) => {

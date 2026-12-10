@@ -43,7 +43,7 @@ function createDecisionContext({ registry, capabilities, models, getCharacterMod
   function quotaAdvisory(candidate, capability) {
     try { return getQuotaAdvisory?.({ ...candidate, pool: candidate.quotaPool, capability }) ?? []; } catch { return []; }
   }
-  async function collect(args = {}, { inspectModels = false, nativeSessions = false } = {}) {
+  async function collect(args = {}, { inspectModels = false, nativeSessions = false, characterModel } = {}) {
     const at = now();
     const projectPath = (args.project || "").trim();
     const [snapshot, clients] = await Promise.all([
@@ -118,7 +118,7 @@ function createDecisionContext({ registry, capabilities, models, getCharacterMod
     const samples = await Promise.resolve().then(() => getPerformance?.()).catch(() => []);
     const context = {
       observedAt: new Date(at).toISOString(), taskType: CAPABILITIES.includes(args.capability) ? args.capability : "coding", project: args.project || null,
-      checkpoint: checkpoint?.commit ? { ...checkpoint, source: "local Git read" } : null, characterModel: getCharacterModel?.() || null,
+      checkpoint: checkpoint?.commit ? { ...checkpoint, source: "local Git read" } : null, characterModel: characterModel || getCharacterModel?.() || null,
       authorization: "none until confirmed", runtimePaused: store.runtimeSettings().globalPaused === true,
       budget: LIMITS, candidates, tasks,
       performance: (samples || []).slice(0, 10), preferences, sources: ["agent-registry", "native-model-catalog-when-requested",
