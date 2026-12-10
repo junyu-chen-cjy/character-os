@@ -235,4 +235,7 @@ test("round and task consumption route to attribution before subscription capaci
   assert.equal(isTaskUsageRequest("How many tokens did that Codex run use?"), true);
   assert.equal(isTaskUsageRequest("比较项目使用的订阅长期等效容量"), false);
   assert.equal(isTaskUsageRequest("这项订阅每个百分点大概对应多少 Token？"), false);
+  assert.equal(isTaskUsageRequest("排除缓存后还剩多少？"), false);
+  assert.equal(isTaskUsageRequest("排除缓存后还剩多少？", { hasTurnReference: true }), true);
+  assert.equal(isTaskUsageRequest("What percentage of input was cached?", { hasTurnReference: true }), true);
 });

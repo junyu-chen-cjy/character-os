@@ -94,6 +94,35 @@ describe("Phase B1: chat-provider tool_calls streaming & Agent Core loop", () =>
     assert.equal(stepsLog[stepsLog.length - 1][0].status, "done");
   });
 
+  it("resumes an excerpt lookup with an explicit grant and discards pending approval narration", async () => {
+    let round = 0;
+    let visible = "";
+    let approvals = 0;
+    const result = await runAgentTurn({
+      messages: [{ role: "user", content: "Read their answer" }],
+      registry: { read_session_history: { name: "read_session_history", description: "Read an excerpt",
+        prepareConfirmation: () => ({ confirm: { action: "share_excerpt", message: "Native reply" } }),
+        execute: (_args, ctx) => ({ status: "ok", excerpt: ctx.confirmation.message }) } },
+      onDelta: text => { visible += text; },
+      onDiscardDelta: text => { visible = text; },
+      requestConfirmation: () => { approvals++; return true; },
+      streamReplyFn: async ({ messages, onDelta }) => {
+        if (++round === 1) {
+          onDelta("Waiting for approval.");
+          return { content: "Waiting for approval.", toolCalls: [{ id: "excerpt", function: { name: "read_session_history" } }] };
+        }
+        assert.equal(messages.at(-2).content, null);
+        assert.equal(messages.at(-1).tool_call_id, "excerpt");
+        assert.deepEqual(JSON.parse(messages.at(-1).content), { status: "ok", excerpt: "Native reply", excerptApproval: "granted" });
+        onDelta("Native reply");
+        return { content: "Native reply" };
+      },
+    });
+    assert.equal(approvals, 1);
+    assert.equal(visible, "Native reply");
+    assert.equal(result.text, "Native reply");
+  });
+
   it("falls back gracefully and flags toolsUnsupported when endpoint rejects tools", async () => {
     let calls = 0;
     const res = await runAgentTurn({

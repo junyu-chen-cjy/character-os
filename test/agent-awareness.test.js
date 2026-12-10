@@ -94,7 +94,9 @@ test("approved native excerpt is reusable only for the same text and chat", asyn
   const preview = await tool.prepareConfirmation({}, originalChat);
   assert.equal(preview.confirm.message, answer);
   assert.equal(tool.execute({}, { ...originalChat, confirmation: preview.confirm }).excerpt, answer);
-  assert.equal((await tool.prepareConfirmation({}, originalChat)).excerpt, answer);
+  const reused = await tool.prepareConfirmation({}, originalChat);
+  assert.equal(reused.excerpt, answer);
+  assert.equal(reused.excerptApproval, "granted");
   assert.ok((await tool.prepareConfirmation({}, { sessionId: "other" })).confirm);
   answer = "Changed response";
   assert.ok((await tool.prepareConfirmation({}, originalChat)).confirm);

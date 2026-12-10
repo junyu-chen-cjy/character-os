@@ -328,7 +328,8 @@ test("recent tool turns and user-supplied clarifications are kept without replay
     current,
   ];
   const wire = buildChatMessages(history, current, { remote: true });
-  assert.deepEqual(wire.map(item => item.role), ["user", "assistant", "assistant", "user", "assistant", "user"]);
+  assert.deepEqual(wire.map(item => item.role), ["system", "user", "assistant", "assistant", "user", "assistant", "user"]);
+  assert.equal(wire[2].content, "已了解。");
   const serialized = JSON.stringify(wire);
   assert.match(serialized, /250.*exact.*水鹤/);
   assert.doesNotMatch(serialized, /tool_calls|Private local|original native report/);

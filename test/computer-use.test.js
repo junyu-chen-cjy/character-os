@@ -48,6 +48,14 @@ async function use(task, name, args = {}) {
   return task.execute(name, args, { signal, confirmation: prepared.confirm, onStage() {} });
 }
 
+test("text entry requires a directive rather than an input metric", () => {
+  const { desktopIntent } = require("../src/computer-use/request-scope");
+  assert.equal(desktopIntent("其中普通输入占多少？"), null);
+  assert.equal(desktopIntent("How much of the input was cached?"), null);
+  assert.equal(desktopIntent("在 TextEdit 中输入 alpha").literal, "alpha");
+  assert.equal(desktopIntent("打开 TextEdit 并输入「乙」").literal, "乙");
+});
+
 test("one grant allows the current application's observation and verified input only", async () => {
   const f = fixture();
   const turn = f.computerUse.beginTurn({ endpoint, language: "en", goal: "Open Example and type “alpha” in its editor." });

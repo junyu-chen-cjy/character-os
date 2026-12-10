@@ -4,6 +4,19 @@ const MAX_REPLY_LENGTH = 256 * 1024;
 const MAX_EVENT_LENGTH = 2 * 1024 * 1024;
 const MAX_TOOL_ARGS_LENGTH = 64 * 1024;
 const MAX_REASONING_LENGTH = 1024 * 1024;
+const REPLY_CONTROL_PREFIXES = ["Recorded tool results from this turn (historical):", "<｜｜DSML｜｜", "</｜｜DSML｜｜"];
+
+function replyControlStart(text) {
+  return REPLY_CONTROL_PREFIXES.reduce((end, prefix) => {
+    const at = text.indexOf(prefix);
+    return at < 0 ? end : Math.min(end, at);
+  }, Infinity);
+}
+
+function answerText(text) {
+  const end = replyControlStart(text);
+  return Number.isFinite(end) ? text.slice(0, end).trimEnd() : text;
+}
 
 class ChatError extends Error {
   constructor(message, options = {}) {
@@ -184,20 +197,46 @@ async function requestReply({ endpoint, model, reasoningEffort, apiKey, messages
   if (!response.body) throw new ChatError("The model returned an empty response.");
   let replyText = "";
   let replyLength = 0;
+  let pendingText = "";
+  let suppressControlTail = false;
   let finishReason = null;
   let reasoningContent = "";
   let reportedReasoning = false;
   let reportedToolCallDelta = false;
   const toolCallsByIndex = new Map();
 
+  function publishText(value, streaming) {
+    if (!value) return;
+    replyText += value;
+    if (typeof onDelta === "function") onDelta(value);
+    publishTelemetry(telemetry, "output", { text: value, streaming });
+  }
+
   function append(content, streaming) {
     const value = visibleText(content);
     if (!value) return;
     replyLength += value.length;
     if (replyLength > MAX_REPLY_LENGTH) throw new ChatError("The reply exceeded the chat length limit.");
-    replyText += value;
-    if (typeof onDelta === "function") onDelta(value);
-    publishTelemetry(telemetry, "output", { text: value, streaming });
+    if (suppressControlTail) return;
+    const text = pendingText + value;
+    const end = replyControlStart(text);
+    if (Number.isFinite(end)) {
+      suppressControlTail = true;
+      pendingText = "";
+      publishText(text.slice(0, end).trimEnd(), streaming);
+      return;
+    }
+    // Hold only a possible control prefix across provider chunks.
+    let hold = 0;
+    for (const prefix of REPLY_CONTROL_PREFIXES) {
+      for (let length = Math.min(text.length, prefix.length - 1); length > hold; length--) {
+        if (!text.endsWith(prefix.slice(0, length))) continue;
+        hold = length;
+        break;
+      }
+    }
+    pendingText = hold ? text.slice(-hold) : "";
+    publishText(text.slice(0, text.length - hold), streaming);
   }
 
   function handleReasoning(part) {
@@ -318,9 +357,10 @@ async function requestReply({ endpoint, model, reasoningEffort, apiKey, messages
   }
 
   const toolCalls = finalizeToolCalls(toolCallsByIndex);
-  if (!replyLength && !toolCalls.length) throw new ChatError("The model returned no text.");
+  publishText(pendingText, !response.headers.get("content-type")?.includes("application/json"));
+  if (!replyText.trim() && !toolCalls.length) throw new ChatError("The model returned no text.");
   return { content: replyText, toolCalls, finishReason,
     ...(toolCalls.length && reasoningContent ? { reasoningContent } : {}) };
 }
 
-module.exports = { ChatError, parseEndpoint, streamReply };
+module.exports = { ChatError, parseEndpoint, streamReply, answerText };

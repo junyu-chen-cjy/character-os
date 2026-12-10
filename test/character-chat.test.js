@@ -250,6 +250,21 @@ test("DeepSeek reasoning stays outside visible deltas and is replayed only to th
   assert.ok(bodies.every(body => body.stream_options === undefined));
 });
 
+test("provider control trailers never reach the streamed or final answer", async t => {
+  const endings = [["Recorded tool results from this ", "turn (historical):\ninternal payload"],
+    ["</｜", "｜DSML｜｜ invoke>", "hidden tail"], ["<", "ordinary comparison"]];
+  let request = 0;
+  t.mock.method(globalThis, "fetch", async () => new Response(streamOf(
+    ["Visible.", ...endings[request++]].map(event).join("") + "data: [DONE]\n\n")));
+  for (const expected of ["Visible.", "Visible.", "Visible.<ordinary comparison"]) {
+    const deltas = [];
+    const reply = await streamReply({ endpoint: "https://api.deepseek.com/chat/completions", model: "fixture",
+      messages: [{ role: "user", content: "Test" }], onDelta: value => deltas.push(value) });
+    assert.equal(deltas.join(""), expected);
+    assert.equal(reply.content, expected);
+  }
+});
+
 test("multi-tool agent turn streams incremental patches and distinct phases via chat:stream", { timeout: 3000 }, async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "character-chat-multitool-"));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
@@ -348,21 +363,28 @@ test("a task-usage follow-up carries the clarification and pairs fresh read-only
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const requestBodies = [];
   let queries = 0;
+  const turn = { client: "codex", nativeSessionId: "fixture-session", nativeTurnId: "fixture-turn" };
   t.mock.method(globalThis, "fetch", async (_url, request) => {
     const body = JSON.parse(request.body);
     requestBodies.push(body);
     const tcp = requestBodies.length === 2 ? { tool_calls: [{ index: 0, id: "fresh-usage",
       function: { name: "get_task_usage", arguments: '{"scope":"current","client":"codex"}' } }] }
+      : requestBodies.length === 4 ? { tool_calls: [{ index: 0, id: "cache-breakdown",
+        function: { name: "get_task_usage", arguments: '{"scope":"turn"}' } }] }
       : { content: requestBodies.length === 1 ? "按单轮计算。" : "已记录 420 Token。" };
     return new Response(streamOf("data: " + JSON.stringify({ choices: [{ delta: tcp, finish_reason: "stop" }] })
       + "\n\ndata: [DONE]\n\n"), { headers: { "content-type": "text/event-stream" } });
   });
   const tool = (name, execute) => ({ name, execute, description: name, parameters: { type: "object" } });
   const chat = createChatService({ app: { getPath: () => dir }, toolsRegistry: {
-    get_task_usage: tool("get_task_usage", args => {
+    get_task_usage: tool("get_task_usage", (args, context) => {
       queries++;
-      assert.deepEqual(args, { scope: "current", client: "codex" });
-      return { status: "ok", tokens: { total: 420 } };
+      if (queries === 1) assert.deepEqual(args, { scope: "current", client: "codex" });
+      else {
+        assert.deepEqual(args, { scope: "turn" });
+        assert.deepEqual(context.agentReference, turn);
+      }
+      return { status: "ok", identity: turn, tokens: { total: 420 } };
     }),
     send_agent_message: tool("send_agent_message", () => assert.fail("read-only follow-up must not dispatch")),
   } });
@@ -384,4 +406,12 @@ test("a task-usage follow-up carries the clarification and pairs fresh read-only
   assert.equal(requestBodies[2].messages.at(-2).tool_calls[0].id, "fresh-usage");
   assert.equal(requestBodies[2].messages.at(-1).tool_call_id, "fresh-usage");
   assert.equal(chat.findSession(session.id).messages.at(-1).text, "已记录 420 Token。");
+  const breakdown = "剔除缓存输入后剩多少？";
+  chat.send(breakdown, { sessionId: session.id });
+  await idle();
+  assert.equal(queries, 2);
+  assert.equal(requestBodies[3].tool_choice.function.name, "get_task_usage");
+  assert.equal(requestBodies[3].messages[0].role, "system");
+  assert.match(requestBodies[3].messages[0].content, /Prior local tool evidence/);
+  assert.deepEqual(requestBodies[3].messages.slice(-3).map(m => m.content), [followup, "已记录 420 Token。", breakdown]);
 });

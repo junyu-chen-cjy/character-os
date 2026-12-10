@@ -247,12 +247,15 @@ function createTelemetryTools({ telemetry, getLive, getRegistrySnapshot, taskSto
   return Object.fromEntries(tools.map(item => [item.name, item]));
 }
 
-function isTaskUsageRequest(text) {
+function isTaskUsageRequest(text, { hasTurnReference = false } = {}) {
   if (/\bget_task_usage\b/i.test(text)) return true;
   if (/\bquery_quota_intelligence\b/i.test(text)) return false;
   const usage = /tokens?|用量|消耗|花了|耗了|耗费|耗費|资源成本|資源成本|用[了掉]|(?:占|用了).{0,10}多少|spent|consum(?:e|ption)|burn/i.test(text);
   const scope = /任务|任務|回合|会话|會話|项目|專案|执行|執行|(?:一|这|這|上|那|每|单|單)一?[轮輪]|剛才|刚才|task|turn|session|project|run\b|running|delegat/i.test(text);
-  return usage && scope && !/容量|缩[水减]|縮[水減]|等效容量|长期变化|長期變化|per percentage point|shrink|capacity/i.test(text);
+  const breakdown = hasTurnReference && /缓存|緩存|快取|\bcach(?:e|ed|ing)\b/i.test(text)
+    && (usage || /多少|比例|占比|比率|percent|how (?:many|much)|ratio|remaining/i.test(text));
+  return ((usage && scope) || breakdown)
+    && !/容量|缩[水减]|縮[水減]|等效容量|长期变化|長期變化|per percentage point|shrink|capacity/i.test(text);
 }
 
 function isQuotaAnalysisRequest(text) {

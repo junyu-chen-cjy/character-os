@@ -243,7 +243,7 @@ function createOrchestratorTools({ registry, platform, adapters, taskStore, refr
       }),
     foregroundAction("focus_agent_session", "Open an exact registry session when the user explicitly requests it.",
       { session_key: string }, ["session_key"], a => a.session_key ? registry.focusTarget({ sessionKey: a.session_key }) : failure("Session key required.")),
-    tool("read_session_history", "Read the actual final answer of a specified or latest Agent turn. No session ID is needed for the latest or last finished turn. Leave content unset to read the answer only. Preview exact text for approval once per excerpt in this chat before sharing it with the model.",
+    tool("read_session_history", "Read the actual final answer of a specified or latest Agent turn. Leave content unset to read only the answer. The app handles exact excerpt approval. Once the tool returns excerptApproval=granted, use the excerpt to answer directly.",
       { session_key: string, client: { type: "string", enum: ["codex", "codex-cli", "codex-desktop", "antigravity"] }, session: string, turn_id: string,
         scope: { type: "string", enum: ["latest", "last_finished", "turn"] },
         content: { type: "string", enum: ["answer", "prompt", "both"] } }, [], (_a, ctx) => {
@@ -260,7 +260,7 @@ function createOrchestratorTools({ registry, platform, adapters, taskStore, refr
               : answer?.slice(0, 2400);
           if (!message) return { ...failure("The exact turn is visible, but the requested text was unavailable."), identity, source, time };
           const approvalKey = digest([identity, message]);
-          if (excerptAlreadyApproved(approvalKey, ctx.sessionId)) return { status: "ok", excerpt: message, identity, source, time };
+          if (excerptAlreadyApproved(approvalKey, ctx.sessionId)) return { status: "ok", excerptApproval: "granted", excerpt: message, identity, source, time };
           return { confirm: { action: "share_excerpt", client: identity.client, sessionTitle: result.title,
             message, approvalKey, identity, source, time } };
         }
