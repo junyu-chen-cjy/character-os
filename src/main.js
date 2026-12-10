@@ -580,6 +580,7 @@ let sessionAutomationStore = null;
 let systemWakeRecovery = null;
 let floatingWindowRuntime = null;
 let characterRuntime = null;
+let coreApi = null;
 let codexPetMain = null;
 let telegramApprovalIdentitySignature = "";
 let telegramDirectSendGateEnabled = null;
@@ -2648,6 +2649,7 @@ const _stateCtx = {
   buildTrayMenu: () => buildTrayMenu(),
   debugLog: (msg) => sessionLog(msg),
   broadcastSessionSnapshot: (snapshot) => {
+    coreApi?.observeSnapshot(snapshot);
     quotaRefreshManager?.observeSessions(snapshot.sessions);
     characterRuntime?.nudge({ snapshot: true });
     const geminiEntry = snapshot?.accountQuota?.find((s) => s && s.geminiChatQuota && s.geminiChatQuota.lastSeenAt);
@@ -3203,6 +3205,7 @@ const taskStore = createDelegatedTasks({
   requireAuthorization: true,
   onChange: (task, previous) => {
     if (task.kind === "decision" || task.kind === "approval") return;
+    coreApi?.taskChanged(task, previous);
     if (task.kind !== "runtime-settings") chatService.notifyDelegationChanged(task);
     characterRuntime?.taskChanged(task, previous);
     try { experienceCore?.taskChanged(task, previous); } catch (error) {
@@ -3297,6 +3300,7 @@ agentRuntime = createAgentRuntimeMain({
 
 // ── HTTP server — delegated to src/server.js ──
 const _serverCtx = {
+  handleCoreApi: (req, res) => coreApi.handle(req, res),
   handleKwinCursorRequest: _kwinCursor ? (req, res) => _kwinCursor.handleRequest(req, res) : null,
   get manageClaudeHooksAutomatically() { return manageClaudeHooksAutomatically; },
   get autoStartWithClaude() { return autoStartWithClaude; },
@@ -5083,6 +5087,19 @@ const chatService = require("./chat-service").createChatService({
   approvalStore: taskStore,
 });
 app.on("before-quit", () => chatService.clearCredentialCache());
+
+coreApi = require("./core-api").createCoreApi({
+  directory: path.join(app.getPath("userData"), "core-api-v1"),
+  chat: chatService, tasks: taskStore, goals: autonomousGoals, registry: agentRegistry,
+  tools: personalAgentTools, telemetry, quota: quotaIntelligence, memory: memoryCore,
+  getHookSessions: () => _state.getLastSessionSnapshot().sessions,
+  getInstalledAgents: () => getAllAgents().filter(agent => isProductAgent(agent.id)).map(agent => ({
+    id: agent.id, name: agent.name,
+    enabled: _runtimeAgentGate.isAgentEnabled(agent.id),
+    installed: _runtimeAgentGate.isAgentIntegrationInstalled(agent.id),
+  })),
+});
+app.once("before-quit", () => coreApi.close());
 
 const chatStudioWindow = require("./chat-studio-window").createChatStudioWindow({
   app,

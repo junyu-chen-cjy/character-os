@@ -642,6 +642,38 @@ function createChatService({
     return blankDraft;
   }
 
+  function createCoreChat({ title, memoryDisabled }) {
+    ensureLoaded();
+    const session = { ...newSession({ memoryDisabled }), title: title || "" };
+    updateSessionRecord(session);
+    notifyChanged("session-created", { sessionId: session.id });
+    return session;
+  }
+
+  function coreSession(id) {
+    ensureLoaded();
+    return history.sessions.find(session => session.id === id) || null;
+  }
+
+  function coreModels() {
+    ensureLoaded();
+    return { defaultId: settings.defaultId, profiles: settings.profiles.map(publicProfileWithKeyStatus) };
+  }
+
+  function setCoreModel(sessionId, profileId, effort) {
+    const session = coreSession(sessionId);
+    if (!session || active?.sessionId === sessionId || currentPlan(session)) {
+      throw new ChatError("Finish the current reply or plan before changing its model.", { code: "CHAT_BUSY" });
+    }
+    const profile = savedProfile(profileId);
+    const nextEffort = effort ?? profile.effort;
+    if (!EFFORTS.has(nextEffort) || (nextEffort && !getSupportedReasoningEfforts(profile).includes(nextEffort))) {
+      throw new ChatError("This model does not support the requested reasoning effort.");
+    }
+    updateSessionInPlace({ ...session, modelSelection: modelSelection({ ...profile, effort: nextEffort }) });
+    notifyChanged("session-model-updated", { sessionId });
+  }
+
   function renameSession({ id, title } = {}) {
     ensureLoaded();
     const label = typeof title === "string" ? title.replace(/\s+/g, " ").trim() : "";
@@ -1065,6 +1097,7 @@ function createChatService({
       ...(request.modelConfig?.reasoningEffort ? { effort: request.modelConfig.reasoningEffort } : {}),
       ...(request.reasoningDurationMs ? { reasoningDurationMs: request.reasoningDurationMs } : {}),
       ...(request.isRemoteEndpoint === false ? { localOnly: true } : {}),
+      ...(request.surface === "core-api" ? { coreApi: true } : {}),
       status,
       detail,
       ...(savedSteps ? { steps: savedSteps } : {}),
@@ -1083,7 +1116,7 @@ function createChatService({
       session.messages.push(assistant);
       notice = error.message;
     }
-    notifyChanged("stream-finished", { sessionId: session.id, status });
+    notifyChanged("stream-finished", { sessionId: session.id, status, userMessageId: request.userMessageId, messageId: assistantMsgId });
 
     if (
       status === "done"
@@ -1092,6 +1125,7 @@ function createChatService({
       && !request.parkedPlan
       && !request.isolatedTask
       && !request.localAction
+      && request.surface !== "core-api"
       && !request.isTemporary
       && !request.chatMemoryDisabled
       && !session.memoryDisabled
@@ -1345,14 +1379,14 @@ function createChatService({
     return targets;
   }
 
-  function appendLocalExchange(session, text, response, { planDecision = true } = {}) {
+  function appendLocalExchange(session, text, response, { planDecision = true, coreApi = false } = {}) {
     const target = session || newSession();
-    const user = localMessage("user", text, { planDecision, localOnly: planDecision });
-    const assistant = localMessage("assistant", response, { planDecision, localOnly: planDecision, replyTo: user.id, status: "done" });
+    const user = localMessage("user", text, { planDecision, localOnly: planDecision, ...(coreApi ? { coreApi } : {}) });
+    const assistant = localMessage("assistant", response, { planDecision, localOnly: planDecision, replyTo: user.id, status: "done", ...(coreApi ? { coreApi } : {}) });
     const updated = { ...target, title: target.title || deriveAutoSessionTitle(text),
       updatedAt: Date.now(), messages: [...target.messages, user, assistant] };
     updateSessionRecord(updated, { selectPersistent: !updated.temporary });
-    notifyChanged("local-reply", { sessionId: updated.id });
+    notifyChanged("local-reply", { sessionId: updated.id, userMessageId: user.id, messageId: assistant.id, status: "done" });
     return updated;
   }
 
@@ -1366,6 +1400,68 @@ function createChatService({
     return resolvePlan(session, plan, { approved: decision === "approve" }, { source: "user_message", surface }, text);
   }
 
+  const corePlanTools = new Set(["prepare_autonomous_goal", "send_agent_message", "cancel_agent_task", "supplement_agent_task"]);
+
+  function corePlan(session) {
+    const plan = currentPlan(session);
+    return plan && { ...plan, version: planVersion(plan) };
+  }
+
+  async function prepareCorePlan({ sessionId, toolName, args, text, previousGoalId, signal }) {
+    const session = coreSession(sessionId);
+    if (!session || active || currentPlan(session)) throw new ChatError("The chat is unavailable or already has a pending reply or plan.", { code: "CHAT_BUSY" });
+    const tool = toolsRegistry?.[toolName];
+    if (!corePlanTools.has(toolName) || !tool?.prepareConfirmation || !approvalStore) {
+      throw new ChatError("This plan is unavailable.", { code: "PLAN_UNAVAILABLE" });
+    }
+    const profile = activeProfile(session);
+    const originalRequest = previousGoalId ? `${text}\nPrevious phase: ${previousGoalId}` : text;
+    const result = await tool.prepareConfirmation(args, {
+      sessionId, originalRequest, signal, autonomousRequested: toolName === "prepare_autonomous_goal",
+      goalPlanner: profile.id ? goalPlannerProfile(profile) : null,
+      chatMemoryDisabled: Boolean(session.memoryDisabled),
+      projectIteration: previousGoalId ? "iterate" : null, previousGoalId, structuredCoreRequest: true,
+    });
+    signal?.throwIfAborted();
+    if (!result?.confirm || (toolName === "send_agent_message" &&
+        (!result.confirm.sessionKey || result.confirm.willSwitchForeground || result.confirm.isBlankDraft || result.confirm.isNewSession))) {
+      const detail = typeof result?.error === "string" ? result.error : "No exact background target was verified.";
+      throw new ChatError(detail, { code: "PLAN_UNAVAILABLE" });
+    }
+    if (coreSession(sessionId) !== session || active) {
+      throw new ChatError("The chat changed while preparing the plan. Review its current state.", { code: "CHAT_BUSY" });
+    }
+    const confirmation = { ...result.confirm, coreBackgroundOnly: true };
+    const user = localMessage("user", text, { coreApi: true });
+    const stepId = createMsgId();
+    const now = Date.now();
+    const plan = { id: randomUUID(), sessionId, branchId: sessionId, userMessageId: user.id, stepId,
+      toolName, goal: originalRequest, createdAt: now, expiresAt: now + 15 * 60_000, confirmation };
+    const assistant = localMessage("assistant", isChinese() ? "请核对授权范围。" : "Review the authorization scope.", {
+      planId: plan.id, replyTo: user.id, status: "done", coreApi: true, steps: [{ id: stepId, tool: toolName, status: "pending" }],
+    });
+    updateSessionRecord({ ...session, title: session.title || deriveAutoSessionTitle(text),
+      updatedAt: now, pendingPlan: plan, messages: [...session.messages, user, assistant] });
+    notifyChanged("plan-prepared", { sessionId, planId: plan.id });
+    return { ...plan, version: planVersion(plan) };
+  }
+
+  function decideCorePlan(sessionId, { planId, version, approved }, clientId) {
+    const recorded = approvalStore?.getApproval(planId);
+    if (recorded?.sessionId === sessionId && recorded.planVersion === version) {
+      throw new ChatError("This confirmation has already been decided.", { code: "PLAN_DECIDED" });
+    }
+    const session = coreSession(sessionId);
+    const plan = currentPlan(session);
+    if (!plan || plan.id !== planId || version !== planVersion(plan) || !corePlanTools.has(plan.toolName)
+        || !plan.confirmation.coreBackgroundOnly) {
+      throw new ChatError("The exact Core API confirmation is no longer current.", { code: "PLAN_STALE" });
+    }
+    if (active) throw new ChatError("Stop the current reply before resolving a plan.", { code: "CHAT_BUSY" });
+    resolvePlan(session, plan, { approved }, { source: "core_api_confirmation", surface: "core-api", clientId });
+    return approvalStore.getApproval(planId);
+  }
+
   function resolvePlan(session, plan, payload, provenance, decisionText) {
     if (active) throw new ChatError("Stop the current reply before resolving a plan.");
     if (typeof payload.approved !== "boolean") throw new ChatError("Choose Approve or Cancel explicitly.");
@@ -1373,7 +1469,7 @@ function createChatService({
     const toolName = plan.toolName || "send_agent_message";
     const tool = toolsRegistry?.[toolName];
     if (!tool || (toolName !== "send_agent_message" && !tool.persistedConfirmation)) throw new ChatError("This plan action is unavailable.");
-    const explicitForeground = provenance.source === "confirmation_card" && payload.foregroundConsent === true;
+    const explicitForeground = !confirmation.coreBackgroundOnly && provenance.source === "confirmation_card" && payload.foregroundConsent === true;
     if (payload.approved && confirmation.action === "agent_foreground" && explicitForeground) {
       confirmation.foregroundGrant = "confirmed";
     }
@@ -1389,7 +1485,7 @@ function createChatService({
       } };
     }
     if (payload.approved && toolName === "send_agent_message") {
-      const key = payload.sessionKey || confirmation.sessionKey;
+      const key = (!confirmation.coreBackgroundOnly && payload.sessionKey) || confirmation.sessionKey;
       const originalKey = confirmation.sessionKey;
       if (confirmation.choices?.length) {
         const target = confirmation.choices.find(choice => choice.sessionKey === key);
@@ -1402,10 +1498,10 @@ function createChatService({
       if (key !== originalKey) delete confirmation.foregroundGrant;
       if (key === originalKey && confirmation.requestForegroundConsent && explicitForeground) confirmation.foregroundGrant = "confirmed";
       if (!confirmation.sessionKey || !toolsRegistry?.send_agent_message) throw new ChatError("The plan has no executable target.");
-      if (typeof payload.message === "string") confirmation.message = payload.message.trim();
+      if (!confirmation.coreBackgroundOnly && typeof payload.message === "string") confirmation.message = payload.message.trim();
       if (!confirmation.message || confirmation.message.length > 8000) throw new ChatError("Enter an instruction of up to 8,000 characters.");
       for (const field of ["model", "effort"]) {
-        if (typeof payload[field] === "string") confirmation[field] = payload[field].trim().slice(0, 120);
+        if (!confirmation.coreBackgroundOnly && typeof payload[field] === "string") confirmation[field] = payload[field].trim().slice(0, 120);
       }
     }
 
@@ -1420,7 +1516,7 @@ function createChatService({
     if (decisionMessage) updated.messages.push(decisionMessage);
     if (!payload.approved) {
       updated.messages.push(localMessage("assistant", isChinese() ? "委托计划已取消。" : "Delegation plan cancelled.",
-        { planDecision: true, status: "done" }));
+        { planDecision: true, status: "done", ...(confirmation.coreBackgroundOnly ? { coreApi: true } : {}) }));
     }
     const at = Date.now();
     const approvedVersion = digest(confirmation);
@@ -1442,16 +1538,17 @@ function createChatService({
     updateSessionInPlace(updated);
     if (!payload.approved) {
       tool.onPlanClosed?.(confirmation, "User cancelled the plan.");
-      notifyChanged("plan-cancelled", { sessionId: session.id });
+      notifyChanged("plan-cancelled", { sessionId: session.id, planId: plan.id });
       return updated;
     }
 
     const controller = new AbortController();
     const step = { id: createMsgId(), tool: toolName, status: "running", stage: toolName === "send_agent_message" ? "locating" : undefined };
     const request = { sessionId: session.id, userMessageId: plan.userMessageId, localAction: true, controller,
+      surface: confirmation.coreBackgroundOnly ? "core-api" : provenance.surface,
       phase: "tool-running", text: "", steps: [step] };
     active = request;
-    notifyChanged("plan-approved", { sessionId: session.id });
+    notifyChanged("plan-approved", { sessionId: session.id, planId: plan.id });
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(tool.timeoutMs || 42000)]);
     const chatOrigin = { sessionId: session.id, branchId: plan.branchId, userMessageId: plan.userMessageId, planId: plan.id, approvedVersion,
       experienceAllowed: !session.temporary && !session.memoryDisabled };
@@ -1578,7 +1675,9 @@ function createChatService({
       && Boolean(toolsRegistry?.get_agent_activity) && (agentReference || /\b(?:codex|antigravity)\b/i.test(latestUserText))
       && /刚才|剛才|刚刚|剛剛|最新|这轮|這輪|最近|上一轮|状态|狀態|正在|回复|回覆|回答|模型|档位|檔位|进展|進展|开始|開始|结束|結束|完成|\b(current|running|latest|recent|reply|answer|finished|model|started|ended)\b/i.test(latestUserText);
     const isolatedTask = desktopIntent || delegationIntent || collaboration || autonomous || goalControl || projectIteration || decisionIntent || memoryIntent || (experienceIntent && SIDE_EFFECT_TOOLS.has(experienceIntent));
-    const builtMessages = buildChatMessages(contextMessages, current, { isolated: Boolean(desktopIntent), remote: isRemoteEndpoint,
+    const coreRequest = surface === "core-api";
+    const permittedHistory = coreRequest ? contextMessages.filter(message => !message.localOnly || message.coreApi || message === current) : contextMessages;
+    const builtMessages = buildChatMessages(permittedHistory, current, { isolated: Boolean(desktopIntent), remote: isRemoteEndpoint,
       budget: isolatedTask ? 5_000 : 24_000, redact: redactTokenStrings });
     const messages = builtMessages.filter(message => message.role !== "system");
     const historicalEvidence = builtMessages.find(message => message.role === "system")?.content;
@@ -1597,7 +1696,7 @@ function createChatService({
     if (memoryCore && !desktopIntent) {
       try {
         characterIdentityPrompt = memoryCore.buildIdentityPrompt();
-        if ((!isolatedTask || decisionIntent || autonomous) && !chatMemoryDisabled && !regenerate && latestUserText) {
+        if (!coreRequest && (!isolatedTask || decisionIntent || autonomous) && !chatMemoryDisabled && !regenerate && latestUserText) {
           const recalled = memoryCore.retrieveForContext({
             query: latestUserText,
             recentMessages: messages,
@@ -1621,6 +1720,7 @@ function createChatService({
 
     const request = {
       sessionId: session.id,
+      surface,
       userText: latestUserText,
       userMessageId: getMessageId(current),
       isolatedTask: Boolean(isolatedTask),
@@ -1761,7 +1861,8 @@ function createChatService({
       "revoke_decision_authorization", "set_decision_preference", "list_decisions", "list_delegated_tasks",
       "search_agent_sessions", "list_agent_sessions", "list_agents", "get_agent_status", "list_agent_models", "list_projects", "get_task_result",
       "get_work_summary", "get_quota", "query_quota_intelligence", "search_memory", "list_memory", "control_runtime", "list_runtime_tasks", "send_agent_message"]);
-    const toolScope = observeAgent ? new Set(["get_agent_activity", "read_session_history", "get_task_usage", "get_task_result"])
+    const toolScope = coreRequest ? new Set(["list_agents", "get_quota", "get_task_usage", "get_agent_activity", "query_quota_intelligence", "query_generation_metrics", "query_telemetry_history"])
+      : observeAgent ? new Set(["get_agent_activity", "read_session_history", "get_task_usage", "get_task_result"])
       : requireTaskUsage ? new Set(["get_task_usage", "get_agent_activity", "read_session_history", "list_chat_agent_tasks",
       "get_work_summary", "list_autonomous_goals", "query_quota_intelligence", "query_telemetry_history"])
       : goalControl ? new Set(["control_autonomous_goal", "list_autonomous_goals"])
@@ -1990,7 +2091,7 @@ function createChatService({
 
   function send(text, options = {}) {
     ensureLoaded();
-    if (active) throw new ChatError("Stop the current reply before sending another message.");
+    if (active) throw new ChatError("Stop the current reply before sending another message.", { code: "CHAT_BUSY" });
     const isLegacyRegen = options === true;
     const opts = isLegacyRegen ? { regenerate: true } : (options || {});
     if (opts.regenerate) {
@@ -2009,15 +2110,22 @@ function createChatService({
     const existing = requestedSessionId ? findSession(requestedSessionId) : null;
     if (opts.sessionId && !existing) throw new ChatError("Chat not found.");
     const decision = planDecision(text);
+    if (opts.surface === "core-api" && (decision || currentPlan(existing))) {
+      throw new ChatError("Use the exact confirmation endpoint to resolve a pending plan.", { code: "PLAN_REQUIRED" });
+    }
     if (decision) return respondToPlan(existing, decision, text.trim(), opts.surface === "studio" ? "studio" : "companion");
     const epoch = requestedEpoch(text);
     if (isClockQuestion(text) || epoch !== null) {
       const clock = timeContext();
       const time = epoch === null ? clock.now : clock.format(epoch);
       return appendLocalExchange(existing, text.trim(),
-        `${time.local} (${time.timeZone}, ${time.offset}) · ${time.utc}`, { planDecision: false });
+        `${time.local} (${time.timeZone}, ${time.offset}) · ${time.utc}`, { planDecision: false, coreApi: opts.surface === "core-api" });
     }
     const goal = routeCurrentGoal(text, recentAgentReference(existing?.messages || []));
+    if (opts.surface === "core-api" && (goal.desktop || goal.delegating || goal.collaboration || goal.autonomous
+        || goal.goalControl || goal.projectIteration === "iterate" || goal.memory || goal.decision || goal.experience)) {
+      throw new ChatError("Use a scoped Core API operation for this request.", { code: "SCOPED_OPERATION_REQUIRED" });
+    }
     const followUp = goal.taskUsage || goal.decision || goal.collaboration || goal.autonomous || goal.goalControl || goal.projectIteration || goal.experience || goal.memory || goal.delegating || goal.desktop ? null : taskFollowUp(text);
     if (followUp && !toolsRegistry?.get_agent_activity) {
       const response = answerTaskFollowUp(existing, followUp);
@@ -2038,6 +2146,7 @@ function createChatService({
       text: text.trim(),
       createdAt: Date.now(),
       ...(goal.desktop ? { executionIntent: "desktop" } : {}),
+      ...(opts.surface === "core-api" ? { coreApi: true } : {}),
       ...(!isRemoteEndpoint ? { localOnly: true } : {}),
     };
     const contextMessages = [...previous.messages, message];
@@ -2444,6 +2553,23 @@ function createChatService({
     findSession,
     select,
     create,
+    createCoreChat,
+    coreSession,
+    coreModels,
+    setCoreModel,
+    corePlan,
+    prepareCorePlan,
+    decideCorePlan,
+    listCoreChats: () => { ensureLoaded(); return history.sessions; },
+    coreActive: () => active && !active.computerUse && active.surface === "core-api" ? {
+      sessionId: active.sessionId, userMessageId: active.userMessageId, phase: active.phase, text: active.text, steps: active.steps,
+    } : null,
+    stopCore(sessionId, userMessageId) {
+      if (active?.sessionId !== sessionId || active.userMessageId !== userMessageId || active.localAction || active.computerUse) return false;
+      stop({ sessionId });
+      return true;
+    },
+    coreMessageId: getMessageId,
     renameSession,
     pinSession,
     archiveSession,
@@ -2489,6 +2615,7 @@ function createChatService({
 
 module.exports = {
   SIDE_EFFECT_TOOLS,
+  redactTokenStrings,
   sanitizeToolValue,
   summarizeStepForUi,
   summarizeMemoryFeedback,

@@ -705,7 +705,7 @@ function createAgentRegistry({
 
     const initialMode = await inspectDeliveryMode({ session: resolved.session, selection: args.selection,
       createNewSession: Boolean(resolved.createNewSession), foregroundGrant: args.foregroundGrant, projectReview });
-    if (!initialMode.allowed) return foregroundRequired();
+    if (!initialMode.allowed || (args.backgroundOnly && initialMode.needsForeground)) return foregroundRequired();
     const needsForeground = initialMode.needsForeground;
 
     const ax = platformAdapter ? platformAdapter.getAccessibilityStatus({ refresh: true }) : { trusted: false };
@@ -753,7 +753,7 @@ function createAgentRegistry({
         }
         const finalMode = await inspectDeliveryMode({ session: checked.session, selection: args.selection,
           createNewSession: Boolean(checked.createNewSession), foregroundGrant: args.foregroundGrant, projectReview });
-        if (!finalMode.allowed || (finalMode.needsForeground && !needsForeground)) return foregroundRequired();
+        if (!finalMode.allowed || (finalMode.needsForeground && (!needsForeground || args.backgroundOnly))) return foregroundRequired();
         const mayAssist = finalMode.needsForeground && permitsForeground(getExecutionMode(), args.foregroundGrant);
         args.signal?.throwIfAborted();
         const ts = now();

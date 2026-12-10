@@ -752,6 +752,7 @@ function createAgentTools({
         originalRequest,
         signal,
         foregroundGrant: confirmation.foregroundGrant,
+        backgroundOnly: confirmation.coreBackgroundOnly === true,
         wakeCodex: confirmation.client === "codex",
         taskDetails: {
           ...(chatOrigin ? { chatOrigin } : {}),

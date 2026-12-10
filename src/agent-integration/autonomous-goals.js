@@ -74,7 +74,9 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
     if (ctx.isTemporary || !ctx.autonomousRequested) return denial("An autonomous goal needs an explicit execution request in a persistent chat.");
     const goal = String(ctx.originalRequest || "").trim();
     const goals = store.listGoals();
-    const parent = ctx.projectIteration === "iterate" ? resolveProject(goals, { sessionId: ctx.sessionId, request: goal }) : null;
+    const parent = ctx.projectIteration !== "iterate" ? null
+      : ctx.previousGoalId ? projectHeads(goals).find(row => row.taskId === ctx.previousGoalId)
+      : resolveProject(goals, { sessionId: ctx.sessionId, request: goal });
     if (ctx.projectIteration === "iterate" && !parent) {
       return { ...denial("Choose an exact project path, artifact folder or goal ID."),
         projects: projectHeads(goals).slice(0, 8).map(projectSummary) };
@@ -117,8 +119,10 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
     }
     const capability = CAPABILITIES.includes(args.capability) ? args.capability : parent?.scope.capability || "coding";
     const policy = POLICIES.includes(args.policy) ? args.policy : parent?.scope.policy || "balanced";
-    const facts = await context.collect({ project, capability }, { inspectModels: true, nativeSessions: projectMode });
-    const mentioned = value => value && goal.toLowerCase().includes(String(value).toLowerCase());
+    const exactSession = ctx.structuredCoreRequest ? args.session_key : undefined;
+    const facts = await context.collect({ project, capability, ...(exactSession ? { session_key: exactSession } : {}) },
+      { inspectModels: true, nativeSessions: projectMode });
+    const mentioned = value => value && (ctx.structuredCoreRequest || goal.toLowerCase().includes(String(value).toLowerCase()));
     const client = (!projectMode || mentioned(args.client)) && args.client;
     const sessionKey = (!projectMode || mentioned(args.session_key)) && args.session_key;
     const explicitModel = (!projectMode || mentioned(args.model)) && args.model;
@@ -156,7 +160,8 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
         const pool = projectMode ? quotaPoolFor?.(c.client, variant.model) : undefined;
         const preview = await registry.prepareDelegation({ client: c.client, sessionKey: c.session.key,
           ...variant, project: cwd, message: goal }, { future: true, projectReview: c.session.projectReviewOnly === true });
-        if (preview.confirm?.sessionKey && preview.confirm.cwd && sameProject(preview.confirm.cwd, cwd)) {
+        if (preview.confirm?.sessionKey && preview.confirm.cwd && sameProject(preview.confirm.cwd, cwd)
+            && !(ctx.structuredCoreRequest && preview.confirm.willSwitchForeground)) {
           targets.push({ ...exactTarget(preview.confirm), ...(pool ? { pool } : {}), verifiedModel: variant.model,
             ...(c.session.projectReviewOnly ? { projectReviewOnly: true } : {}),
             ...(preview.confirm.requestForegroundConsent ? { requestForegroundConsent: true } : {}) });
@@ -176,6 +181,7 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
     if (priorProject && !shareReport) delete priorProject.report;
     const scope = { cwd, goal, success, writePaths, verifyPaths, openablePaths, targets, capability, policy, shareReport,
       approvedWorkspace: approvedWorkspace(checkpoint), ...(waitHours ? { waitHours } : {}),
+      ...(ctx.structuredCoreRequest ? { backgroundOnly: true } : {}),
       ...(parent ? { projectRef: refOf(parent), previousGoalId: parent.taskId, priorProject,
         ...(reviewOnly ? { initialReview: true, priorWorkTaskId: parent.workTaskId } : {}) } : {}),
       ...(projectMode ? { planner: ctx.goalPlanner, localChecks: args.local_checks !== false
@@ -719,7 +725,7 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
     }
     const action = goal.action;
     const outcome = await registry.delegateMessage({ ...action.target, message: action.message, originalRequest: goal.scope.goal,
-      wakeCodex: goal.scope.wakeCodex, signal,
+      wakeCodex: goal.scope.wakeCodex, signal, backgroundOnly: goal.scope.backgroundOnly,
       taskDetails: { goalId: goal.taskId, goalStep: action.number, access: action.access, chatOrigin: goal.chatOrigin } });
     const latest = store.get(goal.taskId);
     if (signal.aborted || !valid(latest)) return;

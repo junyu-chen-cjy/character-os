@@ -1352,6 +1352,10 @@ function openRemoteSshIngress({ remoteProfile, getAcceptedNonces, createServer }
 
 function startHttpServer() {
   httpServer = createHttpServer((req, res) => {
+    if (ctx.handleCoreApi && /^\/api(?:\/|\?|$)/.test(req.url || "")) {
+      void ctx.handleCoreApi(req, res);
+      return;
+    }
     routeHttpRequest(req, res, null);
   });
 

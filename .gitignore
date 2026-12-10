@@ -145,6 +145,7 @@ scripts/apt/__pycache__/
 !scripts/generate-mac-tray-icons.js
 !scripts/generate-character-os-icon.js
 !scripts/deploy-mac.js
+!scripts/core-api-client.js
 !scripts/generate-readme-contributors.js
 !scripts/update-official-theme-catalog-snapshot.js
 !scripts/manual/
