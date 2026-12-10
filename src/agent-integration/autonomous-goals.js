@@ -16,6 +16,7 @@ const PLANNING_OUTPUT = 1200;
 const HOUR = 60 * MINUTE;
 const MAX_PROJECT_MINUTES = 120;
 const BACKGROUND_RECHECK_MS = 10_000;
+const INCOMPLETE_REVIEW = "Independent review evidence is incomplete or could not be correlated.";
 const activeStages = new Set(["waiting", "running"]);
 const retryable = new Set(["failed", "quota_exhausted", "interrupted", "blocked"]);
 const unsettledDelivery = new Set(["unconfirmed", "reply_observed"]);
@@ -46,6 +47,27 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
     const approval = store.getApproval(chatOrigin?.planId);
     return goalApprovalMatches(approval, chatOrigin, goal.scope, now())
       && !approval.consumed?.[`goal:${action.number}`];
+  }
+
+  function recoverableReview(goal) {
+    if (goal?.stage !== "blocked" || goal.error !== INCOMPLETE_REVIEW || goal.reviewRecovery
+        || !goal.scope?.localChecks || goal.deadline <= now() || store.runtimeSettings().globalPaused) return null;
+    const { action, chatOrigin } = goal;
+    const step = goal.steps?.at(-1);
+    if (action?.purpose !== "review" || action.access !== "read_only" || !action.taskId
+        || step?.taskId !== action.taskId || step.number !== action.number || step.evidence !== "review_pass") return null;
+    const approval = store.getApproval(chatOrigin?.planId);
+    const claim = approval?.consumed?.[`goal:${action.number}`];
+    if (!goalApprovalMatches(approval, chatOrigin, goal.scope, now()) || claim?.taskId !== action.taskId
+        || claim.messageHash !== action.messageHash) return null;
+    const task = store.get(action.taskId);
+    if (task?.stage !== "completed" || task.goalId !== goal.taskId || task.goalStep !== action.number || task.access !== "read_only"
+        || task.sessionKey !== action.target.sessionKey || !task.turnId || task.turnId !== step.turnId) return null;
+    const review = parseReview(task.result, action, goal.scope.verifyPaths);
+    if (review?.verdict !== "pass" || !review.structuredChecksOnly
+        || store.listGoals().some(other => other.taskId !== goal.taskId && activeStages.has(other.stage)
+          && sameProject(other.cwd, goal.cwd))) return null;
+    return { task, review };
   }
 
   async function prepare(args, ctx) {
@@ -483,7 +505,7 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
       "Verify the listed artifact on its own. Prior task files, progress or chat reports, approval markers, and bookkeeping are outside review unless explicitly listed as deliverables. Do not turn a request identifier or final-chat formatting into an artifact requirement.",
       `Locally verified files: ${JSON.stringify(scope.verifyPaths.map(name => ({ path: name, bytes: goal.reviewBaseline.files[name]?.size })))}.`,
       "Use the available local read tools to open each listed file before judging it. You may read files and inspect Git status. Do not edit files or run build, install, or deployment scripts.",
-      scope.localChecks ? "Independently exercise the actual deliverable with existing tools in a local, isolated and read-only environment. Do not access outside sites, install tools, or touch user data. Report specific observed behavior in a checks array. If you cannot exercise it, return blocked." : "",
+      scope.localChecks ? 'Independently exercise the actual deliverable with existing tools in a local, isolated and read-only environment. Do not access outside sites, install tools, or touch user data. In the checks array, report specific observed behavior as short strings or objects with name, verdict and evidence. If you cannot exercise it, return blocked.' : "",
       `After inspecting, return only valid JSON with check "${challenge}", verdict "pass", "issues", or "blocked", checked (the paths inspected from ${JSON.stringify(scope.verifyPaths)}), and findings (up to four { "path": "<one checked path>", "excerpt": "<exact literal text showing the problem in that path>", "issue": "<specific factual problem>" } objects). Use [] for a pass. Use blocked and a short reason if a required check cannot run or the finding cannot be grounded in the listed artifact.`);
     const marker = challenge && selected.client === "antigravity" ? `Character OS review receipt ${challenge}` : "";
     let message = [marker, ...work.filter(Boolean)].filter(Boolean).join("\n");
@@ -565,7 +587,7 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
       return store.update(goal.taskId, { observedReviewAnswer: digest(task.result) });
     }
     if (!review || missing.length || (scope.localChecks && review.verdict === "pass" && !review.checks.length)) {
-      return finish(goal, "blocked", "Independent review evidence is incomplete or could not be correlated.", { steps });
+      return finish(goal, "blocked", INCOMPLETE_REVIEW, { steps });
     }
     if (review.verdict === "blocked") {
       const reason = review.reason || "The reviewer reported it could not verify the deliverable.";
@@ -588,8 +610,14 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
       return store.update(goal.taskId, { purpose: "revise", action: null, findings: review.findings, steps,
         lastTaskId: task.taskId, reworks: goal.reworks + 1, waitingReason: "" });
     }
+    return completeReview(goal, task, review, current, steps, signal);
+  }
+
+  async function completeReview(goal, task, review, current, steps, signal, recovery = null) {
+    const { scope } = goal;
     const artifacts = await verifyOutputs(scope.cwd, scope.openablePaths);
-    if (signal.aborted || !valid(store.get(goal.taskId))) return;
+    const latest = store.get(goal.taskId);
+    if (signal.aborted || !(recovery ? recoverableReview(latest) : valid(latest))) return;
     const changed = scope.verifyPaths.filter(name => !sameEvidence(goal.baseline.files[name], current.files[name]));
     const separate = task.sessionKey !== store.get(goal.workTaskId)?.sessionKey;
     const planning = goal.planning;
@@ -608,7 +636,8 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
       say(`工作与复核共 ${goal.dispatchCount} 次投递，返工 ${goal.reworks} 次。`, `${goal.dispatchCount} deliveries and ${goal.reworks} reworks.`),
       changed.length ? say("已变更 " + changed.join("、"), "Changed " + changed.join(", ")) : say("未观察到已核验文件变更。", "No verified file changes observed."),
       separate ? say("已取得独立会话的检查报告。", "A separate session provided the review.") : say("同一会话完成第二遍核对。", "The same session provided a second pass."),
-      replyOnlyReview ? say("复核交付已取得，Antigravity 整轮终态仍未知。", "Review delivered; Antigravity native completion remains unknown.") : "",
+      task.stage === "reply_observed" ? say("复核交付已取得，Antigravity 整轮终态仍未知。", "Review delivered; Antigravity native completion remains unknown.") : "",
+      recovery ? say("已核验先前回合保存的结构化复核证据，本次回执未追加投递。", "Recovered structured evidence from the original review turn without another delivery.") : "",
       projectEvidence && say(`项目 ${scope.cwd}\nGit ${current.branch || "detached"} · ${current.head}`,
         `Project ${scope.cwd}\nGit ${current.branch || "detached"} · ${current.head}`),
       projectEvidence?.files.length && say("本机已核验文件\n" + projectEvidence.files.map(file => file.path).join("\n"),
@@ -623,11 +652,23 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
         `${projectEvidence.userInterventions} additional user coordination actions after approval.`),
     ].filter(Boolean).join("\n");
     finish(goal, "completed", "", { result, steps, artifacts, outputs: scope.openablePaths, reviewTaskId: task.taskId,
-      changedPaths: changed, ...(projectEvidence ? { projectEvidence } : {}) });
+      changedPaths: changed, ...(projectEvidence ? { projectEvidence } : {}), ...(recovery ? { reviewRecovery: recovery } : {}) });
   }
 
   async function advanceGoal(initial, signal) {
     let goal = store.get(initial.taskId);
+    if (recoverableReview(goal)) {
+      const current = await observe(goal.scope.cwd, goal.scope.verifyPaths);
+      goal = store.get(initial.taskId);
+      const evidence = recoverableReview(goal);
+      if (signal.aborted || !evidence) return;
+      const recovery = { at: now(), previousEndedAt: goal.endedAt, error: goal.error };
+      const intact = withinProjectScope(goal.baseline, current, goal.scope.writePaths)
+        && withinProjectScope(goal.reviewBaseline, current, [])
+        && goal.scope.verifyPaths.every(name => current.files[name]?.state === "file" && current.files[name].size);
+      if (!intact) return store.update(goal.taskId, { reviewRecovery: { ...recovery, outcome: "workspace_changed" } });
+      return completeReview(goal, evidence.task, evidence.review, current, goal.steps, signal, { ...recovery, outcome: "verified" });
+    }
     if (goal && canRecoverCliLookup(goal)) {
       const current = await observe(goal.scope.cwd, goal.scope.verifyPaths);
       if (signal.aborted || store.runtimeSettings().globalPaused || !canRecoverCliLookup(store.get(goal.taskId))) return;
@@ -691,7 +732,7 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
 
   function drive({ signal } = {}) {
     const at = now();
-    const goals = store.listGoals().filter(goal => activeStages.has(goal.stage) || canRecoverCliLookup(goal));
+    const goals = store.listGoals().filter(goal => activeStages.has(goal.stage) || canRecoverCliLookup(goal) || recoverableReview(goal));
     const projects = [];
     for (const goal of goals) {
       if (signal?.aborted || store.runtimeSettings().globalPaused) break;

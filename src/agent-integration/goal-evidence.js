@@ -84,9 +84,16 @@ function parseReview(result, action, paths) {
       || review.findings.some(item => !item || typeof item.issue !== "string" || !item.issue.trim() || item.issue.length > 400
         || (item.excerpt !== undefined && (typeof item.excerpt !== "string" || item.excerpt.length > 250))
         || !paths.includes(item.path))) return null;
-  return { verdict: review.verdict, findings: review.findings,
-    checks: Array.isArray(review.checks) ? review.checks.slice(0, 6).filter(check => typeof check === "string")
-      .map(check => check.trim().slice(0, 350)).filter(Boolean) : [],
+  const entries = Array.isArray(review.checks) ? review.checks.slice(0, 6) : [];
+  if (review.verdict === "pass" && entries.some(check => ["issues", "blocked"].includes(check?.verdict))) return null;
+  const checks = entries.map(check => {
+    if (typeof check === "string") return check.trim().slice(0, 350);
+    if (check?.verdict !== "pass" || typeof check.evidence !== "string" || !check.evidence.trim()) return "";
+    const name = typeof check.name === "string" ? check.name.trim().slice(0, 80) : "";
+    return [name, check.evidence.trim()].filter(Boolean).join(" · ").slice(0, 350);
+  }).filter(Boolean);
+  return { verdict: review.verdict, findings: review.findings, checks,
+    structuredChecksOnly: checks.length > 0 && !entries.some(check => typeof check === "string" && check.trim()),
     reason: typeof review.reason === "string" ? review.reason.trim().slice(0, 350) : "" };
 }
 

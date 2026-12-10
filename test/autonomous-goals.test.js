@@ -64,7 +64,7 @@ function fixture({ write = true, oneSession = false, simulate, observe, dispatch
           result: goal.action.purpose === "review" ? JSON.stringify({ check: outcome?.wrongCheck ? "old-turn" : goal.action.challenge,
             verdict: outcome?.blocked ? "blocked" : outcome?.issues ? "issues" : "pass", checked: ["README.md"],
             reason: outcome?.blocked ? "The reviewer cannot launch a browser in its sandbox." : undefined,
-            checks: outcome?.blocked ? [] : ["Checked the actual deliverable"],
+            checks: outcome?.blocked ? [] : outcome?.checks ?? ["Checked the actual deliverable"],
             findings: outcome?.issues ? [{ path: "README.md", excerpt: "Run example", issue: "The example omits a required argument." }] : [] }) : (outcome?.report ?? "Work result") });
         return { status: "ok", taskId: task.taskId };
       },
@@ -297,6 +297,35 @@ test("a credential failure before transmission consumes no planning or delivery 
   const completed = await f.runUntil(goal => goal.stage === "completed", restarted);
   assert.equal(completed.planning.requests, 2);
   assert.equal(f.requests.length, 2);
+});
+
+test("structured check evidence completes the existing approved review without replaying a dispatch", async () => {
+  const f = fixture({ project: { modelRequests: 2, modelTokens: 12000 }, oneSession: true,
+    simulate: (_args, goal) => goal.action.purpose === "review" ? { checks: [] } : {},
+    planRound: async () => ({ content: '{"instruction":"Check the approved artifact."}' }),
+  });
+  f.approve();
+  await f.start();
+  const blocked = await f.runUntil(goal => goal.stage === "blocked");
+  const task = f.store.get(blocked.action.taskId);
+  const raw = JSON.parse(task.result);
+  raw.checks = [{ name: "Functional test", verdict: "pass", evidence: "Reload preserved both records." }];
+  f.store.update(task.taskId, { result: JSON.stringify(raw) });
+  const restarted = createAutonomousGoals(f.options);
+  const completed = await f.runUntil(goal => goal.stage === "completed", restarted);
+  assert.deepEqual(completed.projectEvidence.checks, ["Functional test · Reload preserved both records."]);
+  assert.equal(completed.reviewRecovery.previousEndedAt, blocked.endedAt);
+  assert.equal(completed.reviewTaskId, task.taskId);
+  assert.equal(completed.steps.length, 2);
+  assert.equal(completed.planning.requests, 2);
+  assert.equal(f.requests.length, 2);
+});
+
+test("structured checks do not let a failed test count toward a successful review", () => {
+  const { parseReview } = require("../src/agent-integration/goal-evidence");
+  const receipt = { check: "challenge", verdict: "pass", checked: ["README.md"], findings: [],
+    checks: ["Syntax passed", { name: "Reload", verdict: "blocked", evidence: "No browser available." }] };
+  assert.equal(parseReview(JSON.stringify(receipt), { challenge: receipt.check }, receipt.checked), null);
 });
 
 test("a planned goal rechecks background availability before spending or delivering", async () => {

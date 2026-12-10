@@ -1,5 +1,11 @@
 # Character OS · 开发交接
 
+## Intelligence Final 5 · 本地 Intelligence v1 有条件冻结
+
+- 从 `d19de538` 接续。雾杉真实缺陷在原聊天的新阶段获批一次，Character OS 自主生成修复与复验指令各一轮，实际严格后台投递两次，全部使用原专用 Codex 会话。离屏复验确认 31 秒和 47 秒两条记录在两页分别刷新后均保留，总计 1 分 18 秒。只修改了交付物 `outputs/app.js`，三份其他文件未变。
+- 正式 App 曾因解析器只接受字符串而误报证据不足。补齐结构化证据后一次签名部署，自动使用既有回合和文件证据向原聊天补发成功回执，无新增规划、投递或批准。31 项定向测试通过。已安装 CDHash `9594f237ef19df11b60bbb9e6ab941d0fc37b51f`，签名要求沿用，4 个 Helper 校验通过，健康接口 HTTP 200。
+- 本地 Intelligence v1 有条件冻结。一次授权下的修复、后续复验与成功回执已验证。跨 Agent 交接属于之前独立阶段。额度等待跨重置、后续返工和异常防重投有受控证据，实机覆盖见 [综合验收报告](docs/project/intelligence-final-acceptance.md#intelligence-final-5--真实缺陷修复与复验)。冻结边界见 [Core API 前期接口清单](docs/project/core-api-local-contracts.md)。
+
 ## Intelligence Final 4 · 只读复核与断点接续
 
 - 接续 `266717b3`。原雾杉阶段已终止且执行预算已过。现有四个交付文件及此前独立功能检查保留。首次独立只读阶段获批后停在后台预检，规划和投递均为 0，原有记录保持终态。
