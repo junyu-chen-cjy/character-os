@@ -20,8 +20,12 @@ function matchesClippedReview(expected, observed, challenge) {
   return Buffer.byteLength(expected.slice(before.length, expected.length - after.length)) === Number(missingBytes);
 }
 
-async function readAntigravityTurns(id, limit = 3, root = path.join(os.homedir(), ".gemini", "antigravity", "brain")) {
+async function readAntigravityTurns(id, limit = 3, root = path.join(os.homedir(), ".gemini", "antigravity", "brain"),
+  { excerptScope = "both", turnId } = {}) {
   if (!uuid.test(id)) throw new Error("Invalid desktop conversation ID.");
+  const includePrompt = excerptScope === "prompt" || excerptScope === "both";
+  const includeAnswer = excerptScope === "answer" || excerptScope === "both";
+  const selected = turn => !turnId || turn.turnId === turnId;
   const file = path.join(root, id, ".system_generated", "logs", "transcript.jsonl");
   if (await fs.realpath(file) !== path.join(await fs.realpath(root), path.relative(root, file))) {
     throw new Error("Unexpected transcript location.");
@@ -42,13 +46,17 @@ async function readAntigravityTurns(id, limit = 3, root = path.join(os.homedir()
       if (step.type === "USER_INPUT" && step.source === "USER_EXPLICIT") {
         if (!Number.isSafeInteger(step.step_index) || step.step_index < 0 || !Number.isFinite(Date.parse(step.created_at))) continue;
         modelSteps = new Map();
-        const content = typeof step.content === "string" ? step.content : "";
-        const request = /<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/.exec(content);
-        turns.push({
+        const turn = {
           turnId: String(step.step_index), startedAt: Date.parse(step.created_at),
           inputIdentity: createHash("sha256").update(JSON.stringify([id, step.step_index, step.created_at])).digest("hex"),
-          prompt: (request ? request[1] : content).trim(), answer: "", status: "inProgress",
-        });
+          prompt: "", answer: "", status: "inProgress",
+        };
+        if (includePrompt && selected(turn)) {
+          const content = typeof step.content === "string" ? step.content : "";
+          const request = /<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/.exec(content);
+          turn.prompt = (request ? request[1] : content).trim();
+        }
+        turns.push(turn);
       }
       const turn = turns.at(-1);
       const stepAt = Date.parse(step.created_at);
@@ -76,12 +84,12 @@ async function readAntigravityTurns(id, limit = 3, root = path.join(os.homedir()
       }
       if (turn && step.type === "PLANNER_RESPONSE" && step.source === "MODEL"
           && step.status === "DONE" && !step.tool_calls?.length && typeof step.content === "string") {
-        turn.answer = step.content;
+        if (includeAnswer && selected(turn)) turn.answer = step.content;
         turn.answerAt = Date.parse(step.created_at);
         turn.status = "reply_observed";
       }
     }
-    return turns.slice(-limit).reverse();
+    return turns.filter(selected).slice(-limit).reverse();
   } finally {
     await handle.close();
   }

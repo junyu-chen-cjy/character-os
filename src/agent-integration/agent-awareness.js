@@ -13,7 +13,7 @@ const currentOrder = row => row.turn.startedAt || row.turn.lastObservedAt || row
 
 function createAgentAwareness({ registry, taskStore, profiles, getLive = () => null, now = Date.now,
   rollout = createCodexRolloutReader({ profiles, now }), readCodex = readCodexTurns, readAntigravity = readAntigravityTurns } = {}) {
-  async function locate(args = {}, context = {}) {
+  async function locate(args = {}, context = {}, { excerptScope } = {}) {
     const signal = context.signal;
     signal?.throwIfAborted();
     const at = now();
@@ -28,9 +28,13 @@ function createAgentAwareness({ registry, taskStore, profiles, getLive = () => n
     const clientKind = client === "codex-cli" ? "cli" : client === "codex-desktop" ? "desktop" : null;
     const clients = ["codex", "antigravity"].filter(client => !family || family === client);
     if (!clients.length) return { status: "unknown", reason: "This client has no external native turn reader." };
+    const discoveryScope = excerptScope ? "metadata" : undefined;
+    const readTurns = (source, id, limit, scope, turnId) => source === "codex"
+      ? readCodex(id, limit, { signal, excerptScope: scope, turnId })
+      : readAntigravity(id, limit, undefined, { excerptScope: scope, turnId });
     const [snapshot, recentCodex] = await Promise.all([
       Promise.resolve().then(() => registry?.refresh()).catch(() => null),
-      clients.includes("codex") && !nativeSessionId(selected) ? rollout.recent({ signal }).catch(() => []) : [],
+      clients.includes("codex") && !nativeSessionId(selected) ? rollout.recent({ signal, excerptScope: discoveryScope }).catch(() => []) : [],
     ]);
     signal?.throwIfAborted();
     const nativeKey = nativeSessionId(selected);
@@ -61,7 +65,8 @@ function createAgentAwareness({ registry, taskStore, profiles, getLive = () => n
     }
     await Promise.all(reads.map(async session => {
       try {
-        session.turns = session.clientId === "codex" ? await readCodex(session.rawSessionId, 8, { signal }) : await readAntigravity(session.rawSessionId, 5);
+        session.turns = await readTurns(session.clientId, session.rawSessionId,
+          session.clientId === "codex" ? 8 : 5, discoveryScope);
       } catch {}
     }));
     signal?.throwIfAborted();
@@ -100,9 +105,12 @@ function createAgentAwareness({ registry, taskStore, profiles, getLive = () => n
       candidates: eligible.slice(0, 5).map(row => ({ identity: row.identity, startedAt: timeContext(at).format(row.turn.startedAt) })),
     };
     const best = eligible[0];
-    const recentReply = matches.filter(row => row.identity.nativeSessionId === best.identity.nativeSessionId && row.turn.answer)
+    const recentReply = !excerptScope && matches.filter(row => row.identity.nativeSessionId === best.identity.nativeSessionId && row.turn.answer)
       .sort((a, b) => currentOrder(b) - currentOrder(a))[0];
     const { turn, identity, session } = best;
+    const excerpt = excerptScope ? (await readTurns(identity.client, identity.nativeSessionId, 1, excerptScope, identity.nativeTurnId)
+      .catch(() => [])).find(row => row.turnId === identity.nativeTurnId) : turn;
+    signal?.throwIfAborted();
     const clock = timeContext(at);
     const endedAt = turn.completedAt || (current.includes(best) ? at : null);
     const related = task || (taskStore?.list?.() || []).find(row => row.client === identity.client
@@ -121,11 +129,13 @@ function createAgentAwareness({ registry, taskStore, profiles, getLive = () => n
         ? { note: "A recent native turn has no terminal marker. Live execution has not been confirmed." } : {}),
       task: related ? { taskId: related.taskId, stage: related.stage, files: related.artifacts?.filter(file => file.status === "verified_file")
         .map(file => file.name) || [] } : null,
-      promptAvailable: Boolean(turn.prompt), answerAvailable: Boolean(turn.answer),
+      promptAvailable: Boolean(excerpt?.prompt), answerAvailable: Boolean(excerpt?.answer),
       latestAnswerTurn: recentReply ? recentReply.identity : null,
       nativeStartedAt: turn.startedAt ?? null, nativeCompletedAt: turn.completedAt ?? null,
       nativeObservedThrough: turn.lastObservedAt ?? turn.answerAt ?? null,
-      nativeUsage: turn.usage || null, answer: turn.answer, prompt: turn.prompt,
+      nativeUsage: turn.usage || null,
+      ...(excerptScope !== "prompt" ? { answer: excerpt?.answer } : {}),
+      ...(excerptScope !== "answer" ? { prompt: excerpt?.prompt } : {}),
       ...(recentReply ? { latestAnswer: recentReply.turn.answer } : {}),
     };
   }

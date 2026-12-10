@@ -21,7 +21,10 @@ const textOf = p => (Array.isArray(p.content) ? p.content : [])
 
 // Only structural events and user/final-assistant text go into the result.
 // No tool contents, progress messages, or reasoning are returned.
-function projectTurns(lines, id, meta, limit) {
+function projectTurns(lines, id, meta, limit, { excerptScope = "both", turnId } = {}) {
+  const includePrompt = excerptScope === "prompt" || excerptScope === "both";
+  const includeAnswer = excerptScope === "answer" || excerptScope === "both";
+  const selected = turn => !turnId || turn.turnId === turnId;
   const turns = new Map();
   let current = null;
   function exact(id, at) {
@@ -58,7 +61,9 @@ function projectTurns(lines, id, meta, limit) {
       turn.startedAt ??= dateMs(p.started_at, null);
       turn.completedAt = dateMs(p.completed_at, at);
       turn.status = p.type === "task_complete" ? "completed" : "interrupted";
-      if (turn.status === "completed" && typeof p.last_agent_message === "string") turn.answer = p.last_agent_message.slice(0, 64_000);
+      if (includeAnswer && selected(turn) && turn.status === "completed" && typeof p.last_agent_message === "string") {
+        turn.answer = p.last_agent_message.slice(0, 64_000);
+      }
       if (current === turn) current = null;
     } else if (row.type === "token_usage_record" && p.turn_id && p.thread_id && p.turn_token_usage) {
       const turn = exact(p.turn_id, at);
@@ -68,14 +73,14 @@ function projectTurns(lines, id, meta, limit) {
         if (!turn.usageReversed) turn.usage = { scope: "native_turn_counter", source: "codex-rollout", at, tokens };
         else turn.usage = null;
       }
-    } else if (current && row.type === "event_msg" && p.type === "user_message" && typeof p.message === "string") {
+    } else if (includePrompt && current && selected(current) && row.type === "event_msg" && p.type === "user_message" && typeof p.message === "string") {
       current.prompt ||= p.message.slice(0, 32_000);
-    } else if (current && row.type === "response_item" && p.type === "message") {
-      if (p.role === "user") current.prompt ||= textOf(p);
-      if (p.role === "assistant" && p.phase === "final_answer") current.answer = textOf(p);
+    } else if (current && selected(current) && row.type === "response_item" && p.type === "message") {
+      if (includePrompt && p.role === "user") current.prompt ||= textOf(p);
+      if (includeAnswer && p.role === "assistant" && p.phase === "final_answer") current.answer = textOf(p);
     }
   }
-  return [...turns.values()].sort((a, b) => (b.startedAt || b.completedAt || b.lastObservedAt)
+  return [...turns.values()].filter(selected).sort((a, b) => (b.startedAt || b.completedAt || b.lastObservedAt)
     - (a.startedAt || a.completedAt || a.lastObservedAt)).slice(0, limit);
 }
 
@@ -99,7 +104,7 @@ function createCodexRolloutReader({ profiles = loadCodexProfiles(), now = Date.n
     return entries.flat().filter(row => row.at).sort((a, b) => b.at - a.at).slice(0, cap);
   }
 
-  async function readFile(file, id, limit, signal, maxBytes = TAIL) {
+  async function readFile(file, id, limit, { signal, maxBytes = TAIL, excerptScope, turnId } = {}) {
     signal?.throwIfAborted();
     if (!isPersistedCodexTranscript(file, id)) return null;
     const validDir = await fs.promises.realpath(path.dirname(file));
@@ -127,36 +132,36 @@ function createCodexRolloutReader({ profiles = loadCodexProfiles(), now = Date.n
       if (start) lines.shift();
       const kind = isCodexDesktopSession(session.payload.originator, session.payload.source) ? "desktop" : "cli";
       return { rawSessionId: id, kind, cwd: session.payload.cwd || "",
-        turns: projectTurns(lines, id, session.payload, limit).map(turn => ({ ...turn, clientKind: kind })) };
+        turns: projectTurns(lines, id, session.payload, limit, { excerptScope, turnId }).map(turn => ({ ...turn, clientKind: kind })) };
     } finally { await handle.close(); }
   }
 
-  async function load(file, id, limit, signal, maxBytes) {
-    try { return await readFile(file, id, limit, signal, maxBytes); } catch (error) {
-      if (signal?.aborted) throw signal.reason;
+  async function load(file, id, limit, options) {
+    try { return await readFile(file, id, limit, options); } catch (error) {
+      if (options.signal?.aborted) throw options.signal.reason;
       return null;
     }
   }
-  async function read(id, limit = 3, { signal, transcriptPath, fullText = true } = {}) {
+  async function read(id, limit = 3, { signal, transcriptPath, fullText = true, excerptScope, turnId } = {}) {
     id = nativeSessionId(id);
     if (!id) return [];
-    const bytes = fullText ? 16 * 1024 * 1024 : TAIL;
+    const options = { signal, maxBytes: fullText ? 16 * 1024 * 1024 : TAIL, excerptScope, turnId };
     const userTurns = result => {
       if (result?.internal) throw Object.assign(new Error("This is an internal Codex subagent transcript."), { code: "CODEX_INTERNAL_TRANSCRIPT" });
       return result?.turns || [];
     };
     if (transcriptPath) {
-      const hinted = await load(transcriptPath, id, limit, signal, bytes);
+      const hinted = await load(transcriptPath, id, limit, options);
       if (hinted) return userTurns(hinted);
     }
     const found = (await inventory(id, signal, 4));
     if (found.length !== 1) return [];
-    return userTurns(await load(found[0].file, id, limit, signal, bytes));
+    return userTurns(await load(found[0].file, id, limit, options));
   }
-  async function recent({ signal, kind } = {}) {
+  async function recent({ signal, kind, excerptScope } = {}) {
     const found = await inventory(null, signal);
     const loaded = await Promise.all(found.map(row => load(row.file,
-      ROLLOUT.exec(path.basename(row.file))?.[1].toLowerCase(), 4, signal)));
+      ROLLOUT.exec(path.basename(row.file))?.[1].toLowerCase(), 4, { signal, excerptScope })));
     const repeats = new Set(loaded.filter(Boolean).filter((row, i) => loaded.some((other, j) => i !== j && other?.rawSessionId === row.rawSessionId))
       .map(row => row.rawSessionId));
     return loaded.filter(row => row?.turns.length && !repeats.has(row.rawSessionId) && (!kind || row.kind === kind));

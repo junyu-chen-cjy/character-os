@@ -6,6 +6,7 @@ const os = require("node:os");
 const { readCodexTurns, hasSharedCodexDaemon } = require("./agent-integration/codex-adapter");
 const { readAntigravityTurns } = require("./agent-integration/antigravity-turns");
 const { turnIdentity } = require("./agent-integration/agent-identity");
+const { transcriptExcerptScope } = require("./agent-integration/agent-excerpt-scope");
 const { digest } = require("./agent-integration/dispatch-authorization");
 const { readCheckpoint } = require("./agent-integration/delegation-handoff");
 const { verifyOutputs } = require("./agent-integration/task-deliverables");
@@ -13,6 +14,7 @@ const { verifyOutputs } = require("./agent-integration/task-deliverables");
 const client = { type: "string", enum: ["codex", "antigravity"] };
 const string = { type: "string" };
 const failure = error => ({ status: "error", error });
+const transcriptApprovalKey = ({ identity, excerptScope, message }) => digest([identity, excerptScope, message]);
 function tool(name, description, properties, required, execute, prepareConfirmation) {
   return { name, description, parameters: { type: "object", properties, required, additionalProperties: false },
     execute, prepareConfirmation };
@@ -36,6 +38,9 @@ function createOrchestratorTools({ registry, platform, adapters, taskStore, refr
   function excerptAlreadyApproved(key, sessionId) {
     const at = approvedExcerpts.get(sessionId + ":" + key);
     return Number.isFinite(at) && Date.now() - at < 60 * 60_000;
+  }
+  function transcriptResult({ excerptScope, message, identity, source, time }) {
+    return { status: "ok", excerptApproval: "granted", excerptScope, excerpt: message, identity, source, time };
   }
   function foregroundAction(name, description, properties, required, execute) {
     const operation = tool(name, description, properties, required, (_a, ctx) => {
@@ -243,35 +248,40 @@ function createOrchestratorTools({ registry, platform, adapters, taskStore, refr
       }),
     foregroundAction("focus_agent_session", "Open an exact registry session when the user explicitly requests it.",
       { session_key: string }, ["session_key"], a => a.session_key ? registry.focusTarget({ sessionKey: a.session_key }) : failure("Session key required.")),
-    tool("read_session_history", "Read the actual final answer of a specified or latest Agent turn. Leave content unset to read only the answer. The app handles exact excerpt approval. Once the tool returns excerptApproval=granted, use the excerpt to answer directly.",
+    tool("read_session_history", "Read the actual final answer of a specified or latest Agent turn. The current user request sets the excerpt scope. Request prompt or both only when the user explicitly asks to see instructions or transcript context. The app handles exact excerpt approval. Once excerptApproval=granted, answer directly.",
       { session_key: string, client: { type: "string", enum: ["codex", "codex-cli", "codex-desktop", "antigravity"] }, session: string, turn_id: string,
         scope: { type: "string", enum: ["latest", "last_finished", "turn"] },
         content: { type: "string", enum: ["answer", "prompt", "both"] } }, [], (_a, ctx) => {
         const card = ctx.confirmation;
+        if (card?.action !== "share_excerpt" || card.excerptScope !== transcriptExcerptScope(ctx.originalRequest)
+          || card.approvalKey !== transcriptApprovalKey(card)) return failure("No approval for this exact transcript excerpt.");
         rememberExcerpt(card, ctx.sessionId);
-        return { status: "ok", excerpt: card.message, identity: card.identity, source: card.source, time: card.time };
+        return transcriptResult(card);
       }, async (a, ctx) => {
+        const excerptScope = transcriptExcerptScope(ctx.originalRequest);
+        const { content: _content, ...target } = a;
+        let result;
         if (awareness) {
-          const result = await awareness.locate({ ...a, scope: a.scope || (a.turn_id || ctx.agentReference ? "turn" : "latest") }, ctx);
+          result = await awareness.locate({ ...target, scope: a.scope || (a.turn_id || ctx.agentReference ? "turn" : "latest") }, ctx, { excerptScope });
           if (result.status !== "ok") return { ...failure(result.reason), checked: result.checked };
-          const { answer, prompt, identity, source, time } = result;
-          const message = a.content === "prompt" ? prompt?.slice(0, 1800)
-            : a.content === "both" ? [prompt?.slice(0, 600), answer?.slice(0, 1800)].filter(Boolean).join("\n\n")
-              : answer?.slice(0, 2400);
-          if (!message) return { ...failure("The exact turn is visible, but the requested text was unavailable."), identity, source, time };
-          const approvalKey = digest([identity, message]);
-          if (excerptAlreadyApproved(approvalKey, ctx.sessionId)) return { status: "ok", excerptApproval: "granted", excerpt: message, identity, source, time };
-          return { confirm: { action: "share_excerpt", client: identity.client, sessionTitle: result.title,
-            message, approvalKey, identity, source, time } };
+        } else {
+          const s = await sessionFor(a.session_key);
+          if (!s?.rawSessionId || s.kind !== "desktop") return failure("No verified desktop transcript ID.");
+          const options = { signal: ctx.signal, excerptScope, turnId: a.turn_id };
+          const [turn] = s.clientId === "codex" ? await readCodexTurns(s.rawSessionId, 1, options)
+            : s.clientId === "antigravity" ? await readAntigravityTurns(s.rawSessionId, 1, undefined, options) : [];
+          if (!turn) return failure("No verified excerpt for this turn.");
+          result = { ...turn, identity: turnIdentity(s.clientId, s.rawSessionId, turn.turnId) };
         }
-        const s = await sessionFor(a.session_key);
-        if (!s?.rawSessionId || s.kind !== "desktop") return failure("No verified desktop transcript ID.");
-        const read = { codex: readCodexTurns, antigravity: readAntigravityTurns }[s.clientId];
-        if (!read) return failure("No verified transcript reader for this client.");
-        const turns = await read(s.rawSessionId, 2);
-        const message = turns.reverse().map(t => [t.prompt.slice(0, 400), t.answer.slice(0, 800)].filter(Boolean).join("\n")).join("\n\n");
-        if (!message) return failure("No readable conversation text.");
-        return { confirm: { action: "share_excerpt", client: s.clientId, sessionTitle: s.title, message } };
+        const { answer, prompt, identity, source, time } = result;
+        const message = excerptScope === "prompt" ? prompt?.slice(0, 1800)
+          : excerptScope === "both" ? (prompt && answer ? `${prompt.slice(0, 600)}\n\n${answer.slice(0, 1800)}` : "")
+            : answer?.slice(0, 2400);
+        if (!message) return { ...failure("The exact turn is visible, but the scoped local transcript did not provide the requested text."), identity, source, time };
+        const card = { action: "share_excerpt", client: identity.client, message, excerptScope, identity, source, time };
+        const approvalKey = transcriptApprovalKey(card);
+        if (excerptAlreadyApproved(approvalKey, ctx.sessionId)) return transcriptResult(card);
+        return { confirm: { ...card, approvalKey } };
       }),
     controlTool("cancel_agent_task", "interrupt"),
     controlTool("supplement_agent_task", "steer"),
@@ -300,7 +310,7 @@ function createOrchestratorTools({ registry, platform, adapters, taskStore, refr
       }),
     tool("get_task_result", "Get the exact task outcome and a user-approved page of its work report. For the complete local report, use the Workspace record.",
       { task_id: string, offset: { type: "integer", minimum: 0 } }, ["task_id"], (a, ctx) => ({
-        taskId: a.task_id, stage: ctx.confirmation.stage, result: ctx.confirmation.message,
+        status: "ok", excerptScope: "report", taskId: a.task_id, stage: ctx.confirmation.stage, result: ctx.confirmation.message,
         nextOffset: ctx.confirmation.nextOffset,
       }),
       async a => {
@@ -312,7 +322,7 @@ function createOrchestratorTools({ registry, platform, adapters, taskStore, refr
         const message = task.result.slice(offset, offset + 2400);
         if (!message) return failure("Offset is outside the report.");
         return { confirm: { action: "share_excerpt", client: task.client, sessionTitle: task.title,
-          stage: task.stage, message, nextOffset: offset + message.length < task.result.length ? offset + message.length : null } };
+          stage: task.stage, excerptScope: "report", message, nextOffset: offset + message.length < task.result.length ? offset + message.length : null } };
       }),
   ];
   return Object.fromEntries(operations.map(t => [t.name, t]));

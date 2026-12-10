@@ -251,9 +251,14 @@ async function readCodexTurns(threadId, limit = 3, {
   readEnd = readCodexTurnEnd,
   readLocal = localRollouts.read,
   observeExecution = false,
+  excerptScope,
+  turnId,
   signal,
 } = {}) {
   if (!CODEX_THREAD_ID_RE.test(threadId)) throw new Error("Invalid Codex thread ID.");
+  // The App Server page contains both sides and tool items. A scoped excerpt
+  // must use a source that can project the requested text at the read boundary.
+  if (excerptScope) return readLocal(threadId, limit, { signal, excerptScope, turnId });
   const reply = await Promise.resolve().then(() => query("thread/turns/list", {
     threadId, limit, sortDirection: "desc", itemsView: "full",
   }, { experimentalApi: true, sharedDaemon: hasSharedCodexDaemon(), timeoutMs: 3200, signal })).catch(() => ({ status: "error" }));

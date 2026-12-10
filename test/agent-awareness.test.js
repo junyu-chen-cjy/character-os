@@ -43,6 +43,23 @@ test("a failed Codex App Server read uses the verified rollout and returns final
   assert.equal(turn.completedAt, at + 1000);
   assert.doesNotMatch(JSON.stringify(turn), /Private progress/);
 
+  const reads = [];
+  const awareness = createAgentAwareness({ now: () => at + 1100,
+    rollout: { recent: opts => { reads.push(opts.excerptScope); return source.recent(opts); } },
+    readCodex: (id, limit, options) => {
+      reads.push([options.excerptScope, options.turnId]);
+      return readCodexTurns(id, limit, { ...options, readLocal: source.read,
+        query: () => assert.fail("An excerpt must not request both sides from App Server") });
+    },
+  });
+  const scoped = await awareness.locate({ client: "codex-cli", scope: "last_finished" }, {}, { excerptScope: "answer" });
+  assert.deepEqual(reads, ["metadata", ["answer", turnId]]);
+  assert.equal(scoped.answer, "Final native answer");
+  assert.equal(Object.hasOwn(scoped, "prompt"), false);
+  const [promptOnly] = await source.read(sid, 1, { excerptScope: "prompt", turnId });
+  assert.equal(promptOnly.prompt, "Original request");
+  assert.equal(promptOnly.answer, "");
+
   fs.writeFileSync(path.join(day, `rollout-2026-12-09T17-00-00-${turnId}.jsonl`), [
     event("session_meta", { id: turnId, originator: "Codex Desktop", source: { subagent: { other: "guardian" } } }),
     event("event_msg", { type: "task_started", turn_id: turnId }, 1500),
@@ -87,19 +104,73 @@ test("approved native excerpt is reusable only for the same text and chat", asyn
   const { createOrchestratorTools } = require("../src/orchestrator-tools");
   let answer = "Test answer";
   const identity = turnIdentity("codex", sid, turnId);
+  const reads = [];
   const tools = createOrchestratorTools({ registry: {}, adapters: {},
-    awareness: { locate: async () => ({ status: "ok", identity, answer, source: "codex-rollout" }) } });
+    awareness: { locate: async (args, _ctx, options) => {
+      assert.equal(Object.hasOwn(args, "content"), false);
+      reads.push(options.excerptScope);
+      return { status: "ok", identity, answer, prompt: "Private instruction", source: "codex-rollout" };
+    } } });
   const tool = tools.read_session_history;
-  const originalChat = { sessionId: "original" };
-  const preview = await tool.prepareConfirmation({}, originalChat);
+  const originalChat = { sessionId: "original", originalRequest: "请转述刚才的工作结果。" };
+  const preview = await tool.prepareConfirmation({ content: "both" }, originalChat);
+  assert.equal(reads.at(-1), "answer");
   assert.equal(preview.confirm.message, answer);
-  assert.equal(tool.execute({}, { ...originalChat, confirmation: preview.confirm }).excerpt, answer);
+  assert.equal(preview.confirm.excerptScope, "answer");
+  const modelResult = tool.execute({ content: "both" }, { ...originalChat, confirmation: preview.confirm });
+  assert.equal(modelResult.excerpt, answer);
+  assert.equal(modelResult.excerptScope, "answer");
+  assert.doesNotMatch(JSON.stringify({ preview, modelResult }), /Private instruction/);
   const reused = await tool.prepareConfirmation({}, originalChat);
   assert.equal(reused.excerpt, answer);
   assert.equal(reused.excerptApproval, "granted");
   assert.ok((await tool.prepareConfirmation({}, { sessionId: "other" })).confirm);
+  const fullRequest = { ...originalChat, originalRequest: "请展示完整对话。" };
+  const full = await tool.prepareConfirmation({ content: "both" }, fullRequest);
+  assert.equal(reads.at(-1), "both");
+  assert.equal(full.confirm.message, `Private instruction\n\n${answer}`);
+  assert.notEqual(full.confirm.approvalKey, preview.confirm.approvalKey);
+  assert.equal(tool.execute({}, { ...originalChat, confirmation: full.confirm }).status, "error");
+  const prompt = await tool.prepareConfirmation({ content: "both" }, { ...originalChat, originalRequest: "Show me the original prompt." });
+  assert.equal(prompt.confirm.excerptScope, "prompt");
+  assert.equal(prompt.confirm.message, "Private instruction");
+
+  const { runAgentTurn } = require("../src/personal-agent-core");
+  let confirmations = 0;
+  await runAgentTurn({
+    messages: [{ role: "user", content: originalChat.originalRequest }],
+    registry: { read_session_history: tool }, turnContext: { sessionId: "wire" },
+    requestConfirmation: (_id, card) => {
+      confirmations++;
+      assert.equal(card.message, answer);
+      return true;
+    },
+    streamReplyFn: async ({ messages }) => {
+      const last = messages.at(-1);
+      if (last.role === "user") return { toolCalls: [{ id: "wide", function: {
+        name: "read_session_history", arguments: '{"content":"both"}',
+      } }] };
+      assert.equal(last.tool_call_id, "wide");
+      assert.doesNotMatch(JSON.stringify(messages), /Private instruction/);
+      assert.equal(JSON.parse(last.content).excerpt, answer);
+      assert.equal(JSON.parse(last.content).excerptScope, "answer");
+      return { content: answer };
+    },
+  });
+  assert.equal(confirmations, 1);
   answer = "Changed response";
   assert.ok((await tool.prepareConfirmation({}, originalChat)).confirm);
+});
+
+test("only explicit requests for source text widen transcript excerpts", () => {
+  const { transcriptExcerptScope } = require("../src/agent-integration/agent-excerpt-scope");
+  assert.equal(transcriptExcerptScope("答复是否遵循原始指令？"), "answer");
+  assert.equal(transcriptExcerptScope("不要显示原始指令，只说做了什么。"), "answer");
+  assert.equal(transcriptExcerptScope("What did the reply say about the original instructions?"), "answer");
+  assert.equal(transcriptExcerptScope("把原始指令和最终回答都给我"), "both");
+  assert.equal(transcriptExcerptScope("请显示相关历史上下文。"), "both");
+  assert.equal(transcriptExcerptScope("What was the original instruction?"), "prompt");
+  assert.equal(transcriptExcerptScope("Show me the original prompt behind that answer."), "prompt");
 });
 
 test("local time conversion respects Shanghai rollover and daylight saving changes", () => {
