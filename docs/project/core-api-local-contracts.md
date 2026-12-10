@@ -1,5 +1,7 @@
 # Core API 前期接口清单
 
+运行中的 Phase 7.1 合同、开发客户端和接入步骤见 [Character Core API v1](core-api-v1.md)。
+
 清单记录 Character OS 当前本地能力及远程化建议。Intelligence v1 已按 Final 5 实机范围有条件冻结，验收边界见 [综合验收报告](intelligence-final-acceptance.md#intelligence-final-5--真实缺陷修复与复验)。
 
 | 接口类别 | 当前实现 | 远程化建议 |
