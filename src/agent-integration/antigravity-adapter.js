@@ -4,10 +4,14 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { fileURLToPath, pathToFileURL } = require("node:url");
+const { execFile } = require("node:child_process");
+const { promisify } = require("node:util");
 const { CODEX_THREAD_ID_RE } = require("../codex-thread-id");
 const { atomicWriteJson } = require("../quota-credential-store");
 const { comparable, normalizeEffort } = require("./model-selection");
 const { foregroundRequired } = require("./execution-preference");
+const { findAntigravityBinary } = require("../antigravity-cli-quota");
+const { readAntigravityCliTurns } = require("./antigravity-turns");
 
 const ANTIGRAVITY_CLIENT_ID = "antigravity";
 // Standalone Antigravity desktop app — NEVER Google Gemini App (com.google.GeminiMacOS).
@@ -17,6 +21,32 @@ const ANTIGRAVITY_APP_PATHS = Object.freeze([
   path.join(os.homedir(), "Applications/Antigravity.app"),
 ]);
 const MODEL_CACHE_TTL_MS = 6 * 60 * 60_000;
+
+// A CLI project can authorize plan-mode review of an existing local conversation.
+// Never treat a Desktop conversation or a subagent as a resumable CLI target.
+function readCliReviewSessions(project, homeDir = os.homedir()) {
+  if (!path.isAbsolute(project || "")) return [];
+  const file = path.join(homeDir, ".gemini", "antigravity-cli", "conversation_summaries.db");
+  if (!fs.existsSync(file) || (fs.existsSync(file + "-wal") && !fs.existsSync(file + "-shm"))) return [];
+  const uri = pathToFileURL(file);
+  if (!fs.existsSync(file + "-wal")) uri.searchParams.set("immutable", "1");
+  let db;
+  try {
+    const cwd = fs.realpathSync(project);
+    if (cwd !== project || cwd === path.parse(cwd).root || !fs.statSync(cwd).isDirectory()) return [];
+    const { DatabaseSync } = require("node:sqlite");
+    db = new DatabaseSync(uri, { readOnly: true, timeout: 0 });
+    const rows = db.prepare(`SELECT conversation_id, not_fully_idle, status, last_modified_time FROM conversation_summaries
+      WHERE app_data_dir = 'antigravity-cli' AND project_id = 'default-cli-project' AND nesting_depth = 0 AND killed = 0
+        AND coalesce(parent_conversation_id, '') = '' AND workspace_uris = ?
+      ORDER BY last_modified_time DESC LIMIT 4`).all(JSON.stringify([pathToFileURL(cwd).href]));
+    return rows.filter(row => CODEX_THREAD_ID_RE.test(row.conversation_id)).map(row => ({
+      id: row.conversation_id, cwd, idle: !row.not_fully_idle && row.status === "CASCADE_RUN_STATUS_IDLE",
+      updatedAt: Date.parse(row.last_modified_time) || 0,
+    }));
+  } catch { return []; }
+  finally { db?.close(); }
+}
 
 function readAntigravityWorkspaces(ids, homeDir = os.homedir()) {
   const result = new Map();
@@ -101,6 +131,10 @@ function createAntigravityAdapter({
   platformAdapter,
   readLocalConversationsFn = readAntigravityLocalConversationIds,
   readWorkspaces = readAntigravityWorkspaces,
+  readCliSessions = readCliReviewSessions,
+  readCliTurns = readAntigravityCliTurns,
+  runCli = promisify(execFile),
+  findCliBinary = findAntigravityBinary,
   focusHookSessionFn = null,
   modelCachePath = null,
   now = Date.now,
@@ -133,7 +167,7 @@ function createAntigravityAdapter({
     return platformAdapter.findInstalledAppPath(ANTIGRAVITY_APP_PATHS);
   }
 
-  async function discover({ hookSessions = [], pendingApprovals = [] } = {}) {
+  async function discover({ hookSessions = [], pendingApprovals = [], project } = {}) {
     const appPath = resolveAppPath();
     const installed = Boolean(appPath);
     const desktop = await platformAdapter.inspectDesktopApp({
@@ -287,6 +321,17 @@ function createAntigravityAdapter({
     }
 
     const localConvFiles = readLocalConversationsFn();
+    const cliSessions = await Promise.all(readCliSessions(project).map(async row => {
+      const turns = await readCliTurns(row.id, 1).catch(() => []);
+      const model = turns[0]?.model;
+      if (!model || !inferQuotaGroup(model)) return null;
+      return { key: `antigravity:cli:${row.id}`, sessionId: row.id, rawSessionId: row.id, clientId: ANTIGRAVITY_CLIENT_ID,
+        clientName: "Antigravity CLI", agentId: "antigravity-cli", kind: "cli", projectReviewOnly: true,
+        title: `Antigravity CLI · ${row.id.slice(0, 8)}`, cwd: row.cwd, projectName: projectNameFromPath(row.cwd),
+        status: row.idle ? "idle" : "running", updatedAt: row.updatedAt, canDelegate: true,
+        currentModel: { model }, source: "antigravity-cli-index" };
+    }));
+    sessions.push(...cliSessions.filter(Boolean));
     const hasRunningTask = sessions.some((s) => s.status === "running");
     const hasPendingApproval = sessions.some((s) => s.status === "awaiting_approval");
     const clientStatus = !installed
@@ -361,7 +406,32 @@ function createAntigravityAdapter({
     return axRes;
   }
 
-  async function deliverMessage({ session, message, selection, restoreApp, createNewSession = false, projectCwd = "", allowForeground = false, onStage, signal }) {
+  async function canReviewInBackground(session, selection) {
+    if (!session?.projectReviewOnly || session.kind !== "cli" || session.source !== "antigravity-cli-index"
+        || !CODEX_THREAD_ID_RE.test(session.rawSessionId || "") || !fs.existsSync(findCliBinary())
+        || !readCliSessions(session.cwd).some(row => row.id === session.rawSessionId && row.idle)) return false;
+    const [turn] = await readCliTurns(session.rawSessionId, 1).catch(() => []);
+    return Boolean(turn?.model && selection?.model === turn.model && !selection.effort && inferQuotaGroup(turn.model));
+  }
+
+  async function deliverMessage({ session, message, selection, restoreApp, createNewSession = false, projectCwd = "", allowForeground = false, onStage, signal, projectReview }) {
+    if (session?.projectReviewOnly) {
+      if (!projectReview || createNewSession || session.cwd !== projectCwd || !await canReviewInBackground(session, selection)) {
+        return foregroundRequired();
+      }
+      try {
+        signal?.throwIfAborted();
+        const { stdout } = await runCli(findCliBinary(), ["--conversation", session.rawSessionId, "--model", selection.model,
+          "--mode", "plan", "--sandbox", "--output-format", "json", "--print-timeout", "60s", "--print=" + message],
+        { cwd: session.cwd, timeout: 64_000, maxBuffer: 256 * 1024, signal });
+        const reply = JSON.parse(stdout);
+        if (reply.conversation_id === session.rawSessionId && reply.status === "SUCCESS" && typeof reply.response === "string") {
+          return { status: "ok", deliveryStatus: "delivered", deliveryMode: "background", foregroundSwitchCount: 0,
+            transport: "antigravity-cli-review", selectedModel: { model: selection.model } };
+        }
+      } catch { /* A process timeout or invalid response cannot authorize replay. */ }
+      return { status: "error", deliveryStatus: "submit_not_verified", error: "Antigravity CLI review acknowledgement unavailable." };
+    }
     if (!allowForeground) return foregroundRequired();
     if (selection?.effort && !normalizeEffort(selection.effort)) {
       return { status: "error", deliveryStatus: "model_not_verified", error: "Unsupported reasoning effort label." };
@@ -399,6 +469,11 @@ function createAntigravityAdapter({
     // its model menu before user confirmation. Reads live currentModel via background AX
     // and pairs it with real previously-observed available models (if cached).
     async listModels(session) {
+      if (session?.projectReviewOnly && session.currentModel) {
+        const model = session.currentModel.model;
+        return { status: "ok", current: session.currentModel, source: "antigravity-cli-transcript",
+          models: [{ id: model, name: model, efforts: [] }] };
+      }
       const desktop = await platformAdapter.inspectDesktopApp({
         bundleId: ANTIGRAVITY_BUNDLE_ID,
         clientType: ANTIGRAVITY_CLIENT_ID,
@@ -431,8 +506,8 @@ function createAntigravityAdapter({
           : "Background-only check (Antigravity was not activated). Live model menu will be verified and switched in a single foreground transaction after user confirmation.",
       };
     },
-    willRequireForeground() {
-      return true;
+    async willRequireForeground({ session, selection, projectReview } = {}) {
+      return !(projectReview && await canReviewInBackground(session, selection));
     },
     discover,
     launchClient,

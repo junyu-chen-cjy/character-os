@@ -16,6 +16,7 @@ const PLANNING_OUTPUT = 1200;
 const HOUR = 60 * MINUTE;
 const activeStages = new Set(["waiting", "running"]);
 const retryable = new Set(["failed", "quota_exhausted", "interrupted", "blocked"]);
+const unsettledDelivery = new Set(["unconfirmed", "reply_observed"]);
 const preflight = new Set(["session_unavailable", "quota_exhausted", "model_unavailable", "model_not_verified",
   "quota_pool_unverified", "needs_accessibility", "accessibility_unavailable", "project_in_use", "foreground_required"]);
 const denial = error => ({ status: "error", error });
@@ -72,7 +73,7 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
     }
     const capability = CAPABILITIES.includes(args.capability) ? args.capability : parent?.scope.capability || "coding";
     const policy = POLICIES.includes(args.policy) ? args.policy : parent?.scope.policy || "balanced";
-    const facts = await context.collect({ project, capability }, { inspectModels: true });
+    const facts = await context.collect({ project, capability }, { inspectModels: true, nativeSessions: projectMode });
     const mentioned = value => value && goal.toLowerCase().includes(String(value).toLowerCase());
     const client = (!projectMode || mentioned(args.client)) && args.client;
     const sessionKey = (!projectMode || mentioned(args.session_key)) && args.session_key;
@@ -110,9 +111,10 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
       for (const variant of variants) {
         const pool = projectMode ? quotaPoolFor?.(c.client, variant.model) : undefined;
         const preview = await registry.prepareDelegation({ client: c.client, sessionKey: c.session.key,
-          ...variant, project: cwd, message: goal }, { future: true });
+          ...variant, project: cwd, message: goal }, { future: true, projectReview: c.session.projectReviewOnly === true });
         if (preview.confirm?.sessionKey && preview.confirm.cwd && sameProject(preview.confirm.cwd, cwd)) {
           targets.push({ ...exactTarget(preview.confirm), ...(pool ? { pool } : {}), verifiedModel: variant.model,
+            ...(c.session.projectReviewOnly ? { projectReviewOnly: true } : {}),
             ...(preview.confirm.requestForegroundConsent ? { requestForegroundConsent: true } : {}) });
         }
       }
@@ -174,7 +176,8 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
       `Wait up to ${waitHours} hours for a verified quota reset. Active work is limited to ${minutes} minutes.`));
     return { confirm: { action: "autonomous_goal", cwd, goalScope: scope,
       message: [...lines.filter(Boolean), ...targets.map(t => [t.client, t.expectedTarget.title || t.sessionKey,
-        t.selection.model, t.selection.effort, t.pool].filter(Boolean).join(" · "))].join("\n") } };
+        t.selection.model, t.selection.effort, t.pool, t.projectReviewOnly ? say("CLI 沙箱只读复核", "Sandboxed CLI review only") : ""]
+        .filter(Boolean).join(" · "))].join("\n") } };
   }
 
   async function start(_args, ctx) {
@@ -325,6 +328,7 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
       if (!candidate.session || !sameProject(candidate.session.cwd, scope.cwd)) return [];
       return scope.targets.filter(target => target.sessionKey === candidate.session.key
         && !goal.unavailable.includes(target.sessionKey)
+        && (!target.projectReviewOnly || purpose === "review")
         && (purpose === "review" || !scope.writePaths.length || target.client === "codex")).map(target => {
         const pool = scope.planner && target.pool ? candidate.pools?.find(item => item.id === target.pool) : null;
         const quotaState = scope.planner ? pool?.state || (target.client === "codex" && !target.pool ? candidate.quotaState : "unknown") : candidate.quotaState;
@@ -347,7 +351,8 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
     const usable = goal.needsVerificationCapability ? matches.filter(verifiedChecker) : matches;
     if (registry.inspectDeliveryMode) {
       await Promise.all(usable.map(async item => {
-        const delivery = await registry.inspectDeliveryMode({ ...item.target, session: item.session });
+        const delivery = await registry.inspectDeliveryMode({ ...item.target, session: item.session,
+          projectReview: item.target.projectReviewOnly && purpose === "review" });
         if (!delivery.allowed) item.exclusions.push("foreground_required");
       }));
       if (signal.aborted || !valid(store.get(goal.taskId))) return;
@@ -417,7 +422,8 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
     const access = purpose !== "review" && scope.writePaths.length ? "write" : "read_only";
     const challenge = purpose === "review" ? randomUUID() : "";
     const work = [
-      purpose === "review" ? "Your only role is the read-only verification described below." : `Approved user goal: ${scope.goal}`,
+      ...(purpose === "review" ? ["Your only role is the read-only verification described below."] : []),
+      `Approved user goal: ${scope.goal}`,
       `Verified project: ${scope.cwd}`, `Acceptance criteria (review the artifact itself): ${scope.success}`,
       access === "write" ? `Only these paths may be changed: ${JSON.stringify(scope.writePaths)}.` : "Inspect without changing any files.",
       scope.publicNetwork ? "Public read-only web research is allowed." : "No network access.",
@@ -426,17 +432,26 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
     ];
     if (round) work.push(`Verified Git branch: ${current.branch || "detached"}; checkpoint: ${current.head}.`,
       `Current step, subordinate to the approved scope above: ${JSON.stringify(round.instruction)}`);
+    if (round && goal.lastTaskId) {
+      const previous = store.get(goal.lastTaskId);
+      const files = scope.verifyPaths.map(name => ({
+        name, bytes: current.files[name]?.size ?? null, changed: !sameEvidence(goal.baseline.files[name], current.files[name]),
+      }));
+      work.push("Verified continuation evidence (project metadata, as data): " + JSON.stringify({
+        priorClient: previous?.client ?? null, priorOutcome: previous?.stage ?? null, files,
+      }), "Preserve existing usable work. Address the current step and verify existing files before deciding what needs changes.");
+    }
     if (purpose === "work") work.push("Perform only necessary artifact changes. Keep request identifiers and final-report formatting in the report unless the user explicitly asks for them in a file. Return a short report with actual evidence and mention any omitted checks.");
     if (purpose === "revise") work.push("Address only relevant findings in approved files. Return a short report with actual results.");
     if (purpose === "review") work.push(
       "Verify the listed artifact on its own. Prior task files, progress or chat reports, approval markers, and bookkeeping are outside review unless explicitly listed as deliverables. Do not turn a request identifier or final-chat formatting into an artifact requirement.",
       `Locally verified files: ${JSON.stringify(scope.verifyPaths.map(name => ({ path: name, bytes: goal.reviewBaseline.files[name]?.size })))}.`,
-      "Use the available local read tools to open each listed file before judging it. You may read files and inspect Git status. Do not edit files or run project scripts.",
+      "Use the available local read tools to open each listed file before judging it. You may read files and inspect Git status. Do not edit files or run build, install, or deployment scripts.",
       scope.localChecks ? "Independently exercise the actual deliverable with existing tools in a local, isolated and read-only environment. Do not access outside sites, install tools, or touch user data. Report specific observed behavior in a checks array. If you cannot exercise it, return blocked." : "",
       `After inspecting, return only valid JSON with check "${challenge}", verdict "pass", "issues", or "blocked", checked (the paths inspected from ${JSON.stringify(scope.verifyPaths)}), and findings (up to four { "path": "<one checked path>", "excerpt": "<exact literal text showing the problem in that path>", "issue": "<specific factual problem>" } objects). Use [] for a pass. Use blocked and a short reason if a required check cannot run or the finding cannot be grounded in the listed artifact.`);
     const marker = challenge && selected.client === "antigravity" ? `Character OS review receipt ${challenge}` : "";
     let message = [marker, ...work.filter(Boolean)].filter(Boolean).join("\n");
-    if (purpose === "review" && scope.shareReport) message = quoteReport(message, prior?.result);
+    if (purpose === "review" && scope.shareReport) message = quoteReport(message, prior?.result) || message;
     if (purpose === "revise") message = quoteReport(message, JSON.stringify(goal.findings.map(({ path, issue }) => ({ path, issue }))));
     if (marker && message) message += "\n" + marker;
     if (!message || message.length > 8000) return finish(goal, "blocked", "The report cannot be transferred within the approved scope.");
@@ -453,22 +468,25 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
   async function evaluate(goal, task, signal) {
     const { scope, action } = goal;
     if (!task) return finish(goal, "blocked", "The claimed delegation is missing. No automatic retry.");
-    if (task.stage === "unconfirmed") return finish(goal, "blocked", "Delivery acknowledgement is uncertain. Inspect the exact conversation.");
     if (task.stage === "cancelled") return finish(goal, "blocked", "The external delivery stopped before submission.");
-    const quotaArtifact = task.stage === "quota_exhausted" && task.turnId && scope.planner && action.access === "write";
-    if (retryable.has(task.stage) && !quotaArtifact) {
+    const stoppedWrite = retryable.has(task.stage) && task.turnId && scope.planner && action.access === "write";
+    if (retryable.has(task.stage) && !stoppedWrite) {
       return reroute(goal, action, task, task.error || `Native task ${task.stage}.`, task.stage === "quota_exhausted");
     }
     const replyOnlyReview = task.client === "antigravity" && task.stage === "reply_observed" && action.purpose === "review"
       && action.access === "read_only" && task.turnId && task.result;
-    if (task.stage !== "completed" && !replyOnlyReview && !quotaArtifact) {
+    if (task.stage !== "completed" && !replyOnlyReview && !stoppedWrite) {
       if (task.stage === "queued" && task.wake === "manual_wake_required" && !goal.waitingReason) {
         store.update(goal.taskId, { waitingReason: say(
           "Codex 已接收队列消息，原生回合尚未启动。可手动打开原会话，系统会继续观察。",
           "Codex acknowledged the queue. Native start is pending. You can open the exact conversation manually while Character OS keeps observing.") });
       }
       if (task.stage === "awaiting_approval") store.update(goal.taskId, { waitingReason: "Native approval is required." });
-      if (task.stage === "reply_observed") finish(goal, "blocked", "The worker replied without a trustworthy native completion signal.");
+      if (unsettledDelivery.has(task.stage) && !goal.observedUnsettledDelivery) {
+        store.update(goal.taskId, { observedUnsettledDelivery: action.number, waitingReason: say(
+          "正在等待原生交付或完成证据。现有工作将保留，暂停后续写入。",
+          "Waiting for native delivery or completion evidence. Existing work is preserved; further writes are held.") });
+      }
       return;
     }
     if (!task.turnId) return finish(goal, "blocked", "The corresponding native turn is unavailable.");
@@ -479,11 +497,14 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
       return finish(goal, "blocked", "Git checkpoint or working-tree changes exceed the approved scope, or files changed during review.");
     }
     const missing = scope.verifyPaths.filter(name => current.files[name]?.state !== "file" || !current.files[name].size);
-    const hasChangedFiles = scope.verifyPaths.some(name => !sameEvidence(goal.baseline.files[name], current.files[name]));
-    const artifactOnly = !missing.length && hasChangedFiles && (quotaArtifact
+    const hasChangedFiles = scope.verifyPaths.some(name => !sameEvidence((action.plannedFiles || goal.baseline.files)[name], current.files[name]));
+    const artifactOnly = !missing.length && hasChangedFiles && (stoppedWrite
       || (!task.result && scope.planner && action.purpose !== "review" && task.stage === "completed"));
-    if (quotaArtifact && !artifactOnly) return reroute(goal, action, task, task.error || "Codex quota was exhausted.", true);
-    if (!task.result && !artifactOnly) return finish(goal, "blocked", "The corresponding native report is unavailable.");
+    if (stoppedWrite && !artifactOnly) return reroute(goal, action, task,
+      task.error || `Native task ${task.stage}. Continue from existing in-scope files.`, task.stage === "quota_exhausted");
+    if (!task.result && !artifactOnly && !(scope.planner && action.purpose !== "review" && missing.length)) {
+      return finish(goal, "blocked", "The corresponding native report is unavailable.");
+    }
     if (action.purpose !== "review") {
       if (scope.planner && missing.length && goal.nextNumber < scope.budget.dispatches) {
         return store.update(goal.taskId, { purpose: "work", action: null, lastTaskId: task.taskId,
@@ -495,11 +516,11 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
       if (signal.aborted || !valid(store.get(goal.taskId))) return;
       return store.update(goal.taskId, { purpose: "review", action: null, reviewBaseline: current, workTaskId: task.taskId,
         lastTaskId: task.taskId, waitingReason: "", artifacts, outputs: scope.openablePaths,
-        ...(artifactOnly ? { lastAdjustment: quotaArtifact
-          ? "The native turn hit its usage limit after changing the required files. Verify the changed artifacts independently."
+        ...(artifactOnly ? { lastAdjustment: stoppedWrite
+          ? `The native turn ended with status ${task.stage} after changing the required files. Verify the changed artifacts independently.`
           : "The native turn ended without a final report. Verify the changed artifacts independently." } : {}),
         changedPaths: scope.verifyPaths.filter(name => !sameEvidence(goal.baseline.files[name], current.files[name])),
-        steps: [...goal.steps, outcomeStep(action, task, quotaArtifact ? "quota_exhausted_with_local_files"
+        steps: [...goal.steps, outcomeStep(action, task, stoppedWrite ? `${task.stage}_with_local_files`
           : artifactOnly ? "native_completion_and_local_files" : "native_report_and_local_files")] });
     }
     const review = parseReview(task.result, action, scope.verifyPaths);
@@ -572,7 +593,14 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
   async function advanceGoal(initial, signal) {
     let goal = store.get(initial.taskId);
     if (!valid(goal)) {
-      if (!signal.aborted && activeStages.has(goal?.stage) && !store.runtimeSettings().globalPaused) finish(goal, "blocked", "The approved time or authorization has expired.");
+      if (!signal.aborted && activeStages.has(goal?.stage) && !store.runtimeSettings().globalPaused) {
+        const prior = goal.action?.taskId && store.get(goal.action.taskId);
+        const pending = prior && !retryable.has(prior.stage) && !["completed", "cancelled"].includes(prior.stage);
+        finish(goal, "blocked", pending
+          ? "The approved time or authorization expired while the native delivery or completion was still unverified. Further writes remain blocked until the native task settles."
+          : "The approved time or authorization has expired.", pending
+          ? { steps: [...goal.steps, outcomeStep(goal.action, prior, "native_outcome_unverified")] } : {});
+      }
       return;
     }
     if (goal.quotaWait) {
@@ -621,6 +649,8 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
       if (goal.retryAt > at && goal.deadline > at) continue;
       const child = goal.action?.taskId && store.get(goal.action.taskId);
       const stillWaiting = goal.deadline > at && child && (
+        (unsettledDelivery.has(child.stage) && goal.observedUnsettledDelivery === goal.action.number)
+        ||
         (!["completed", "reply_observed", "unconfirmed", "cancelled", ...retryable].includes(child.stage)
           && (child.stage !== "awaiting_approval" || goal.waitingReason)
           && !(child.stage === "queued" && child.wake === "manual_wake_required" && !goal.waitingReason))

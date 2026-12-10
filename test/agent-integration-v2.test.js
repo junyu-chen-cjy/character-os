@@ -646,6 +646,32 @@ describe("Agent Integration v2: Platform, Adapters & Unified Registry", () => {
     assert.deepEqual(calls, [`codex://threads/${rawSessionId}`]);
   });
 
+  it("runs only an approved project review in the exact Antigravity CLI workspace", async () => {
+    const id = "01a21e88-a9d3-7043-9c8e-3fe140bda814";
+    const model = "gemini-4-neon-high";
+    const cwd = "/isolated";
+    const calls = [];
+    const adapter = createAntigravityAdapter({
+      platformAdapter: makeStubPlatformAdapter(), findCliBinary: () => __filename,
+      readCliSessions: project => project === cwd ? [{ id, idle: true, cwd }] : [],
+      readCliTurns: async () => [{ model }],
+      runCli: async (_binary, args, options) => {
+        calls.push({ args, cwd: options.cwd });
+        return { stdout: JSON.stringify({ status: "SUCCESS", conversation_id: id, response: "review" }) };
+      },
+    });
+    const session = { kind: "cli", rawSessionId: id, cwd, source: "antigravity-cli-index", projectReviewOnly: true };
+    const send = { session, selection: { model }, projectCwd: cwd, message: "Review project files" };
+    assert.equal((await adapter.deliverMessage(send)).deliveryStatus, "foreground_required");
+    assert.equal((await adapter.deliverMessage({ ...send, projectReview: true, projectCwd: "/other" })).deliveryStatus, "foreground_required");
+    assert.equal((await adapter.deliverMessage({ ...send, projectReview: true, selection: { model: "unapproved" } })).deliveryStatus, "foreground_required");
+    assert.equal(calls.length, 0);
+    const result = await adapter.deliverMessage({ ...send, projectReview: true });
+    assert.equal(result.transport, "antigravity-cli-review");
+    assert.deepEqual(calls[0].args.slice(0, 7), ["--conversation", id, "--model", model, "--mode", "plan", "--sandbox"]);
+    assert.equal(calls[0].cwd, cwd);
+  });
+
   it("keeps Antigravity listModels 100% background-only during Prepare, caches real observed models on Execute, and refuses unavailable models", async () => {
     const fs = require("node:fs");
     const os = require("node:os");

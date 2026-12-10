@@ -54,13 +54,15 @@ function createDecisionContext({ registry, capabilities, models, getCharacterMod
     const preferences = store.runtimeSettings().decisionPreferences || [];
     const project = normalized(args.project);
     const poolFilter = normalized(args.pool);
-    const relevantSessions = snapshot.sessions.filter(s => s.kind === "desktop" && s.canDelegate && !s.isBlankDraft
+    const relevantSessions = snapshot.sessions.filter(s => (s.kind === "desktop" || (nativeSessions && s.projectReviewOnly))
+      && s.canDelegate && !s.isBlankDraft
       && (!args.sessionKeys || args.sessionKeys.includes(s.key))
       && (!project || (path.isAbsolute(projectPath) ? sameProject(s.cwd, projectPath) : equal(s.projectName, project))));
     const candidates = await Promise.all(clients.slice(0, 8).map(async client => {
       const options = relevantSessions.filter(s => s.clientId === client.id)
         .sort((a, b) => Number(b.key === args.session_key) - Number(a.key === args.session_key)
-          || Number(busy(a.status)) - Number(busy(b.status)) || b.updatedAt - a.updatedAt);
+          || Number(busy(a.status)) - Number(busy(b.status))
+          || Number(Boolean(b.projectReviewOnly)) - Number(Boolean(a.projectReviewOnly)) || b.updatedAt - a.updatedAt);
       const session = options[0];
       let catalog = null;
       if (inspectModels && client.running) {

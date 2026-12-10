@@ -4,14 +4,15 @@ const fs = require("node:fs");
 const { randomUUID } = require("node:crypto");
 const { atomicWriteJson } = require("../quota-credential-store");
 const { readCodexTurns } = require("./codex-adapter");
-const { readAntigravityTurns, matchesClippedReview, matchesReviewReceipt } = require("./antigravity-turns");
+const { readAntigravityTurns, readAntigravityCliTurns, matchesClippedReview, matchesReviewReceipt } = require("./antigravity-turns");
 const { CODEX_THREAD_ID_RE: uuid } = require("../codex-thread-id");
 const { digest, targetScope, handoffScope, buildHandoffMessage, quoteReport, continuationSlot, goalApprovalMatches } = require("./dispatch-authorization");
 const { verifyOutputs, sameProject } = require("./task-deliverables");
 
 const terminal = new Set(["completed", "failed", "interrupted", "quota_exhausted", "cancelled", "blocked"]);
 const inFlightStages = new Set(["dispatching", "locating", "switching_model"]);
-const readers = { codex: readCodexTurns, antigravity: readAntigravityTurns };
+const readers = { codex: readCodexTurns, antigravity: readAntigravityTurns, antigravityCli: readAntigravityCliTurns };
+const isCliReview = key => typeof key === "string" && key.startsWith("antigravity:cli:");
 function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onChange = () => {}, requireAuthorization = false } = {}) {
   let tasks;
   let refreshing;
@@ -88,7 +89,8 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
   }
   async function captureBaseline(session) {
     if (!uuid.test(session.rawSessionId || "")) return [];
-    const turns = await readTurns[session.clientId](session.rawSessionId, 12);
+    const reader = isCliReview(session.key) ? readTurns.antigravityCli : readTurns[session.clientId];
+    const turns = await reader(session.rawSessionId, 12);
     return turns.map(turn => turn.turnId);
   }
   async function captureWatch(session) {
@@ -168,6 +170,7 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
           || action.target.cwd !== session.cwd || !sameProject(goal.scope.cwd, session.cwd)
           || digest(targetScope(action.target)) !== digest(targetScope(dispatch || {}))
           || action.messageHash !== digest(prompt) || action.access !== details.access
+          || (session.projectReviewOnly && (!action.target.projectReviewOnly || action.purpose !== "review" || action.access !== "read_only"))
           || (action.access === "write" && (!goal.scope.writePaths.length || !["work", "revise"].includes(action.purpose)))
           || Boolean(dispatch?.wakeCodex) !== Boolean(goal.scope.wakeCodex)) {
         throw new Error("The exact autonomous dispatch is outside its active approved scope.");
@@ -246,6 +249,7 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
     }));
   }
   async function reconcileOne(task, sessions, newAntigravityIds, signal) {
+    const cliReview = isCliReview(task.sessionKey);
     const scoped = sessions.filter(s => s.clientId === task.client && s.kind === "desktop"
       && (!task.cwd || s.cwd === task.cwd)
       && (!task.project || s.projectName === task.project));
@@ -260,7 +264,8 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
     for (const id of [...new Set(candidates)].filter(id => uuid.test(id))) {
       if (signal.aborted) return;
       let turns;
-      try { turns = await readTurns[task.client](id, 12, ...(task.client === "codex" ? [{ observeExecution: true }] : [])); } catch { continue; }
+      const reader = cliReview ? readTurns.antigravityCli : readTurns[task.client];
+      try { turns = await reader(id, 12, ...(task.client === "codex" ? [{ observeExecution: true }] : [])); } catch { continue; }
       if (signal.aborted) return;
       for (const [index, turn] of turns.entries()) {
         const matched = task.turnId ? (turn.turnId === task.turnId
@@ -304,7 +309,7 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
       ...(turn.inputIdentity ? { inputIdentity: turn.inputIdentity } : {}),
       startedAt: observedExecution.startedAt, running: turn.status === "inProgress" || (latest && live?.status === "running" && stage === "started"),
       completion: terminal.has(stage) ? stage : "unverified" };
-    update(task.taskId, { sessionId: id, sessionKey: live?.key || `${task.client}:${id}`,
+    update(task.taskId, { sessionId: id, sessionKey: cliReview ? task.sessionKey : live?.key || `${task.client}:${id}`,
       title: live?.title || task.title, turnId: turn.turnId, stage, result: turn.answer || current.result,
       ...(JSON.stringify(observedExecution) !== JSON.stringify(current.observedExecution) ? { observedExecution } : {}),
       ...(JSON.stringify(nativeEvidence) !== JSON.stringify(current.nativeEvidence) ? { nativeEvidence } : {}),

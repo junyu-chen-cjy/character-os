@@ -321,7 +321,7 @@ function createAgentRegistry({
     return { matches: fuzzy, pool };
   }
 
-  function resolveSessionTarget(snap, { client, sessionId, sessionKey, project, message, createNewSession = false }) {
+  function resolveSessionTarget(snap, { client, sessionId, sessionKey, project, message, createNewSession = false }, { projectReview = false } = {}) {
     const cleanMsg = typeof message === "string" ? message : "";
     if (!cleanMsg.trim()) return { error: "Message content cannot be empty." };
     if (cleanMsg.length > 8000) return { error: "Message exceeds the 8,000 character safety limit." };
@@ -414,7 +414,8 @@ function createAgentRegistry({
           || (projectNeedle && ![exact.projectName, exact.cwd].some(v => v?.toLowerCase() === projectNeedle))) {
         return { error: "Client, project and session must identify the same target." };
       }
-      if (exact.kind !== "desktop" || !exact.canDelegate || ["running","awaiting_approval"].includes(exact.status)) {
+      if ((exact.kind !== "desktop" && !(projectReview && exact.projectReviewOnly))
+          || !exact.canDelegate || ["running","awaiting_approval"].includes(exact.status)) {
         return { error: "Target is busy or unavailable for desktop delivery." };
       }
       const clientInfo = snap.clients.find((c) => c.id === exact.clientId);
@@ -524,21 +525,21 @@ function createAgentRegistry({
     return { ...snap, sessions: snap.sessions.map(row => row === session ? { ...row, status: "idle" } : row) };
   }
 
-  async function inspectDeliveryMode({ session, selection, createNewSession, foregroundGrant, catalog }) {
+  async function inspectDeliveryMode({ session, selection, createNewSession, foregroundGrant, catalog, projectReview }) {
     const adapter = adapterMap.get(session?.clientId);
     let needsForeground = true;
     try {
       if (adapter?.willRequireForeground) {
-        needsForeground = await adapter.willRequireForeground({ session, selection, createNewSession, catalog }) !== false;
+        needsForeground = await adapter.willRequireForeground({ session, selection, createNewSession, catalog, projectReview }) !== false;
       }
     } catch { /* A failed native check cannot authorize a foreground fallback. */ }
     const mode = getExecutionMode();
     return { needsForeground, mode, allowed: !needsForeground || permitsForeground(mode, foregroundGrant) };
   }
 
-  async function prepareDelegation(args = {}, { future = false } = {}) {
+  async function prepareDelegation(args = {}, { future = false, projectReview = false } = {}) {
     const snap = await checkExactReadiness(await refreshForTarget(args), args, { future });
-    const resolved = resolveSessionTarget(snap, args);
+    const resolved = resolveSessionTarget(snap, args, { projectReview });
     if (resolved.error) return { status: "error", error: resolved.error };
     if (resolved.needsDisambiguation) return resolved;
 
@@ -635,7 +636,7 @@ function createAgentRegistry({
     }
 
     const { needsForeground: willSwitchForeground, mode } = await inspectDeliveryMode({
-      session: resolved.session, selection, createNewSession: Boolean(resolved.createNewSession), catalog,
+      session: resolved.session, selection, createNewSession: Boolean(resolved.createNewSession), catalog, projectReview,
     });
     if (!future && willSwitchForeground && mode === STRICT) return foregroundRequired();
 
@@ -672,15 +673,17 @@ function createAgentRegistry({
         ? "unsupported"
         : willSwitchForeground
           ? (mode === STRICT ? "Foreground required; unavailable in strict background mode" : "Foreground assistance required")
-          : "Codex background queue (no foreground switch)",
+          : projectReview ? "Antigravity CLI sandboxed review" : "Codex background queue (no foreground switch)",
     } };
   }
 
   async function delegateMessage(args = {}) {
     args.signal?.throwIfAborted();
+    const projectReview = Boolean(args.projectReviewOnly && args.taskDetails?.goalId
+      && args.taskDetails.access === "read_only" && taskStore);
     const isNewSessionHint = Boolean(args.createNewSession || (typeof args.sessionKey === "string" && /^[^:]+:new-session:/.test(args.sessionKey)));
     const snap = await checkExactReadiness(await refreshForTarget(args), args);
-    const resolved = resolveSessionTarget(snap, { ...args, createNewSession: isNewSessionHint });
+    const resolved = resolveSessionTarget(snap, { ...args, createNewSession: isNewSessionHint }, { projectReview });
     if (resolved.error) return { status: "error", stage: "failed", error: resolved.error };
     if (resolved.needsDisambiguation) return resolved;
 
@@ -692,7 +695,7 @@ function createAgentRegistry({
         return { status: "error", stage: "failed", error: "Session or project changed since confirmation." };
       }
     }
-    if (!resolved.session.canDelegate || resolved.session.kind !== "desktop"
+    if (!resolved.session.canDelegate || (resolved.session.kind !== "desktop" && !(projectReview && resolved.session.projectReviewOnly))
         || ["running", "awaiting_approval"].includes(resolved.session.status)) {
       return { status: "error", stage: "failed", error: "Target is busy or unavailable for desktop delivery." };
     }
@@ -701,7 +704,7 @@ function createAgentRegistry({
     if (!adapter) return { status: "error", stage: "failed", error: `No adapter registered for ${resolved.client.id}` };
 
     const initialMode = await inspectDeliveryMode({ session: resolved.session, selection: args.selection,
-      createNewSession: Boolean(resolved.createNewSession), foregroundGrant: args.foregroundGrant });
+      createNewSession: Boolean(resolved.createNewSession), foregroundGrant: args.foregroundGrant, projectReview });
     if (!initialMode.allowed) return foregroundRequired();
     const needsForeground = initialMode.needsForeground;
 
@@ -724,9 +727,9 @@ function createAgentRegistry({
       const executeTransaction = async () => {
         args.signal?.throwIfAborted();
         const fresh = await checkExactReadiness(await refreshForTarget(args), args);
-        const checked = resolveSessionTarget(fresh, { ...args, createNewSession: isNewSessionHint });
+        const checked = resolveSessionTarget(fresh, { ...args, createNewSession: isNewSessionHint }, { projectReview });
         const failedPreflight = (deliveryStatus, error) => ({ status: "error", stage: "failed", deliveryStatus, error });
-        if (checked.error || !checked.session?.canDelegate || checked.session.kind !== "desktop"
+        if (checked.error || !checked.session?.canDelegate || (checked.session.kind !== "desktop" && !(projectReview && checked.session.projectReviewOnly))
             || checked.session.key !== resolved.session.key || checked.session.cwd !== resolved.session.cwd
             || checked.session.projectName !== resolved.session.projectName
             || ["running", "awaiting_approval"].includes(checked.session.status)) {
@@ -749,7 +752,7 @@ function createAgentRegistry({
           return failedPreflight("quota_exhausted", `The verified quota pool ${pool} is exhausted. Review an alternative rather than changing the approved model.`);
         }
         const finalMode = await inspectDeliveryMode({ session: checked.session, selection: args.selection,
-          createNewSession: Boolean(checked.createNewSession), foregroundGrant: args.foregroundGrant });
+          createNewSession: Boolean(checked.createNewSession), foregroundGrant: args.foregroundGrant, projectReview });
         if (!finalMode.allowed || (finalMode.needsForeground && !needsForeground)) return foregroundRequired();
         const mayAssist = finalMode.needsForeground && permitsForeground(getExecutionMode(), args.foregroundGrant);
         args.signal?.throwIfAborted();
@@ -809,6 +812,7 @@ function createAgentRegistry({
             createNewSession: Boolean(resolved.createNewSession),
             projectCwd: args.cwd || resolved.session.cwd || "",
             wakeCodex: args.wakeCodex === true,
+            projectReview,
             allowForeground: mayAssist,
             onStage: reportStage,
             signal: args.signal,

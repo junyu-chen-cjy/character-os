@@ -16,13 +16,13 @@ const sessions = [
   { client: "antigravity", sessionKey: "antigravity:two", cwd, selection: { model: "approved-antigravity" } },
 ];
 
-function fixture({ write = true, oneSession = false, simulate, observe, dispatches = 4, grounded = true,
+function fixture({ write = true, oneSession = false, simulate, observe, dispatches = 4, grounded = true, shareReport = false,
   project, collect, planRound, now = Date.now, waitHours, file, preferences, inspectDeliveryMode } = {}) {
   const store = createDelegatedTasks({ requireAuthorization: true, now, file });
   const chosen = (oneSession ? sessions.slice(0, 1) : sessions).map(target => project ? { ...target, pool: target.client } : target);
   const scope = { cwd, goal: "Improve the documented usage", success: "Accurate usage example",
     writePaths: write ? ["README.md"] : [], verifyPaths: ["README.md"], openablePaths: [],
-    targets: chosen, policy: "balanced", shareReport: false, wakeCodex: true,
+    targets: chosen, policy: "balanced", shareReport, wakeCodex: true,
     ...(project ? { planner: { identity: "approved" }, localChecks: true } : {}),
     ...(waitHours ? { waitHours } : {}),
     budget: { dispatches, reworks: dispatches >= 4 && write ? 1 : 0, reroutes: 1, minutes: 10, ...project } };
@@ -140,13 +140,16 @@ test("a rejected quota preflight can reroute, while interrupted acknowledgement 
   await f.start();
   await f.runUntil(g => g.stage === "completed");
   assert.deepEqual(f.requests.map(request => request.client), ["codex", "antigravity", "antigravity"]);
-  const uncertain = fixture({ simulate: () => ({ stage: "unconfirmed" }) });
+  const uncertain = fixture({ simulate: (_args, goal) => goal.action.purpose === "work" ? { stage: "unconfirmed" } : undefined });
   uncertain.approve();
   await uncertain.start();
   await uncertain.runUntil(g => g.action?.taskId);
   const restarted = createAutonomousGoals(uncertain.options);
-  await uncertain.runUntil(g => g.stage === "blocked", restarted);
+  await uncertain.runUntil(g => g.observedUnsettledDelivery, restarted);
   assert.equal(uncertain.requests.length, 1);
+  uncertain.store.update(uncertain.store.get(id).action.taskId, { stage: "completed" });
+  await uncertain.runUntil(g => g.stage === "completed", restarted);
+  assert.deepEqual(uncertain.requests.map(r => r.purpose), ["work", "review"]);
   const stopped = fixture();
   stopped.approve();
   await stopped.start();
@@ -198,7 +201,7 @@ test("project coordination plans a new working turn for missing evidence and han
 test("an exhausted native turn can pass changed files to review without replaying the write", async () => {
   let exists = false;
   const planning = [];
-  const f = fixture({ project: { modelRequests: 2, modelTokens: 36_000 },
+  const f = fixture({ project: { modelRequests: 2, modelTokens: 36_000 }, shareReport: true,
     observe: async () => exists ? snapshot : { ...snapshot, files: { "README.md": { state: "absent" } } },
     simulate: (_args, goal) => {
       if (goal.action.purpose !== "work") return;
@@ -216,7 +219,8 @@ test("an exhausted native turn can pass changed files to review without replayin
   assert.equal(done.steps[0].evidence, "quota_exhausted_with_local_files");
   assert.deepEqual(f.requests.map(i => [i.purpose, i.taskDetails.access]), [["work", "write"], ["review", "read_only"]]);
   assert.equal(planning[1].priorTurn.report, null);
-  assert.match(planning[1].issue, /usage limit/);
+  assert.match(planning[1].issue, /quota_exhausted/);
+  assert.match(f.requests[1].message, /priorOutcome":"quota_exhausted"/);
 });
 
 test("project quota waits for all exhausted windows and refreshes before spending on a planning call", async () => {

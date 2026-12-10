@@ -106,4 +106,7 @@ function matchesReviewReceipt(task, turn, action, sessionId) {
   return lines[0].trim() === marker || lines.at(-1).trim() === marker;
 }
 
-module.exports = { readAntigravityTurns, matchesClippedReview, matchesReviewReceipt };
+const readAntigravityCliTurns = (id, limit) =>
+  readAntigravityTurns(id, limit, path.join(os.homedir(), ".gemini", "antigravity-cli", "brain"));
+
+module.exports = { readAntigravityTurns, readAntigravityCliTurns, matchesClippedReview, matchesReviewReceipt };

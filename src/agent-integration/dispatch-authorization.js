@@ -33,6 +33,7 @@ function targetScope(target) {
     client: target.client, sessionKey: target.sessionKey, project: target.project || "", cwd: target.cwd || "",
     newSession: Boolean(target.createNewSession), model: target.selection?.model || "", effort: target.selection?.effort || "", pool: target.pool || "",
     ...(target.foregroundGrant ? { foregroundGrant: target.foregroundGrant } : {}),
+    ...(target.projectReviewOnly ? { projectReviewOnly: true } : {}),
   };
 }
 
