@@ -3,9 +3,12 @@
 ## Phase 7.3 · Character Relay 正式部署
 
 - 从 `1e948f02` 建立 `feature/character-relay-deployment-v1`。2026-12-11 在新加坡 Ubuntu 24.04.4 LTS x86_64 VPS 安装现有 Relay 独立包，Node 24.24.0 和 Caddy 2.11.9 使用独立运行时目录。`character-relay.service` 已启用并运行，监听 `127.0.0.1:8787`，回环 `/healthz` 返回 200，未认证 `/v1/devices` 返回 401。SQLite 在线备份以 `0600` 保存，`PRAGMA quick_check` 通过。两套 systemd unit、配置及维护流程见 [生产部署手册](relay/deploy/README.md)。
-- VPS 为 1 vCPU、961 MiB RAM、24 GiB 根盘、无 Swap。Relay 启动后空载采样 RSS 约 58 MiB，瞬时 CPU 0.7%，systemd `MemoryCurrent` 约 13 MiB，SQLite 目录 48 KiB，两个独立运行时及应用共约 257 MiB，Relay 服务日志正文 382 字节。Xray 保持原进程、零自动重启、原监听端口，现有 SSH、防火墙和站点未修改。
-- 正式 Mac App 通过 Settings 保存 `https://relay.junyuchen.ai`，VPS 已按新安装设备 ID 配置白名单。切换 origin 时撤销了唯一一条 Phase 7.2 的回环验收配对。沿用现有签名 App，Core API 继续回环监听。远程开关保持关闭，待 TLS 就绪后启用。
-- **公网验收待 DNS。** Cloudflare 权威 DNS 当前对 `relay.junyuchen.ai` 返回 NXDOMAIN。用户需添加 `A relay → 168.144.141.239`、仅 DNS、自动 TTL。80/443 可供独立 `character-relay-https.service` 使用，Caddy 配置已校验。权威记录生效后启动 HTTPS 服务，核对证书链和 VPS 健康，再启用 Mac、核对指纹并验收聊天、配额、授权卡、事件恢复、撤销和服务重启。真实公网项目执行按 Agent 状态及额度决定。Phase 7.2 的回环验收记录保留；公网结果待补。
+- 从部署 checkpoint `c50c7db2` 接续。用户添加仅 DNS 的 A 记录，两台 Cloudflare 权威服务器均返回 `168.144.141.239`。公网 HTTPS/WSS 入口为 `https://relay.junyuchen.ai` 和 `wss://relay.junyuchen.ai/v1/connect`。Mac 直连该 VPS 的公开 IP，按域名核验证书链和 SAN，公网 `/healthz` 返回 200。Let's Encrypt YE2 证书有效至北京时间 2027-03-11 22:33。Caddy 后台证书维护已运行，取得 ACME 续期窗口 2027-02-09 01:17 至 02-10 20:28（北京时间，以 CA 后续更新为准）。重启 HTTPS 服务后复用同一证书，首次实际续期待进入窗口。Relay 和 HTTPS 两个 systemd unit 开机启用，均为 `Restart=on-failure`。
+- 沿用现有签名 App，通过 Settings 启用正式远程访问。独立客户端核对指纹后在 Mac 本机获批 `read`、`chat`、`prepare`、`approve`、`reports`。Studio 关闭。公网未认证设备查询 HTTP 401，未批准 Origin HTTP 403，公网 `/api/v1` HTTP 404。Mac 的 Core API 仍绑定 `127.0.0.1:23333`。保留主验收配对，另一只读客户尝试写入收到 `SCOPE_REQUIRED`，撤销后活动流关闭，再请求收到 `UNAUTHORIZED`。
+- 独立客户端通过公网 Relay 见到 `deepseek-chat` 两轮流式事件和最终历史，分别为 `spruce beacon` 和 `spruce`。Agent 查询识别 Codex 与 Antigravity 在线状态。实际配额快照短窗／周窗余量为 Codex 98%／75%、Antigravity Gemini 100%／71%、Antigravity Claude/GPT 100%／94%。
+- 只读公网项目 `goal:ef099e82-5df0-4d49-ab42-8492cf9a567b` 接收授权卡，错误版本号被拒绝，同键重放返回同一批准，换键再次批准被拒绝。专用 Codex 会话完成 `gpt-6.2-sol` low 的两个真实后台回合 `01a265be-c612-7fc2-be70-609b08ea8167`、`01a265bf-0347-7ad0-82c4-2deeaa78a76f`，分别报告 `127.0.0.1:8787` 与 `review_pass`。客户端收到 `project.completed`、最终报告和聊天成功回执 `msg_8401995f5a5b4669`。复核在同一专用会话内完成，文件哈希一致，无写入、返工或中心规划。无扩展名的 Caddyfile 属于核验范围，交付通过报告和回执呈现。
+- 单独重启 Relay 后，旧活动流断开，Mac 自动上线并沿用原配对，独立客户端用保存的游标恢复后续事件。单独重启 Caddy 后设备也自动恢复。SSH 和 Xray 进程、监听端口保持一致，个人站点公网 HTTP 200。VPS 为 1 vCPU、961 MiB RAM、24 GiB 根盘、无 Swap。公网验收后采样 Relay/Caddy RSS 约 59/49 MiB，SQLite 与 TLS 状态目录为 60/80 KiB，服务日志正文约 0.7/7.4 KiB，应用及独立运行时约 257 MiB。
+- [Mobile Web App 接入基线](docs/project/character-mobile-web-handoff.md) 记录公网地址、SDK、跨源工作和移动端首轮验收。SDK 的 Safari 17／Chrome 120 目标打包通过，产物约 27 KB。移动实机和 `character.junyuchen.ai` 跨源接入留待下一阶段。
 
 ## Phase 7.2 · Character Network v1
 

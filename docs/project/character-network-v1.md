@@ -53,6 +53,8 @@ Relay 信任边界包含设备和客户端的路由身份、建立时间、状�
 
 下一阶段移动 Web App 可以打包 `src/network/character/client.js`，在受信任的 HTTPS 页面调用原生 WebSocket、fetch 和 Web Crypto。密钥和刷新凭据保存在端侧。使用设备范围管理界面展示授权，优先验证移动浏览器休眠恢复、设备撤销、SSE 游标持久化和项目卡的确认交互。独立前端 origin 所需的 CORS、WebSocket Origin 或同源入口方案见 [浏览器接入](../../relay/deploy/README.md#手机浏览器接入)。
 
+公网地址、已验证的浏览器打包目标、跨源接入和首轮移动端验收路径见 [Mobile Web App 接入基线](character-mobile-web-handoff.md)。
+
 ## 真实项目验收
 
 Mac 上的独立 Relay 客户端提交并批准对 `relay/package.json` 的只读核验。工作阶段的 Codex 原生回合返回 `character-relay`。经单独批准，另一条 Codex 原生会话复核同一文件，最终阶段返回 `review_pass`，客户端收到 `project.completed`、已核验文件及原聊天成功回执。两次实际投递分别属于工作和复核，文件的 SHA-256 一致。详情见 [HANDOFF](../../HANDOFF.md)。

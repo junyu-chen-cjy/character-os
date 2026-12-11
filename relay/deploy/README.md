@@ -35,6 +35,8 @@ journalctl -u character-relay -u character-relay-https -n 50 --no-pager
 
 `/healthz` 的 200 表示入口和 Relay 已启动。设备在线需通过配对客户端的 `devices` 独立核对。停止公网入口可单独 `systemctl stop character-relay-https`。需要停止全部 Relay 服务时先停 HTTPS。Mac 保留项目运行状态，服务恢复后设备自行重连。避免开启访问日志、请求正文转储或 WebSocket 帧跟踪。
 
+证书由 Caddy 维护。用 `journalctl -u character-relay-https` 检查证书维护及 ACME 续期窗口，用 HTTPS 探针核验证书链和主机名。生产证书已在独立 HTTPS 服务重启后从持久化目录重新加载，续期窗口已取得。进入续期窗口后核对首次实际续期。保留 `/var/lib/character-relay-https` 可以让服务重启继续使用现有证书。
+
 ## 备份、升级与回滚
 
 以 root 在 VPS 上使用 Node 24 的 SQLite 在线备份。备份目录和文件维持仅管理员可读，使用安全渠道存放到主机外。保留 `relay.env` 和 Caddyfile，证书目录含私钥，按单独的秘密材料备份或由 ACME 重新签发。
@@ -60,6 +62,6 @@ JS
 
 ## 手机浏览器接入
 
-复用 [Network SDK](../../src/network/character/client.js) 与 [连接协议](../../docs/project/character-network-v1.md)。SDK 的传输使用原生 `fetch`、`WebSocket` 和 Web Crypto，CommonJS 入口需要浏览器打包。Node CLI 的文件和终端接口属于验收工具。浏览器需要 HTTPS 安全上下文，并验证 Web Crypto 的 HKDF/AES-GCM、移动浏览器前后台切换，以及 401 后续期、WSS 重连、事件游标与 `reset` 快照恢复。聊天、Workspace 与项目审批接口沿用 [Core API 合同](../../docs/project/core-api-v1.md)。
+复用 [Network SDK](../../src/network/character/client.js) 与 [连接协议](../../docs/project/character-network-v1.md)。浏览器打包、聊天、Workspace、项目审批和移动端验收入口见 [Mobile Web App 接入基线](../../docs/project/character-mobile-web-handoff.md)。
 
 当前 Relay 只接收自身 HTTPS origin 或无 Origin 的独立客户端。若把受信任的移动前端放在 `character.junyuchen.ai`，需先确定跨源方案，包含浏览器 CORS 预检和 WebSocket Origin 的准确匹配，或由受信任的前端 HTTPS 入口提供同源路由。部署前需明确 SDK 代码交付的信任边界，避免由仅负责密文转发的服务器任意替换客户端脚本。配对密钥与刷新凭据保存在客户端私有存储，Mac 继续负责配对和项目决定。
