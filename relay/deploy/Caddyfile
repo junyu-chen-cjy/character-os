@@ -9,6 +9,22 @@
 	}
 }
 
+character.junyuchen.ai {
+	tls {
+		issuer acme
+	}
+	root * /opt/character-mobile/current
+	header {
+		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self' https://relay.junyuchen.ai wss://relay.junyuchen.ai; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		Referrer-Policy "no-referrer"
+		X-Content-Type-Options "nosniff"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+		Strict-Transport-Security "max-age=31536000"
+		Cache-Control "no-cache"
+	}
+	file_server
+}
+
 relay.junyuchen.ai {
 	tls {
 		issuer acme

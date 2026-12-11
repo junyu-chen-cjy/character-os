@@ -40,6 +40,8 @@ write("POST", "/chats", "createChat", "chat", { title: str(100), memoryDisabled:
 get("/chats/{chatId}", "getChat");
 get("/chats/{chatId}/messages", "history", "read", paging);
 write("POST", "/chats/{chatId}/messages", "send", "chat", { text: str(32000) }, ["text"], 202);
+write("PATCH", "/chats/{chatId}/messages/{messageId}", "editMessage", "chat", { text: str(32000) }, ["text"], 202);
+write("POST", "/chats/{chatId}/messages/{messageId}/regenerate", "regenerateMessage", "chat", {}, [], 202);
 write("POST", "/chats/{chatId}/stop", "stop", "chat", { userMessageId: id }, ["userMessageId"]);
 write("PATCH", "/chats/{chatId}/model", "setModel", "chat", { profileId: id, effort: str(120, 0) }, ["profileId"]);
 get("/chats/{chatId}/plan", "getPlan", ["prepare", "approve"]);
@@ -58,6 +60,7 @@ write("POST", "/projects", "prepareProject", "prepare", {
 }, ["chatId", "goal", "project", "success", "client", "session_key"], 201);
 get("/projects/{projectId}", "project");
 get("/projects/{projectId}/artifacts", "projectArtifacts");
+get("/projects/{projectId}/artifact", "projectArtifact", "artifacts", { name: str(240) });
 get("/projects/{projectId}/report", "projectReport", "reports", reportPage);
 write("POST", "/projects/{projectId}/control", "projectControl", "control", {
   command: choice("pause", "resume", "cancel", "revoke"),
@@ -96,11 +99,12 @@ get("/telemetry/generation", "generation", "read", { ...usage, view: choice("sum
   group_by: choice("model", "effort", "model_effort"), metric: choice("any", "model", "decode", "visible", "reasoning"), include_live: bool });
 get("/character", "character");
 get("/models", "models");
+write("PATCH", "/models/default", "setDefaultModel", "preferences", { profileId: id }, ["profileId"]);
 get("/memory", "listMemories", "memory", { ...paging, layer: choice("all", "shallow", "deep"),
   status: choice("active", "archived", "superseded"), search: str(500), category: str(100), pinned: bool });
 get("/memory/{memoryId}", "getMemory", "memory");
 write("POST", "/memory", "createMemory", "memory", memoryFields, ["content"], 201);
-write("PATCH", "/memory/{memoryId}", "updateMemory", "memory", { ...memoryFields, status: choice("active", "archived") });
+write("PATCH", "/memory/{memoryId}", "updateMemory", "memory", { ...memoryFields, status: choice("active", "archived"), makePrivate: bool });
 write("DELETE", "/memory/{memoryId}", "deleteMemory", "memory", {});
 
 const ref = name => ({ $ref: "#/components/schemas/" + name });
@@ -122,9 +126,11 @@ const schemas = {
     object: object({ kind: id, id }), data: { type: "object" } }),
   PlanReceipt: object({ chatId: id, planId: id, version: id }),
   SendReceipt: object({ chatId: id, userMessageId: id }),
+  ArtifactContent: object({ name: str(240), size: int(0, 2 * 1024 * 1024), base64: str(2_796_204, 0) }),
 };
 const responses = {
-  listChats: "Page", history: "Page", getChat: "Chat", send: "SendReceipt", getPlan: "Plan",
+  listChats: "Page", history: "Page", getChat: "Chat", send: "SendReceipt", editMessage: "SendReceipt",
+  regenerateMessage: "SendReceipt", projectArtifact: "ArtifactContent", getPlan: "Plan",
   projects: "Page", project: "Task", projectReport: "Report", tasks: "Page", task: "Task", taskReport: "Report",
   prepareProject: "PlanReceipt", prepareTaskControl: "PlanReceipt", prepareDelegation: "PlanReceipt",
   agentSessions: "Page", listMemories: "Page",

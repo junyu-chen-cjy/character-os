@@ -2089,6 +2089,11 @@ function createChatService({
     return session;
   }
 
+  function coreChatIntentBlocked(goal) {
+    return goal.desktop || goal.delegating || goal.collaboration || goal.autonomous || goal.goalControl
+      || goal.projectIteration === "iterate" || goal.memory || goal.decision || goal.experience;
+  }
+
   function send(text, options = {}) {
     ensureLoaded();
     if (active) throw new ChatError("Stop the current reply before sending another message.", { code: "CHAT_BUSY" });
@@ -2122,8 +2127,7 @@ function createChatService({
         `${time.local} (${time.timeZone}, ${time.offset}) · ${time.utc}`, { planDecision: false, coreApi: opts.surface === "core-api" });
     }
     const goal = routeCurrentGoal(text, recentAgentReference(existing?.messages || []));
-    if (opts.surface === "core-api" && (goal.desktop || goal.delegating || goal.collaboration || goal.autonomous
-        || goal.goalControl || goal.projectIteration === "iterate" || goal.memory || goal.decision || goal.experience)) {
+    if (opts.surface === "core-api" && coreChatIntentBlocked(goal)) {
       throw new ChatError("Use a scoped Core API operation for this request.", { code: "SCOPED_OPERATION_REQUIRED" });
     }
     const followUp = goal.taskUsage || goal.decision || goal.collaboration || goal.autonomous || goal.goalControl || goal.projectIteration || goal.experience || goal.memory || goal.delegating || goal.desktop ? null : taskFollowUp(text);
@@ -2273,12 +2277,17 @@ function createChatService({
     if (idx < 0) throw new ChatError("User message not found.");
 
     const original = session.messages[idx];
+    if (surface === "core-api" && (planDecision(text) ||
+        coreChatIntentBlocked(routeCurrentGoal(text, recentAgentReference(session.messages.slice(0, idx)))))) {
+      throw new ChatError("Use a scoped Core API operation for this request.", { code: "SCOPED_OPERATION_REQUIRED" });
+    }
     const editedMsg = {
       id: createMsgId(),
       role: "user",
       text: text.trim(),
       createdAt: original.createdAt || Date.now(),
       editedAt: Date.now(),
+      ...(surface === "core-api" ? { coreApi: true } : {}),
       ...(!isRemoteEndpoint ? { localOnly: true } : {}),
     };
     const contextMessages = [...session.messages.slice(0, idx), editedMsg];
@@ -2300,7 +2309,7 @@ function createChatService({
       profile,
       endpoint,
       apiKey,
-      regenerate: false,
+      regenerate: surface === "core-api",
       surface,
     });
   }

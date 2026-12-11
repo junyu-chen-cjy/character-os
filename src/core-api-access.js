@@ -5,7 +5,7 @@ const path = require("node:path");
 const { createHash, randomBytes, randomUUID, timingSafeEqual } = require("node:crypto");
 const { atomicWriteJson } = require("./quota-credential-store");
 
-const SCOPES = Object.freeze(["read", "chat", "prepare", "approve", "control", "memory", "reports"]);
+const SCOPES = Object.freeze(["read", "chat", "prepare", "approve", "control", "memory", "reports", "preferences", "artifacts"]);
 const ACCESS_FILE = "client.json";
 const TOKEN = /^cos_v1_[A-Za-z0-9_-]{43}$/;
 const RETENTION = 24 * 60 * 60 * 1000;

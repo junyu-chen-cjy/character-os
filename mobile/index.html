@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="在手机上连接 Mac 上的 Character OS。">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon-192.png">
+  <link rel="apple-touch-icon" href="/icon-192.png">
+  <link rel="stylesheet" href="__STYLE__">
+  <title>Character OS</title>
+</head>
+<body>
+  <div class="shell">
+    <aside class="rail">
+      <a href="#chat" class="brand"><img src="/icon-192.png" alt=""><span>Character OS<small>Mobile Workspace</small></span></a>
+      <nav aria-label="主导航" id="navigation">
+        <button data-tab="chat" aria-label="Chat"><span aria-hidden="true">◫</span>Chat</button>
+        <button data-tab="workspace" aria-label="Workspace"><span aria-hidden="true">▤</span>Workspace</button>
+        <button data-tab="memory" aria-label="Memory"><span aria-hidden="true">◇</span>Memory</button>
+        <button data-tab="settings" aria-label="Settings"><span aria-hidden="true">⚙</span>Settings</button>
+      </nav>
+      <div id="sidebar" class="sidebar"></div>
+      <div class="rail-foot">Character OS</div>
+    </aside>
+    <main>
+      <header class="top">
+        <button id="history-button" class="icon-button mobile-only" aria-label="聊天历史" hidden>☰</button>
+        <h1 id="page-title">Chat</h1>
+        <button id="connection" class="connection" aria-label="查看连接状态"><i></i><span>未配对</span></button>
+      </header>
+      <div id="notice" class="notice" role="status" hidden></div>
+      <section id="page" aria-label="当前页面"></section>
+    </main>
+  </div>
+  <dialog id="dialog" aria-labelledby="dialog-title"><div id="dialog-content"></div></dialog>
+  <script defer src="__SCRIPT__"></script>
+</body>
+</html>

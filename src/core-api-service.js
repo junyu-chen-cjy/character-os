@@ -2,6 +2,7 @@
 
 const { ApiError } = require("./core-api-access");
 const { redactTokenStrings } = require("./chat-service");
+const { readVerifiedArtifact } = require("./core-api-artifact");
 
 const TERMINAL_GOALS = new Set(["completed", "blocked", "cancelled", "revoked"]);
 const TERMINAL_TASKS = new Set(["completed", "interrupted", "failed", "quota_exhausted", "cancelled", "blocked"]);
@@ -151,6 +152,23 @@ function createCoreService({ chat, tasks, goals, registry, tools, quota, memory,
     return { ...result, items: result.items.map(taskSummary) };
   }
 
+  function reviseChat({ params, body }, edit) {
+    const session = existingChat(params.chatId);
+    const lastReply = session.messages.at(-1);
+    const lastUser = lastReply?.role === "assistant" ? session.messages.at(-2) : lastReply;
+    const pair = lastReply === lastUser ? [lastUser] : [lastUser, lastReply];
+    const target = edit ? lastUser : lastReply;
+    if (session.archived || chat.corePlan(session) || lastUser?.role !== "user" || !target ||
+        (!edit && target.role !== "assistant") || chat.coreMessageId(target) !== params.messageId ||
+        pair.some(message => !visibleMessage(message, session, false).text || message.planId || message.planDecision ||
+          message.agentEvent || message.localOnly || message.steps?.length)) {
+      throw new ApiError(409, "TURN_NOT_EDITABLE", "Only the latest ordinary chat turn can be changed from this client.");
+    }
+    const options = { sessionId: session.id, messageId: params.messageId, surface: "core-api" };
+    const next = edit ? chat.editUserMessage({ ...options, text: body.text }) : chat.regenerate(options);
+    return { chatId: next.id, userMessageId: chat.coreMessageId(next.messages.findLast(message => message.role === "user")) };
+  }
+
   const memoryview = { isRemoteEndpoint: true };
   const writableMemory = body => pick(body, ["content", "layer", "category", "pinned", "status"]);
   function existingMemory(id) {
@@ -182,6 +200,8 @@ function createCoreService({ chat, tasks, goals, registry, tools, quota, memory,
       const next = chat.send(body.text, { sessionId: session.id, surface: "core-api" });
       return { chatId: next.id, userMessageId: chat.coreMessageId(next.messages.findLast(message => message.role === "user")) };
     },
+    editMessage: request => reviseChat(request, true),
+    regenerateMessage: request => reviseChat(request, false),
     stop: ({ params, body }) => {
       existingChat(params.chatId);
       if (!chat.stopCore(params.chatId, body.userMessageId)) throw new ApiError(409, "TURN_NOT_ACTIVE", "The exact chat turn is no longer generating.");
@@ -190,6 +210,10 @@ function createCoreService({ chat, tasks, goals, registry, tools, quota, memory,
     models: () => {
       const models = chat.coreModels();
       return { defaultId: models.defaultId, profiles: models.profiles.map(modelView) };
+    },
+    setDefaultModel: ({ body }) => {
+      chat.setDefaultModel(body.profileId);
+      return { defaultId: body.profileId };
     },
     setModel: ({ params, body }) => {
       existingChat(params.chatId);
@@ -260,6 +284,7 @@ function createCoreService({ chat, tasks, goals, registry, tools, quota, memory,
       return { taskId: row.taskId, status: "supervision_stopped" };
     },
     projectArtifacts: ({ params }) => ({ items: (taskRecord(params.projectId, true).artifacts || []).map(fileView) }),
+    projectArtifact: ({ params, query }) => readVerifiedArtifact(taskRecord(params.projectId, true), query.name),
     taskArtifacts: ({ params }) => ({ items: (taskRecord(params.taskId, false).artifacts || []).map(fileView) }),
     projectReport: ({ params, query }) => report(taskRecord(params.projectId, true), query),
     taskReport: ({ params, query }) => report(taskRecord(params.taskId, false), query),
@@ -304,7 +329,8 @@ function createCoreService({ chat, tasks, goals, registry, tools, quota, memory,
     },
     updateMemory: ({ params, body }) => {
       existingMemory(params.memoryId);
-      const result = statusChecked(memory.updateMemory(params.memoryId, writableMemory(body),
+      const result = statusChecked(memory.updateMemory(params.memoryId, { ...writableMemory(body),
+        ...(body.makePrivate === true ? { allowRemote: false } : {}) },
         { reason: "core_api_edit", sourceType: "user_explicit", userExplicit: true }));
       return { memoryId: result.memory.id, action: result.action };
     },

@@ -18,12 +18,19 @@ const hash = value => createHash("sha256").update(value).digest("hex");
 const isBox = box => typeof box === "string" && box.length <= MAX_FRAME && box.startsWith("eyJ");
 const validFuture = (at, now, maximum) => Number.isSafeInteger(at) && at > now && at <= now + maximum + 5000;
 
-function openRelay({ directory, allowedDevices = [], localTest = false, tls = null, publicOrigin = null,
+function openRelay({ directory, allowedDevices = [], localTest = false, tls = null, publicOrigin = null, webOrigin = null,
   now = Date.now, accessTtl = ACCESS_TTL } = {}) {
   const allow = new Set(allowedDevices);
   if (allow.size > MAX_DEVICES || [...allow].some(value => !validHash(value))) throw new Error("Invalid device allowlist.");
   if (!localTest && (!allow.size || !publicOrigin || new URL(publicOrigin).protocol !== "https:" ||
       new URL(publicOrigin).origin !== publicOrigin)) throw new Error("Production requires an HTTPS origin and device allowlist.");
+  if (webOrigin) {
+    const url = new URL(webOrigin);
+    if (url.origin !== webOrigin || (url.protocol !== "https:" &&
+        !(localTest && url.protocol === "http:" && url.hostname === "127.0.0.1"))) {
+      throw new Error("The mobile web origin must be one exact HTTPS origin.");
+    }
+  }
   const store = openRelayStore(directory);
   const devices = new Map();
   const links = new Map();
@@ -98,9 +105,27 @@ function openRelay({ directory, allowedDevices = [], localTest = false, tls = nu
   }
 
   async function handleHttp(req, res) {
-    if (!originAllowed(req)) return sendError(res, 403, "ORIGIN_DENIED");
+    const mobile = webOrigin && req.headers.origin === webOrigin;
+    if (!mobile && !originAllowed(req)) return sendError(res, 403, "ORIGIN_DENIED");
+    const contract = req.url === "/v1/token" ? { method: "POST", header: "content-type" }
+      : req.url === "/v1/devices" ? { method: "GET", header: "authorization" } : null;
+    if (mobile && contract && (req.method === contract.method || req.method === "OPTIONS")) {
+      res.setHeader("Vary", "Origin, Access-Control-Request-Method, Access-Control-Request-Headers");
+      if (req.method === contract.method) res.setHeader("Access-Control-Allow-Origin", webOrigin);
+    }
     if (req.method === "GET" && req.url === "/healthz") return sendJson(res, 200, { status: "ok", version: 1 });
     if (!permit(req.socket.remoteAddress, "http", 120)) return sendError(res, 429, "RATE_LIMIT");
+    if (mobile && contract) {
+      if (req.method === "OPTIONS") {
+        if (req.headers["access-control-request-method"] !== contract.method ||
+            req.headers["access-control-request-headers"]?.trim().toLowerCase() !== contract.header) {
+          return sendError(res, 403, "PREFLIGHT_DENIED");
+        }
+        res.writeHead(204, { "Access-Control-Allow-Origin": webOrigin, "Access-Control-Allow-Methods": contract.method,
+          "Access-Control-Allow-Headers": contract.header, "Access-Control-Max-Age": "600" });
+        return res.end();
+      }
+    }
     if (req.method === "GET" && req.url === "/v1/devices") {
       const row = credential(req.headers.authorization?.replace(/^Bearer /, ""));
       if (!row) return sendError(res, 401, "UNAUTHORIZED");
@@ -144,7 +169,8 @@ function openRelay({ directory, allowedDevices = [], localTest = false, tls = nu
     });
   });
   server.on("upgrade", (req, socket, head) => {
-    if (req.url !== "/v1/connect" || !originAllowed(req) || wss.clients.size >= MAX_SOCKETS ||
+    const mobile = webOrigin && req.headers.origin === webOrigin;
+    if (req.url !== "/v1/connect" || (!mobile && !originAllowed(req)) || wss.clients.size >= MAX_SOCKETS ||
         !permit(req.socket.remoteAddress, "ws", 120)) {
       socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
       return;
@@ -331,7 +357,7 @@ async function main(env = process.env) {
   }
   const relay = openRelay({ directory: path.resolve(env.CHARACTER_RELAY_DATA_DIR || "./relay-data"),
     allowedDevices: (env.CHARACTER_RELAY_DEVICE_IDS || "").split(",").map(value => value.trim()).filter(Boolean),
-    localTest, tls, publicOrigin: env.CHARACTER_RELAY_ORIGIN || null });
+    localTest, tls, publicOrigin: env.CHARACTER_RELAY_ORIGIN || null, webOrigin: env.CHARACTER_RELAY_WEB_ORIGIN || null });
   const address = await relay.listen(Number(env.CHARACTER_RELAY_PORT || 8080), env.CHARACTER_RELAY_HOST || "127.0.0.1");
   console.log("[character-relay] listening on " + address.address + ":" + address.port);
   for (const signal of ["SIGTERM", "SIGINT"]) process.once(signal, () => void relay.close());

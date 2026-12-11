@@ -115,7 +115,7 @@ function createNetworkClient({ credentials, fetchImpl = globalThis.fetch, WebSoc
 
   async function relayRequest(path, options) {
     const response = await fetchImpl(origin + path, {
-      ...options, redirect: "error", signal: AbortSignal.timeout(10_000),
+      ...options, cache: "no-store", credentials: "omit", redirect: "error", signal: AbortSignal.timeout(10_000),
     });
     const body = await smallJson(response);
     if (!response.ok) throw new NetworkError(body?.error?.code || "RELAY_ERROR", "The Relay rejected the request.", response.status);
