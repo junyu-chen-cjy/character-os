@@ -74,13 +74,7 @@ function readBody(req, schema) {
         let value;
         try { value = length ? JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))) : {}; }
         catch { throw badInput("Malformed JSON body."); }
-        if (!value || Array.isArray(value) || typeof value !== "object") throw badInput("Use a JSON object.");
-        for (const key of Object.keys(value)) {
-          if (!Object.hasOwn(schema.properties, key)) throw badInput("Unknown JSON property.");
-          validate(value[key], schema.properties[key], key);
-        }
-        if (schema.required.some(key => !Object.hasOwn(value, key))) throw badInput("A required JSON property is missing.");
-        resolve(value);
+        resolve(validateBody(value, schema));
       } catch (error) {
         reject(error);
       }
@@ -90,6 +84,16 @@ function readBody(req, schema) {
     req.once("error", fail);
     req.once("aborted", aborted);
   });
+}
+
+function validateBody(value, schema) {
+  if (!value || Array.isArray(value) || typeof value !== "object") throw badInput("Use a JSON object.");
+  for (const key of Object.keys(value)) {
+    if (!Object.hasOwn(schema.properties, key)) throw badInput("Unknown JSON property.");
+    validate(value[key], schema.properties[key], key);
+  }
+  if (schema.required.some(key => !Object.hasOwn(value, key))) throw badInput("A required JSON property is missing.");
+  return value;
 }
 
 function matchRoute(pathname, method) {
@@ -112,6 +116,28 @@ function matchRoute(pathname, method) {
   }
   if (matched) throw new ApiError(405, "METHOD_NOT_ALLOWED", "The method is unsupported for this route.");
   throw new ApiError(404, "ROUTE_NOT_FOUND", "The API route was not found.");
+}
+
+function resolveRoute(target, method, principal) {
+  if (!principal) throw new ApiError(401, "UNAUTHORIZED", "A valid client credential is required.");
+  if (typeof target !== "string" || target.length > 8192) throw badInput("Invalid request target.");
+  const rawPath = target.split("?")[0];
+  if (rawPath.includes("//") || rawPath.includes("\\") || /(?:^|\/)\.{1,2}(?:\/|$)/.test(rawPath)) throw badInput("Invalid request target.");
+  if (!(rawPath === BASE || rawPath.startsWith(BASE + "/"))) {
+    throw new ApiError(404, "API_VERSION_UNSUPPORTED", "Use the /api/v1 API.");
+  }
+  const url = new URL(target, "http://127.0.0.1");
+  if (url.hash) throw badInput("Invalid request path.");
+  const { route, params } = matchRoute(rawPath, method);
+  if (![route.scope].flat().some(scope => principal.scopes.includes(scope))) {
+    throw new ApiError(403, "SCOPE_REQUIRED", "This credential lacks the required scope.");
+  }
+  return { route, params, query: queryObject(url, route.query) };
+}
+
+function errorResponse(error, requestId) {
+  const reply = errorReply(error);
+  return { status: reply.status, response: { error: { ...reply.error, requestId } } };
 }
 
 function errorReply(error) {
@@ -229,6 +255,36 @@ function createCoreApi({ directory, ...services }) {
     }
   }
 
+  async function dispatch({ route, params, query, principal, authenticate, body, key, requestId }) {
+    const cursor = events.cursor();
+    if (route.operationId === "contract") return { status: 200, response: compiledContract };
+    if (route.operationId === "identity") {
+      return { status: 200, response: { data: { version: "1.0.0", ...principal }, cursor } };
+    }
+    if (!route.body) {
+      const data = await api[route.operationId]({ params, query, principal });
+      return { status: 200, response: { data: publicData(data), cursor } };
+    }
+    const current = authenticate();
+    if (!current || current.id !== principal.id || current.scopes.join(",") !== principal.scopes.join(",")) {
+      throw new ApiError(401, "UNAUTHORIZED", "The credential changed during the request.");
+    }
+    const { reply, replayed } = await ledger.run(principal.id, key, { operation: route.operationId, params, body }, async () => {
+      const latest = authenticate();
+      if (!latest || latest.id !== principal.id) throw new ApiError(401, "UNAUTHORIZED", "The credential was revoked.");
+      try {
+        const data = await api[route.operationId]({ params, body, principal });
+        return { status: route.status, data: publicData(data) };
+      } catch (error) {
+        const result = errorReply(error);
+        if (result.status >= 500) throw error;
+        return result;
+      }
+    });
+    return { status: reply.status, replayed, response: reply.error
+      ? { error: { ...reply.error, requestId } } : { data: reply.data, cursor } };
+  }
+
   async function handle(req, res) {
     const requestId = randomUUID();
     try {
@@ -241,51 +297,14 @@ function createCoreApi({ directory, ...services }) {
       }
       const authenticate = () => access.authenticate(req.headers.authorization);
       const principal = authenticate();
-      if (!principal) throw new ApiError(401, "UNAUTHORIZED", "A valid local client credential is required.");
-      const rawPath = req.url.split("?")[0];
-      if (req.url.length > 8192 || rawPath.includes("//") || rawPath.includes("\\") || /(?:^|\/)\.{1,2}(?:\/|$)/.test(rawPath)) {
-        throw badInput("Invalid request target.");
-      }
-      if (!(rawPath === BASE || rawPath.startsWith(BASE + "/"))) {
-        throw new ApiError(404, "API_VERSION_UNSUPPORTED", "Use the /api/v1 API.");
-      }
-      const url = new URL(req.url, "http://127.0.0.1");
-      if (url.hash) throw badInput("Invalid request path.");
-      const { route, params } = matchRoute(rawPath, req.method);
-      if (![route.scope].flat().some(scope => principal.scopes.includes(scope))) {
-        throw new ApiError(403, "SCOPE_REQUIRED", "This local credential lacks the required scope.");
-      }
-      const query = queryObject(url, route.query);
+      const { route, params, query } = resolveRoute(req.url, req.method, principal);
       if (!route.body && (Number(req.headers["content-length"]) > 0 || req.headers["transfer-encoding"])) {
         throw badInput("This route accepts no request body.");
       }
       if (route.operationId === "events") return events.subscribe(req, res, principal, authenticate);
-      if (route.operationId === "contract") return writeJson(res, 200, compiledContract);
-      const cursor = events.cursor();
-      if (route.operationId === "identity") return writeJson(res, 200, { data: { version: "1.0.0", ...principal }, cursor });
-      if (route.body) {
-        const body = await readBody(req, route.body);
-        const current = authenticate();
-        if (!current || current.id !== principal.id || current.scopes.join(",") !== principal.scopes.join(",")) {
-          throw new ApiError(401, "UNAUTHORIZED", "The local credential changed during the request.");
-        }
-        const { reply, replayed } = await ledger.run(principal.id, req.headers["idempotency-key"],
-          { operation: route.operationId, params, body }, async () => {
-            try {
-              const data = await api[route.operationId]({ params, body, principal });
-              return { status: route.status, data: publicData(data) };
-            } catch (error) {
-              const result = errorReply(error);
-              // An indeterminate internal result must keep its pre-operation fence.
-              if (result.status >= 500) throw error;
-              return result;
-            }
-          });
-        const headers = replayed ? { "Idempotency-Replayed": "true" } : {};
-        return writeJson(res, reply.status, reply.error ? { error: { ...reply.error, requestId } } : { data: reply.data, cursor }, headers);
-      }
-      const data = await api[route.operationId]({ params, query, principal });
-      writeJson(res, 200, { data: publicData(data), cursor });
+      const body = route.body ? await readBody(req, route.body) : undefined;
+      const result = await dispatch({ route, params, query, body, principal, authenticate, key: req.headers["idempotency-key"], requestId });
+      writeJson(res, result.status, result.response, result.replayed ? { "Idempotency-Replayed": "true" } : {});
     } catch (error) {
       const reply = errorReply(error);
       writeJson(res, reply.status, { error: { ...reply.error, requestId } }, {
@@ -293,6 +312,26 @@ function createCoreApi({ directory, ...services }) {
         "Connection": "close",
       });
     }
+  }
+
+  async function requestRemote(request, authenticate) {
+    const requestId = randomUUID();
+    try {
+      const principal = authenticate();
+      const { route, params, query } = resolveRoute(BASE + request.path, request.method, principal);
+      if (route.operationId === "events") throw badInput("Use the event subscription operation.");
+      if (!route.body && request.body !== undefined) throw badInput("This route accepts no request body.");
+      const body = route.body ? validateBody(request.body === undefined ? {} : request.body, route.body) : undefined;
+      return await dispatch({ route, params, query, body, principal, authenticate, key: request.key, requestId });
+    } catch (error) {
+      return errorResponse(error, requestId);
+    }
+  }
+
+  function subscribeRemote(last, authenticate, write, onClose) {
+    const principal = authenticate();
+    resolveRoute(BASE + "/events", "GET", principal);
+    return events.connect({ last, principal, reauthenticate: authenticate, write, onClose });
   }
 
   function close() {
@@ -303,7 +342,7 @@ function createCoreApi({ directory, ...services }) {
     events.close();
   }
 
-  return { handle, close, observeSnapshot, taskChanged };
+  return { handle, close, observeSnapshot, taskChanged, requestRemote, subscribeRemote };
 }
 
 module.exports = { createCoreApi };

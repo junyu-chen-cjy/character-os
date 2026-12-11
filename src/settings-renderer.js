@@ -258,6 +258,8 @@ core.tabs.general = { render(parent) {
   section(parent, "sidebarNotifications", [
     switchRow("soundMuted", "rowSoundEnabled", { invert: true }),
   ]);
+  const network = globalThis.buildCharacterNetworkSettings?.(state.snapshot?.lang);
+  if (network) parent.appendChild(helpers.buildSection("Character Network", [network]));
 } };
 
 core.tabs.models = { render(parent) {

@@ -21,38 +21,22 @@ function createCoreEvents({ now = Date.now, capacity = 512, byteLimit = 2 * 1024
     for (const subscriber of subscribers) subscriber.send(frame);
   }
 
-  function subscribe(req, res, principal, reauthenticate) {
+  function connect({ last, principal, reauthenticate, start, write: send, onClose }) {
     if (subscribers.size >= 16) throw new ApiError(429, "STREAM_LIMIT", "Too many event subscriptions.");
-    res.writeHead(200, {
-      "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-store, no-transform",
-      "X-Content-Type-Options": "nosniff",
-      "X-Accel-Buffering": "no",
-    });
+    start?.();
     let timer;
     const close = () => {
       clearInterval(timer);
-      subscribers.delete(subscriber);
-      res.destroy();
+      if (subscribers.delete(subscriber)) onClose?.();
     };
     function write(wire) {
-      if (res.destroyed) return false;
-      if (!res.write(wire)) {
-        // Bound the amount of unsent data a slow reader can retain.
-        if (res.writableLength > 256 * 1024) {
-          close();
-          return false;
-        }
-      }
-      return true;
+      if (subscribers.has(subscriber) && send(wire) === false) close();
     }
     const subscriber = { send: frame => {
       if (principal.scopes.includes(frame.scope)) write(frame.wire);
     }, close };
-    res.once("close", close);
     subscribers.add(subscriber);
 
-    const last = req.headers["last-event-id"];
     const match = typeof last === "string" && /^([a-f0-9-]+):(\d+)$/.exec(last);
     const since = match ? Number(match[2]) : -1;
     const oldest = journal[0]?.event.sequence ?? sequence + 1;
@@ -63,16 +47,32 @@ function createCoreEvents({ now = Date.now, capacity = 512, byteLimit = 2 * 1024
       write(`id: ${cursor()}\nevent: ready\ndata: ${JSON.stringify({ cursor: cursor() })}\n\n`);
     }
 
-    if (!subscribers.has(subscriber)) return;
+    if (!subscribers.has(subscriber)) return close;
     timer = setInterval(() => {
       const current = reauthenticate();
       if (!current || current.id !== principal.id || current.scopes.join(",") !== principal.scopes.join(",")) close();
       else write(": heartbeat\n\n");
     }, 15_000);
     timer.unref();
+    return close;
   }
 
-  return { publish, subscribe, cursor, close: () => { for (const subscriber of subscribers) subscriber.close(); } };
+  function subscribe(req, res, principal, reauthenticate) {
+    const close = connect({
+      last: req.headers["last-event-id"], principal, reauthenticate,
+      start: () => res.writeHead(200, {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-store, no-transform",
+        "X-Content-Type-Options": "nosniff",
+        "X-Accel-Buffering": "no",
+      }),
+      write: wire => !res.destroyed && (res.write(wire) || res.writableLength <= 256 * 1024),
+      onClose: () => res.destroy(),
+    });
+    res.once("close", close);
+  }
+
+  return { publish, connect, subscribe, cursor, close: () => { for (const subscriber of subscribers) subscriber.close(); } };
 }
 
 module.exports = { createCoreEvents };

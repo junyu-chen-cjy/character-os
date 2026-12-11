@@ -1,6 +1,8 @@
 node_modules/
 dist/
 .env
+/.character-network-client.json
+/relay-data/
 __pycache__/
 *.pyc
 .DS_Store
@@ -146,6 +148,8 @@ scripts/apt/__pycache__/
 !scripts/generate-character-os-icon.js
 !scripts/deploy-mac.js
 !scripts/core-api-client.js
+!scripts/character-network-client.js
+!scripts/package-character-relay.js
 !scripts/generate-readme-contributors.js
 !scripts/update-official-theme-catalog-snapshot.js
 !scripts/manual/

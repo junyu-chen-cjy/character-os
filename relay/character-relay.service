@@ -1,0 +1,29 @@
+[Unit]
+Description=Character Network relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=character-relay
+Group=character-relay
+WorkingDirectory=/opt/character-relay/relay
+EnvironmentFile=/etc/character-relay/relay.env
+ExecStart=/usr/bin/node /opt/character-relay/relay/server.js
+Restart=on-failure
+RestartSec=3
+StateDirectory=character-relay
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryHigh=200M
+MemoryMax=280M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

@@ -6,6 +6,7 @@ const { pathToFileURL } = require("url");
 const { detectAgentInstallations: defaultDetectAgentInstallations } = require("./agent-installation-detector");
 
 const PRODUCT_SETTINGS_CHANNELS = new Set([
+  "settings:character-network",
   "settings:get-snapshot", "settings:update", "settings:command",
   "settings:get-startup-render-state", "settings:list-themes", "settings:list-agents",
   "settings:begin-size-preview", "settings:preview-size", "settings:end-size-preview",
@@ -1398,6 +1399,49 @@ function registerSettingsIpc(options = {}) {
       return { status: "ok" };
     } catch (err) {
       return { status: "error", message: (err && err.message) || String(err) };
+    }
+  });
+
+  if (options.characterNetwork) handle("settings:character-network", async (event, action, payload) => {
+    if (!isTrustedSettingsEvent(event)) return { status: "error", message: "Open Character OS Settings." };
+    const network = options.characterNetwork;
+    try {
+      let data;
+      switch (action) {
+        case "status": data = network.current(); break;
+        case "configure": data = network.configure(payload); break;
+        case "invite": data = await network.invite(); break;
+        case "revoke": data = network.revoke(payload?.id); break;
+        case "decide": {
+          const pending = network.current().pending;
+          if (!pending || pending.id !== payload?.id || typeof payload.approved !== "boolean") {
+            throw new Error("The exact pairing request and decision are required.");
+          }
+          if (payload.approved === true) {
+            const scopes = Array.isArray(payload.scopes) ? [...payload.scopes] : [];
+            if (!scopes.length || scopes.some(scope => !network.current().availableScopes.includes(scope))) {
+              throw new Error("Select the scopes to grant.");
+            }
+            const parent = getDialogParent(event);
+            if (!parent) throw new Error("The Settings window is unavailable.");
+            const choice = await dialog.showMessageBox(parent, {
+              type: "question", title: "Character Network",
+              message: "Approve this client?",
+              detail: `${pending.name}\nFingerprint: ${pending.fingerprint}\nScopes: ${scopes.join(", ")}`,
+              buttons: ["Cancel", "Approve Client"], defaultId: 0, cancelId: 0, noLink: true,
+            });
+            if (choice.response !== 1) return { status: "ok", data: network.current() };
+            data = await network.decide({ id: pending.id, approved: true, scopes });
+          } else {
+            data = await network.decide({ id: pending.id, approved: false });
+          }
+          break;
+        }
+        default: return { status: "error", message: "Unknown Network action." };
+      }
+      return { status: "ok", data };
+    } catch (error) {
+      return { status: "error", message: String(error?.message || "Character Network is unavailable.").slice(0, 220) };
     }
   });
 

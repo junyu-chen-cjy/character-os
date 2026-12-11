@@ -5101,6 +5101,11 @@ coreApi = require("./core-api").createCoreApi({
 });
 app.once("before-quit", () => coreApi.close());
 
+const characterNetwork = require("./network/character/connector").createDeviceConnector({
+  directory: path.join(app.getPath("userData"), "character-network-v1"), coreApi,
+});
+app.once("before-quit", () => characterNetwork.stop());
+
 const chatStudioWindow = require("./chat-studio-window").createChatStudioWindow({
   app,
   BrowserWindow,
@@ -5567,6 +5572,7 @@ const settingsSizePreviewSession = createSettingsSizePreviewSession({
 });
 
 const settingsIpcRuntime = registerSettingsIpc({
+  characterNetwork,
   getComputerUsePermissions: () => computerUse.permissions(),
   async openComputerUsePermission(kind) {
     if (kind === "accessibility") return platformAdapter.openAccessibilitySettings();
@@ -6930,6 +6936,7 @@ if (!gotTheLock) {
     telemetryStore.open(telemetry, quotaIntelligence.maintain);
     quotaRefreshManager?.start();
     memoryCore.open();
+    characterNetwork.start();
     telemetryReader.start();
     void agentRegistry.refresh({ force: true }).catch(() => {});
     // nativeTheme reads are only used to pick an appearance, so subscribing

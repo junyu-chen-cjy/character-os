@@ -243,6 +243,7 @@ contextBridge.exposeInMainWorld("settingsAPI", {
   removeCodexPet: (themeId) => ipcRenderer.invoke("settings:remove-codex-pet", themeId),
   confirmRemoveTheme: (themeId) =>
     ipcRenderer.invoke("settings:confirm-remove-theme", themeId),
+  characterNetwork: (action, payload) => ipcRenderer.invoke("settings:character-network", action, payload),
   getMobileConnectionInfo: () => ipcRenderer.invoke("settings:mobile-connection-info"),
   getMobileDevices: () => ipcRenderer.invoke("settings:mobile-devices"),
   revokeMobileDevice: (id) => ipcRenderer.invoke("settings:revoke-mobile-device", id),

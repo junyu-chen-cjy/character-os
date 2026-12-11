@@ -140,4 +140,4 @@ function createIdempotency(directory, now = Date.now) {
   return { run };
 }
 
-module.exports = { ApiError, SCOPES, ACCESS_FILE, createLocalAccess, createIdempotency, provisionCredential, readCredential };
+module.exports = { ApiError, SCOPES, ACCESS_FILE, createLocalAccess, createIdempotency, provisionCredential, readCredential, readPrivate };
