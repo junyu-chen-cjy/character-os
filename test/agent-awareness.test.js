@@ -110,6 +110,32 @@ test("idle lookup keeps the newest finished native turn even before usage arrive
   assert.equal(mapped.identity.sessionId, oldIdentity.sessionId);
 });
 
+test("Codex queue rollout matches exact native user input after harness context", async t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "character-queue-provenance-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const day = path.join(home, "sessions", "2026", "12", "09");
+  fs.mkdirSync(day, { recursive: true });
+  const log = (type, payload) => JSON.stringify({ type, payload, timestamp: new Date(at).toISOString() });
+  function user(text, kind, source, nativeTurn = turnId) {
+    return log("response_item", { type: "message", role: "user", content: [{ type: "input_text", text }],
+      internal_chat_message_metadata_passthrough: { turn_id: nativeTurn, content_item_kinds: [kind],
+        content_item_metadata: [{ provenance: { type: source } }] } });
+  }
+  fs.writeFileSync(path.join(day, `rollout-2026-12-09T17-00-00-${sid}.jsonl`), [
+    log("session_meta", { id: sid, originator: "Codex Desktop" }),
+    log("event_msg", { type: "task_started", turn_id: turnId }),
+    user("<environment_context>Harness settings</environment_context>", "environments.environment_context", "harness"),
+    user("Another turn's input", "user.text", "user", "wrong-turn"),
+    user("The exact approved request", "user.text", "user"),
+    log("event_msg", { type: "task_complete", turn_id: turnId, last_agent_message: "Verified result" }),
+  ].join("\n") + "\n");
+  const source = createCodexRolloutReader({ profiles: [{ home }], now: () => at });
+  const [turn] = await readCodexTurns(sid, 1, { query: async () => ({ status: "timeout" }), readLocal: source.read, observeExecution: true });
+  assert.equal(turn.prompt, "The exact approved request");
+  assert.equal(turn.status, "completed");
+  assert.equal(turn.answer, "Verified result");
+});
+
 test("an explicitly requested Codex surface survives a broader model tool argument", async () => {
   const cli = { rawSessionId: sid, kind: "cli", turns: [{ turnId: "cli", status: "completed", completedAt: at - 1000 }] };
   const desktop = { rawSessionId: turnId, kind: "desktop", turns: [{ turnId: "desktop", status: "completed", completedAt: at - 10 }] };

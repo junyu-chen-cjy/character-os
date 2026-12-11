@@ -3,7 +3,13 @@
   "version": "1.0.0",
   "private": true,
   "description": "Character Network v1 encrypted frame relay",
-  "engines": { "node": ">=24" },
-  "scripts": { "start": "node server.js" },
-  "dependencies": { "ws": "8.21.0" }
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ws": "8.23.2"
+  }
 }

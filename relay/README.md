@@ -2,6 +2,8 @@
 
 The service runs on Node.js 24 and uses the built-in SQLite driver and the pinned `ws` dependency. It routes encrypted frames, tracks online sockets and authenticates routing credentials. Install only the `relay` package. Keep the bundle directory structure because the Relay imports the shared protocol constants from `src/network/character/protocol.js`.
 
+Production checks the exact dependency version in the Relay lockfile. The pinned version includes the upstream fix for the WebSocket resource exhaustion advisory. [ws security advisory](https://github.com/websockets/ws/security/advisories/GHSA-37g9-w4hg-h9qr)
+
 ## Local test
 
 ```sh
@@ -28,7 +30,7 @@ These steps apply when the host operator authorizes deployment.
    }
    ```
 
-   Keep the upstream port inaccessible from the network. Existing HTTPS and certificate-challenge firewall rules apply at the proxy. Connect clients to the HTTPS hostname, with normal certificate verification. Standalone TLS is also supported with both certificate and key paths in the environment file. In that mode expose only the selected TLS port and explicitly select its listen address.
+   Keep the upstream port inaccessible from the network. Existing HTTPS and certificate-challenge firewall rules apply at the proxy. Connect clients to the HTTPS hostname, with normal certificate verification. Standalone TLS is also supported with both certificate and key paths in the environment file. In that mode expose only the selected TLS port and explicitly select its listen address. [Caddy reverse proxy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy) · [Cloudflare Full (strict)](https://developers.cloudflare.com/ssl/origin-configuration/ssl-modes/full-strict/)
 4. Install `character-relay.service` into `/etc/systemd/system`, then use `systemctl daemon-reload` and `systemctl enable --now character-relay`. Verify the local and HTTPS `/healthz` routes. Enable remote access on the Mac and pair a client from Settings.
 
 ## Operations

@@ -319,6 +319,9 @@ function openRelay({ directory, allowedDevices = [], localTest = false, tls = nu
 
 async function main(env = process.env) {
   const localTest = env.CHARACTER_RELAY_LOCAL_TEST === "1";
+  if (!localTest && require("ws/package.json").version !== require("./package.json").dependencies.ws) {
+    throw new Error("Install the standalone Relay's locked dependencies before starting production.");
+  }
   const tls = env.CHARACTER_RELAY_TLS_CERT && env.CHARACTER_RELAY_TLS_KEY ? {
     cert: fs.readFileSync(env.CHARACTER_RELAY_TLS_CERT), key: fs.readFileSync(env.CHARACTER_RELAY_TLS_KEY),
     minVersion: "TLSv1.2",

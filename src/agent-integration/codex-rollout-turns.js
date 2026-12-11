@@ -19,6 +19,21 @@ const textOf = p => (Array.isArray(p.content) ? p.content : [])
   .filter(v => v?.type === (p.role === "user" ? "input_text" : "output_text"))
   .map(v => typeof v.text === "string" ? v.text : "").join("\n").slice(0, 64_000);
 
+function userTextOf(message, turnId) {
+  const metadata = message.internal_chat_message_metadata_passthrough;
+  if (!metadata || (!Object.hasOwn(metadata, "content_item_kinds") && !Object.hasOwn(metadata, "content_item_metadata"))) {
+    return textOf(message);
+  }
+  const { turn_id: nativeTurn, content_item_kinds: kinds, content_item_metadata: items } = metadata;
+  const { content } = message;
+  if (nativeTurn !== turnId || !Array.isArray(content) || !Array.isArray(kinds) || !Array.isArray(items) ||
+      kinds.length !== content.length || items.length !== content.length) return "";
+  // The harness can persist environment context as a user-role item before
+  // the real queued input. Only native user text can identify a dispatch.
+  return textOf({ ...message, content: content.filter((_, index) =>
+    kinds[index] === "user.text" && items[index]?.provenance?.type === "user") });
+}
+
 function codexTerminalStatus(event, error) {
   if (event === "turn_aborted") return "interrupted";
   if (!error) return "completed";
@@ -86,7 +101,7 @@ function projectTurns(lines, id, meta, limit, { excerptScope = "both", turnId } 
     } else if (includePrompt && current && selected(current) && row.type === "event_msg" && p.type === "user_message" && typeof p.message === "string") {
       current.prompt ||= p.message.slice(0, 32_000);
     } else if (current && selected(current) && row.type === "response_item" && p.type === "message") {
-      if (includePrompt && p.role === "user") current.prompt ||= textOf(p);
+      if (includePrompt && p.role === "user") current.prompt ||= userTextOf(p, current.turnId);
       if (includeAnswer && p.role === "assistant" && p.phase === "final_answer") current.answer = textOf(p);
     }
   }

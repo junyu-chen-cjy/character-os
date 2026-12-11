@@ -45,10 +45,10 @@ node scripts/character-network-client.js watch --file /tmp/character-client.json
 
 客户端 SDK 使用 `request(method, path, {body,key,signal})`、`devices()`、`events({cursor,signal,reconnect})` 和 `close()`。内部密文请求类型为 `request`、`events`、`cancel`，响应包括 `result`、`events`、`end`。大 JSON 或 SSE 输出按 UTF‑8 字节拆分，由 SDK 解码。单帧上限 384 KiB，请求体 128 KiB，单个 JSON 响应 4 MiB。使用分页减少历史查询负载。具体字段见 SDK 与共享协议模块。
 
-Relay 信任边界包含设备和客户端的路由身份、建立时间、状态、包长、频率和 TLS 内的路由凭据。它看不到加密的 Core API 方法、路径、参数、消息、报告或记忆。获准范围和端到端密钥留在设备与客户端。应用层保护使用配对秘密和客户端长期密钥，不提供前向保密，钥匙泄露时应撤销并重新配对。Relay 可以断开或丢弃连接。远程批准仍需要本地显示的原始项目确认卡版本，Agent 原生审批继续生效。
+Relay 信任边界包含设备和客户端的路由身份、建立时间、状态、包长、频率和 TLS 内的路由凭据。它看不到加密的 Core API 方法、路径、参数、消息、报告或记忆。获准范围和端到端密钥留在设备与客户端。应用层保护使用配对秘密和客户端长期密钥，不提供前向保密，钥匙泄露时应撤销并重新配对。Relay 可以断开或丢弃连接。远程批准仍需要设备生成并持久化的项目确认卡版本，Agent 原生审批继续生效。
 
 ## VPS 与移动接入
 
 运行 `node scripts/package-character-relay.js` 可生成独立服务包。安装流程、Node 24 依赖、环境变量、systemd、TLS、Cloudflare、健康检查、日志和 SQLite 备份恢复见 [Relay 部署手册](../../relay/README.md)。本轮验收使用回环 Relay。VPS 和 DNS 变更需单独授权。
 
-下一阶段移动 Web App 可以直接打包 `src/network/character/client.js`，在受信任的 HTTPS 页面调用原生 WebSocket、fetch 和 Web Crypto。首版建议把受信任的 Web App 前端与 Relay API 放在同一 HTTPS origin，使用明确的 Web 资源路径和 CSP。私钥和刷新凭据保存于端侧，用设备范围管理界面展示授权；优先验证移动浏览器休眠恢复、设备撤销、SSE 游标持久化和项目卡的确认交互。
+下一阶段移动 Web App 可以直接打包 `src/network/character/client.js`，在受信任的 HTTPS 页面调用原生 WebSocket、fetch 和 Web Crypto。首版建议把受信任的 Web App 前端与 Relay API 放在同一 HTTPS origin，使用明确的 Web 资源路径和 CSP。密钥和刷新凭据保存于端侧。用设备范围管理界面展示授权，优先验证移动浏览器休眠恢复、设备撤销、SSE 游标持久化和项目卡的确认交互。
