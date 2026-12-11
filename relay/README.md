@@ -20,6 +20,8 @@ Use `http://127.0.0.1:8787` in Character OS Settings and in the test client. Loc
 
 These steps apply when the host operator authorizes deployment.
 
+For the Singapore VPS, see the [production install and operations runbook](deploy/README.md). It includes the dedicated TLS service, release layout, and Linux backup and rollback commands.
+
 1. Check the existing proxy, ports, free RAM and disk on the VPS. Use a dedicated unprivileged service account `character-relay` and install the bundle under `/opt/character-relay` with an administrator as owner of the executable files. Verify `/usr/bin/node --version` is at least 24 or adjust `ExecStart` to the absolute path of the Node 24 binary. Run `npm ci --omit=dev` in `/opt/character-relay/relay`.
 2. Copy `character-relay.env.example` to `/etc/character-relay/relay.env` and restrict it to the administrator. Choose a free loopback port. Configure the intended HTTPS Relay URL in Character OS with remote access off to obtain the device ID. Enter that exact ID in `CHARACTER_RELAY_DEVICE_IDS`. An origin change creates an independent installation ID.
 3. Add an independent host such as `relay.junyuchen.ai` to the existing TLS proxy. For a direct DNS record, point the authorized Cloudflare record to the VPS and issue a certificate for that hostname. If Cloudflare proxies the record, use Full (strict) and proxy WebSocket support. Pass HTTP/1.1 WebSocket upgrade headers to the loopback upstream, disable proxy response buffering for that host, and allow at least 75 seconds of WebSocket idle time. The built-in service sends heartbeats every 15 seconds. Example Caddy host block:

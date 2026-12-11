@@ -1,0 +1,24 @@
+{
+	admin off
+	servers {
+		protocols h1 h2
+	}
+	log default {
+		output stderr
+		exclude http.log.error
+	}
+}
+
+relay.junyuchen.ai {
+	tls {
+		issuer acme
+	}
+	@relay path /healthz /v1/token /v1/devices /v1/connect
+	handle @relay {
+		header Cache-Control "no-store"
+		reverse_proxy 127.0.0.1:8787
+	}
+	handle {
+		respond 404
+	}
+}

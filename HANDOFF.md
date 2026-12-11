@@ -1,5 +1,12 @@
 # Character OS · 开发交接
 
+## Phase 7.3 · Character Relay 正式部署
+
+- 从 `1e948f02` 建立 `feature/character-relay-deployment-v1`。2026-12-11 在新加坡 Ubuntu 24.04.4 LTS x86_64 VPS 安装现有 Relay 独立包，Node 24.24.0 和 Caddy 2.11.9 使用独立运行时目录。`character-relay.service` 已启用并运行，监听 `127.0.0.1:8787`，回环 `/healthz` 返回 200，未认证 `/v1/devices` 返回 401。SQLite 在线备份以 `0600` 保存，`PRAGMA quick_check` 通过。两套 systemd unit、配置及维护流程见 [生产部署手册](relay/deploy/README.md)。
+- VPS 为 1 vCPU、961 MiB RAM、24 GiB 根盘、无 Swap。Relay 启动后空载采样 RSS 约 58 MiB，瞬时 CPU 0.7%，systemd `MemoryCurrent` 约 13 MiB，SQLite 目录 48 KiB，两个独立运行时及应用共约 257 MiB，Relay 服务日志正文 382 字节。Xray 保持原进程、零自动重启、原监听端口，现有 SSH、防火墙和站点未修改。
+- 正式 Mac App 通过 Settings 保存 `https://relay.junyuchen.ai`，VPS 已按新安装设备 ID 配置白名单。切换 origin 时撤销了唯一一条 Phase 7.2 的回环验收配对。沿用现有签名 App，Core API 继续回环监听。远程开关保持关闭，待 TLS 就绪后启用。
+- **公网验收待 DNS。** Cloudflare 权威 DNS 当前对 `relay.junyuchen.ai` 返回 NXDOMAIN。用户需添加 `A relay → 168.144.141.239`、仅 DNS、自动 TTL。80/443 可供独立 `character-relay-https.service` 使用，Caddy 配置已校验。权威记录生效后启动 HTTPS 服务，核对证书链和 VPS 健康，再启用 Mac、核对指纹并验收聊天、配额、授权卡、事件恢复、撤销和服务重启。真实公网项目执行按 Agent 状态及额度决定。Phase 7.2 的回环验收记录保留；公网结果待补。
+
 ## Phase 7.2 · Character Network v1
 
 - 从 `0a6fae4b` 建立 `feature/character-network-v1`。实现 checkpoint `00a1ea51`，真实 Codex 回合归属修复及 Relay 依赖更新 `ca5dc641`。Mac 主进程主动连接 Relay，保留回环 `/api/v1` 和由原服务生成的项目授权、幂等及 SSE。初次配对由 Mac Settings 核对指纹、选择范围并在原生弹窗批准。使用短期访问令牌、可单独撤销的刷新凭据、Web Crypto HKDF 和 Compact JWE。Relay SQLite 仅保存设备和客户端路由身份、刷新凭据摘要及期限。安装、部署包及 Web SDK 见 [Network v1](docs/project/character-network-v1.md) 和 [Relay 部署手册](relay/README.md)。
