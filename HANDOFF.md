@@ -1,5 +1,13 @@
 # Character OS · 开发交接
 
+## Phase 8 · Mobile Web App v1
+
+- 从 `060b33c6` 建立 `feature/character-mobile-web-v1`，业务实现与已部署产物对应 `97bdd65e`。手机与桌面浏览器共享 Chat、Workspace、Memory、Settings，沿用既有 Mac 数据、Core API、Relay 与端到端 SDK。构建入口 `npm run build:mobile`，当前静态包 `dist/character-mobile-v1.tar.gz`，SHA-256 `3d057368da261f34c00761a5c644350e3c83ce2d6281bd16d44fad3e5998fe51`。安装、手机验收、存储和维护见 [Mobile Web App v1](mobile/README.md)。
+- 公网前端 `https://character.junyuchen.ai` 已部署至 VPS 的独立静态 release，由原 Caddy 提供 HTTPS。Let's Encrypt YE1 证书通过主机名与链校验，有效至北京时间 2027-03-12 02:43。公网 Relay 仅新增该 HTTPS Origin 的指定预检与 WSS 许可，未批准 Origin 返回 403。Mac Core API 仍监听 `127.0.0.1:23333`。现有 Xray 与 SSH 保持进程及监听，个人站点 HTTP 200，部署前备份了 Relay 配置与 SQLite。
+- Mac Core API 新增最新普通轮次编辑与重试、全局模型设置、记忆可见性收窄，以及已完成项目核验文件读取。下载和全局模型配置分别需要新批准 `artifacts` 与 `preferences` 范围。正式 Mac App 签名部署一次，CDHash `9fd0aa98ca10d9cd8e20c4c7f2557b5d38b4cb7b`，四个 Helper 和初始健康检查通过，现有配对及数据保留。接口见 [Core API v1](docs/project/core-api-v1.md)。
+- 本机真实 Chrome 通过移动宽度、缩小视口中的输入栏、桌面布局、浏览器配对、流式样本、项目批准、关闭页面后继续、重新打开恢复、样本文件下载及客户端撤销。7 项定向合同测试通过。正式公网 Chrome 通过 HTTPS、未认证 401、本机双端指纹核对和配对批准。正式站点 PWA manifest 无 Chrome 安装条件错误，Service Worker 只缓存六项静态资源，模拟断网可打开应用壳。
+- 公网首条真实聊天触发 macOS 钥匙串授权等待，Mac 主进程同步读取暂时阻塞。已保留原公网浏览器配对和首问，待用户直接在系统弹窗放行。真实回复与追问、Studio 共享复核、正式 Workspace 数据和真实 Agent 项目／交付文件／公网撤销尚待复验。iOS 和 Android 物理手机尚待实机验收。
+
 ## Phase 7.3 · Character Relay 正式部署
 
 - 从 `1e948f02` 建立 `feature/character-relay-deployment-v1`。2026-12-11 在新加坡 Ubuntu 24.04.4 LTS x86_64 VPS 安装现有 Relay 独立包，Node 24.24.0 和 Caddy 2.11.9 使用独立运行时目录。`character-relay.service` 已启用并运行，监听 `127.0.0.1:8787`，回环 `/healthz` 返回 200，未认证 `/v1/devices` 返回 401。SQLite 在线备份以 `0600` 保存，`PRAGMA quick_check` 通过。两套 systemd unit、配置及维护流程见 [生产部署手册](relay/deploy/README.md)。

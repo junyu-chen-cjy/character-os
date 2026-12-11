@@ -24,13 +24,15 @@ JSON 请求使用 UTF‑8 和 `Content-Type: application/json`。响应为 `{"da
 | 范围 | 接口 |
 | --- | --- |
 | `read` | `GET /`、`/events`、`/openapi.json`、`/chats`、`/chats/{chatId}`、`/chats/{chatId}/messages`、`/models`、`/character` |
-| `chat` | `POST /chats`、`/chats/{chatId}/messages`、`/chats/{chatId}/stop` 和 `PATCH /chats/{chatId}/model` |
+| `chat` | `POST /chats`、`/chats/{chatId}/messages`、`/chats/{chatId}/stop`、最新普通对话轮的编辑与重新生成，以及 `PATCH /chats/{chatId}/model` |
 | `prepare` | `POST /projects`、`/agents/delegations`、`/tasks/{taskId}/control` |
 | `prepare` 或 `approve` | `GET /chats/{chatId}/plan`、`/chats/{chatId}/plans/{planId}/decision` |
 | `approve` | `POST /chats/{chatId}/plans/{planId}/decision` |
 | `read` | `GET /projects`、`/projects/{projectId}`、`/projects/{projectId}/artifacts`、`/tasks`、`/tasks/{taskId}`、`/tasks/{taskId}/artifacts`、`/tasks/{taskId}/usage` |
 | `control` | `POST /projects/{projectId}/control`、`/tasks/{taskId}/stop-supervision` |
 | `reports` | `GET /projects/{projectId}/report`、`/tasks/{taskId}/report`。此范围也解锁聊天历史中的本地工作报告。 |
+| `artifacts` | `GET /projects/{projectId}/artifact?name=…`，读取已完成项目明确核验的交付文件 |
+| `preferences` | `PATCH /models/default`，选择共享的全局默认模型 |
 | `read` | `GET /agents`、`/agents/sessions`、`/agents/activity`、`/agents/{client}/models` |
 | `read` | `GET /quota`、`/quota/intelligence`、`/telemetry/usage`、`/telemetry/generation` |
 | `memory` | `GET /memory`、`GET /memory/{memoryId}`、`POST /memory`、`PATCH /memory/{memoryId}`、`DELETE /memory/{memoryId}` |
@@ -41,9 +43,10 @@ JSON 请求使用 UTF‑8 和 `Content-Type: application/json`。响应为 `{"da
 
 - `POST /chats` 创建真正持久的聊天。Studio 与 API 读取同一会话。消息提交返回 `chatId` 和 `userMessageId`。同一聊天的下一轮可以使用已保存的上下文。停止请求带回准确的 `userMessageId`。现有 ChatService 每次只运行一轮生成或确认动作。
 - `PATCH /chats/{chatId}/model` 以 `profileId` 和可选 `effort` 绑定所选聊天。项目详情中的 `scope.planner` 和 `scope.targets` 记录批准时绑定的中心配置及原生模型。Model Profiles 仅返回可选参数、模型名及凭据可用性标记。
+- `PATCH /chats/{chatId}/messages/{messageId}` 编辑最新普通用户消息，`POST /chats/{chatId}/messages/{messageId}/regenerate` 替换对应的普通回复。两者重新生成文本，保持既有项目和授权记录。
 - 项目目标和原生委托先生成持久确认卡。提交项目时指定准确的登记目录、客户端、原生会话键、成功条件和最多八个核验路径。项目控制命令为 `pause`、`resume`、`cancel` 或 `revoke`。恢复继续沿用原授权和截止时间。委托的 `interrupt` 或 `supplement` 请求单独准备确认卡，只在共享 Codex 连接能核实精确活动回合时可用。停止监督会停止观察或未发出的接续工作，原生任务可能继续运行。
 - 通过 `GET /chats/{chatId}/plan` 阅读服务器生成的范围，向该计划的 `/decision` 提交 `{"version":"<计划版本>","approved":true}` 或 `false`。批准体只含版本和决定。Studio 可以显示并决定 API 准备的同一张卡。Studio 准备的卡继续由本机界面处理。API 卡限定可核实的后台通道。原生硬性权限和批准仍由原客户端执行。已批准项目的 ID 形如 `goal:<planId>`，创建验证完成后可查询。查询决定接口可恢复批准账本结果。
-- 项目 `waiting` 或 `running` 期间可有额度等待、队列确认、原生接手等状态。项目 `paused` 可在原授权内恢复。`completed` 有可核验交付，`blocked`、`cancelled`、`revoked` 已停止追加投递。项目终态和原生任务终态各自记录。`queued` 仅表示队列确认，`reply_observed` 或 `unconfirmed` 表示仍缺整轮证据。报告有单独分页接口。`/artifacts` 返回已登记的实际交付文件、路径、大小和核验状态。文件内容由本机 Studio 或 Workspace 入口打开。
+- 项目 `waiting` 或 `running` 期间可有额度等待、队列确认、原生接手等状态。项目 `paused` 可在原授权内恢复。`completed` 有可核验交付，`blocked`、`cancelled`、`revoked` 已停止追加投递。项目终态和原生任务终态各自记录。`queued` 仅表示队列确认，`reply_observed` 或 `unconfirmed` 表示仍缺整轮证据。报告有单独分页接口。`/artifacts` 返回已登记文件和核验状态。`/artifact` 以清单名称选择一项，返回文件名、字节数和 Base64。文件必须在已完成项目的批准清单内，身份一致并且为普通文件，最大 2 MiB。更大或已变更的文件通过 Mac Workspace 处理。
 - `GET /agents` 读取 Registry 的实际能力、可用性和额度。`/agents/sessions` 同时提供原生与 hook 视图，`kind` 标明来源。请求 `/agents/activity?client=codex&scope=last_finished` 可查看最近可证实的原生回合，不含转录文本。
 
 ### 分页和用量

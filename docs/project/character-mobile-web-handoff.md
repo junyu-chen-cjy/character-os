@@ -1,12 +1,14 @@
 # Character Mobile Web App · 接入基线
 
+Phase 8 的正式站点、构建和手机安装步骤见 [Mobile Web App v1](../../mobile/README.md)。本页保留首次实现前的接口设计依据。
+
 ## 公网传输
 
 生产 Relay 使用 `https://relay.junyuchen.ai`，WebSocket 为 `wss://relay.junyuchen.ai/v1/connect`。Mac 上的 Character OS 是设备、记忆和任务状态的权威来源。手机使用同一个 [Network SDK](../../src/network/character/client.js)，通过 Relay 和配对设备建立端到端加密会话。接口及事件遵循 [Network v1](character-network-v1.md) 和 [Core API v1](core-api-v1.md)。
 
 已在开发环境用 esbuild 按 Safari 17 和 Chrome 120 目标打包 CommonJS SDK，产物约 27 KB，未引入 Node 模块。Node CLI 负责终端、文件和本地凭据读写。浏览器版本需要 HTTPS 安全上下文以及原生 Web Crypto、WebSocket、fetch 和 AbortSignal，iOS Safari 与 Android Chrome 仍需实机验收。
 
-独立前端可使用预留域名 `character.junyuchen.ai`。当前公网 Relay 对该 Origin 返回 403。启用跨源方案时，需在 Relay 明确允许这个 HTTPS Origin，处理 `/v1/token` 的 JSON POST 和 `/v1/devices` 的 Bearer GET 预检，为错误响应提供对应 CORS 响应头，并在 `/v1/connect` 校验相同的 WebSocket Origin。每条允许规则按确切 origin 配置，跨源访问继续要求配对、短期令牌和设备证明。前端静态资源由独立可信部署交付，连接策略 `connect-src` 可限于 Relay HTTPS/WSS。服务器运维凭据、模型 Key 和设备私密身份留在各自的信任边界内。
+正式前端使用 `character.junyuchen.ai`。公网 Relay 允许这一个 HTTPS Origin 对 `/v1/token` 和 `/v1/devices` 发起预检，并在 `/v1/connect` 校验同一 WebSocket Origin。浏览器访问继续要求配对、短期令牌和设备证明。前端静态资源从独立站点发布，连接策略限制在同源静态资源和 Relay HTTPS/WSS。服务器运维凭据、模型 Key 和设备私密身份留在各自的信任边界内。
 
 ## 客户端流程
 
