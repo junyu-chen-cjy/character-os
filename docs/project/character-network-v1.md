@@ -49,6 +49,6 @@ Relay 信任边界包含设备和客户端的路由身份、建立时间、状�
 
 ## VPS 与移动接入
 
-运行 `node scripts/package-character-relay.js` 可生成独立服务包。安装流程、Node 24 依赖、环境变量、systemd、TLS、Cloudflare、健康检查、日志和 SQLite 备份恢复见 [Relay 部署手册](../../relay/README.md)。本轮验收使用回环 Relay。VPS 和 DNS 变更需单独授权。
+运行 `node scripts/package-character-relay.js` 可生成独立服务包。在真实配对和请求验收后，修补版 Relay 的 macOS 进程采样为 51.7 MiB RSS，SQLite 目录含 WAL 与 SHM 共 64 KiB。安装流程、Node 24 依赖、环境变量、systemd、TLS、Cloudflare、健康检查、日志和 SQLite 备份恢复见 [Relay 部署手册](../../relay/README.md)。本轮验收使用回环 Relay。VPS 和 DNS 变更需单独授权。
 
 下一阶段移动 Web App 可以直接打包 `src/network/character/client.js`，在受信任的 HTTPS 页面调用原生 WebSocket、fetch 和 Web Crypto。首版建议把受信任的 Web App 前端与 Relay API 放在同一 HTTPS origin，使用明确的 Web 资源路径和 CSP。密钥和刷新凭据保存于端侧。用设备范围管理界面展示授权，优先验证移动浏览器休眠恢复、设备撤销、SSE 游标持久化和项目卡的确认交互。

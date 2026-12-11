@@ -1,5 +1,13 @@
 # Character OS · 开发交接
 
+## Phase 7.2 · Character Network v1
+
+- 从 `0a6fae4b` 建立 `feature/character-network-v1`。实现 checkpoint `00a1ea51`，真实 Codex 回合归属修复及 Relay 依赖更新 `ca5dc641`。Mac 主进程主动连接 Relay，保留回环 `/api/v1` 和由原服务生成的项目授权、幂等及 SSE。初次配对由 Mac Settings 核对指纹、选择范围并在原生弹窗批准。使用短期访问令牌、可单独撤销的刷新凭据、Web Crypto HKDF 和 Compact JWE。Relay SQLite 仅保存设备和客户端路由身份、刷新凭据摘要及期限。安装、部署包及 Web SDK 见 [Network v1](docs/project/character-network-v1.md) 和 [Relay 部署手册](relay/README.md)。
+- 上一轮正式包经独立回环 Relay 通过两轮真实流式对话并正确完成追问，读到 Codex 和 Antigravity 实际额度。本次续作沿用原配对，仅读取已有验收结果。撤销另一个实机样本客户端后，其活动事件流关闭、新请求被拒绝，原客户端仍在线。验证未认证 HTTP 401、只读凭据拒绝写入、断开独立客户端后重放确认和项目事件、Relay 重启后沿用配对、同键重试与换键重复批准。受控测试验证错密钥设备证明、旧握手重放、方向密钥和密文帧。实机 SQLite 及 WAL 未检出验收正文、端到端密钥或原始刷新凭据。独立包在回环通过 HTTPS/WSS 配对和密文请求。
+- 实际项目 `goal:00902162-59d4-4853-91b6-69b605e826d6` 从 Relay 接收并批准确认卡，原生 Codex 回合 `01a263d5-577e-7911-8543-3f66861a1ced` 完成只读执行。Relay 返回任务 `428ecb74-10c2-4b37-a092-06d141e641a0` 的 `completed`、真实报告 `character-relay` 和已核验交付物 `relay/package.json`。文件摘要一致。该项目只入队一次，独立复核因后台会话条件受阻，写回真实阻塞回执。后续独立复核阶段在 4,000 Token 规划预留上限处停在模型调用和投递之前，自动审批要求用户明确授权更高的预留上限。最终项目成功回执仍待实机验证。
+- 实测发现一条更早的 Codex 回合已经返回真实结果，旧 reader 把同轮 harness 环境当成批准的指令。修复后按原生 `user.text` 来源和精确 turn ID 归属，重启自动恢复旧任务 `bca9faa5-f510-4ee0-96b8-e54ea7272ef3`，Relay 可读到原生回合 `01a263cc-ef69-74c0-9072-284b09a1f526` 与 `clawd-on-desk` 报告。此修复签名版 CDHash `9f9b8777d4137114865aa13293b56baf85c20dc9`，四个 Helper 核验通过，`/state` HTTP 200，15 个本轮业务文件与包内源码逐字节一致。Studio 关闭期间完成项目投递和任务回执。44 项定向测试通过。
+- 独立 Relay 包锁定 `ws 8.23.2`，本机干净安装审计为零。用修复后的 Relay 包重启原回环监听并复用 SQLite，原配对自动恢复。运行一个设备及验收客户端时采样 RSS 52,960 KiB（51.7 MiB），瞬时 CPU 0.0%，SQLite 目录含 WAL 与 SHM 共 64 KiB。资源数据为 macOS 本机采样。VPS 安装及 DNS 变更需另行授权。
+
 ## Phase 7.1 · Character Core API v1
 
 - 从冻结提交 `1361f1e1` 建立 `feature/character-core-api-v1`，Intelligence 分支保留该提交。实现 checkpoint 为 `3995cdcd`。Electron 主进程在现有回环监听器提供 `/api/v1` JSON 与 SSE，复用 Studio 的 ChatService、记忆、Task Store、Runtime、Agent Registry、Telemetry 和 Quota Intelligence。独立客户端由本机账号创建带范围的 Bearer 凭据。确认卡按聊天和版本绑定，HTTP 执行请求有持久幂等记录，原生投递继续由原授权账本约束。接口、离线 OpenAPI 导出、重连及 VPS 设备配对方向见 [Core API v1](docs/project/core-api-v1.md)。
