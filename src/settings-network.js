@@ -6,6 +6,45 @@
     if (!api) return null;
     const zh = /^zh/i.test(lang || "");
     const text = (en, cn) => zh ? cn : en;
+    const scopeInfo = Object.freeze({
+      read: {
+        name: text("Status & chat reading", "状态与聊天读取"),
+        desc: text("View device status, chats, Agent activity, projects, quotas, and usage.", "查看设备在线状态、聊天记录、Agent 状态、项目进度、额度与统计。"),
+      },
+      chat: {
+        name: text("Chat & session model", "对话与会话模型"),
+        desc: text("Send messages, stop generation, pick a chat model, and edit the latest turn.", "新建或继续聊天、停止生成、切换当前会话模型，以及修改最新一轮普通对话。"),
+      },
+      prepare: {
+        name: text("Prepare projects & delegations", "准备项目与委托"),
+        desc: text("Draft background projects or delegations and create confirmation cards.", "提交后台自主项目或 Agent 委托草稿并生成待确认的授权卡（不直接执行）。"),
+      },
+      approve: {
+        name: text("Approve or reject execution", "批准或拒绝执行"),
+        desc: text("Approve or reject verified background project and delegation cards.", "对已核验的后台项目或委托授权卡作出批准、拒绝决定。"),
+      },
+      control: {
+        name: text("Project runtime control", "项目运行控制"),
+        desc: text("Pause, resume, or cancel running projects, or stop task supervision.", "暂停、恢复或取消正在运行的自主项目，或停止任务监督。"),
+      },
+      memory: {
+        name: text("Shared memory management", "共享记忆管理"),
+        desc: text("Search, add, edit, or delete remotely shareable memories.", "检索、新增、编辑或删除允许远程访问的记忆，或将其设为仅 Mac 可见。"),
+      },
+      reports: {
+        name: text("Work & project reports", "工作与项目报告"),
+        desc: text("Read completed project reports, task reports, and chat task receipts.", "读取已完成项目、Agent 委托任务的工作报告及聊天中的任务回执正文。"),
+      },
+      preferences: {
+        name: text("Global default model", "全局默认模型设置"),
+        desc: text("Change the shared default model for new Character OS chats.", "更改 Mac 上 Character OS 新建会话共享的全局默认模型。"),
+      },
+      artifacts: {
+        name: text("Verified deliverable downloads", "已核验交付物下载"),
+        desc: text("Download unchanged verified deliverable files from completed projects.", "下载已完成项目中列入批准清单且未变更的交付文件（上限 2 MiB）。"),
+      },
+    });
+    const scopeTitle = scope => scopeInfo[scope]?.name || scope;
     const panel = document.createElement("div");
     panel.className = "network-settings";
 
@@ -88,12 +127,19 @@
           node("p", data.pending.name + " · " + data.pending.fingerprint));
         const scopes = new Map();
         for (const scope of data.availableScopes) {
+          const info = scopeInfo[scope];
           const label = node("label");
+          label.className = "network-scope-option";
           const input = node("input");
           input.type = "checkbox";
           input.checked = ["read", "chat"].includes(scope);
-          input.setAttribute("aria-label", "Scope " + scope);
-          label.append(input, scope);
+          input.setAttribute("aria-label", info ? `${info.name} (${scope})` : "Scope " + scope);
+          const title = node("strong", scopeTitle(scope));
+          label.append(input, title);
+          if (info?.desc) {
+            const detail = node("small", " — " + info.desc);
+            label.append(detail);
+          }
           scopes.set(scope, input);
           group.append(label);
         }
@@ -107,7 +153,7 @@
       for (const client of data.clients) {
         const row = node("div");
         row.className = "network-client-row";
-        row.append(node("span", client.name + " · " + client.scopes.join(", ")),
+        row.append(node("span", client.name + " · " + client.scopes.map(scopeTitle).join(text(", ", "、"))),
           button(text("Revoke", "撤销"), () => update("revoke", { id: client.id })));
         rows.append(row);
       }

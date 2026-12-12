@@ -11,14 +11,20 @@ async function main() {
   const source = path.join(root, "mobile");
   const out = path.resolve(process.argv[2] || path.join(root, "dist", "character-mobile"));
   const relay = relayUrl(process.env.CHARACTER_MOBILE_RELAY || "https://relay.junyuchen.ai");
-  const build = await esbuild.build({
-    absWorkingDir: root, entryPoints: ["mobile/app.js"], bundle: true, platform: "browser",
-    format: "iife", target: ["safari17", "chrome120"], minify: true, write: false,
-    define: { __RELAY__: JSON.stringify(relay) },
-  });
+  const [jsBuild, cssBuild] = await Promise.all([
+    esbuild.build({
+      absWorkingDir: root, entryPoints: ["mobile/app.js"], bundle: true, platform: "browser",
+      format: "iife", target: ["safari17", "chrome120"], minify: true, write: false,
+      define: { __RELAY__: JSON.stringify(relay) },
+    }),
+    esbuild.build({
+      absWorkingDir: root, entryPoints: ["mobile/style.css"], bundle: true,
+      target: ["safari17", "chrome120"], minify: true, write: false,
+    }),
+  ]);
   const digest = body => createHash("sha256").update(body).digest("hex").slice(0, 16);
-  const script = build.outputFiles[0].contents;
-  const sheet = await fs.readFile(path.join(source, "style.css"));
+  const script = jsBuild.outputFiles[0].contents;
+  const sheet = cssBuild.outputFiles[0].contents;
   const js = "app-" + digest(script) + ".js";
   const css = "style-" + digest(sheet) + ".css";
   const assets = ["/", "/" + js, "/" + css, "/manifest.webmanifest", "/icon-192.png", "/icon-512.png"];

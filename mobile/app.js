@@ -3,25 +3,76 @@
 const { network, connectionLabels, relay, ambiguous } = require("./connection");
 const { preference } = require("./storage");
 const { node, row, card, muted, button, label, title, formatTime, picker, prose, statusText } = require("./ui");
-const { workspace, projectDetails, newProject, memoryPage } = require("./workspace");
+const { icon } = require("./icons");
+const { ORDERED_SCOPES, describeScope } = require("./scopes");
+const { workspace, memoryPage, closeWorkspaceSheet } = require("./workspace");
 
+const mainPane = document.querySelector("#main-pane");
+const legacyTop = document.querySelector("#legacy-top");
 const page = document.querySelector("#page");
 const dialog = document.querySelector("#dialog");
 const dialogBody = document.querySelector("#dialog-content");
 const notice = document.querySelector("#notice");
 const sidebar = document.querySelector("#sidebar");
+const railNav = document.querySelector("#navigation");
+const tabbar = document.querySelector("#tabbar");
 const compactHistory = document.querySelector("#history-button");
+const themeMeta = document.querySelector('meta[name="theme-color"]');
+
 const useTabs = ["chat", "workspace", "memory", "settings"];
 const names = { chat: "Chat", workspace: "Workspace", memory: "Memory", settings: "Settings" };
+
 const state = {
   tab: useTabs.includes(location.hash.slice(1)) ? location.hash.slice(1) : "chat",
   chats: [], chatOffset: null, chatId: null, chat: null, messages: [], messageOffset: null,
   draft: "", draftModel: null, models: null, working: false, plan: null, live: null,
-  selectedProject: null, lastData: null, title: "Character OS", memorySearch: "", memoryLayer: "all",
+  workspace: null, lastData: null, title: "Character OS", memorySearch: "", memoryLayer: "all",
 };
+
 const writeKeys = new Map();
-const bag = { state, get, write, handle, dialog: showDialog, closeDialog, refresh, show, scrollPane,
-  allowed: scope => transport.matches(scope), connection: () => transport.state(), openChat, ensureChat, setNotice };
+const darkMedia = matchMedia("(prefers-color-scheme: dark)");
+
+function currentThemeSetting() {
+  const saved = preference("theme");
+  return ["light", "dark", "system"].includes(saved) ? saved : "system";
+}
+
+function isDarkTheme() {
+  const mode = currentThemeSetting();
+  return mode === "dark" || (mode !== "light" && darkMedia.matches);
+}
+
+function applyTheme(mode = currentThemeSetting()) {
+  document.documentElement.dataset.theme = mode;
+  if (themeMeta) themeMeta.content = isDarkTheme() ? "#0d0e10" : "#f5f5f3";
+}
+
+function toggleTheme() {
+  const next = isDarkTheme() ? "light" : "dark";
+  preference("theme", next);
+  applyTheme(next);
+  show();
+}
+
+darkMedia.addEventListener("change", () => {
+  applyTheme();
+  if (state.tab === "workspace") show();
+});
+
+const bag = {
+  state, get, write, handle, dialog: showDialog, closeDialog, refresh, show, scrollPane,
+  allowed: scope => transport.matches(scope),
+  connection: () => transport.state(),
+  probe: () => transport.probe(),
+  navTo,
+  openChat,
+  ensureChat,
+  setNotice,
+  ambiguous,
+  isDarkTheme,
+  toggleTheme,
+};
+
 let viewEpoch = 0;
 let generationFrame;
 let eventTimer;
@@ -33,10 +84,37 @@ let transient;
 let historyDialog;
 let pairAbort;
 
+compactHistory.replaceChildren(icon("menu", 20));
+
+function renderNavigation() {
+  const hasBadge = workspace.blockerCount(bag) > 0;
+  for (const container of [railNav, tabbar]) {
+    if (!container) continue;
+    container.replaceChildren(...useTabs.map(tab => {
+      const active = state.tab === tab;
+      return node("button", {
+        type: "button",
+        className: "tab",
+        "data-tab": tab,
+        "aria-label": names[tab],
+        ...(active ? { "aria-current": "page" } : {}),
+        click: () => navTo(tab),
+      },
+        node("span", { className: "tab-ic" },
+          icon(tab, 22),
+          tab === "workspace" && hasBadge && node("i", { className: "badge", "aria-hidden": "true" }),
+        ),
+        node("span", {}, names[tab]),
+      );
+    }));
+  }
+}
+
 function setNotice(message = "") {
   notice.hidden = !message;
   notice.textContent = message;
 }
+
 function describe(error) {
   const known = {
     DEVICE_OFFLINE: "Mac 已离线。Mac 在线时会自动恢复。",
@@ -74,9 +152,11 @@ const transport = network({
     } else if (["unpaired", "revoked"].includes(next.phase)) {
       probeView = null;
       state.chats = []; state.chatId = state.chat = state.plan = state.live = null;
-      state.messages = []; state.models = null; state.selectedProject = null; state.draft = ""; state.draftModel = null;
+      state.messages = []; state.models = null; state.workspace = null; state.draft = ""; state.draftModel = null;
       state.title = "Character OS"; state.lastData = null; writeKeys.clear();
-      closeDialog(); show();
+      closeWorkspaceSheet();
+      closeDialog();
+      show();
       if (next.phase === "revoked") setNotice("配对已失效。请在 Mac 上生成新的配对码。");
     } else if (previous !== next.phase) {
       if (next.phase !== "online") {
@@ -84,7 +164,9 @@ const transport = network({
         state.live = null;
         if (pairAbort === undefined) show();
       }
-    } else if (state.tab === "settings" && !dialog.open) show();
+    } else if ((state.tab === "settings" || state.tab === "workspace") && !dialog.open) {
+      show();
+    }
     if (["connecting", "network", "offline"].includes(next.phase)) {
       if (composer) composer.querySelector("button[data-send]")?.setAttribute("disabled", "");
     }
@@ -101,7 +183,7 @@ const transport = network({
       return;
     }
     if (event.event === "chat.changed" || event.event.startsWith("approval.") ||
-        /^(project|task|quota|agents)\./.test(event.event)) {
+        /^(project|task|quota|agents?|telemetry)\./.test(event.event)) {
       if (selected && event.event === "chat.changed" && data.reason === "stream-finished") state.live = null;
       clearTimeout(eventTimer);
       eventTimer = setTimeout(() => {
@@ -149,18 +231,18 @@ function scrollPane(content) { return node("div", { className: "scroll" }, node(
 function navigate(tab) {
   if (!useTabs.includes(tab)) return;
   if (state.tab === tab) return;
+  closeWorkspaceSheet();
   state.tab = tab;
-  state.selectedProject = null;
   show();
   void handle(() => refresh());
 }
 
 function navTo(tab) {
+  if (!useTabs.includes(tab)) return;
   if (location.hash !== "#" + tab) location.hash = tab;
   navigate(tab);
 }
 addEventListener("hashchange", () => navigate(location.hash.slice(1) || "chat"));
-document.querySelector("#navigation").addEventListener("click", event => navTo(event.target.closest("button")?.dataset.tab));
 document.querySelector("#connection").addEventListener("click", () => navTo("settings"));
 compactHistory.addEventListener("click", () => {
   historyDialog = true;
@@ -193,6 +275,7 @@ function openChat(id) {
   state.messages = []; state.messageOffset = null;
   state.draft = ""; state.draftModel = null;
   if (transport.state().credentials) preference(memoryKey(), id);
+  closeWorkspaceSheet();
   closeDialog();
   navTo("chat");
   show();
@@ -267,9 +350,10 @@ async function loadChat(id, epoch) {
 
 function show() {
   let anchor;
-  const scrollView = page.querySelector(".scroll:not(.chat-scroll)");
-  const viewKey = state.tab + ":" + (state.selectedProject || "");
+  const scrollView = page.querySelector(".scroll:not(.chat-scroll), .ws-scroll");
+  const viewKey = state.tab;
   const top = scrollView?.dataset.view === viewKey ? scrollView.scrollTop : 0;
+
   if (state.tab === "chat") {
     const scroller = page.querySelector(".chat-scroll");
     if (scroller && scroller.dataset.chat === String(state.chatId)) {
@@ -277,6 +361,7 @@ function show() {
     }
     if (document.activeElement === composer?.querySelector("textarea")) {
       if (transport.state().phase === "online" && timeline) {
+        renderNavigation();
         renderHistory();
         renderThread();
         updateComposer();
@@ -284,14 +369,20 @@ function show() {
       }
     }
   }
+
   composer = timeline = transient = null;
-  document.querySelectorAll("#navigation button").forEach(button => {
-    if (button.dataset.tab === state.tab) button.setAttribute("aria-current", "page");
-    else button.removeAttribute("aria-current");
-  });
+  renderNavigation();
+
+  const { phase } = transport.state();
+  const isPaired = !["unpaired", "revoked"].includes(phase);
+  const useWorkspaceHeader = state.tab === "workspace" && isPaired;
+  legacyTop.hidden = useWorkspaceHeader;
+  mainPane.classList.toggle("is-workspace-pane", useWorkspaceHeader);
+
   document.querySelector("#page-title").textContent = state.tab === "chat" && state.chat?.title ? state.chat.title : names[state.tab];
-  compactHistory.hidden = state.tab !== "chat" || transport.state().phase !== "online";
+  compactHistory.hidden = state.tab !== "chat" || phase !== "online";
   renderHistory();
+
   if (state.tab === "settings") {
     const content = settingsPage();
     page.replaceChildren(content);
@@ -299,8 +390,17 @@ function show() {
     content.scrollTop = top;
     return;
   }
-  if (transport.state().phase !== "online") {
-    const { phase } = transport.state();
+
+  // Paired clients viewing Workspace get the full Workspace v2 layout (including offline/reconnecting states)
+  if (state.tab === "workspace" && isPaired) {
+    const wsNode = workspace.render(bag);
+    page.replaceChildren(wsNode);
+    wsNode.dataset.view = viewKey;
+    wsNode.scrollTop = top;
+    return;
+  }
+
+  if (phase !== "online") {
     const available = ["unpaired", "revoked"].includes(phase);
     page.replaceChildren(node("section", { className: "hero" },
       node("img", { src: "/icon-192.png", alt: "" }),
@@ -309,16 +409,16 @@ function show() {
       button(available ? "开始配对" : "重试连接", () => available ? pairDialog() : transport.probe(), "primary")));
     return;
   }
+
   if (state.tab === "chat") {
     renderChat();
     const scroller = page.querySelector(".chat-scroll");
     if (scroller) scroller.scrollTop = anchor && !anchor.near ? anchor.top : scroller.scrollHeight;
-  } else if (state.tab === "workspace") {
-    page.replaceChildren(scrollPane(state.selectedProject ? projectDetails.render(bag) : workspace.render(bag)));
   } else {
     page.replaceChildren(scrollPane(memoryPage.render(bag)));
   }
-  const nextView = page.querySelector(".scroll:not(.chat-scroll)");
+
+  const nextView = page.querySelector(".scroll:not(.chat-scroll), .ws-scroll");
   if (nextView) { nextView.dataset.view = viewKey; nextView.scrollTop = top; }
 }
 
@@ -395,7 +495,8 @@ function renderThread() {
       message.text == null ? muted("此内容仅在 Mac 上可见。") : prose(message.text, user),
       tools,
       message.receipt?.taskId?.startsWith("goal:") && button("打开项目", () => {
-        navTo("workspace"); projectDetails.open(bag, message.receipt.taskId);
+        navTo("workspace");
+        workspace.openProject(bag, message.receipt.taskId);
       }, "ghost"),
       node("div", { className: "row" },
         message.text && button("复制", () => handle(async () => {
@@ -525,7 +626,7 @@ function authorization(plan) {
     plan.preview?.message && node("details", {}, node("summary", {}, "查看授权范围"),
       node("p", { className: "plan-preview" }, plan.preview.message)),
     canDecide ? row(button("拒绝", () => approve(false)), button("批准", () => approve(true), "primary"))
-      : muted(plan.coreDecidable ? "此配对无批准权限，或授权已过期。" : "请在 Mac 上处理此授权。"));
+      : muted(plan.coreDecidable ? `此客户端未获批「${describeScope("approve").name}」权限，或授权已过期。` : "请在 Mac 上处理此授权。"));
 }
 
 function actionForm(contents, submitLabel, work) {
@@ -543,12 +644,32 @@ function actionForm(contents, submitLabel, work) {
 }
 bag.form = actionForm;
 
+function scopeGuideDetails() {
+  return node("details", {},
+    node("summary", { className: "ws-link" }, "查看各项权限说明"),
+    node("div", { className: "scope-list" },
+      ...ORDERED_SCOPES.map(id => {
+        const info = describeScope(id);
+        return node("div", { className: "scope-item" },
+          node("div", { className: "scope-item-title" }, info.name),
+          node("div", { className: "scope-item-desc" }, info.description),
+        );
+      }),
+    ),
+  );
+}
+
 function pairDialog() {
   const code = node("input", { type: "password", required: true, maxlength: 180, autocomplete: "off",
     spellcheck: false, autocapitalize: "none", "aria-label": "配对码" });
   const name = node("input", { type: "text", value: "Character Web", required: true, maxlength: 70, autocomplete: "off" });
-  const fingerprint = muted("请先在 Mac 的 Settings → 通用 → Character Network 生成配对码。");
-  showDialog("配对这台浏览器", actionForm([label("客户端名称", name), label("一次性配对码", code), fingerprint],
+  const fingerprint = muted("请先在 Mac 的 Settings → 通用 → Character Network 生成一次性配对码。");
+  showDialog("配对这台浏览器", actionForm([
+    label("客户端名称", name),
+    label("一次性配对码", code),
+    fingerprint,
+    scopeGuideDetails(),
+  ],
     "请求配对", async () => {
       if (!window.isSecureContext || !crypto.subtle || !window.indexedDB) throw new Error("请使用支持安全存储的 HTTPS 浏览器。");
       pairAbort?.abort();
@@ -557,8 +678,14 @@ function pairDialog() {
       const value = code.value.trim();
       code.value = "";
       try {
-        await transport.pair({ code: value, name: name.value.trim(), signal: controller.signal,
-          onFingerprint(id) { fingerprint.textContent = "指纹 " + id + "。请在 Mac 核对并批准，保留读取权限。"; } });
+        await transport.pair({
+          code: value,
+          name: name.value.trim(),
+          signal: controller.signal,
+          onFingerprint(id) {
+            fingerprint.textContent = `安全指纹 ${id}。请在 Mac 核对相同指纹后选择所需权限并批准（请保留「${describeScope("read").name}」）。`;
+          },
+        });
         closeDialog();
         await transport.probe();
       } finally {
@@ -569,10 +696,10 @@ function pairDialog() {
 
 function settingsPage() {
   const connection = transport.state();
-  const themes = picker([["system", "跟随系统"], ["light", "浅色"], ["dark", "深色"]], preference("theme") || "system", "外观");
+  const themes = picker([["system", "跟随系统"], ["light", "浅色"], ["dark", "深色"]], currentThemeSetting(), "外观");
   themes.addEventListener("change", () => {
     preference("theme", themes.value);
-    document.documentElement.dataset.theme = themes.value;
+    applyTheme(themes.value);
   });
   const profiles = state.models?.profiles || [];
   const choice = picker(profiles.map(item => [item.id, item.name || item.model]), state.models?.defaultId, "全局默认模型");
@@ -584,13 +711,29 @@ function settingsPage() {
       showDialog("退出此浏览器", actionForm([muted("将清除本浏览器的配对。正在执行的项目会在 Mac 上继续。可在 Mac Settings 单独撤销客户端。")],
         "确认退出", async () => { await transport.forget(); closeDialog(); })), "danger"))
       : button("设备配对", pairDialog, "primary"));
-  const permissions = connection.credentials && card(node("h2", {}, "客户端权限"),
-    node("div", { className: "row" }, (connection.identity?.scopes || connection.credentials.scopes).map(scope =>
-      node("span", { className: "pill" }, ({
-        read: "读取", chat: "聊天", prepare: "准备项目", approve: "批准", control: "项目控制",
-        memory: "记忆", reports: "报告", preferences: "模型设置", artifacts: "交付物",
-      })[scope] || scope))),
-    muted("在 Mac 上管理或撤销每个客户端。"));
+
+  const grantedScopes = connection.credentials
+    ? (connection.identity?.scopes || connection.credentials.scopes || [])
+    : [];
+  const permissions = connection.credentials && card(
+    node("div", { className: "row space" },
+      node("h2", {}, "已授权客户端权限"),
+      node("span", { className: "pill num" }, `${grantedScopes.length} 项`),
+    ),
+    grantedScopes.length
+      ? node("div", { className: "scope-list" },
+        ...grantedScopes.map(scope => {
+          const info = describeScope(scope);
+          return node("div", { className: "scope-item" },
+            node("div", { className: "scope-item-title" }, info.name),
+            node("div", { className: "scope-item-desc" }, info.description),
+          );
+        }),
+      )
+      : muted("连接 Mac 后可同步已批准的权限清单。"),
+    muted("如需增减权限或撤销此客户端，请在 Mac 的 Settings → Character Network 中管理。"),
+  );
+
   const models = card(node("h2", {}, "全局默认模型"),
     profiles.length ? label("模型", choice) : muted("连接 Mac 后可查看可用模型。"),
     bag.allowed("preferences") && button("设为默认", () => handle(async () => {
@@ -599,13 +742,19 @@ function settingsPage() {
       await refresh(true);
       setNotice("已同步到 Mac。");
     }), "primary", !choice.value),
-    profiles.length && !bag.allowed("preferences") && muted("更改全局默认模型需要 Mac 批准模型设置权限。"));
-  return scrollPane([title("设置"), status, permissions, models,
+    profiles.length && !bag.allowed("preferences") && muted(`更改全局默认模型需要 Mac 批准「${describeScope("preferences").name}」权限。`));
+
+  return scrollPane([
+    title("设置"),
+    status,
+    permissions,
+    models,
     card(node("h2", {}, "外观"), label("主题", themes)),
-    card(node("h2", {}, "安装到主屏幕"), muted("iOS Safari 在分享菜单中选择「添加到主屏幕」。Android Chrome 在菜单中选择「安装应用」。"))]);
+    card(node("h2", {}, "安装到主屏幕"), muted("iOS Safari 在分享菜单中选择「添加到主屏幕」。Android Chrome 在菜单中选择「安装应用」。")),
+  ]);
 }
 
-document.documentElement.dataset.theme = preference("theme") || "system";
+applyTheme();
 if (window.visualViewport) {
   const updateViewport = () => {
     const keyboard = window.visualViewport.scale === 1 && innerHeight - window.visualViewport.height > 110;

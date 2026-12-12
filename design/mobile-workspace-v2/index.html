@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f5f5f3">
+<title>Workspace — Character OS</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="app" id="app">
+  <nav class="rail" id="rail" aria-label="Primary"></nav>
+
+  <main class="main">
+    <header class="topbar" id="topbar">
+      <div class="tb-left">
+        <h1>Workspace</h1>
+        <div id="device" class="device"></div>
+      </div>
+      <div class="topbar-actions">
+        <button class="icon-btn" id="btnRefresh" aria-label="Refresh"></button>
+        <button class="icon-btn" id="btnProto" aria-label="Prototype scenarios" title="Prototype scenarios"></button>
+        <button class="icon-btn" id="btnTheme" aria-label="Toggle theme"></button>
+      </div>
+    </header>
+
+    <div id="attention" class="attention-wrap"></div>
+
+    <div class="layout">
+      <div class="col col-main">
+        <section class="block" id="quota"></section>
+        <section class="block" id="projects"></section>
+      </div>
+      <div class="col col-side">
+        <section class="block" id="agents"></section>
+        <section class="block" id="telemetry"></section>
+      </div>
+    </div>
+  </main>
+</div>
+
+<nav class="tabbar" id="tabbar" aria-label="Primary"></nav>
+
+<div class="proto" id="proto">
+  <div class="proto-menu" id="protoMenu" role="menu"></div>
+</div>
+
+<div class="scrim" id="scrim"></div>
+<aside class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" aria-hidden="true">
+  <div class="sheet-grab" id="sheetGrab"></div>
+  <div class="sheet-head" id="sheetHead"><h3 id="sheetTitle"></h3><button class="icon-btn" id="sheetClose" aria-label="Close"></button></div>
+  <div class="sheet-body" id="sheetBody"></div>
+</aside>
+<div class="toast" id="toast" role="status"></div>
+
+<script src="mock-data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

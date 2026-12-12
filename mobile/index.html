@@ -3,6 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f5f5f3">
   <meta name="description" content="在手机上连接 Mac 上的 Character OS。">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icon-192.png">
@@ -11,21 +13,20 @@
   <title>Character OS</title>
 </head>
 <body>
-  <div class="shell">
-    <aside class="rail">
-      <a href="#chat" class="brand"><img src="/icon-192.png" alt=""><span>Character OS<small>Mobile Workspace</small></span></a>
-      <nav aria-label="主导航" id="navigation">
-        <button data-tab="chat" aria-label="Chat"><span aria-hidden="true">◫</span>Chat</button>
-        <button data-tab="workspace" aria-label="Workspace"><span aria-hidden="true">▤</span>Workspace</button>
-        <button data-tab="memory" aria-label="Memory"><span aria-hidden="true">◇</span>Memory</button>
-        <button data-tab="settings" aria-label="Settings"><span aria-hidden="true">⚙</span>Settings</button>
-      </nav>
+  <div class="shell" id="shell">
+    <aside class="rail" id="rail">
+      <a href="#chat" class="brand">
+        <img src="/icon-192.png" alt="">
+        <span>Character OS<small>Agent of Agents</small></span>
+      </a>
+      <nav aria-label="主导航" id="navigation" class="rail-nav"></nav>
       <div id="sidebar" class="sidebar"></div>
       <div class="rail-foot">Character OS</div>
     </aside>
-    <main>
-      <header class="top">
-        <button id="history-button" class="icon-button mobile-only" aria-label="聊天历史" hidden>☰</button>
+
+    <main id="main-pane">
+      <header class="top" id="legacy-top">
+        <button id="history-button" class="icon-btn mobile-only" aria-label="聊天历史" hidden></button>
         <h1 id="page-title">Chat</h1>
         <button id="connection" class="connection" aria-label="查看连接状态"><i></i><span>未配对</span></button>
       </header>
@@ -33,6 +34,20 @@
       <section id="page" aria-label="当前页面"></section>
     </main>
   </div>
+
+  <nav class="tabbar" id="tabbar" aria-label="主导航"></nav>
+
+  <div class="ws-scrim" id="ws-scrim"></div>
+  <aside class="ws-sheet" id="ws-sheet" role="dialog" aria-modal="true" aria-labelledby="ws-sheet-title" aria-hidden="true">
+    <div class="ws-sheet-grab" id="ws-sheet-grab"></div>
+    <div class="ws-sheet-head" id="ws-sheet-head">
+      <h3 id="ws-sheet-title"></h3>
+      <button class="icon-btn" id="ws-sheet-close" type="button" aria-label="关闭"></button>
+    </div>
+    <div class="ws-sheet-body" id="ws-sheet-body"></div>
+  </aside>
+  <div class="ws-toast" id="ws-toast" role="status" aria-live="polite"></div>
+
   <dialog id="dialog" aria-labelledby="dialog-title"><div id="dialog-content"></div></dialog>
   <script defer src="__SCRIPT__"></script>
 </body>
