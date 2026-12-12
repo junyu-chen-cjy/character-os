@@ -1,5 +1,16 @@
 # Character OS · 开发交接
 
+## Phase 8.2 · Mobile Workspace v2 生产实现与部署
+
+- 从 `da2bf49c` 接续，完整保留 `design/mobile-workspace-v2/` 中两轮高保真设计原型与 `DESIGN.md` 交接规范，将设计落地为正式可用的 Mobile Workspace v2（业务实现 checkpoint `a84590ff`）。提取 `mobile/tokens.css` 与 24px 网格 1.6 线宽 SVG 图标集（`mobile/icons.js`）作为四个页面共享的设计系统底座，保留 Chat、Workspace、Memory、Settings 四模块及既有配对、端到端加密、流式对话、项目审批、后台执行、事件恢复、报告与核验文件下载、客户端撤销能力。
+- 建立纯逻辑真实数据适配层 `mobile/workspace-adapter.js`，与 `design/mobile-workspace-v2/mock-data.js` 严格物理隔离（生产构建不含任何 mock 数据或模拟回退）：
+  - **四类额度池与剩余语义**：完整呈现 `Codex`、`Gemini Chat`、`Antigravity · Gemini`、`Antigravity · Claude/GPT`（及动态扩展池），直接读取 Core API 的 `remainingPercent`（100% 满条、0% 空条，零二次 `100 - x` 反转），按真实返回周期数同时展示（不虚构缺失窗口），沿用后端 `ok` / `stale` / `expired` / `unknown` 与 `disabled` 语义及对齐列宽、分段刻度条。
+  - **Quota Intelligence 与调度概览**：复用 `/quota/intelligence`（`view=summary` 与展开时按需读取 `view=window`）展示实测容量估计及区间、每 1% 消耗率、同类回合余量、API 公开费率等效参考（明确标注非实付账单及未计价记录数）与已核实周期的实测 Token 分布，无可靠样本时显示样本不足且不生成虚假趋势线；底部调度栏综合客户端在线状态、可后台投递会话、共享额度池新鲜度及重置时间输出客观可用状态，不按最大百分比盲目推荐，也不发起后台 LLM 调用。
+  - **Agent、项目与今日统计**：Agent 列表与项目组件均为数据驱动（不写死为两个客户端，预留多智能体扩展）；严格区分进程在线、工作中、等待确认、空闲与状态未知；等待额度的项目仅在后端存在真实未来 `quotaWait.resetAt` 时显示预计恢复倒计时；今日统计接入 `/telemetry/usage`（0–1 缓存命中率正确换算百分比、已定价小计与未计价披露）与 `/telemetry/generation`（仅在同口径样本 ≥ 3 条时绘制速度趋势线），历史抽屉按需读取近 7 个本地日趋势与各端占比。
+- 完成配对权限本地化（`mobile/scopes.js` 与 `src/settings-network.js`）：将 `read`、`chat`、`prepare`、`approve`、`control`、`memory`、`reports`、`preferences`、`artifacts` 九项范围替换为清晰中文名称与权限说明，底层权限 ID、授权校验与安全边界不变。本轮未改动 Mac 核心业务代码，未重新签名或重启 `/Applications/Character OS.app`（避免触发新的 macOS 钥匙串授权；Mac Settings 界面权限文案随源码提交，将在下次桌面打包时生效）。
+- 7 项定向合同与适配器测试（`test/character-mobile-contract.test.js`、`test/mobile-workspace-adapter.test.js`）全部通过。在正式 Caddy CSP（`style-src 'self'`，零内联样式违规、零控制台错误）下完成 `360×780`、`390×844`、`430×932` 与 `1280×800` 深浅色浏览器对照验收，确认离线与额度耗尽横幅零横向溢出、0% 额度条维持 `6px`、桌面端今日统计 2×2 无裁切、详情抽屉三种关闭路径及核验交付物下载正常。物理手机安全区域（刘海／底部 Home 指示条）与真实触屏下拉手势留待用户实机核验。
+- 构建正式静态产物 `dist/character-mobile-v1.tar.gz`（无 macOS 扩展属性干净包 SHA-256 `0286f9a212649c50b5023fb774c3258cb3f37bd597e50ee9d980f032e0fb7479`，包含 `app-7a0dd5d385397673.js`、`style-aea9786f16557f0f.css` 与 `character-shell-18cc80e5ece0257e` Service Worker，安装后 `skipWaiting()` + `clients.claim()` 自动更新主屏幕 PWA 壳并保留 IndexedDB 既有配对）。已发布至 VPS `/opt/character-mobile/releases/a84590ff` 并原子切换 `/opt/character-mobile/current`（保留上一版 `97bdd65e` 供原子回滚）。公网核验 `https://character.junyuchen.ai/`、新版 JS/CSS/SW、`https://relay.junyuchen.ai/healthz` 与个人站点均返回 HTTP 200，`character-relay`、`character-relay-https`、`xray`、`ssh` 四个服务均为 `active`。
+
 ## Phase 8 · Mobile Web App v1
 
 - 从 `060b33c6` 建立 `feature/character-mobile-web-v1`，业务实现与已部署产物对应 `97bdd65e`。手机与桌面浏览器共享 Chat、Workspace、Memory、Settings，沿用既有 Mac 数据、Core API、Relay 与端到端 SDK。构建入口 `npm run build:mobile`，当前静态包 `dist/character-mobile-v1.tar.gz`，SHA-256 `3d057368da261f34c00761a5c644350e3c83ce2d6281bd16d44fad3e5998fe51`。安装、手机验收、存储和维护见 [Mobile Web App v1](mobile/README.md)。
