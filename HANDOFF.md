@@ -6,7 +6,10 @@
 - 公网前端 `https://character.junyuchen.ai` 已部署至 VPS 的独立静态 release，由原 Caddy 提供 HTTPS。Let's Encrypt YE1 证书通过主机名与链校验，有效至北京时间 2027-03-12 02:43。公网 Relay 仅新增该 HTTPS Origin 的指定预检与 WSS 许可，未批准 Origin 返回 403。Mac Core API 仍监听 `127.0.0.1:23333`。现有 Xray 与 SSH 保持进程及监听，个人站点 HTTP 200，部署前备份了 Relay 配置与 SQLite。
 - Mac Core API 新增最新普通轮次编辑与重试、全局模型设置、记忆可见性收窄，以及已完成项目核验文件读取。下载和全局模型配置分别需要新批准 `artifacts` 与 `preferences` 范围。正式 Mac App 签名部署一次，CDHash `9fd0aa98ca10d9cd8e20c4c7f2557b5d38b4cb7b`，四个 Helper 和初始健康检查通过，现有配对及数据保留。接口见 [Core API v1](docs/project/core-api-v1.md)。
 - 本机真实 Chrome 通过移动宽度、缩小视口中的输入栏、桌面布局、浏览器配对、流式样本、项目批准、关闭页面后继续、重新打开恢复、样本文件下载及客户端撤销。7 项定向合同测试通过。正式公网 Chrome 通过 HTTPS、未认证 401、本机双端指纹核对和配对批准。正式站点 PWA manifest 无 Chrome 安装条件错误，Service Worker 只缓存六项静态资源，模拟断网可打开应用壳。
-- 公网首条真实聊天触发 macOS 钥匙串授权等待，Mac 主进程同步读取暂时阻塞。已保留原公网浏览器配对和首问，待用户直接在系统弹窗放行。真实回复与追问、Studio 共享复核、正式 Workspace 数据和真实 Agent 项目／交付文件／公网撤销尚待复验。iOS 和 Android 物理手机尚待实机验收。
+- 从 `ca507ffb` 接续完成真实公网验收。原浏览器配对和聊天 `dd302708-f2b6-48cc-99a6-b2c69df44ed9` 保留。首次钥匙串读取失败后，Electron 同一进程持续返回凭据存储不可用，历史确认原首问未受理。用户明确允许在项目终态后重开同一签名 App 一次并放行钥匙串。原聊天只提交一次被受理的首问和一次续问，`deepseek-chat` 返回 `orbit fern` 和 `fern`，两轮均有 `chat.stream` 事件。公网 Chrome 与正式 Studio 显示同一聊天、两轮回复、项目回执和同一模型绑定。
+- 正式 Workspace 读取时显示 Codex 执行中、Antigravity 在线。实际短周期／周周期剩余额度依次为 Codex 90%／98%、Antigravity Gemini 100%／71%、Antigravity Claude/GPT 100%／94%。
+- 公网网页提交并批准只读项目 `goal:1487f106-eaf4-44f3-b903-36d3f8993bc4`。关闭验收标签页时还没有投递，随后在标签页关闭期间观察到 Mac 定位会话并收到首次入队确认。重新打开网页后恢复项目进度。低档位 `gpt-6.2-sol` 原生回合 `01a269e0-ffe2-7101-b776-67501ac07843` 读取 `relay/README.md` 并报告 Node.js 24，回合 `01a269e1-764d-7bf2-bbdf-00b90045d692` 返回 `review_pass`。网页收到最终成功回执 `msg_5f8a3c2fddfc41ae` 并下载已批准文件，5,070 字节，SHA-256 `144679c3eaf916117fbf3fdb634a3e2938ba4ec593fadfb46dd28759fa89fe81`，与 Mac 原件一致。
+- Mac Settings 仅撤销 `Mobile v1 Browser Acceptance`。同一公网浏览器显示配对失效、清除保存的配对并隐藏业务页面。其余两项配对保留，独立 Relay 验收客户端仍能查询在线设备和 Core API。沿用原正式签名和前端发布产物。iOS Safari 与 Android Chrome 物理实机由用户按 [手机步骤](mobile/README.md#手机安装与实机验收) 验收。
 
 ## Phase 7.3 · Character Relay 正式部署
 

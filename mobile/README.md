@@ -16,8 +16,8 @@ tar -czf dist/character-mobile-v1.tar.gz -C dist/character-mobile-v1 .
 
 ## 手机安装与实机验收
 
-1. 在 Safari 或 Chrome 打开 `https://character.junyuchen.ai`。Safari 从分享菜单选择「添加到主屏幕」。Android Chrome 从菜单选择「安装应用」。也可直接在浏览器使用。
-2. 在 Mac 的「设置 → 通用 → Character Network」生成一次性码。手机点「开始配对」，输入配对码，核对两端指纹，然后在 Mac 本机批准。保留读取权限，按需要选聊天、准备项目、批准、报告、记忆、交付物或模型设置。
+1. 在手机打开 `https://character.junyuchen.ai`。iOS Safari 从分享菜单选择「添加到主屏幕」，若显示「作为 Web App 打开」则启用。Android Chrome 从右上角菜单选择安装 Web App，依照提示安装。通过主屏幕图标打开后再配对。也可直接在浏览器使用。 [Apple Safari](https://support.apple.com/guide/iphone/open-as-web-app-iphea86e5236/ios) · [Android Chrome](https://support.google.com/chrome/answer/9658361?co=GENIE.Platform%3DAndroid)
+2. 确保 Mac 上的 Character OS 开着，在「设置 → 通用 → Character Network」启用远程访问并生成一次性码。手机点「开始配对」，输入配对码，在 Mac 上核对相同指纹并批准。日常聊天选 `read` 和 `chat`。要准备项目、批准、读报告和下载文件，按需追加 `prepare`、`approve`、`reports` 和 `artifacts`。
 3. 发一条短消息再追问一次。在 Mac Studio 打开同一聊天核对历史与模型。查看 Workspace 的设备、Agent 状态与额度。
 4. 在 Workspace 准备一个范围明确的小型只读项目，核对授权卡再批准。切到后台或关闭网页，重新打开后查看同一项目的阶段、最终回执、报告和允许下载的交付物。测试系统键盘弹出时的输入栏和安全区域。
 5. 在 Mac 撤销这个浏览器的客户端权限，重新连接应提示配对失效。保留日常使用的配对可单独重新生成。
