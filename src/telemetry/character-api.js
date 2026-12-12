@@ -2,6 +2,7 @@
 
 const { randomUUID } = require("node:crypto");
 const { count, fingerprint, label, projectFromPath, tokenCounts, estimateVisibleTokens, sourceMetric } = require("./core");
+const { streamReply } = require("../chat-provider");
 
 function chatUsage(usage) {
   if (!usage || typeof usage !== "object") return null;
@@ -86,4 +87,29 @@ function createCharacterObserver(telemetry, { sessionId, project, model, effort,
   };
 }
 
-module.exports = { chatUsage, createCharacterObserver };
+async function runCharacterModelRequest({ telemetry, sessionId, project, ...options }) {
+  const observer = telemetry && createCharacterObserver(telemetry, {
+    sessionId, project, model: options.model, effort: options.reasoningEffort,
+  });
+  let usage = null;
+  let reportedModel = null;
+  const result = await streamReply({
+    ...options, allowUsageRetry: false,
+    telemetry: {
+      start(config) {
+        const observation = observer?.start(config);
+        return {
+          ...observation,
+          usage(value, model) {
+            usage = chatUsage(value) ?? usage;
+            reportedModel = label(model) || reportedModel;
+            observation?.usage(value, model);
+          },
+        };
+      },
+    },
+  });
+  return { content: result.content, usage, reportedModel };
+}
+
+module.exports = { chatUsage, createCharacterObserver, runCharacterModelRequest };

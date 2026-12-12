@@ -1,0 +1,794 @@
+{
+  "schema": "character-os.mas.trace.v1",
+  "runId": "4b7b4add-98a8-483e-97cd-077f6750fd78",
+  "recipe": "centralized-ledger",
+  "recipeVersion": 1,
+  "mode": "centralized",
+  "state": "completed",
+  "failure": null,
+  "createdAt": 1797087606077,
+  "deadline": 1797087671077,
+  "endedAt": 1797087609888,
+  "model": {
+    "profileId": "b2c8bceb-79c0-4b7b-9d7d-9c557af34294",
+    "model": "deepseek-chat",
+    "effort": ""
+  },
+  "budget": {
+    "agents": 4,
+    "depth": 3,
+    "calls": 4,
+    "cost": 18000,
+    "messages": 8,
+    "durationMs": 65000,
+    "concurrency": 2,
+    "tasks": 8,
+    "outputTokens": 300,
+    "callMs": 22000
+  },
+  "usage": {
+    "modelCalls": 4,
+    "cost": 606,
+    "knownTokens": 606,
+    "unknownCalls": 0,
+    "peakConcurrency": 2
+  },
+  "group": {
+    "id": "c799847f-d49c-4ad7-aa38-b4fc24377eb6",
+    "runId": "4b7b4add-98a8-483e-97cd-077f6750fd78"
+  },
+  "topology": {
+    "management": [
+      {
+        "from": "f466df64-7a60-4806-a612-e51c4e8ec6ae",
+        "to": "fed72f10-257b-4639-9ab6-e894e25c1a23"
+      },
+      {
+        "from": "f466df64-7a60-4806-a612-e51c4e8ec6ae",
+        "to": "cbff0417-db1e-420f-a62d-c8b9f8ba6c88"
+      }
+    ],
+    "communication": []
+  },
+  "graphId": "53b18274-7880-4e08-9769-4620d9b59fcf",
+  "definitions": [
+    {
+      "id": "d6a5c3af-c302-4650-a9de-3d6b02d49ed4",
+      "kind": "cognitive",
+      "client": null,
+      "role": "Coordinator"
+    },
+    {
+      "id": "15b1d8a4-fccb-4b75-bc10-2c9ffc603e56",
+      "kind": "cognitive",
+      "client": null,
+      "role": "ledger worker"
+    },
+    {
+      "id": "d65ebe58-e90b-4d85-be94-94d7bb46c7bb",
+      "kind": "cognitive",
+      "client": null,
+      "role": "ledger verifier"
+    }
+  ],
+  "agents": [
+    {
+      "id": "f466df64-7a60-4806-a612-e51c4e8ec6ae",
+      "definitionId": "d6a5c3af-c302-4650-a9de-3d6b02d49ed4",
+      "groupId": "c799847f-d49c-4ad7-aa38-b4fc24377eb6",
+      "parentId": null,
+      "depth": 0,
+      "permissions": [
+        "spawn",
+        "delegate",
+        "publish",
+        "tool:verify-sum"
+      ],
+      "state": "completed"
+    },
+    {
+      "id": "fed72f10-257b-4639-9ab6-e894e25c1a23",
+      "definitionId": "15b1d8a4-fccb-4b75-bc10-2c9ffc603e56",
+      "groupId": "c799847f-d49c-4ad7-aa38-b4fc24377eb6",
+      "parentId": "f466df64-7a60-4806-a612-e51c4e8ec6ae",
+      "depth": 1,
+      "permissions": [
+        "publish"
+      ],
+      "state": "completed"
+    },
+    {
+      "id": "cbff0417-db1e-420f-a62d-c8b9f8ba6c88",
+      "definitionId": "d65ebe58-e90b-4d85-be94-94d7bb46c7bb",
+      "groupId": "c799847f-d49c-4ad7-aa38-b4fc24377eb6",
+      "parentId": "f466df64-7a60-4806-a612-e51c4e8ec6ae",
+      "depth": 1,
+      "permissions": [
+        "publish"
+      ],
+      "state": "completed"
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "2da6c98d-0932-4fa9-a24d-5f9082664565",
+      "name": "decompose",
+      "kind": "model",
+      "agentId": "f466df64-7a60-4806-a612-e51c4e8ec6ae",
+      "parentId": null,
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "753e721c-326a-470c-ab71-f2406bcb5329"
+      ]
+    },
+    {
+      "taskId": "7ddc5c41-10a2-4951-93e2-d411e97fa37c",
+      "name": "cedar",
+      "kind": "model",
+      "agentId": "fed72f10-257b-4639-9ab6-e894e25c1a23",
+      "parentId": "2da6c98d-0932-4fa9-a24d-5f9082664565",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "c43b472f-7fbd-496a-b194-568f84afaebb"
+      ]
+    },
+    {
+      "taskId": "dadd2396-0e78-48c2-bf14-3affe94c6909",
+      "name": "willow",
+      "kind": "model",
+      "agentId": "cbff0417-db1e-420f-a62d-c8b9f8ba6c88",
+      "parentId": "2da6c98d-0932-4fa9-a24d-5f9082664565",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "6dca6b90-ebef-4032-bf25-80a92c87be98"
+      ]
+    },
+    {
+      "taskId": "49fe4bfe-4afb-4011-bbe4-4ced1211f4a1",
+      "name": "merge",
+      "kind": "model",
+      "agentId": "f466df64-7a60-4806-a612-e51c4e8ec6ae",
+      "parentId": "2da6c98d-0932-4fa9-a24d-5f9082664565",
+      "dependsOn": [
+        "7ddc5c41-10a2-4951-93e2-d411e97fa37c",
+        "dadd2396-0e78-48c2-bf14-3affe94c6909"
+      ],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "1dde25d9-fb69-4d48-9804-51c6bc4bff39"
+      ]
+    },
+    {
+      "taskId": "9fe1c377-3c11-4d83-b305-9e5fa4ef857d",
+      "name": "verify-sum",
+      "kind": "tool",
+      "agentId": "f466df64-7a60-4806-a612-e51c4e8ec6ae",
+      "parentId": "2da6c98d-0932-4fa9-a24d-5f9082664565",
+      "dependsOn": [
+        "7ddc5c41-10a2-4951-93e2-d411e97fa37c",
+        "dadd2396-0e78-48c2-bf14-3affe94c6909",
+        "49fe4bfe-4afb-4011-bbe4-4ced1211f4a1"
+      ],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "55fb8068-46a9-462e-bc52-0a4fc0ea6926"
+      ]
+    }
+  ],
+  "resultRef": "55fb8068-46a9-462e-bc52-0a4fc0ea6926",
+  "events": [
+    {
+      "sequence": 1,
+      "type": "run.created",
+      "at": 1797087606077,
+      "mode": "centralized",
+      "recipe": "centralized-ledger",
+      "version": 1,
+      "budget": {
+        "agents": 4,
+        "depth": 3,
+        "calls": 4,
+        "cost": 18000,
+        "messages": 8,
+        "durationMs": 65000,
+        "concurrency": 2,
+        "tasks": 8,
+        "outputTokens": 300,
+        "callMs": 22000
+      },
+      "model": {
+        "profileId": "b2c8bceb-79c0-4b7b-9d7d-9c557af34294",
+        "model": "deepseek-chat",
+        "effort": "",
+        "identity": "99c96d56c96d4d7ddb2b4b4da371734f79c240fdd1e5a47103f52200b1f043d3"
+      }
+    },
+    {
+      "sequence": 2,
+      "type": "agent.created",
+      "at": 1797087606077,
+      "agentId": "f466df64-7a60-4806-a612-e51c4e8ec6ae",
+      "definitionId": "d6a5c3af-c302-4650-a9de-3d6b02d49ed4",
+      "parentId": null,
+      "depth": 0
+    },
+    {
+      "sequence": 3,
+      "type": "task.created",
+      "at": 1797087606077,
+      "taskId": "2da6c98d-0932-4fa9-a24d-5f9082664565",
+      "name": "decompose",
+      "kind": "model",
+      "agentId": "f466df64-7a60-4806-a612-e51c4e8ec6ae",
+      "parentId": null,
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "pending",
+      "failure": null,
+      "outputRefs": []
+    },
+    {
+      "sequence": 4,
+      "type": "run.started",
+      "at": 1797087606080
+    },
+    {
+      "sequence": 5,
+      "type": "attempt.started",
+      "at": 1797087606080,
+      "taskId": "2da6c98d-0932-4fa9-a24d-5f9082664565",
+      "agentId": "f466df64-7a60-4806-a612-e51c4e8ec6ae",
+      "attemptId": "312a893f-8b37-4ae0-b048-cea62df58569",
+      "kind": "model",
+      "tool": null,
+      "reserve": 1013,
+      "leaseUntil": 1797087628080,
+      "inbox": []
+    },
+    {
+      "sequence": 6,
+      "type": "attempt.finished",
+      "at": 1797087607730,
+      "taskId": "2da6c98d-0932-4fa9-a24d-5f9082664565",
+      "agentId": "f466df64-7a60-4806-a612-e51c4e8ec6ae",
+      "attemptId": "312a893f-8b37-4ae0-b048-cea62df58569",
+      "kind": "model",
+      "tool": null,
+      "outcome": "completed",
+      "reason": null,
+      "elapsedMs": 1650,
+      "tokens": {
+        "input": 132,
+        "cached": 0,
+        "uncached": 132,
+        "output": 33,
+        "reasoning": null,
+        "total": 165
+      },
+      "cost": 165,
+      "reportedModel": "deepseek-flash"
+    },
+    {
+      "sequence": 7,
+      "type": "blackboard.published",
+      "at": 1797087607730,
+      "entryId": "753e721c-326a-470c-ab71-f2406bcb5329",
+      "taskId": "2da6c98d-0932-4fa9-a24d-5f9082664565",
+      "authorId": "f466df64-7a60-4806-a612-e51c4e8ec6ae",
+      "source": "312a893f-8b37-4ae0-b048-cea62df58569",
+      "entryType": "decision",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [],
+      "supersedes": null,
+      "version": 1,
+      "artifactId": null
+    },
+    {
+      "sequence": 8,
+      "type": "agent.created",
+      "at": 1797087607730,
+      "agentId": "fed72f10-257b-4639-9ab6-e894e25c1a23",
+      "definitionId": "15b1d8a4-fccb-4b75-bc10-2c9ffc603e56",
+      "parentId": "f466df64-7a60-4806-a612-e51c4e8ec6ae",
+      "depth": 1
+    },
+    {
+      "sequence": 9,
+      "type": "task.created",
+      "at": 1797087607730,
+      "taskId": "7ddc5c41-10a2-4951-93e2-d411e97fa37c",
+      "name": "cedar",
+      "kind": "model",
+      "agentId": "fed72f10-257b-4639-9ab6-e894e25c1a23",
+      "parentId": "2da6c98d-0932-4fa9-a24d-5f9082664565",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "pending",
+      "failure": null,
+      "outputRefs": []
+    },
+    {
+      "sequence": 10,
+      "type": "agent.created",
+      "at": 1797087607730,
+      "agentId": "cbff0417-db1e-420f-a62d-c8b9f8ba6c88",
+      "definitionId": "d65ebe58-e90b-4d85-be94-94d7bb46c7bb",
+      "parentId": "f466df64-7a60-4806-a612-e51c4e8ec6ae",
+      "depth": 1
+    },
+    {
+      "sequence": 11,
+      "type": "task.created",
+      "at": 1797087607730,
+      "taskId": "dadd2396-0e78-48c2-bf14-3affe94c6909",
+      "name": "willow",
+      "kind": "model",
+      "agentId": "cbff0417-db1e-420f-a62d-c8b9f8ba6c88",
+      "parentId": "2da6c98d-0932-4fa9-a24d-5f9082664565",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "pending",
+      "failure": null,
+      "outputRefs": []
+    },
+    {
+      "sequence": 12,
+      "type": "task.created",
+      "at": 1797087607730,
+      "taskId": "49fe4bfe-4afb-4011-bbe4-4ced1211f4a1",
+      "name": "merge",
+      "kind": "model",
+      "agentId": "f466df64-7a60-4806-a612-e51c4e8ec6ae",
+      "parentId": "2da6c98d-0932-4fa9-a24d-5f9082664565",
+      "dependsOn": [
+        "7ddc5c41-10a2-4951-93e2-d411e97fa37c",
+        "dadd2396-0e78-48c2-bf14-3affe94c6909"
+      ],
+      "inboxFrom": [],
+      "state": "pending",
+      "failure": null,
+      "outputRefs": []
+    },
+    {
+      "sequence": 13,
+      "type": "task.created",
+      "at": 1797087607730,
+      "taskId": "9fe1c377-3c11-4d83-b305-9e5fa4ef857d",
+      "name": "verify-sum",
+      "kind": "tool",
+      "agentId": "f466df64-7a60-4806-a612-e51c4e8ec6ae",
+      "parentId": "2da6c98d-0932-4fa9-a24d-5f9082664565",
+      "dependsOn": [
+        "7ddc5c41-10a2-4951-93e2-d411e97fa37c",
+        "dadd2396-0e78-48c2-bf14-3affe94c6909",
+        "49fe4bfe-4afb-4011-bbe4-4ced1211f4a1"
+      ],
+      "inboxFrom": [],
+      "state": "pending",
+      "failure": null,
+      "outputRefs": []
+    },
+    {
+      "sequence": 14,
+      "type": "task.settled",
+      "at": 1797087607730,
+      "taskId": "2da6c98d-0932-4fa9-a24d-5f9082664565",
+      "name": "decompose",
+      "kind": "model",
+      "agentId": "f466df64-7a60-4806-a612-e51c4e8ec6ae",
+      "parentId": null,
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "753e721c-326a-470c-ab71-f2406bcb5329"
+      ]
+    },
+    {
+      "sequence": 15,
+      "type": "attempt.started",
+      "at": 1797087607732,
+      "taskId": "7ddc5c41-10a2-4951-93e2-d411e97fa37c",
+      "agentId": "fed72f10-257b-4639-9ab6-e894e25c1a23",
+      "attemptId": "fcc378a8-3308-4e47-9102-a3a3f7f012ed",
+      "kind": "model",
+      "tool": null,
+      "reserve": 787,
+      "leaseUntil": 1797087629732,
+      "inbox": []
+    },
+    {
+      "sequence": 16,
+      "type": "attempt.started",
+      "at": 1797087607733,
+      "taskId": "dadd2396-0e78-48c2-bf14-3affe94c6909",
+      "agentId": "cbff0417-db1e-420f-a62d-c8b9f8ba6c88",
+      "attemptId": "a0d4e771-4a1b-47da-a99d-465377a7755e",
+      "kind": "model",
+      "tool": null,
+      "reserve": 790,
+      "leaseUntil": 1797087629733,
+      "inbox": []
+    },
+    {
+      "sequence": 17,
+      "type": "attempt.finished",
+      "at": 1797087608462,
+      "taskId": "7ddc5c41-10a2-4951-93e2-d411e97fa37c",
+      "agentId": "fed72f10-257b-4639-9ab6-e894e25c1a23",
+      "attemptId": "fcc378a8-3308-4e47-9102-a3a3f7f012ed",
+      "kind": "model",
+      "tool": null,
+      "outcome": "completed",
+      "reason": null,
+      "elapsedMs": 730,
+      "tokens": {
+        "input": 87,
+        "cached": 0,
+        "uncached": 87,
+        "output": 6,
+        "reasoning": null,
+        "total": 93
+      },
+      "cost": 93,
+      "reportedModel": "deepseek-flash"
+    },
+    {
+      "sequence": 18,
+      "type": "blackboard.published",
+      "at": 1797087608462,
+      "entryId": "c43b472f-7fbd-496a-b194-568f84afaebb",
+      "taskId": "7ddc5c41-10a2-4951-93e2-d411e97fa37c",
+      "authorId": "fed72f10-257b-4639-9ab6-e894e25c1a23",
+      "source": "fcc378a8-3308-4e47-9102-a3a3f7f012ed",
+      "entryType": "result",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [],
+      "supersedes": null,
+      "version": 1,
+      "artifactId": null
+    },
+    {
+      "sequence": 19,
+      "type": "task.settled",
+      "at": 1797087608462,
+      "taskId": "7ddc5c41-10a2-4951-93e2-d411e97fa37c",
+      "name": "cedar",
+      "kind": "model",
+      "agentId": "fed72f10-257b-4639-9ab6-e894e25c1a23",
+      "parentId": "2da6c98d-0932-4fa9-a24d-5f9082664565",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "c43b472f-7fbd-496a-b194-568f84afaebb"
+      ]
+    },
+    {
+      "sequence": 20,
+      "type": "attempt.finished",
+      "at": 1797087608486,
+      "taskId": "dadd2396-0e78-48c2-bf14-3affe94c6909",
+      "agentId": "cbff0417-db1e-420f-a62d-c8b9f8ba6c88",
+      "attemptId": "a0d4e771-4a1b-47da-a99d-465377a7755e",
+      "kind": "model",
+      "tool": null,
+      "outcome": "completed",
+      "reason": null,
+      "elapsedMs": 753,
+      "tokens": {
+        "input": 88,
+        "cached": 0,
+        "uncached": 88,
+        "output": 6,
+        "reasoning": null,
+        "total": 94
+      },
+      "cost": 94,
+      "reportedModel": "deepseek-flash"
+    },
+    {
+      "sequence": 21,
+      "type": "blackboard.published",
+      "at": 1797087608486,
+      "entryId": "6dca6b90-ebef-4032-bf25-80a92c87be98",
+      "taskId": "dadd2396-0e78-48c2-bf14-3affe94c6909",
+      "authorId": "cbff0417-db1e-420f-a62d-c8b9f8ba6c88",
+      "source": "a0d4e771-4a1b-47da-a99d-465377a7755e",
+      "entryType": "result",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [],
+      "supersedes": null,
+      "version": 1,
+      "artifactId": null
+    },
+    {
+      "sequence": 22,
+      "type": "task.settled",
+      "at": 1797087608486,
+      "taskId": "dadd2396-0e78-48c2-bf14-3affe94c6909",
+      "name": "willow",
+      "kind": "model",
+      "agentId": "cbff0417-db1e-420f-a62d-c8b9f8ba6c88",
+      "parentId": "2da6c98d-0932-4fa9-a24d-5f9082664565",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "6dca6b90-ebef-4032-bf25-80a92c87be98"
+      ]
+    },
+    {
+      "sequence": 23,
+      "type": "attempt.started",
+      "at": 1797087608487,
+      "taskId": "49fe4bfe-4afb-4011-bbe4-4ced1211f4a1",
+      "agentId": "f466df64-7a60-4806-a612-e51c4e8ec6ae",
+      "attemptId": "8d9c7de9-ceeb-4193-a773-1ed0e305634c",
+      "kind": "model",
+      "tool": null,
+      "reserve": 1275,
+      "leaseUntil": 1797087630487,
+      "inbox": []
+    },
+    {
+      "sequence": 24,
+      "type": "attempt.finished",
+      "at": 1797087609886,
+      "taskId": "49fe4bfe-4afb-4011-bbe4-4ced1211f4a1",
+      "agentId": "f466df64-7a60-4806-a612-e51c4e8ec6ae",
+      "attemptId": "8d9c7de9-ceeb-4193-a773-1ed0e305634c",
+      "kind": "model",
+      "tool": null,
+      "outcome": "completed",
+      "reason": null,
+      "elapsedMs": 1399,
+      "tokens": {
+        "input": 249,
+        "cached": 0,
+        "uncached": 249,
+        "output": 5,
+        "reasoning": null,
+        "total": 254
+      },
+      "cost": 254,
+      "reportedModel": "deepseek-flash"
+    },
+    {
+      "sequence": 25,
+      "type": "blackboard.published",
+      "at": 1797087609886,
+      "entryId": "1dde25d9-fb69-4d48-9804-51c6bc4bff39",
+      "taskId": "49fe4bfe-4afb-4011-bbe4-4ced1211f4a1",
+      "authorId": "f466df64-7a60-4806-a612-e51c4e8ec6ae",
+      "source": "8d9c7de9-ceeb-4193-a773-1ed0e305634c",
+      "entryType": "result",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [
+        "c43b472f-7fbd-496a-b194-568f84afaebb",
+        "6dca6b90-ebef-4032-bf25-80a92c87be98"
+      ],
+      "supersedes": null,
+      "version": 1,
+      "artifactId": null
+    },
+    {
+      "sequence": 26,
+      "type": "task.settled",
+      "at": 1797087609886,
+      "taskId": "49fe4bfe-4afb-4011-bbe4-4ced1211f4a1",
+      "name": "merge",
+      "kind": "model",
+      "agentId": "f466df64-7a60-4806-a612-e51c4e8ec6ae",
+      "parentId": "2da6c98d-0932-4fa9-a24d-5f9082664565",
+      "dependsOn": [
+        "7ddc5c41-10a2-4951-93e2-d411e97fa37c",
+        "dadd2396-0e78-48c2-bf14-3affe94c6909"
+      ],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "1dde25d9-fb69-4d48-9804-51c6bc4bff39"
+      ]
+    },
+    {
+      "sequence": 27,
+      "type": "attempt.started",
+      "at": 1797087609887,
+      "taskId": "9fe1c377-3c11-4d83-b305-9e5fa4ef857d",
+      "agentId": "f466df64-7a60-4806-a612-e51c4e8ec6ae",
+      "attemptId": "9f7d721c-f1f9-4607-b2c1-fc654453be42",
+      "kind": "tool",
+      "tool": "verify-sum",
+      "reserve": 0,
+      "leaseUntil": 1797087631887,
+      "inbox": []
+    },
+    {
+      "sequence": 28,
+      "type": "attempt.finished",
+      "at": 1797087609888,
+      "taskId": "9fe1c377-3c11-4d83-b305-9e5fa4ef857d",
+      "agentId": "f466df64-7a60-4806-a612-e51c4e8ec6ae",
+      "attemptId": "9f7d721c-f1f9-4607-b2c1-fc654453be42",
+      "kind": "tool",
+      "tool": "verify-sum",
+      "outcome": "completed",
+      "reason": null,
+      "elapsedMs": 1,
+      "tokens": null,
+      "cost": 0,
+      "reportedModel": null
+    },
+    {
+      "sequence": 29,
+      "type": "blackboard.published",
+      "at": 1797087609888,
+      "entryId": "55fb8068-46a9-462e-bc52-0a4fc0ea6926",
+      "taskId": "9fe1c377-3c11-4d83-b305-9e5fa4ef857d",
+      "authorId": "f466df64-7a60-4806-a612-e51c4e8ec6ae",
+      "source": "9f7d721c-f1f9-4607-b2c1-fc654453be42",
+      "entryType": "result",
+      "claim": "fact",
+      "verification": "verified",
+      "refs": [
+        "c43b472f-7fbd-496a-b194-568f84afaebb",
+        "6dca6b90-ebef-4032-bf25-80a92c87be98",
+        "1dde25d9-fb69-4d48-9804-51c6bc4bff39"
+      ],
+      "supersedes": null,
+      "version": 1,
+      "artifactId": null
+    },
+    {
+      "sequence": 30,
+      "type": "run.verified",
+      "at": 1797087609888,
+      "taskId": "9fe1c377-3c11-4d83-b305-9e5fa4ef857d",
+      "entryId": "55fb8068-46a9-462e-bc52-0a4fc0ea6926"
+    },
+    {
+      "sequence": 31,
+      "type": "task.settled",
+      "at": 1797087609888,
+      "taskId": "9fe1c377-3c11-4d83-b305-9e5fa4ef857d",
+      "name": "verify-sum",
+      "kind": "tool",
+      "agentId": "f466df64-7a60-4806-a612-e51c4e8ec6ae",
+      "parentId": "2da6c98d-0932-4fa9-a24d-5f9082664565",
+      "dependsOn": [
+        "7ddc5c41-10a2-4951-93e2-d411e97fa37c",
+        "dadd2396-0e78-48c2-bf14-3affe94c6909",
+        "49fe4bfe-4afb-4011-bbe4-4ced1211f4a1"
+      ],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "55fb8068-46a9-462e-bc52-0a4fc0ea6926"
+      ]
+    },
+    {
+      "sequence": 32,
+      "type": "run.finished",
+      "at": 1797087609888,
+      "state": "completed",
+      "reason": null,
+      "usage": {
+        "modelCalls": 4,
+        "cost": 606,
+        "knownTokens": 606,
+        "unknownCalls": 0,
+        "peakConcurrency": 2
+      },
+      "resultRef": "55fb8068-46a9-462e-bc52-0a4fc0ea6926"
+    }
+  ],
+  "blackboard": [
+    {
+      "id": "753e721c-326a-470c-ab71-f2406bcb5329",
+      "taskId": "2da6c98d-0932-4fa9-a24d-5f9082664565",
+      "authorId": "f466df64-7a60-4806-a612-e51c4e8ec6ae",
+      "source": "312a893f-8b37-4ae0-b048-cea62df58569",
+      "at": 1797087607730,
+      "type": "decision",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [],
+      "supersedes": null,
+      "version": 1,
+      "body": "{\"assignments\":[{\"shard\":\"cedar\",\"role\":\"ledger worker\"},{\"shard\":\"willow\",\"role\":\"ledger verifier\"}]}",
+      "artifactId": null
+    },
+    {
+      "id": "c43b472f-7fbd-496a-b194-568f84afaebb",
+      "taskId": "7ddc5c41-10a2-4951-93e2-d411e97fa37c",
+      "authorId": "fed72f10-257b-4639-9ab6-e894e25c1a23",
+      "source": "fcc378a8-3308-4e47-9102-a3a3f7f012ed",
+      "at": 1797087608462,
+      "type": "result",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [],
+      "supersedes": null,
+      "version": 1,
+      "body": "{\"shard\":\"cedar\",\"subtotal\":35}",
+      "artifactId": null
+    },
+    {
+      "id": "6dca6b90-ebef-4032-bf25-80a92c87be98",
+      "taskId": "dadd2396-0e78-48c2-bf14-3affe94c6909",
+      "authorId": "cbff0417-db1e-420f-a62d-c8b9f8ba6c88",
+      "source": "a0d4e771-4a1b-47da-a99d-465377a7755e",
+      "at": 1797087608486,
+      "type": "result",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [],
+      "supersedes": null,
+      "version": 1,
+      "body": "{\"shard\":\"willow\",\"subtotal\":20}",
+      "artifactId": null
+    },
+    {
+      "id": "1dde25d9-fb69-4d48-9804-51c6bc4bff39",
+      "taskId": "49fe4bfe-4afb-4011-bbe4-4ced1211f4a1",
+      "authorId": "f466df64-7a60-4806-a612-e51c4e8ec6ae",
+      "source": "8d9c7de9-ceeb-4193-a773-1ed0e305634c",
+      "at": 1797087609886,
+      "type": "result",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [
+        "c43b472f-7fbd-496a-b194-568f84afaebb",
+        "6dca6b90-ebef-4032-bf25-80a92c87be98"
+      ],
+      "supersedes": null,
+      "version": 1,
+      "body": "{\"total\":55}",
+      "artifactId": null
+    },
+    {
+      "id": "55fb8068-46a9-462e-bc52-0a4fc0ea6926",
+      "taskId": "9fe1c377-3c11-4d83-b305-9e5fa4ef857d",
+      "authorId": "f466df64-7a60-4806-a612-e51c4e8ec6ae",
+      "source": "9f7d721c-f1f9-4607-b2c1-fc654453be42",
+      "at": 1797087609888,
+      "type": "result",
+      "claim": "fact",
+      "verification": "verified",
+      "refs": [
+        "c43b472f-7fbd-496a-b194-568f84afaebb",
+        "6dca6b90-ebef-4032-bf25-80a92c87be98",
+        "1dde25d9-fb69-4d48-9804-51c6bc4bff39"
+      ],
+      "supersedes": null,
+      "version": 1,
+      "body": "{\"total\":55,\"subtotals\":[{\"shard\":\"cedar\",\"subtotal\":35},{\"shard\":\"willow\",\"subtotal\":20}]}",
+      "artifactId": null
+    }
+  ],
+  "messages": [],
+  "artifacts": []
+}

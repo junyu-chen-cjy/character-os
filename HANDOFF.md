@@ -1,5 +1,11 @@
 # Character OS · 开发交接
 
+## MAS Phase 1 · 本地多智能体运行时
+
+- 从 `77d9590f` 建立 `feature/character-mas-runtime-v1`。`src/mas/` 提供 SQLite 运行账本、角色定义与实例、任务依赖、独立收件箱、共享 Blackboard、资源治理和可导出 Trace。通过 `scripts/mas-experiment.js` 显式运行，复用现有模型档案、请求客户端和 Telemetry。原生执行提案可交给已有确认卡，验收没有派发 Codex 或 Antigravity 任务。
+- 已配置的 `deepseek-chat` 完成两种真实闭环，供应商报告模型为 `deepseek-flash`。中心调度动态创建两位独立工作者，并行算出 35 与 20，经独立检查器核验合计 55，消耗 606 Token。横向通信交换两条证据、两条质疑和两条回应，设施 Agent 更新为「都不合格」，发言人 Agent 保留与证据不符的 B。检查器记录分歧，消耗 1,756 Token。 [中心 Trace](docs/project/mas-phase-1-centralized.trace.json) · [横向 Trace](docs/project/mas-phase-1-society.trace.json)
+- 对重启断点、任务和消息去重、上下文隔离、权限上限、预算、并发认领和证据追溯完成定向自动化验证。单 Agent 账本基线通过受控测试。原生回执接入任务图、完整 Organization/Society 策略与统一额度池仍待后续实现。 [ADR、复现命令与 Phase 2 接口](docs/project/mas-runtime-phase-1.md)
+
 ## Phase 8.2 · Mobile Workspace v2 生产实现与部署
 
 - 从 `da2bf49c` 接续，完整保留 `design/mobile-workspace-v2/` 中两轮高保真设计原型与 `DESIGN.md` 交接规范，将设计落地为正式可用的 Mobile Workspace v2（业务实现 checkpoint `a84590ff`）。提取 `mobile/tokens.css` 与 24px 网格 1.6 线宽 SVG 图标集（`mobile/icons.js`）作为四个页面共享的设计系统底座，保留 Chat、Workspace、Memory、Settings 四模块及既有配对、端到端加密、流式对话、项目审批、后台执行、事件恢复、报告与核验文件下载、客户端撤销能力。

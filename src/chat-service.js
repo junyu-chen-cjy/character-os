@@ -18,14 +18,14 @@ const {
 const { buildChatMessages, planDecision, taskFollowUp, continuationRequest, memoryRequest, collaborationRequest,
   autonomousRequest, autonomousControl, projectIterationRequest } = require("./chat-context");
 const { digest, planOperations } = require("./agent-integration/dispatch-authorization");
-const { verifyOutputs } = require("./agent-integration/task-deliverables");
+const { sameProject, verifyOutputs } = require("./agent-integration/task-deliverables");
 const { parseReview } = require("./agent-integration/goal-evidence");
 const { isDecisionRequest, LIMITS: DECISION_LIMITS } = require("./decision-context");
 const { isQuotaAnalysisRequest, isTaskUsageRequest, isUsageHistoryRequest } = require("./telemetry-tools");
 const { clockPrompt, timeContext, isClockQuestion, requestedEpoch } = require("./chat-clock");
 const { runAgentTurn } = require("./personal-agent-core");
 const { desktopIntent: classifyDesktop } = require("./computer-use/request-scope");
-const { chatUsage, createCharacterObserver } = require("./telemetry/character-api");
+const { createCharacterObserver, runCharacterModelRequest } = require("./telemetry/character-api");
 const { isLocalEndpointUrl } = require("./memory/schema");
 
 const SETTINGS_DEFAULT = { version: 2, selectedId: null, profiles: [] };
@@ -863,19 +863,12 @@ function createChatService({
       throw new ChatError("The approved planning profile or credential changed before the request.");
     }
     beforeRequest?.();
-    const observer = telemetry && createCharacterObserver(telemetry, { sessionId, project, model: profile.model, effort: profile.effort });
-    let usage = null;
-    const result = await streamReply({
+    const { content, usage } = await runCharacterModelRequest({
+      telemetry, sessionId, project,
       endpoint: parseEndpoint(profile.baseUrl), apiKey, model: profile.model, reasoningEffort: profile.effort,
-      messages, maxOutputTokens, signal, allowUsageRetry: false,
-      telemetry: {
-        start(options) {
-          const observation = observer?.start(options);
-          return { ...observation, usage(value, model) { usage = chatUsage(value); observation?.usage(value, model); } };
-        },
-      },
+      messages, maxOutputTokens, signal,
     });
-    return { content: result.content, usage };
+    return { content, usage };
   }
 
   function publicProfileWithKeyStatus(profile) {
@@ -1407,7 +1400,7 @@ function createChatService({
     return plan && { ...plan, version: planVersion(plan) };
   }
 
-  async function prepareCorePlan({ sessionId, toolName, args, text, previousGoalId, signal }) {
+  async function prepareCorePlan({ sessionId, toolName, args, text, previousGoalId, requiredTarget, approvalDeadline, beforePersist, signal }) {
     const session = coreSession(sessionId);
     if (!session || active || currentPlan(session)) throw new ChatError("The chat is unavailable or already has a pending reply or plan.", { code: "CHAT_BUSY" });
     const tool = toolsRegistry?.[toolName];
@@ -1428,15 +1421,22 @@ function createChatService({
       const detail = typeof result?.error === "string" ? result.error : "No exact background target was verified.";
       throw new ChatError(detail, { code: "PLAN_UNAVAILABLE" });
     }
+    if (requiredTarget && (result.confirm.client !== requiredTarget.client || result.confirm.sessionKey !== requiredTarget.sessionKey
+        || !sameProject(result.confirm.cwd, requiredTarget.cwd))) {
+      throw new ChatError("The verified session does not match the requested project and client.", { code: "PLAN_UNAVAILABLE" });
+    }
     if (coreSession(sessionId) !== session || active) {
       throw new ChatError("The chat changed while preparing the plan. Review its current state.", { code: "CHAT_BUSY" });
     }
+    beforePersist?.();
     const confirmation = { ...result.confirm, coreBackgroundOnly: true };
     const user = localMessage("user", text, { coreApi: true });
     const stepId = createMsgId();
     const now = Date.now();
+    const expiresAt = Math.min(now + 15 * 60_000, approvalDeadline ?? Infinity);
+    if (expiresAt <= now) throw new ChatError("The requested approval window expired.", { code: "PLAN_UNAVAILABLE" });
     const plan = { id: randomUUID(), sessionId, branchId: sessionId, userMessageId: user.id, stepId,
-      toolName, goal: originalRequest, createdAt: now, expiresAt: now + 15 * 60_000, confirmation };
+      toolName, goal: originalRequest, createdAt: now, expiresAt, confirmation };
     const assistant = localMessage("assistant", isChinese() ? "请核对授权范围。" : "Review the authorization scope.", {
       planId: plan.id, replyTo: user.id, status: "done", coreApi: true, steps: [{ id: stepId, tool: toolName, status: "pending" }],
     });

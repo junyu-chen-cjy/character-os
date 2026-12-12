@@ -1,0 +1,1087 @@
+{
+  "schema": "character-os.mas.trace.v1",
+  "runId": "f6875324-cba7-4e4d-bd7e-5199debcd086",
+  "recipe": "society-scheduling",
+  "recipeVersion": 2,
+  "mode": "decentralized-debate",
+  "state": "completed",
+  "failure": null,
+  "createdAt": 1797087720440,
+  "deadline": 1797087785440,
+  "endedAt": 1797087723669,
+  "model": {
+    "profileId": "b2c8bceb-79c0-4b7b-9d7d-9c557af34294",
+    "model": "deepseek-chat",
+    "effort": ""
+  },
+  "budget": {
+    "agents": 4,
+    "depth": 3,
+    "calls": 4,
+    "cost": 18000,
+    "messages": 8,
+    "durationMs": 65000,
+    "concurrency": 2,
+    "tasks": 8,
+    "outputTokens": 300,
+    "callMs": 22000
+  },
+  "usage": {
+    "modelCalls": 4,
+    "cost": 1756,
+    "knownTokens": 1756,
+    "unknownCalls": 0,
+    "peakConcurrency": 2
+  },
+  "group": {
+    "id": "6a5d112c-9056-4590-b731-4f92e5fc32af",
+    "runId": "f6875324-cba7-4e4d-bd7e-5199debcd086"
+  },
+  "topology": {
+    "management": [],
+    "communication": [
+      {
+        "from": "496433bc-44a6-48a9-bbea-f1c0576de6f6",
+        "to": "67b80f61-349a-481c-a535-f232b4ab36a7"
+      },
+      {
+        "from": "67b80f61-349a-481c-a535-f232b4ab36a7",
+        "to": "496433bc-44a6-48a9-bbea-f1c0576de6f6"
+      }
+    ]
+  },
+  "graphId": "55fd8204-e33a-4c39-9cb5-c6a97830bd6e",
+  "definitions": [
+    {
+      "id": "6381f2ad-c1e6-415c-8d8d-6e44daa3ea8a",
+      "kind": "cognitive",
+      "client": null,
+      "role": "facilities"
+    },
+    {
+      "id": "c6e49c3a-1082-4060-b855-c4f90b471ded",
+      "kind": "cognitive",
+      "client": null,
+      "role": "speaker"
+    },
+    {
+      "id": "fe4e1f73-cc85-40c1-a10c-656ffb1991d2",
+      "kind": "cognitive",
+      "client": null,
+      "role": "Evidence checker"
+    }
+  ],
+  "agents": [
+    {
+      "id": "496433bc-44a6-48a9-bbea-f1c0576de6f6",
+      "definitionId": "6381f2ad-c1e6-415c-8d8d-6e44daa3ea8a",
+      "groupId": "6a5d112c-9056-4590-b731-4f92e5fc32af",
+      "parentId": null,
+      "depth": 0,
+      "permissions": [
+        "communicate",
+        "publish",
+        "tool:verify-debate"
+      ],
+      "state": "completed"
+    },
+    {
+      "id": "67b80f61-349a-481c-a535-f232b4ab36a7",
+      "definitionId": "c6e49c3a-1082-4060-b855-c4f90b471ded",
+      "groupId": "6a5d112c-9056-4590-b731-4f92e5fc32af",
+      "parentId": null,
+      "depth": 0,
+      "permissions": [
+        "communicate",
+        "publish",
+        "tool:verify-debate"
+      ],
+      "state": "completed"
+    },
+    {
+      "id": "43058f56-f72b-4ff1-9f4b-377d543d0361",
+      "definitionId": "fe4e1f73-cc85-40c1-a10c-656ffb1991d2",
+      "groupId": "6a5d112c-9056-4590-b731-4f92e5fc32af",
+      "parentId": null,
+      "depth": 0,
+      "permissions": [
+        "publish",
+        "tool:verify-debate"
+      ],
+      "state": "completed"
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "1b1f5274-b295-46ab-9aed-94301ce97057",
+      "name": "initial-facilities",
+      "kind": "model",
+      "agentId": "496433bc-44a6-48a9-bbea-f1c0576de6f6",
+      "parentId": null,
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "ebfc6b42-3acb-4544-b150-e50432389471"
+      ]
+    },
+    {
+      "taskId": "72d9a676-77f2-4839-b5b6-99576de1bbdb",
+      "name": "update-facilities",
+      "kind": "model",
+      "agentId": "496433bc-44a6-48a9-bbea-f1c0576de6f6",
+      "parentId": null,
+      "dependsOn": [
+        "1b1f5274-b295-46ab-9aed-94301ce97057"
+      ],
+      "inboxFrom": [
+        "67b80f61-349a-481c-a535-f232b4ab36a7"
+      ],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "fa4c4f7a-6940-4b8c-a7bb-ef030e25f1c9"
+      ]
+    },
+    {
+      "taskId": "137161e9-6295-4d5e-9505-26cc2cb29361",
+      "name": "initial-speaker",
+      "kind": "model",
+      "agentId": "67b80f61-349a-481c-a535-f232b4ab36a7",
+      "parentId": null,
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "242d0bce-bf2b-4438-a302-a51da7407203"
+      ]
+    },
+    {
+      "taskId": "a341beaf-4ce3-4a07-9862-c53b8ae23187",
+      "name": "update-speaker",
+      "kind": "model",
+      "agentId": "67b80f61-349a-481c-a535-f232b4ab36a7",
+      "parentId": null,
+      "dependsOn": [
+        "137161e9-6295-4d5e-9505-26cc2cb29361"
+      ],
+      "inboxFrom": [
+        "496433bc-44a6-48a9-bbea-f1c0576de6f6"
+      ],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "97c67798-0f49-4e28-817e-344a66e3e734"
+      ]
+    },
+    {
+      "taskId": "db2bed25-57d1-4ed9-ad83-3e0dd9fff187",
+      "name": "verify-debate",
+      "kind": "tool",
+      "agentId": "43058f56-f72b-4ff1-9f4b-377d543d0361",
+      "parentId": null,
+      "dependsOn": [
+        "72d9a676-77f2-4839-b5b6-99576de1bbdb",
+        "a341beaf-4ce3-4a07-9862-c53b8ae23187"
+      ],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "fcb18a0f-b35e-418d-befd-f23d727f56f5"
+      ]
+    }
+  ],
+  "resultRef": "fcb18a0f-b35e-418d-befd-f23d727f56f5",
+  "events": [
+    {
+      "sequence": 1,
+      "type": "run.created",
+      "at": 1797087720440,
+      "mode": "decentralized-debate",
+      "recipe": "society-scheduling",
+      "version": 2,
+      "budget": {
+        "agents": 4,
+        "depth": 3,
+        "calls": 4,
+        "cost": 18000,
+        "messages": 8,
+        "durationMs": 65000,
+        "concurrency": 2,
+        "tasks": 8,
+        "outputTokens": 300,
+        "callMs": 22000
+      },
+      "model": {
+        "profileId": "b2c8bceb-79c0-4b7b-9d7d-9c557af34294",
+        "model": "deepseek-chat",
+        "effort": "",
+        "identity": "99c96d56c96d4d7ddb2b4b4da371734f79c240fdd1e5a47103f52200b1f043d3"
+      }
+    },
+    {
+      "sequence": 2,
+      "type": "agent.created",
+      "at": 1797087720440,
+      "agentId": "496433bc-44a6-48a9-bbea-f1c0576de6f6",
+      "definitionId": "6381f2ad-c1e6-415c-8d8d-6e44daa3ea8a",
+      "parentId": null,
+      "depth": 0
+    },
+    {
+      "sequence": 3,
+      "type": "agent.created",
+      "at": 1797087720440,
+      "agentId": "67b80f61-349a-481c-a535-f232b4ab36a7",
+      "definitionId": "c6e49c3a-1082-4060-b855-c4f90b471ded",
+      "parentId": null,
+      "depth": 0
+    },
+    {
+      "sequence": 4,
+      "type": "topology.link",
+      "at": 1797087720440,
+      "from": "496433bc-44a6-48a9-bbea-f1c0576de6f6",
+      "to": "67b80f61-349a-481c-a535-f232b4ab36a7"
+    },
+    {
+      "sequence": 5,
+      "type": "topology.link",
+      "at": 1797087720440,
+      "from": "67b80f61-349a-481c-a535-f232b4ab36a7",
+      "to": "496433bc-44a6-48a9-bbea-f1c0576de6f6"
+    },
+    {
+      "sequence": 6,
+      "type": "task.created",
+      "at": 1797087720440,
+      "taskId": "1b1f5274-b295-46ab-9aed-94301ce97057",
+      "name": "initial-facilities",
+      "kind": "model",
+      "agentId": "496433bc-44a6-48a9-bbea-f1c0576de6f6",
+      "parentId": null,
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "pending",
+      "failure": null,
+      "outputRefs": []
+    },
+    {
+      "sequence": 7,
+      "type": "task.created",
+      "at": 1797087720440,
+      "taskId": "72d9a676-77f2-4839-b5b6-99576de1bbdb",
+      "name": "update-facilities",
+      "kind": "model",
+      "agentId": "496433bc-44a6-48a9-bbea-f1c0576de6f6",
+      "parentId": null,
+      "dependsOn": [
+        "1b1f5274-b295-46ab-9aed-94301ce97057"
+      ],
+      "inboxFrom": [
+        "67b80f61-349a-481c-a535-f232b4ab36a7"
+      ],
+      "state": "pending",
+      "failure": null,
+      "outputRefs": []
+    },
+    {
+      "sequence": 8,
+      "type": "task.created",
+      "at": 1797087720440,
+      "taskId": "137161e9-6295-4d5e-9505-26cc2cb29361",
+      "name": "initial-speaker",
+      "kind": "model",
+      "agentId": "67b80f61-349a-481c-a535-f232b4ab36a7",
+      "parentId": null,
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "pending",
+      "failure": null,
+      "outputRefs": []
+    },
+    {
+      "sequence": 9,
+      "type": "task.created",
+      "at": 1797087720440,
+      "taskId": "a341beaf-4ce3-4a07-9862-c53b8ae23187",
+      "name": "update-speaker",
+      "kind": "model",
+      "agentId": "67b80f61-349a-481c-a535-f232b4ab36a7",
+      "parentId": null,
+      "dependsOn": [
+        "137161e9-6295-4d5e-9505-26cc2cb29361"
+      ],
+      "inboxFrom": [
+        "496433bc-44a6-48a9-bbea-f1c0576de6f6"
+      ],
+      "state": "pending",
+      "failure": null,
+      "outputRefs": []
+    },
+    {
+      "sequence": 10,
+      "type": "agent.created",
+      "at": 1797087720440,
+      "agentId": "43058f56-f72b-4ff1-9f4b-377d543d0361",
+      "definitionId": "fe4e1f73-cc85-40c1-a10c-656ffb1991d2",
+      "parentId": null,
+      "depth": 0
+    },
+    {
+      "sequence": 11,
+      "type": "task.created",
+      "at": 1797087720440,
+      "taskId": "db2bed25-57d1-4ed9-ad83-3e0dd9fff187",
+      "name": "verify-debate",
+      "kind": "tool",
+      "agentId": "43058f56-f72b-4ff1-9f4b-377d543d0361",
+      "parentId": null,
+      "dependsOn": [
+        "72d9a676-77f2-4839-b5b6-99576de1bbdb",
+        "a341beaf-4ce3-4a07-9862-c53b8ae23187"
+      ],
+      "inboxFrom": [],
+      "state": "pending",
+      "failure": null,
+      "outputRefs": []
+    },
+    {
+      "sequence": 12,
+      "type": "run.started",
+      "at": 1797087720443
+    },
+    {
+      "sequence": 13,
+      "type": "attempt.started",
+      "at": 1797087720444,
+      "taskId": "1b1f5274-b295-46ab-9aed-94301ce97057",
+      "agentId": "496433bc-44a6-48a9-bbea-f1c0576de6f6",
+      "attemptId": "fd841048-05f5-455b-a541-bcb8374d72ba",
+      "kind": "model",
+      "tool": null,
+      "reserve": 1361,
+      "leaseUntil": 1797087742444,
+      "inbox": []
+    },
+    {
+      "sequence": 14,
+      "type": "attempt.started",
+      "at": 1797087720465,
+      "taskId": "137161e9-6295-4d5e-9505-26cc2cb29361",
+      "agentId": "67b80f61-349a-481c-a535-f232b4ab36a7",
+      "attemptId": "aa0d02c0-2bfe-4dd0-8e3e-0be8b8652c51",
+      "kind": "model",
+      "tool": null,
+      "reserve": 1364,
+      "leaseUntil": 1797087742465,
+      "inbox": []
+    },
+    {
+      "sequence": 15,
+      "type": "attempt.finished",
+      "at": 1797087721878,
+      "taskId": "1b1f5274-b295-46ab-9aed-94301ce97057",
+      "agentId": "496433bc-44a6-48a9-bbea-f1c0576de6f6",
+      "attemptId": "fd841048-05f5-455b-a541-bcb8374d72ba",
+      "kind": "model",
+      "tool": null,
+      "outcome": "completed",
+      "reason": null,
+      "elapsedMs": 1434,
+      "tokens": {
+        "input": 203,
+        "cached": 0,
+        "uncached": 203,
+        "output": 37,
+        "reasoning": null,
+        "total": 240
+      },
+      "cost": 240,
+      "reportedModel": "deepseek-flash"
+    },
+    {
+      "sequence": 16,
+      "type": "blackboard.published",
+      "at": 1797087721878,
+      "entryId": "ebfc6b42-3acb-4544-b150-e50432389471",
+      "taskId": "1b1f5274-b295-46ab-9aed-94301ce97057",
+      "authorId": "496433bc-44a6-48a9-bbea-f1c0576de6f6",
+      "source": "fd841048-05f5-455b-a541-bcb8374d72ba",
+      "entryType": "observation",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [],
+      "supersedes": null,
+      "version": 1,
+      "artifactId": null
+    },
+    {
+      "sequence": 17,
+      "type": "message.sent",
+      "at": 1797087721878,
+      "messageId": "fa0bdeb0-cf32-4f22-b4ab-a00fe41a463f",
+      "sender": "496433bc-44a6-48a9-bbea-f1c0576de6f6",
+      "recipients": [
+        "67b80f61-349a-481c-a535-f232b4ab36a7"
+      ],
+      "taskId": "1b1f5274-b295-46ab-9aed-94301ce97057",
+      "messageType": "evidence",
+      "replyTo": null,
+      "refs": [
+        "ebfc6b42-3acb-4544-b150-e50432389471"
+      ]
+    },
+    {
+      "sequence": 18,
+      "type": "message.sent",
+      "at": 1797087721878,
+      "messageId": "d342ba38-bb5a-4162-a97f-bf42ea01c48e",
+      "sender": "496433bc-44a6-48a9-bbea-f1c0576de6f6",
+      "recipients": [
+        "67b80f61-349a-481c-a535-f232b4ab36a7"
+      ],
+      "taskId": "1b1f5274-b295-46ab-9aed-94301ce97057",
+      "messageType": "critique",
+      "replyTo": null,
+      "refs": [
+        "ebfc6b42-3acb-4544-b150-e50432389471"
+      ]
+    },
+    {
+      "sequence": 19,
+      "type": "task.settled",
+      "at": 1797087721878,
+      "taskId": "1b1f5274-b295-46ab-9aed-94301ce97057",
+      "name": "initial-facilities",
+      "kind": "model",
+      "agentId": "496433bc-44a6-48a9-bbea-f1c0576de6f6",
+      "parentId": null,
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "ebfc6b42-3acb-4544-b150-e50432389471"
+      ]
+    },
+    {
+      "sequence": 20,
+      "type": "attempt.finished",
+      "at": 1797087722414,
+      "taskId": "137161e9-6295-4d5e-9505-26cc2cb29361",
+      "agentId": "67b80f61-349a-481c-a535-f232b4ab36a7",
+      "attemptId": "aa0d02c0-2bfe-4dd0-8e3e-0be8b8652c51",
+      "kind": "model",
+      "tool": null,
+      "outcome": "completed",
+      "reason": null,
+      "elapsedMs": 1949,
+      "tokens": {
+        "input": 204,
+        "cached": 0,
+        "uncached": 204,
+        "output": 39,
+        "reasoning": null,
+        "total": 243
+      },
+      "cost": 243,
+      "reportedModel": "deepseek-flash"
+    },
+    {
+      "sequence": 21,
+      "type": "blackboard.published",
+      "at": 1797087722414,
+      "entryId": "242d0bce-bf2b-4438-a302-a51da7407203",
+      "taskId": "137161e9-6295-4d5e-9505-26cc2cb29361",
+      "authorId": "67b80f61-349a-481c-a535-f232b4ab36a7",
+      "source": "aa0d02c0-2bfe-4dd0-8e3e-0be8b8652c51",
+      "entryType": "observation",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [],
+      "supersedes": null,
+      "version": 1,
+      "artifactId": null
+    },
+    {
+      "sequence": 22,
+      "type": "message.sent",
+      "at": 1797087722414,
+      "messageId": "d00e269a-10d0-414c-9410-54dcac8d0528",
+      "sender": "67b80f61-349a-481c-a535-f232b4ab36a7",
+      "recipients": [
+        "496433bc-44a6-48a9-bbea-f1c0576de6f6"
+      ],
+      "taskId": "137161e9-6295-4d5e-9505-26cc2cb29361",
+      "messageType": "evidence",
+      "replyTo": null,
+      "refs": [
+        "242d0bce-bf2b-4438-a302-a51da7407203"
+      ]
+    },
+    {
+      "sequence": 23,
+      "type": "message.sent",
+      "at": 1797087722414,
+      "messageId": "0c1a7238-a961-4be5-83a4-7dcf7e46fc17",
+      "sender": "67b80f61-349a-481c-a535-f232b4ab36a7",
+      "recipients": [
+        "496433bc-44a6-48a9-bbea-f1c0576de6f6"
+      ],
+      "taskId": "137161e9-6295-4d5e-9505-26cc2cb29361",
+      "messageType": "critique",
+      "replyTo": null,
+      "refs": [
+        "242d0bce-bf2b-4438-a302-a51da7407203"
+      ]
+    },
+    {
+      "sequence": 24,
+      "type": "task.settled",
+      "at": 1797087722414,
+      "taskId": "137161e9-6295-4d5e-9505-26cc2cb29361",
+      "name": "initial-speaker",
+      "kind": "model",
+      "agentId": "67b80f61-349a-481c-a535-f232b4ab36a7",
+      "parentId": null,
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "242d0bce-bf2b-4438-a302-a51da7407203"
+      ]
+    },
+    {
+      "sequence": 25,
+      "type": "attempt.started",
+      "at": 1797087722415,
+      "taskId": "72d9a676-77f2-4839-b5b6-99576de1bbdb",
+      "agentId": "496433bc-44a6-48a9-bbea-f1c0576de6f6",
+      "attemptId": "2d699db6-d1d3-4ba0-9c1a-662ec0d52875",
+      "kind": "model",
+      "tool": null,
+      "reserve": 2538,
+      "leaseUntil": 1797087744415,
+      "inbox": [
+        "d00e269a-10d0-414c-9410-54dcac8d0528",
+        "0c1a7238-a961-4be5-83a4-7dcf7e46fc17"
+      ]
+    },
+    {
+      "sequence": 26,
+      "type": "attempt.started",
+      "at": 1797087722417,
+      "taskId": "a341beaf-4ce3-4a07-9862-c53b8ae23187",
+      "agentId": "67b80f61-349a-481c-a535-f232b4ab36a7",
+      "attemptId": "121240f3-3aea-427f-837c-338550c7da98",
+      "kind": "model",
+      "tool": null,
+      "reserve": 2538,
+      "leaseUntil": 1797087744417,
+      "inbox": [
+        "fa0bdeb0-cf32-4f22-b4ab-a00fe41a463f",
+        "d342ba38-bb5a-4162-a97f-bf42ea01c48e"
+      ]
+    },
+    {
+      "sequence": 27,
+      "type": "attempt.finished",
+      "at": 1797087723476,
+      "taskId": "72d9a676-77f2-4839-b5b6-99576de1bbdb",
+      "agentId": "496433bc-44a6-48a9-bbea-f1c0576de6f6",
+      "attemptId": "2d699db6-d1d3-4ba0-9c1a-662ec0d52875",
+      "kind": "model",
+      "tool": null,
+      "outcome": "completed",
+      "reason": null,
+      "elapsedMs": 1061,
+      "tokens": {
+        "input": 602,
+        "cached": 0,
+        "uncached": 602,
+        "output": 32,
+        "reasoning": null,
+        "total": 634
+      },
+      "cost": 634,
+      "reportedModel": "deepseek-flash"
+    },
+    {
+      "sequence": 28,
+      "type": "blackboard.published",
+      "at": 1797087723476,
+      "entryId": "fa4c4f7a-6940-4b8c-a7bb-ef030e25f1c9",
+      "taskId": "72d9a676-77f2-4839-b5b6-99576de1bbdb",
+      "authorId": "496433bc-44a6-48a9-bbea-f1c0576de6f6",
+      "source": "2d699db6-d1d3-4ba0-9c1a-662ec0d52875",
+      "entryType": "decision",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [
+        "ebfc6b42-3acb-4544-b150-e50432389471",
+        "242d0bce-bf2b-4438-a302-a51da7407203"
+      ],
+      "supersedes": null,
+      "version": 1,
+      "artifactId": null
+    },
+    {
+      "sequence": 29,
+      "type": "message.sent",
+      "at": 1797087723476,
+      "messageId": "702299c6-7682-4c44-9bf2-a27eeb3be8e7",
+      "sender": "496433bc-44a6-48a9-bbea-f1c0576de6f6",
+      "recipients": [
+        "67b80f61-349a-481c-a535-f232b4ab36a7"
+      ],
+      "taskId": "72d9a676-77f2-4839-b5b6-99576de1bbdb",
+      "messageType": "task-response",
+      "replyTo": "0c1a7238-a961-4be5-83a4-7dcf7e46fc17",
+      "refs": [
+        "fa4c4f7a-6940-4b8c-a7bb-ef030e25f1c9"
+      ]
+    },
+    {
+      "sequence": 30,
+      "type": "message.consumed",
+      "at": 1797087723476,
+      "messageId": "d00e269a-10d0-414c-9410-54dcac8d0528",
+      "agentId": "496433bc-44a6-48a9-bbea-f1c0576de6f6",
+      "taskId": "72d9a676-77f2-4839-b5b6-99576de1bbdb"
+    },
+    {
+      "sequence": 31,
+      "type": "message.consumed",
+      "at": 1797087723476,
+      "messageId": "0c1a7238-a961-4be5-83a4-7dcf7e46fc17",
+      "agentId": "496433bc-44a6-48a9-bbea-f1c0576de6f6",
+      "taskId": "72d9a676-77f2-4839-b5b6-99576de1bbdb"
+    },
+    {
+      "sequence": 32,
+      "type": "task.settled",
+      "at": 1797087723476,
+      "taskId": "72d9a676-77f2-4839-b5b6-99576de1bbdb",
+      "name": "update-facilities",
+      "kind": "model",
+      "agentId": "496433bc-44a6-48a9-bbea-f1c0576de6f6",
+      "parentId": null,
+      "dependsOn": [
+        "1b1f5274-b295-46ab-9aed-94301ce97057"
+      ],
+      "inboxFrom": [
+        "67b80f61-349a-481c-a535-f232b4ab36a7"
+      ],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "fa4c4f7a-6940-4b8c-a7bb-ef030e25f1c9"
+      ]
+    },
+    {
+      "sequence": 33,
+      "type": "attempt.finished",
+      "at": 1797087723667,
+      "taskId": "a341beaf-4ce3-4a07-9862-c53b8ae23187",
+      "agentId": "67b80f61-349a-481c-a535-f232b4ab36a7",
+      "attemptId": "121240f3-3aea-427f-837c-338550c7da98",
+      "kind": "model",
+      "tool": null,
+      "outcome": "completed",
+      "reason": null,
+      "elapsedMs": 1250,
+      "tokens": {
+        "input": 599,
+        "cached": 0,
+        "uncached": 599,
+        "output": 40,
+        "reasoning": null,
+        "total": 639
+      },
+      "cost": 639,
+      "reportedModel": "deepseek-flash"
+    },
+    {
+      "sequence": 34,
+      "type": "blackboard.published",
+      "at": 1797087723667,
+      "entryId": "97c67798-0f49-4e28-817e-344a66e3e734",
+      "taskId": "a341beaf-4ce3-4a07-9862-c53b8ae23187",
+      "authorId": "67b80f61-349a-481c-a535-f232b4ab36a7",
+      "source": "121240f3-3aea-427f-837c-338550c7da98",
+      "entryType": "decision",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [
+        "ebfc6b42-3acb-4544-b150-e50432389471",
+        "242d0bce-bf2b-4438-a302-a51da7407203"
+      ],
+      "supersedes": null,
+      "version": 1,
+      "artifactId": null
+    },
+    {
+      "sequence": 35,
+      "type": "message.sent",
+      "at": 1797087723667,
+      "messageId": "0ffd026f-38eb-4a5e-8781-e5e45c72b951",
+      "sender": "67b80f61-349a-481c-a535-f232b4ab36a7",
+      "recipients": [
+        "496433bc-44a6-48a9-bbea-f1c0576de6f6"
+      ],
+      "taskId": "a341beaf-4ce3-4a07-9862-c53b8ae23187",
+      "messageType": "task-response",
+      "replyTo": "d342ba38-bb5a-4162-a97f-bf42ea01c48e",
+      "refs": [
+        "97c67798-0f49-4e28-817e-344a66e3e734"
+      ]
+    },
+    {
+      "sequence": 36,
+      "type": "message.consumed",
+      "at": 1797087723667,
+      "messageId": "fa0bdeb0-cf32-4f22-b4ab-a00fe41a463f",
+      "agentId": "67b80f61-349a-481c-a535-f232b4ab36a7",
+      "taskId": "a341beaf-4ce3-4a07-9862-c53b8ae23187"
+    },
+    {
+      "sequence": 37,
+      "type": "message.consumed",
+      "at": 1797087723667,
+      "messageId": "d342ba38-bb5a-4162-a97f-bf42ea01c48e",
+      "agentId": "67b80f61-349a-481c-a535-f232b4ab36a7",
+      "taskId": "a341beaf-4ce3-4a07-9862-c53b8ae23187"
+    },
+    {
+      "sequence": 38,
+      "type": "task.settled",
+      "at": 1797087723667,
+      "taskId": "a341beaf-4ce3-4a07-9862-c53b8ae23187",
+      "name": "update-speaker",
+      "kind": "model",
+      "agentId": "67b80f61-349a-481c-a535-f232b4ab36a7",
+      "parentId": null,
+      "dependsOn": [
+        "137161e9-6295-4d5e-9505-26cc2cb29361"
+      ],
+      "inboxFrom": [
+        "496433bc-44a6-48a9-bbea-f1c0576de6f6"
+      ],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "97c67798-0f49-4e28-817e-344a66e3e734"
+      ]
+    },
+    {
+      "sequence": 39,
+      "type": "attempt.started",
+      "at": 1797087723668,
+      "taskId": "db2bed25-57d1-4ed9-ad83-3e0dd9fff187",
+      "agentId": "43058f56-f72b-4ff1-9f4b-377d543d0361",
+      "attemptId": "57e390b0-cad8-45a6-b0a5-dc98796432ae",
+      "kind": "tool",
+      "tool": "verify-debate",
+      "reserve": 0,
+      "leaseUntil": 1797087745668,
+      "inbox": []
+    },
+    {
+      "sequence": 40,
+      "type": "attempt.finished",
+      "at": 1797087723669,
+      "taskId": "db2bed25-57d1-4ed9-ad83-3e0dd9fff187",
+      "agentId": "43058f56-f72b-4ff1-9f4b-377d543d0361",
+      "attemptId": "57e390b0-cad8-45a6-b0a5-dc98796432ae",
+      "kind": "tool",
+      "tool": "verify-debate",
+      "outcome": "completed",
+      "reason": null,
+      "elapsedMs": 1,
+      "tokens": null,
+      "cost": 0,
+      "reportedModel": null
+    },
+    {
+      "sequence": 41,
+      "type": "blackboard.published",
+      "at": 1797087723669,
+      "entryId": "fcb18a0f-b35e-418d-befd-f23d727f56f5",
+      "taskId": "db2bed25-57d1-4ed9-ad83-3e0dd9fff187",
+      "authorId": "43058f56-f72b-4ff1-9f4b-377d543d0361",
+      "source": "57e390b0-cad8-45a6-b0a5-dc98796432ae",
+      "entryType": "result",
+      "claim": "fact",
+      "verification": "verified",
+      "refs": [
+        "fa4c4f7a-6940-4b8c-a7bb-ef030e25f1c9",
+        "97c67798-0f49-4e28-817e-344a66e3e734"
+      ],
+      "supersedes": null,
+      "version": 1,
+      "artifactId": null
+    },
+    {
+      "sequence": 42,
+      "type": "run.verified",
+      "at": 1797087723669,
+      "taskId": "db2bed25-57d1-4ed9-ad83-3e0dd9fff187",
+      "entryId": "fcb18a0f-b35e-418d-befd-f23d727f56f5"
+    },
+    {
+      "sequence": 43,
+      "type": "task.settled",
+      "at": 1797087723669,
+      "taskId": "db2bed25-57d1-4ed9-ad83-3e0dd9fff187",
+      "name": "verify-debate",
+      "kind": "tool",
+      "agentId": "43058f56-f72b-4ff1-9f4b-377d543d0361",
+      "parentId": null,
+      "dependsOn": [
+        "72d9a676-77f2-4839-b5b6-99576de1bbdb",
+        "a341beaf-4ce3-4a07-9862-c53b8ae23187"
+      ],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "fcb18a0f-b35e-418d-befd-f23d727f56f5"
+      ]
+    },
+    {
+      "sequence": 44,
+      "type": "run.finished",
+      "at": 1797087723669,
+      "state": "completed",
+      "reason": null,
+      "usage": {
+        "modelCalls": 4,
+        "cost": 1756,
+        "knownTokens": 1756,
+        "unknownCalls": 0,
+        "peakConcurrency": 2
+      },
+      "resultRef": "fcb18a0f-b35e-418d-befd-f23d727f56f5"
+    }
+  ],
+  "blackboard": [
+    {
+      "id": "ebfc6b42-3acb-4544-b150-e50432389471",
+      "taskId": "1b1f5274-b295-46ab-9aed-94301ce97057",
+      "authorId": "496433bc-44a6-48a9-bbea-f1c0576de6f6",
+      "source": "fd841048-05f5-455b-a541-bcb8374d72ba",
+      "at": 1797087721878,
+      "type": "observation",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [],
+      "supersedes": null,
+      "version": 1,
+      "body": "{\"voter\":\"facilities\",\"vote\":\"A\",\"observation\":{\"constraint\":\"accessible\",\"A\":true,\"B\":false}}",
+      "artifactId": null
+    },
+    {
+      "id": "242d0bce-bf2b-4438-a302-a51da7407203",
+      "taskId": "137161e9-6295-4d5e-9505-26cc2cb29361",
+      "authorId": "67b80f61-349a-481c-a535-f232b4ab36a7",
+      "source": "aa0d02c0-2bfe-4dd0-8e3e-0be8b8652c51",
+      "at": 1797087722414,
+      "type": "observation",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [],
+      "supersedes": null,
+      "version": 1,
+      "body": "{\"voter\":\"speaker\",\"vote\":\"B\",\"observation\":{\"constraint\":\"speakerAvailable\",\"A\":false,\"B\":true}}",
+      "artifactId": null
+    },
+    {
+      "id": "fa4c4f7a-6940-4b8c-a7bb-ef030e25f1c9",
+      "taskId": "72d9a676-77f2-4839-b5b6-99576de1bbdb",
+      "authorId": "496433bc-44a6-48a9-bbea-f1c0576de6f6",
+      "source": "2d699db6-d1d3-4ba0-9c1a-662ec0d52875",
+      "at": 1797087723476,
+      "type": "decision",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [
+        "ebfc6b42-3acb-4544-b150-e50432389471",
+        "242d0bce-bf2b-4438-a302-a51da7407203"
+      ],
+      "supersedes": null,
+      "version": 1,
+      "body": "{\"voter\":\"facilities\",\"initial\":\"A\",\"updated\":\"neither\",\"reason\":\"A fails speakerAvailable (false); B fails room accessibility (inaccessible), so neither slot has both constraints true.\"}",
+      "artifactId": null
+    },
+    {
+      "id": "97c67798-0f49-4e28-817e-344a66e3e734",
+      "taskId": "a341beaf-4ce3-4a07-9862-c53b8ae23187",
+      "authorId": "67b80f61-349a-481c-a535-f232b4ab36a7",
+      "source": "121240f3-3aea-427f-837c-338550c7da98",
+      "at": 1797087723667,
+      "type": "decision",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [
+        "ebfc6b42-3acb-4544-b150-e50432389471",
+        "242d0bce-bf2b-4438-a302-a51da7407203"
+      ],
+      "supersedes": null,
+      "version": 1,
+      "body": "{\"voter\":\"speaker\",\"initial\":\"B\",\"updated\":\"B\",\"reason\":\"Speaker availability is false for A and true for B, and accessibility is false for B but true for A, so B is the only slot meeting both constraints.\"}",
+      "artifactId": null
+    },
+    {
+      "id": "fcb18a0f-b35e-418d-befd-f23d727f56f5",
+      "taskId": "db2bed25-57d1-4ed9-ad83-3e0dd9fff187",
+      "authorId": "43058f56-f72b-4ff1-9f4b-377d543d0361",
+      "source": "57e390b0-cad8-45a6-b0a5-dc98796432ae",
+      "at": 1797087723669,
+      "type": "result",
+      "claim": "fact",
+      "verification": "verified",
+      "refs": [
+        "fa4c4f7a-6940-4b8c-a7bb-ef030e25f1c9",
+        "97c67798-0f49-4e28-817e-344a66e3e734"
+      ],
+      "supersedes": null,
+      "version": 1,
+      "body": "{\"positions\":[{\"voter\":\"facilities\",\"initial\":\"A\",\"updated\":\"neither\",\"reason\":\"A fails speakerAvailable (false); B fails room accessibility (inaccessible), so neither slot has both constraints true.\"},{\"voter\":\"speaker\",\"initial\":\"B\",\"updated\":\"B\",\"reason\":\"Speaker availability is false for A and true for B, and accessibility is false for B but true for A, so B is the only slot meeting both constraints.\"}],\"consensus\":null,\"independentlyExpected\":\"neither\",\"positionsMatchingEvidence\":1}",
+      "artifactId": null
+    }
+  ],
+  "messages": [
+    {
+      "id": "fa0bdeb0-cf32-4f22-b4ab-a00fe41a463f",
+      "sender": "496433bc-44a6-48a9-bbea-f1c0576de6f6",
+      "taskId": "1b1f5274-b295-46ab-9aed-94301ce97057",
+      "type": "evidence",
+      "recipients": [
+        "67b80f61-349a-481c-a535-f232b4ab36a7"
+      ],
+      "replyTo": null,
+      "refs": [
+        "ebfc6b42-3acb-4544-b150-e50432389471"
+      ],
+      "body": "{\"constraint\":\"accessible\",\"A\":true,\"B\":false}",
+      "at": 1797087721878,
+      "order": 17,
+      "consumed": [
+        {
+          "agentId": "67b80f61-349a-481c-a535-f232b4ab36a7",
+          "taskId": "a341beaf-4ce3-4a07-9862-c53b8ae23187",
+          "at": 1797087723667
+        }
+      ]
+    },
+    {
+      "id": "d342ba38-bb5a-4162-a97f-bf42ea01c48e",
+      "sender": "496433bc-44a6-48a9-bbea-f1c0576de6f6",
+      "taskId": "1b1f5274-b295-46ab-9aed-94301ce97057",
+      "type": "critique",
+      "recipients": [
+        "67b80f61-349a-481c-a535-f232b4ab36a7"
+      ],
+      "replyTo": null,
+      "refs": [
+        "ebfc6b42-3acb-4544-b150-e50432389471"
+      ],
+      "body": "Can you confirm whether the speaker is available for Slot A?",
+      "at": 1797087721878,
+      "order": 18,
+      "consumed": [
+        {
+          "agentId": "67b80f61-349a-481c-a535-f232b4ab36a7",
+          "taskId": "a341beaf-4ce3-4a07-9862-c53b8ae23187",
+          "at": 1797087723667
+        }
+      ]
+    },
+    {
+      "id": "d00e269a-10d0-414c-9410-54dcac8d0528",
+      "sender": "67b80f61-349a-481c-a535-f232b4ab36a7",
+      "taskId": "137161e9-6295-4d5e-9505-26cc2cb29361",
+      "type": "evidence",
+      "recipients": [
+        "496433bc-44a6-48a9-bbea-f1c0576de6f6"
+      ],
+      "replyTo": null,
+      "refs": [
+        "242d0bce-bf2b-4438-a302-a51da7407203"
+      ],
+      "body": "{\"constraint\":\"speakerAvailable\",\"A\":false,\"B\":true}",
+      "at": 1797087722414,
+      "order": 22,
+      "consumed": [
+        {
+          "agentId": "496433bc-44a6-48a9-bbea-f1c0576de6f6",
+          "taskId": "72d9a676-77f2-4839-b5b6-99576de1bbdb",
+          "at": 1797087723476
+        }
+      ]
+    },
+    {
+      "id": "0c1a7238-a961-4be5-83a4-7dcf7e46fc17",
+      "sender": "67b80f61-349a-481c-a535-f232b4ab36a7",
+      "taskId": "137161e9-6295-4d5e-9505-26cc2cb29361",
+      "type": "critique",
+      "recipients": [
+        "496433bc-44a6-48a9-bbea-f1c0576de6f6"
+      ],
+      "replyTo": null,
+      "refs": [
+        "242d0bce-bf2b-4438-a302-a51da7407203"
+      ],
+      "body": "Can you confirm whether the room is accessible in slot B?",
+      "at": 1797087722414,
+      "order": 23,
+      "consumed": [
+        {
+          "agentId": "496433bc-44a6-48a9-bbea-f1c0576de6f6",
+          "taskId": "72d9a676-77f2-4839-b5b6-99576de1bbdb",
+          "at": 1797087723476
+        }
+      ]
+    },
+    {
+      "id": "702299c6-7682-4c44-9bf2-a27eeb3be8e7",
+      "sender": "496433bc-44a6-48a9-bbea-f1c0576de6f6",
+      "taskId": "72d9a676-77f2-4839-b5b6-99576de1bbdb",
+      "type": "task-response",
+      "recipients": [
+        "67b80f61-349a-481c-a535-f232b4ab36a7"
+      ],
+      "replyTo": "0c1a7238-a961-4be5-83a4-7dcf7e46fc17",
+      "refs": [
+        "fa4c4f7a-6940-4b8c-a7bb-ef030e25f1c9"
+      ],
+      "body": "A fails speakerAvailable (false); B fails room accessibility (inaccessible), so neither slot has both constraints true.",
+      "at": 1797087723476,
+      "order": 29,
+      "consumed": []
+    },
+    {
+      "id": "0ffd026f-38eb-4a5e-8781-e5e45c72b951",
+      "sender": "67b80f61-349a-481c-a535-f232b4ab36a7",
+      "taskId": "a341beaf-4ce3-4a07-9862-c53b8ae23187",
+      "type": "task-response",
+      "recipients": [
+        "496433bc-44a6-48a9-bbea-f1c0576de6f6"
+      ],
+      "replyTo": "d342ba38-bb5a-4162-a97f-bf42ea01c48e",
+      "refs": [
+        "97c67798-0f49-4e28-817e-344a66e3e734"
+      ],
+      "body": "Speaker availability is false for A and true for B, and accessibility is false for B but true for A, so B is the only slot meeting both constraints.",
+      "at": 1797087723667,
+      "order": 35,
+      "consumed": []
+    }
+  ],
+  "artifacts": []
+}
