@@ -1400,7 +1400,8 @@ function createChatService({
     return plan && { ...plan, version: planVersion(plan) };
   }
 
-  async function prepareCorePlan({ sessionId, toolName, args, text, previousGoalId, requiredTarget, approvalDeadline, beforePersist, signal }) {
+  async function prepareCorePlan({ sessionId, toolName, args, text, previousGoalId, requiredTarget, approvalDeadline,
+    organizationBinding, beforePersist, signal }) {
     const session = coreSession(sessionId);
     if (!session || active || currentPlan(session)) throw new ChatError("The chat is unavailable or already has a pending reply or plan.", { code: "CHAT_BUSY" });
     const tool = toolsRegistry?.[toolName];
@@ -1408,12 +1409,17 @@ function createChatService({
       throw new ChatError("This plan is unavailable.", { code: "PLAN_UNAVAILABLE" });
     }
     const profile = activeProfile(session);
+    if (organizationBinding && (toolName !== "prepare_autonomous_goal" || !profile.id
+        || digest([profile.id, parseEndpoint(profile.baseUrl), profile.model, profile.effort || ""]) !== organizationBinding.modelIdentity)) {
+      throw new ChatError("The approved organization model no longer matches the chat profile.", { code: "PLAN_UNAVAILABLE" });
+    }
     const originalRequest = previousGoalId ? `${text}\nPrevious phase: ${previousGoalId}` : text;
     const result = await tool.prepareConfirmation(args, {
       sessionId, originalRequest, signal, autonomousRequested: toolName === "prepare_autonomous_goal",
       goalPlanner: profile.id ? goalPlannerProfile(profile) : null,
       chatMemoryDisabled: Boolean(session.memoryDisabled),
       projectIteration: previousGoalId ? "iterate" : null, previousGoalId, structuredCoreRequest: true,
+      organizationBinding,
     });
     signal?.throwIfAborted();
     if (!result?.confirm || (toolName === "send_agent_message" &&

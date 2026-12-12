@@ -1,5 +1,11 @@
 # Character OS · 开发交接
 
+## MAS Phase 2 · 层级自治与原生动态返工
+
+- 在 `feature/character-mas-runtime-v1` 从 `5faf7d15` 接续。Organization Engine 提供递归主管、局部预算、版本化任务图、任务与进度账本、独立验证和返工。原生派发复用一次项目批准、Agent Registry、额度预检、Task Store 和监督调度，可信原生终态与文件证据同时回填 MAS。 [架构、复现与 Phase 3 接口](docs/project/mas-runtime-phase-2.md)
+- 真实层级验收用 DeepSeek 动态构建四层组织。Atlas 与 Cedar 两个独立 Worker 的请求重叠约 456 毫秒，主管合并设备清单，确定性检查通过。8 次模型调用、9,218 Token。 [层级 Trace](docs/project/mas-phase-2-organization.trace.json)
+- 在用户指定的 `character-os-acceptance-test` 内复用精确 Codex 测试会话。一次项目批准，两个真实 `codex-queue` 派发和两个可信终态。首轮写出预置的错误计数，独立检查发现 3 应为 2。首次返工提案被范围校验拒绝，原授权内修正计划并真实派发一次返工，未重放首轮，最终两组计数均为 2。原有工作区文件与基线一致。Antigravity 在线，缺同项目的获准会话，本轮无原生派发。 [原生 Trace](docs/project/mas-phase-2-native.trace.json)
+
 ## MAS Phase 1 · 本地多智能体运行时
 
 - 从 `77d9590f` 建立 `feature/character-mas-runtime-v1`。`src/mas/` 提供 SQLite 运行账本、角色定义与实例、任务依赖、独立收件箱、共享 Blackboard、资源治理和可导出 Trace。通过 `scripts/mas-experiment.js` 显式运行，复用现有模型档案、请求客户端和 Telemetry。原生执行提案可交给已有确认卡，验收没有派发 Codex 或 Antigravity 任务。

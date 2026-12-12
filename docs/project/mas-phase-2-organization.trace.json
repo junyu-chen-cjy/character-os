@@ -1,0 +1,1788 @@
+{
+  "schema": "character-os.mas.trace.v1",
+  "runId": "07710f1f-e04b-491d-9123-8a6af8c3b504",
+  "caseId": "equipment-dispatch-v1",
+  "recipe": "organization",
+  "recipeVersion": 1,
+  "mode": "hierarchical",
+  "state": "completed",
+  "failure": null,
+  "createdAt": 1797089580549,
+  "deadline": 1797089820549,
+  "endedAt": 1797089586897,
+  "model": {
+    "profileId": "b2c8bceb-79c0-4b7b-9d7d-9c557af34294",
+    "model": "deepseek-chat",
+    "effort": ""
+  },
+  "budget": {
+    "agents": 9,
+    "depth": 6,
+    "calls": 13,
+    "cost": 100000,
+    "messages": 16,
+    "durationMs": 240000,
+    "concurrency": 3,
+    "tasks": 30,
+    "outputTokens": 480,
+    "callMs": 33000
+  },
+  "usage": {
+    "modelCalls": 8,
+    "cost": 9218,
+    "knownTokens": 9218,
+    "unknownCalls": 0,
+    "peakConcurrency": 2
+  },
+  "group": {
+    "id": "5e8e9151-a535-47ab-b0d3-7f819b5e9814",
+    "runId": "07710f1f-e04b-491d-9123-8a6af8c3b504"
+  },
+  "topology": {
+    "management": [
+      {
+        "from": "a11077a1-af9e-42a7-94d2-406f82d6a0e0",
+        "to": "c7cfd2fa-6b3c-447a-a28b-b9fdcad200cb"
+      },
+      {
+        "from": "c7cfd2fa-6b3c-447a-a28b-b9fdcad200cb",
+        "to": "98d57d0f-a292-4733-a10c-b74cce88a0e8"
+      },
+      {
+        "from": "c7cfd2fa-6b3c-447a-a28b-b9fdcad200cb",
+        "to": "d91aec33-efc2-4ff1-80f6-90893d2df3e2"
+      },
+      {
+        "from": "c7cfd2fa-6b3c-447a-a28b-b9fdcad200cb",
+        "to": "14fce45b-78ea-4dfd-9dd7-df03f0ae5606"
+      },
+      {
+        "from": "14fce45b-78ea-4dfd-9dd7-df03f0ae5606",
+        "to": "9d5c2fde-aa16-44ff-a036-6ba6bcca843f"
+      }
+    ],
+    "communication": [],
+    "version": 6
+  },
+  "graphId": "f47b903b-09e5-42f4-a8c5-8c615b46aa80",
+  "definitions": [
+    {
+      "id": "330398be-fe82-4f39-b952-309f1cf90d7d",
+      "kind": "cognitive",
+      "client": null,
+      "role": "Root Orchestrator"
+    },
+    {
+      "id": "e237c85f-3ae5-4cb1-a7e1-674b9331e204",
+      "kind": "cognitive",
+      "client": null,
+      "role": "dispatch lead"
+    },
+    {
+      "id": "29e97ca3-e4d1-4684-96e7-8bd9fc77f226",
+      "kind": "cognitive",
+      "client": null,
+      "role": "Atlas room row"
+    },
+    {
+      "id": "f151fa81-5a45-4c1c-846f-7b02eb007a56",
+      "kind": "cognitive",
+      "client": null,
+      "role": "Cedar room row"
+    },
+    {
+      "id": "2f4aa7ab-e4f2-4315-9ce7-553acd4c1c55",
+      "kind": "cognitive",
+      "client": null,
+      "role": "Matrix integrator"
+    },
+    {
+      "id": "6c8e6aa3-5c1d-4200-94e8-f792696c9bd9",
+      "kind": "cognitive",
+      "client": null,
+      "role": "matrix integrator"
+    }
+  ],
+  "agents": [
+    {
+      "id": "a11077a1-af9e-42a7-94d2-406f82d6a0e0",
+      "definitionId": "330398be-fe82-4f39-b952-309f1cf90d7d",
+      "groupId": "5e8e9151-a535-47ab-b0d3-7f819b5e9814",
+      "parentId": null,
+      "depth": 0,
+      "permissions": [
+        "spawn",
+        "delegate",
+        "organize",
+        "publish",
+        "tool:organization-check"
+      ],
+      "state": "completed",
+      "allocation": {
+        "calls": 13,
+        "cost": 100000
+      },
+      "spent": {
+        "calls": 1,
+        "cost": 897
+      }
+    },
+    {
+      "id": "c7cfd2fa-6b3c-447a-a28b-b9fdcad200cb",
+      "definitionId": "e237c85f-3ae5-4cb1-a7e1-674b9331e204",
+      "groupId": "5e8e9151-a535-47ab-b0d3-7f819b5e9814",
+      "parentId": "a11077a1-af9e-42a7-94d2-406f82d6a0e0",
+      "depth": 1,
+      "permissions": [
+        "spawn",
+        "delegate",
+        "organize",
+        "publish"
+      ],
+      "state": "completed",
+      "allocation": {
+        "calls": 9,
+        "cost": 74327
+      },
+      "spent": {
+        "calls": 2,
+        "cost": 4015
+      }
+    },
+    {
+      "id": "98d57d0f-a292-4733-a10c-b74cce88a0e8",
+      "definitionId": "29e97ca3-e4d1-4684-96e7-8bd9fc77f226",
+      "groupId": "5e8e9151-a535-47ab-b0d3-7f819b5e9814",
+      "parentId": "c7cfd2fa-6b3c-447a-a28b-b9fdcad200cb",
+      "depth": 2,
+      "permissions": [
+        "publish"
+      ],
+      "state": "completed",
+      "allocation": {
+        "calls": 1,
+        "cost": 9137
+      },
+      "spent": {
+        "calls": 1,
+        "cost": 410
+      }
+    },
+    {
+      "id": "d91aec33-efc2-4ff1-80f6-90893d2df3e2",
+      "definitionId": "f151fa81-5a45-4c1c-846f-7b02eb007a56",
+      "groupId": "5e8e9151-a535-47ab-b0d3-7f819b5e9814",
+      "parentId": "c7cfd2fa-6b3c-447a-a28b-b9fdcad200cb",
+      "depth": 2,
+      "permissions": [
+        "publish"
+      ],
+      "state": "completed",
+      "allocation": {
+        "calls": 1,
+        "cost": 9137
+      },
+      "spent": {
+        "calls": 1,
+        "cost": 412
+      }
+    },
+    {
+      "id": "14fce45b-78ea-4dfd-9dd7-df03f0ae5606",
+      "definitionId": "2f4aa7ab-e4f2-4315-9ce7-553acd4c1c55",
+      "groupId": "5e8e9151-a535-47ab-b0d3-7f819b5e9814",
+      "parentId": "c7cfd2fa-6b3c-447a-a28b-b9fdcad200cb",
+      "depth": 2,
+      "permissions": [
+        "spawn",
+        "delegate",
+        "organize",
+        "publish"
+      ],
+      "state": "completed",
+      "allocation": {
+        "calls": 4,
+        "cost": 36548
+      },
+      "spent": {
+        "calls": 2,
+        "cost": 3023
+      }
+    },
+    {
+      "id": "9d5c2fde-aa16-44ff-a036-6ba6bcca843f",
+      "definitionId": "6c8e6aa3-5c1d-4200-94e8-f792696c9bd9",
+      "groupId": "5e8e9151-a535-47ab-b0d3-7f819b5e9814",
+      "parentId": "14fce45b-78ea-4dfd-9dd7-df03f0ae5606",
+      "depth": 3,
+      "permissions": [
+        "publish"
+      ],
+      "state": "completed",
+      "allocation": {
+        "calls": 1,
+        "cost": 11671
+      },
+      "spent": {
+        "calls": 1,
+        "cost": 461
+      }
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "c6666e3e-4b05-4cb4-b039-39084612a8a6",
+      "name": "Plan organization",
+      "kind": "model",
+      "agentId": "a11077a1-af9e-42a7-94d2-406f82d6a0e0",
+      "parentId": null,
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [],
+      "required": true,
+      "waitForSettlement": false,
+      "phase": "plan",
+      "supersededBy": null
+    },
+    {
+      "taskId": "93117f03-6581-4432-8af7-b2a85c4f6ec3",
+      "name": "Integrate dispatch lead",
+      "kind": "model",
+      "agentId": "c7cfd2fa-6b3c-447a-a28b-b9fdcad200cb",
+      "parentId": "c6666e3e-4b05-4cb4-b039-39084612a8a6",
+      "dependsOn": [
+        "66a18770-e777-4e96-92c9-048a1b91eb6a",
+        "09a84c13-034e-4b65-a58a-358ffd702d2a",
+        "b414d0e8-7ade-456b-87db-8cc2a0030ec0"
+      ],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "ea175cf1-43f4-4912-bb65-bb225fe1621f"
+      ],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "integrate",
+      "supersededBy": null
+    },
+    {
+      "taskId": "16f32f30-40f5-4724-820d-e72cb2ac1938",
+      "name": "Plan dispatch lead",
+      "kind": "model",
+      "agentId": "c7cfd2fa-6b3c-447a-a28b-b9fdcad200cb",
+      "parentId": "c6666e3e-4b05-4cb4-b039-39084612a8a6",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "plan",
+      "supersededBy": null
+    },
+    {
+      "taskId": "1a5e6424-081e-48c6-baae-0916409c616b",
+      "name": "Verify organization result",
+      "kind": "tool",
+      "agentId": "a11077a1-af9e-42a7-94d2-406f82d6a0e0",
+      "parentId": "c6666e3e-4b05-4cb4-b039-39084612a8a6",
+      "dependsOn": [
+        "93117f03-6581-4432-8af7-b2a85c4f6ec3"
+      ],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "0d865576-b868-466b-beb2-f5eb3e8b26a0"
+      ],
+      "required": false,
+      "waitForSettlement": true,
+      "phase": "verify",
+      "supersededBy": null
+    },
+    {
+      "taskId": "66a18770-e777-4e96-92c9-048a1b91eb6a",
+      "name": "Atlas room row",
+      "kind": "model",
+      "agentId": "98d57d0f-a292-4733-a10c-b74cce88a0e8",
+      "parentId": "16f32f30-40f5-4724-820d-e72cb2ac1938",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "ea709b56-d140-43b0-9857-720013370e47"
+      ],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "work",
+      "supersededBy": null
+    },
+    {
+      "taskId": "09a84c13-034e-4b65-a58a-358ffd702d2a",
+      "name": "Cedar room row",
+      "kind": "model",
+      "agentId": "d91aec33-efc2-4ff1-80f6-90893d2df3e2",
+      "parentId": "16f32f30-40f5-4724-820d-e72cb2ac1938",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "34ae37ba-7630-41ab-b229-2ca4b2887dbb"
+      ],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "work",
+      "supersededBy": null
+    },
+    {
+      "taskId": "b414d0e8-7ade-456b-87db-8cc2a0030ec0",
+      "name": "Integrate Matrix integrator",
+      "kind": "model",
+      "agentId": "14fce45b-78ea-4dfd-9dd7-df03f0ae5606",
+      "parentId": "16f32f30-40f5-4724-820d-e72cb2ac1938",
+      "dependsOn": [
+        "89aca39d-ba64-454a-b680-771188c17b4a"
+      ],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "4a248dd9-bfc2-4620-be11-d26741b08c7e"
+      ],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "integrate",
+      "supersededBy": null
+    },
+    {
+      "taskId": "7f94effc-5da5-43c8-8e75-2745901c51e9",
+      "name": "Plan Matrix integrator",
+      "kind": "model",
+      "agentId": "14fce45b-78ea-4dfd-9dd7-df03f0ae5606",
+      "parentId": "16f32f30-40f5-4724-820d-e72cb2ac1938",
+      "dependsOn": [
+        "66a18770-e777-4e96-92c9-048a1b91eb6a",
+        "09a84c13-034e-4b65-a58a-358ffd702d2a"
+      ],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "plan",
+      "supersededBy": null
+    },
+    {
+      "taskId": "89aca39d-ba64-454a-b680-771188c17b4a",
+      "name": "matrix integrator",
+      "kind": "model",
+      "agentId": "9d5c2fde-aa16-44ff-a036-6ba6bcca843f",
+      "parentId": "7f94effc-5da5-43c8-8e75-2745901c51e9",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "3921236c-f031-479b-ac08-976c623b905e"
+      ],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "work",
+      "supersededBy": null
+    }
+  ],
+  "resultRef": "0d865576-b868-466b-beb2-f5eb3e8b26a0",
+  "events": [
+    {
+      "sequence": 1,
+      "type": "run.created",
+      "at": 1797089580549,
+      "mode": "hierarchical",
+      "recipe": "organization",
+      "version": 1,
+      "budget": {
+        "agents": 9,
+        "depth": 6,
+        "calls": 13,
+        "cost": 100000,
+        "messages": 16,
+        "durationMs": 240000,
+        "concurrency": 3,
+        "tasks": 30,
+        "outputTokens": 480,
+        "callMs": 33000
+      },
+      "model": {
+        "profileId": "b2c8bceb-79c0-4b7b-9d7d-9c557af34294",
+        "model": "deepseek-chat",
+        "effort": "",
+        "identity": "99c96d56c96d4d7ddb2b4b4da371734f79c240fdd1e5a47103f52200b1f043d3"
+      }
+    },
+    {
+      "sequence": 2,
+      "type": "organization.created",
+      "at": 1797089580549,
+      "objective": "Create a handoff matrix for a campus equipment dispatch. Atlas and Cedar are independent and each needs a separate result before merging.",
+      "criteria": [
+        "Exactly one sheet row for Atlas and one for Cedar, each including room, desk, ready and missing.",
+        "Ready is the sorted, unique intersection of needs and stock. Missing is the sorted set of unmet needs. Preserve the listed desk."
+      ]
+    },
+    {
+      "sequence": 3,
+      "type": "agent.created",
+      "at": 1797089580549,
+      "agentId": "a11077a1-af9e-42a7-94d2-406f82d6a0e0",
+      "definitionId": "330398be-fe82-4f39-b952-309f1cf90d7d",
+      "parentId": null,
+      "depth": 0,
+      "allocation": {
+        "calls": 13,
+        "cost": 100000
+      },
+      "topologyVersion": 1
+    },
+    {
+      "sequence": 4,
+      "type": "task.created",
+      "at": 1797089580549,
+      "taskId": "c6666e3e-4b05-4cb4-b039-39084612a8a6",
+      "name": "Plan organization",
+      "kind": "model",
+      "agentId": "a11077a1-af9e-42a7-94d2-406f82d6a0e0",
+      "parentId": null,
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "pending",
+      "failure": null,
+      "outputRefs": [],
+      "required": true,
+      "waitForSettlement": false,
+      "phase": "plan",
+      "supersededBy": null,
+      "graphVersion": 1
+    },
+    {
+      "sequence": 5,
+      "type": "run.started",
+      "at": 1797089580552
+    },
+    {
+      "sequence": 6,
+      "type": "attempt.started",
+      "at": 1797089580553,
+      "taskId": "c6666e3e-4b05-4cb4-b039-39084612a8a6",
+      "agentId": "a11077a1-af9e-42a7-94d2-406f82d6a0e0",
+      "attemptId": "91eb1e2e-e1b7-423c-a8d8-61756dbc0a9a",
+      "kind": "model",
+      "tool": null,
+      "reserve": 3765,
+      "leaseUntil": 1797089613553,
+      "inbox": []
+    },
+    {
+      "sequence": 7,
+      "type": "attempt.finished",
+      "at": 1797089581821,
+      "taskId": "c6666e3e-4b05-4cb4-b039-39084612a8a6",
+      "agentId": "a11077a1-af9e-42a7-94d2-406f82d6a0e0",
+      "attemptId": "91eb1e2e-e1b7-423c-a8d8-61756dbc0a9a",
+      "kind": "model",
+      "tool": null,
+      "outcome": "completed",
+      "reason": null,
+      "elapsedMs": 1268,
+      "tokens": {
+        "input": 750,
+        "cached": 0,
+        "uncached": 750,
+        "output": 147,
+        "reasoning": null,
+        "total": 897
+      },
+      "cost": 897,
+      "reportedModel": "deepseek-flash"
+    },
+    {
+      "sequence": 8,
+      "type": "organization.decision",
+      "at": 1797089581821,
+      "agentId": "a11077a1-af9e-42a7-94d2-406f82d6a0e0",
+      "taskId": "c6666e3e-4b05-4cb4-b039-39084612a8a6",
+      "action": "decompose",
+      "reason": "Single lead owns the two-room objective, chooses per-room workers independently, and merges; smallest decomposition within the 3-job limit.",
+      "refs": []
+    },
+    {
+      "sequence": 9,
+      "type": "agent.created",
+      "at": 1797089581821,
+      "agentId": "c7cfd2fa-6b3c-447a-a28b-b9fdcad200cb",
+      "definitionId": "e237c85f-3ae5-4cb1-a7e1-674b9331e204",
+      "parentId": "a11077a1-af9e-42a7-94d2-406f82d6a0e0",
+      "depth": 1,
+      "allocation": {
+        "calls": 9,
+        "cost": 74327
+      },
+      "topologyVersion": 2
+    },
+    {
+      "sequence": 10,
+      "type": "task.created",
+      "at": 1797089581821,
+      "taskId": "93117f03-6581-4432-8af7-b2a85c4f6ec3",
+      "name": "Integrate dispatch lead",
+      "kind": "model",
+      "agentId": "c7cfd2fa-6b3c-447a-a28b-b9fdcad200cb",
+      "parentId": "c6666e3e-4b05-4cb4-b039-39084612a8a6",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "pending",
+      "failure": null,
+      "outputRefs": [],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "integrate",
+      "supersededBy": null,
+      "graphVersion": 2
+    },
+    {
+      "sequence": 11,
+      "type": "task.created",
+      "at": 1797089581821,
+      "taskId": "16f32f30-40f5-4724-820d-e72cb2ac1938",
+      "name": "Plan dispatch lead",
+      "kind": "model",
+      "agentId": "c7cfd2fa-6b3c-447a-a28b-b9fdcad200cb",
+      "parentId": "c6666e3e-4b05-4cb4-b039-39084612a8a6",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "pending",
+      "failure": null,
+      "outputRefs": [],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "plan",
+      "supersededBy": null,
+      "graphVersion": 3
+    },
+    {
+      "sequence": 12,
+      "type": "task.replanned",
+      "at": 1797089581821,
+      "taskId": "93117f03-6581-4432-8af7-b2a85c4f6ec3",
+      "previous": [],
+      "dependsOn": [
+        "16f32f30-40f5-4724-820d-e72cb2ac1938"
+      ],
+      "byTaskId": "c6666e3e-4b05-4cb4-b039-39084612a8a6",
+      "reason": "Await the lead's independently authored plan",
+      "graphVersion": 4
+    },
+    {
+      "sequence": 13,
+      "type": "task.created",
+      "at": 1797089581821,
+      "taskId": "1a5e6424-081e-48c6-baae-0916409c616b",
+      "name": "Verify organization result",
+      "kind": "tool",
+      "agentId": "a11077a1-af9e-42a7-94d2-406f82d6a0e0",
+      "parentId": "c6666e3e-4b05-4cb4-b039-39084612a8a6",
+      "dependsOn": [
+        "93117f03-6581-4432-8af7-b2a85c4f6ec3"
+      ],
+      "inboxFrom": [],
+      "state": "pending",
+      "failure": null,
+      "outputRefs": [],
+      "required": false,
+      "waitForSettlement": true,
+      "phase": "verify",
+      "supersededBy": null,
+      "graphVersion": 5
+    },
+    {
+      "sequence": 14,
+      "type": "task.settled",
+      "at": 1797089581821,
+      "taskId": "c6666e3e-4b05-4cb4-b039-39084612a8a6",
+      "name": "Plan organization",
+      "kind": "model",
+      "agentId": "a11077a1-af9e-42a7-94d2-406f82d6a0e0",
+      "parentId": null,
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [],
+      "required": true,
+      "waitForSettlement": false,
+      "phase": "plan",
+      "supersededBy": null
+    },
+    {
+      "sequence": 15,
+      "type": "attempt.started",
+      "at": 1797089581823,
+      "taskId": "16f32f30-40f5-4724-820d-e72cb2ac1938",
+      "agentId": "c7cfd2fa-6b3c-447a-a28b-b9fdcad200cb",
+      "attemptId": "9d7f42c0-5aad-487b-9238-26c05fd886b5",
+      "kind": "model",
+      "tool": null,
+      "reserve": 4549,
+      "leaseUntil": 1797089614823,
+      "inbox": []
+    },
+    {
+      "sequence": 16,
+      "type": "attempt.finished",
+      "at": 1797089582831,
+      "taskId": "16f32f30-40f5-4724-820d-e72cb2ac1938",
+      "agentId": "c7cfd2fa-6b3c-447a-a28b-b9fdcad200cb",
+      "attemptId": "9d7f42c0-5aad-487b-9238-26c05fd886b5",
+      "kind": "model",
+      "tool": null,
+      "outcome": "completed",
+      "reason": null,
+      "elapsedMs": 1008,
+      "tokens": {
+        "input": 992,
+        "cached": 0,
+        "uncached": 992,
+        "output": 238,
+        "reasoning": null,
+        "total": 1230
+      },
+      "cost": 1230,
+      "reportedModel": "deepseek-flash"
+    },
+    {
+      "sequence": 17,
+      "type": "organization.decision",
+      "at": 1797089582831,
+      "agentId": "c7cfd2fa-6b3c-447a-a28b-b9fdcad200cb",
+      "taskId": "16f32f30-40f5-4724-820d-e72cb2ac1938",
+      "action": "decompose",
+      "reason": "Atlas and Cedar are independent per-room computations; a lead can merge both rows after the two workers finish.",
+      "refs": []
+    },
+    {
+      "sequence": 18,
+      "type": "agent.created",
+      "at": 1797089582831,
+      "agentId": "98d57d0f-a292-4733-a10c-b74cce88a0e8",
+      "definitionId": "29e97ca3-e4d1-4684-96e7-8bd9fc77f226",
+      "parentId": "c7cfd2fa-6b3c-447a-a28b-b9fdcad200cb",
+      "depth": 2,
+      "allocation": {
+        "calls": 1,
+        "cost": 9137
+      },
+      "topologyVersion": 3
+    },
+    {
+      "sequence": 19,
+      "type": "task.created",
+      "at": 1797089582831,
+      "taskId": "66a18770-e777-4e96-92c9-048a1b91eb6a",
+      "name": "Atlas room row",
+      "kind": "model",
+      "agentId": "98d57d0f-a292-4733-a10c-b74cce88a0e8",
+      "parentId": "16f32f30-40f5-4724-820d-e72cb2ac1938",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "pending",
+      "failure": null,
+      "outputRefs": [],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "work",
+      "supersededBy": null,
+      "graphVersion": 6
+    },
+    {
+      "sequence": 20,
+      "type": "agent.created",
+      "at": 1797089582831,
+      "agentId": "d91aec33-efc2-4ff1-80f6-90893d2df3e2",
+      "definitionId": "f151fa81-5a45-4c1c-846f-7b02eb007a56",
+      "parentId": "c7cfd2fa-6b3c-447a-a28b-b9fdcad200cb",
+      "depth": 2,
+      "allocation": {
+        "calls": 1,
+        "cost": 9137
+      },
+      "topologyVersion": 4
+    },
+    {
+      "sequence": 21,
+      "type": "task.created",
+      "at": 1797089582831,
+      "taskId": "09a84c13-034e-4b65-a58a-358ffd702d2a",
+      "name": "Cedar room row",
+      "kind": "model",
+      "agentId": "d91aec33-efc2-4ff1-80f6-90893d2df3e2",
+      "parentId": "16f32f30-40f5-4724-820d-e72cb2ac1938",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "pending",
+      "failure": null,
+      "outputRefs": [],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "work",
+      "supersededBy": null,
+      "graphVersion": 7
+    },
+    {
+      "sequence": 22,
+      "type": "agent.created",
+      "at": 1797089582831,
+      "agentId": "14fce45b-78ea-4dfd-9dd7-df03f0ae5606",
+      "definitionId": "2f4aa7ab-e4f2-4315-9ce7-553acd4c1c55",
+      "parentId": "c7cfd2fa-6b3c-447a-a28b-b9fdcad200cb",
+      "depth": 2,
+      "allocation": {
+        "calls": 4,
+        "cost": 36548
+      },
+      "topologyVersion": 5
+    },
+    {
+      "sequence": 23,
+      "type": "task.created",
+      "at": 1797089582831,
+      "taskId": "b414d0e8-7ade-456b-87db-8cc2a0030ec0",
+      "name": "Integrate Matrix integrator",
+      "kind": "model",
+      "agentId": "14fce45b-78ea-4dfd-9dd7-df03f0ae5606",
+      "parentId": "16f32f30-40f5-4724-820d-e72cb2ac1938",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "pending",
+      "failure": null,
+      "outputRefs": [],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "integrate",
+      "supersededBy": null,
+      "graphVersion": 8
+    },
+    {
+      "sequence": 24,
+      "type": "task.created",
+      "at": 1797089582831,
+      "taskId": "7f94effc-5da5-43c8-8e75-2745901c51e9",
+      "name": "Plan Matrix integrator",
+      "kind": "model",
+      "agentId": "14fce45b-78ea-4dfd-9dd7-df03f0ae5606",
+      "parentId": "16f32f30-40f5-4724-820d-e72cb2ac1938",
+      "dependsOn": [
+        "66a18770-e777-4e96-92c9-048a1b91eb6a",
+        "09a84c13-034e-4b65-a58a-358ffd702d2a"
+      ],
+      "inboxFrom": [],
+      "state": "pending",
+      "failure": null,
+      "outputRefs": [],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "plan",
+      "supersededBy": null,
+      "graphVersion": 9
+    },
+    {
+      "sequence": 25,
+      "type": "task.replanned",
+      "at": 1797089582831,
+      "taskId": "b414d0e8-7ade-456b-87db-8cc2a0030ec0",
+      "previous": [],
+      "dependsOn": [
+        "7f94effc-5da5-43c8-8e75-2745901c51e9"
+      ],
+      "byTaskId": "16f32f30-40f5-4724-820d-e72cb2ac1938",
+      "reason": "Await the lead's independently authored plan",
+      "graphVersion": 10
+    },
+    {
+      "sequence": 26,
+      "type": "task.replanned",
+      "at": 1797089582831,
+      "taskId": "93117f03-6581-4432-8af7-b2a85c4f6ec3",
+      "previous": [
+        "16f32f30-40f5-4724-820d-e72cb2ac1938"
+      ],
+      "dependsOn": [
+        "66a18770-e777-4e96-92c9-048a1b91eb6a",
+        "09a84c13-034e-4b65-a58a-358ffd702d2a",
+        "b414d0e8-7ade-456b-87db-8cc2a0030ec0"
+      ],
+      "byTaskId": "16f32f30-40f5-4724-820d-e72cb2ac1938",
+      "reason": "Lead formed a local plan and named its merge dependencies",
+      "graphVersion": 11
+    },
+    {
+      "sequence": 27,
+      "type": "task.settled",
+      "at": 1797089582831,
+      "taskId": "16f32f30-40f5-4724-820d-e72cb2ac1938",
+      "name": "Plan dispatch lead",
+      "kind": "model",
+      "agentId": "c7cfd2fa-6b3c-447a-a28b-b9fdcad200cb",
+      "parentId": "c6666e3e-4b05-4cb4-b039-39084612a8a6",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "plan",
+      "supersededBy": null
+    },
+    {
+      "sequence": 28,
+      "type": "attempt.started",
+      "at": 1797089582834,
+      "taskId": "66a18770-e777-4e96-92c9-048a1b91eb6a",
+      "agentId": "98d57d0f-a292-4733-a10c-b74cce88a0e8",
+      "attemptId": "899a8261-f6e6-4aff-8d7f-752ff2928f46",
+      "kind": "model",
+      "tool": null,
+      "reserve": 2057,
+      "leaseUntil": 1797089615834,
+      "inbox": []
+    },
+    {
+      "sequence": 29,
+      "type": "attempt.started",
+      "at": 1797089582836,
+      "taskId": "09a84c13-034e-4b65-a58a-358ffd702d2a",
+      "agentId": "d91aec33-efc2-4ff1-80f6-90893d2df3e2",
+      "attemptId": "575f3a56-9db4-42b3-996b-80c55728fce3",
+      "kind": "model",
+      "tool": null,
+      "reserve": 2057,
+      "leaseUntil": 1797089615836,
+      "inbox": []
+    },
+    {
+      "sequence": 30,
+      "type": "attempt.finished",
+      "at": 1797089583292,
+      "taskId": "66a18770-e777-4e96-92c9-048a1b91eb6a",
+      "agentId": "98d57d0f-a292-4733-a10c-b74cce88a0e8",
+      "attemptId": "899a8261-f6e6-4aff-8d7f-752ff2928f46",
+      "kind": "model",
+      "tool": null,
+      "outcome": "completed",
+      "reason": null,
+      "elapsedMs": 458,
+      "tokens": {
+        "input": 330,
+        "cached": 0,
+        "uncached": 330,
+        "output": 80,
+        "reasoning": null,
+        "total": 410
+      },
+      "cost": 410,
+      "reportedModel": "deepseek-flash"
+    },
+    {
+      "sequence": 31,
+      "type": "blackboard.published",
+      "at": 1797089583292,
+      "entryId": "ea709b56-d140-43b0-9857-720013370e47",
+      "taskId": "66a18770-e777-4e96-92c9-048a1b91eb6a",
+      "authorId": "98d57d0f-a292-4733-a10c-b74cce88a0e8",
+      "source": "899a8261-f6e6-4aff-8d7f-752ff2928f46",
+      "entryType": "result",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [],
+      "supersedes": null,
+      "version": 1,
+      "artifactId": null
+    },
+    {
+      "sequence": 32,
+      "type": "task.settled",
+      "at": 1797089583292,
+      "taskId": "66a18770-e777-4e96-92c9-048a1b91eb6a",
+      "name": "Atlas room row",
+      "kind": "model",
+      "agentId": "98d57d0f-a292-4733-a10c-b74cce88a0e8",
+      "parentId": "16f32f30-40f5-4724-820d-e72cb2ac1938",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "ea709b56-d140-43b0-9857-720013370e47"
+      ],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "work",
+      "supersededBy": null
+    },
+    {
+      "sequence": 33,
+      "type": "attempt.finished",
+      "at": 1797089583553,
+      "taskId": "09a84c13-034e-4b65-a58a-358ffd702d2a",
+      "agentId": "d91aec33-efc2-4ff1-80f6-90893d2df3e2",
+      "attemptId": "575f3a56-9db4-42b3-996b-80c55728fce3",
+      "kind": "model",
+      "tool": null,
+      "outcome": "completed",
+      "reason": null,
+      "elapsedMs": 717,
+      "tokens": {
+        "input": 329,
+        "cached": 0,
+        "uncached": 329,
+        "output": 83,
+        "reasoning": null,
+        "total": 412
+      },
+      "cost": 412,
+      "reportedModel": "deepseek-flash"
+    },
+    {
+      "sequence": 34,
+      "type": "blackboard.published",
+      "at": 1797089583553,
+      "entryId": "34ae37ba-7630-41ab-b229-2ca4b2887dbb",
+      "taskId": "09a84c13-034e-4b65-a58a-358ffd702d2a",
+      "authorId": "d91aec33-efc2-4ff1-80f6-90893d2df3e2",
+      "source": "575f3a56-9db4-42b3-996b-80c55728fce3",
+      "entryType": "result",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [],
+      "supersedes": null,
+      "version": 1,
+      "artifactId": null
+    },
+    {
+      "sequence": 35,
+      "type": "task.settled",
+      "at": 1797089583553,
+      "taskId": "09a84c13-034e-4b65-a58a-358ffd702d2a",
+      "name": "Cedar room row",
+      "kind": "model",
+      "agentId": "d91aec33-efc2-4ff1-80f6-90893d2df3e2",
+      "parentId": "16f32f30-40f5-4724-820d-e72cb2ac1938",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "34ae37ba-7630-41ab-b229-2ca4b2887dbb"
+      ],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "work",
+      "supersededBy": null
+    },
+    {
+      "sequence": 36,
+      "type": "attempt.started",
+      "at": 1797089583554,
+      "taskId": "7f94effc-5da5-43c8-8e75-2745901c51e9",
+      "agentId": "14fce45b-78ea-4dfd-9dd7-df03f0ae5606",
+      "attemptId": "2f10bd66-f242-4167-82ba-6eaf5dda3eae",
+      "kind": "model",
+      "tool": null,
+      "reserve": 5509,
+      "leaseUntil": 1797089616554,
+      "inbox": []
+    },
+    {
+      "sequence": 37,
+      "type": "attempt.finished",
+      "at": 1797089584292,
+      "taskId": "7f94effc-5da5-43c8-8e75-2745901c51e9",
+      "agentId": "14fce45b-78ea-4dfd-9dd7-df03f0ae5606",
+      "attemptId": "2f10bd66-f242-4167-82ba-6eaf5dda3eae",
+      "kind": "model",
+      "tool": null,
+      "outcome": "completed",
+      "reason": null,
+      "elapsedMs": 738,
+      "tokens": {
+        "input": 1408,
+        "cached": 0,
+        "uncached": 1408,
+        "output": 125,
+        "reasoning": null,
+        "total": 1533
+      },
+      "cost": 1533,
+      "reportedModel": "deepseek-flash"
+    },
+    {
+      "sequence": 38,
+      "type": "organization.decision",
+      "at": 1797089584292,
+      "agentId": "14fce45b-78ea-4dfd-9dd7-df03f0ae5606",
+      "taskId": "7f94effc-5da5-43c8-8e75-2745901c51e9",
+      "action": "decompose",
+      "reason": "Both room rows already exist and are independent; only one merge job is needed to produce the final handoff matrix.",
+      "refs": [
+        "ea709b56-d140-43b0-9857-720013370e47",
+        "34ae37ba-7630-41ab-b229-2ca4b2887dbb"
+      ]
+    },
+    {
+      "sequence": 39,
+      "type": "agent.created",
+      "at": 1797089584292,
+      "agentId": "9d5c2fde-aa16-44ff-a036-6ba6bcca843f",
+      "definitionId": "6c8e6aa3-5c1d-4200-94e8-f792696c9bd9",
+      "parentId": "14fce45b-78ea-4dfd-9dd7-df03f0ae5606",
+      "depth": 3,
+      "allocation": {
+        "calls": 1,
+        "cost": 11671
+      },
+      "topologyVersion": 6
+    },
+    {
+      "sequence": 40,
+      "type": "task.created",
+      "at": 1797089584292,
+      "taskId": "89aca39d-ba64-454a-b680-771188c17b4a",
+      "name": "matrix integrator",
+      "kind": "model",
+      "agentId": "9d5c2fde-aa16-44ff-a036-6ba6bcca843f",
+      "parentId": "7f94effc-5da5-43c8-8e75-2745901c51e9",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "pending",
+      "failure": null,
+      "outputRefs": [],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "work",
+      "supersededBy": null,
+      "graphVersion": 12
+    },
+    {
+      "sequence": 41,
+      "type": "task.replanned",
+      "at": 1797089584292,
+      "taskId": "b414d0e8-7ade-456b-87db-8cc2a0030ec0",
+      "previous": [
+        "7f94effc-5da5-43c8-8e75-2745901c51e9"
+      ],
+      "dependsOn": [
+        "89aca39d-ba64-454a-b680-771188c17b4a"
+      ],
+      "byTaskId": "7f94effc-5da5-43c8-8e75-2745901c51e9",
+      "reason": "Lead formed a local plan and named its merge dependencies",
+      "graphVersion": 13
+    },
+    {
+      "sequence": 42,
+      "type": "task.settled",
+      "at": 1797089584292,
+      "taskId": "7f94effc-5da5-43c8-8e75-2745901c51e9",
+      "name": "Plan Matrix integrator",
+      "kind": "model",
+      "agentId": "14fce45b-78ea-4dfd-9dd7-df03f0ae5606",
+      "parentId": "16f32f30-40f5-4724-820d-e72cb2ac1938",
+      "dependsOn": [
+        "66a18770-e777-4e96-92c9-048a1b91eb6a",
+        "09a84c13-034e-4b65-a58a-358ffd702d2a"
+      ],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "plan",
+      "supersededBy": null
+    },
+    {
+      "sequence": 43,
+      "type": "attempt.started",
+      "at": 1797089584294,
+      "taskId": "89aca39d-ba64-454a-b680-771188c17b4a",
+      "agentId": "9d5c2fde-aa16-44ff-a036-6ba6bcca843f",
+      "attemptId": "7e4a0687-7675-47b9-9167-43428ca16487",
+      "kind": "model",
+      "tool": null,
+      "reserve": 2137,
+      "leaseUntil": 1797089617294,
+      "inbox": []
+    },
+    {
+      "sequence": 44,
+      "type": "attempt.finished",
+      "at": 1797089584889,
+      "taskId": "89aca39d-ba64-454a-b680-771188c17b4a",
+      "agentId": "9d5c2fde-aa16-44ff-a036-6ba6bcca843f",
+      "attemptId": "7e4a0687-7675-47b9-9167-43428ca16487",
+      "kind": "model",
+      "tool": null,
+      "outcome": "completed",
+      "reason": null,
+      "elapsedMs": 595,
+      "tokens": {
+        "input": 353,
+        "cached": 0,
+        "uncached": 353,
+        "output": 108,
+        "reasoning": null,
+        "total": 461
+      },
+      "cost": 461,
+      "reportedModel": "deepseek-flash"
+    },
+    {
+      "sequence": 45,
+      "type": "blackboard.published",
+      "at": 1797089584889,
+      "entryId": "3921236c-f031-479b-ac08-976c623b905e",
+      "taskId": "89aca39d-ba64-454a-b680-771188c17b4a",
+      "authorId": "9d5c2fde-aa16-44ff-a036-6ba6bcca843f",
+      "source": "7e4a0687-7675-47b9-9167-43428ca16487",
+      "entryType": "result",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [],
+      "supersedes": null,
+      "version": 1,
+      "artifactId": null
+    },
+    {
+      "sequence": 46,
+      "type": "task.settled",
+      "at": 1797089584889,
+      "taskId": "89aca39d-ba64-454a-b680-771188c17b4a",
+      "name": "matrix integrator",
+      "kind": "model",
+      "agentId": "9d5c2fde-aa16-44ff-a036-6ba6bcca843f",
+      "parentId": "7f94effc-5da5-43c8-8e75-2745901c51e9",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "3921236c-f031-479b-ac08-976c623b905e"
+      ],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "work",
+      "supersededBy": null
+    },
+    {
+      "sequence": 47,
+      "type": "attempt.started",
+      "at": 1797089584891,
+      "taskId": "b414d0e8-7ade-456b-87db-8cc2a0030ec0",
+      "agentId": "14fce45b-78ea-4dfd-9dd7-df03f0ae5606",
+      "attemptId": "10178022-f111-4d74-8c90-688f44bffb6f",
+      "kind": "model",
+      "tool": null,
+      "reserve": 5358,
+      "leaseUntil": 1797089617891,
+      "inbox": []
+    },
+    {
+      "sequence": 48,
+      "type": "attempt.finished",
+      "at": 1797089585781,
+      "taskId": "b414d0e8-7ade-456b-87db-8cc2a0030ec0",
+      "agentId": "14fce45b-78ea-4dfd-9dd7-df03f0ae5606",
+      "attemptId": "10178022-f111-4d74-8c90-688f44bffb6f",
+      "kind": "model",
+      "tool": null,
+      "outcome": "completed",
+      "reason": null,
+      "elapsedMs": 890,
+      "tokens": {
+        "input": 1337,
+        "cached": 0,
+        "uncached": 1337,
+        "output": 153,
+        "reasoning": null,
+        "total": 1490
+      },
+      "cost": 1490,
+      "reportedModel": "deepseek-flash"
+    },
+    {
+      "sequence": 49,
+      "type": "organization.decision",
+      "at": 1797089585781,
+      "agentId": "14fce45b-78ea-4dfd-9dd7-df03f0ae5606",
+      "taskId": "b414d0e8-7ade-456b-87db-8cc2a0030ec0",
+      "action": "integrate",
+      "reason": "Lead integrated independently produced reports",
+      "refs": [
+        "3921236c-f031-479b-ac08-976c623b905e"
+      ]
+    },
+    {
+      "sequence": 50,
+      "type": "blackboard.published",
+      "at": 1797089585781,
+      "entryId": "4a248dd9-bfc2-4620-be11-d26741b08c7e",
+      "taskId": "b414d0e8-7ade-456b-87db-8cc2a0030ec0",
+      "authorId": "14fce45b-78ea-4dfd-9dd7-df03f0ae5606",
+      "source": "10178022-f111-4d74-8c90-688f44bffb6f",
+      "entryType": "result",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [
+        "3921236c-f031-479b-ac08-976c623b905e"
+      ],
+      "supersedes": null,
+      "version": 1,
+      "artifactId": null
+    },
+    {
+      "sequence": 51,
+      "type": "task.settled",
+      "at": 1797089585781,
+      "taskId": "b414d0e8-7ade-456b-87db-8cc2a0030ec0",
+      "name": "Integrate Matrix integrator",
+      "kind": "model",
+      "agentId": "14fce45b-78ea-4dfd-9dd7-df03f0ae5606",
+      "parentId": "16f32f30-40f5-4724-820d-e72cb2ac1938",
+      "dependsOn": [
+        "89aca39d-ba64-454a-b680-771188c17b4a"
+      ],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "4a248dd9-bfc2-4620-be11-d26741b08c7e"
+      ],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "integrate",
+      "supersededBy": null
+    },
+    {
+      "sequence": 52,
+      "type": "attempt.started",
+      "at": 1797089585783,
+      "taskId": "93117f03-6581-4432-8af7-b2a85c4f6ec3",
+      "agentId": "c7cfd2fa-6b3c-447a-a28b-b9fdcad200cb",
+      "attemptId": "dbc26607-fa14-41e8-89aa-7185e9a29d13",
+      "kind": "model",
+      "tool": null,
+      "reserve": 9160,
+      "leaseUntil": 1797089618783,
+      "inbox": []
+    },
+    {
+      "sequence": 53,
+      "type": "attempt.finished",
+      "at": 1797089586893,
+      "taskId": "93117f03-6581-4432-8af7-b2a85c4f6ec3",
+      "agentId": "c7cfd2fa-6b3c-447a-a28b-b9fdcad200cb",
+      "attemptId": "dbc26607-fa14-41e8-89aa-7185e9a29d13",
+      "kind": "model",
+      "tool": null,
+      "outcome": "completed",
+      "reason": null,
+      "elapsedMs": 1110,
+      "tokens": {
+        "input": 2552,
+        "cached": 0,
+        "uncached": 2552,
+        "output": 233,
+        "reasoning": null,
+        "total": 2785
+      },
+      "cost": 2785,
+      "reportedModel": "deepseek-flash"
+    },
+    {
+      "sequence": 54,
+      "type": "organization.decision",
+      "at": 1797089586893,
+      "agentId": "c7cfd2fa-6b3c-447a-a28b-b9fdcad200cb",
+      "taskId": "93117f03-6581-4432-8af7-b2a85c4f6ec3",
+      "action": "integrate",
+      "reason": "Lead integrated independently produced reports",
+      "refs": [
+        "ea709b56-d140-43b0-9857-720013370e47",
+        "34ae37ba-7630-41ab-b229-2ca4b2887dbb",
+        "4a248dd9-bfc2-4620-be11-d26741b08c7e"
+      ]
+    },
+    {
+      "sequence": 55,
+      "type": "blackboard.published",
+      "at": 1797089586893,
+      "entryId": "ea175cf1-43f4-4912-bb65-bb225fe1621f",
+      "taskId": "93117f03-6581-4432-8af7-b2a85c4f6ec3",
+      "authorId": "c7cfd2fa-6b3c-447a-a28b-b9fdcad200cb",
+      "source": "dbc26607-fa14-41e8-89aa-7185e9a29d13",
+      "entryType": "result",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [
+        "ea709b56-d140-43b0-9857-720013370e47",
+        "34ae37ba-7630-41ab-b229-2ca4b2887dbb",
+        "4a248dd9-bfc2-4620-be11-d26741b08c7e"
+      ],
+      "supersedes": null,
+      "version": 1,
+      "artifactId": null
+    },
+    {
+      "sequence": 56,
+      "type": "task.settled",
+      "at": 1797089586893,
+      "taskId": "93117f03-6581-4432-8af7-b2a85c4f6ec3",
+      "name": "Integrate dispatch lead",
+      "kind": "model",
+      "agentId": "c7cfd2fa-6b3c-447a-a28b-b9fdcad200cb",
+      "parentId": "c6666e3e-4b05-4cb4-b039-39084612a8a6",
+      "dependsOn": [
+        "66a18770-e777-4e96-92c9-048a1b91eb6a",
+        "09a84c13-034e-4b65-a58a-358ffd702d2a",
+        "b414d0e8-7ade-456b-87db-8cc2a0030ec0"
+      ],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "ea175cf1-43f4-4912-bb65-bb225fe1621f"
+      ],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "integrate",
+      "supersededBy": null
+    },
+    {
+      "sequence": 57,
+      "type": "attempt.started",
+      "at": 1797089586895,
+      "taskId": "1a5e6424-081e-48c6-baae-0916409c616b",
+      "agentId": "a11077a1-af9e-42a7-94d2-406f82d6a0e0",
+      "attemptId": "6f8b0320-c74c-4b34-9073-7a676033294d",
+      "kind": "tool",
+      "tool": "organization-check",
+      "reserve": 0,
+      "leaseUntil": 1797089619895,
+      "inbox": []
+    },
+    {
+      "sequence": 58,
+      "type": "attempt.finished",
+      "at": 1797089586897,
+      "taskId": "1a5e6424-081e-48c6-baae-0916409c616b",
+      "agentId": "a11077a1-af9e-42a7-94d2-406f82d6a0e0",
+      "attemptId": "6f8b0320-c74c-4b34-9073-7a676033294d",
+      "kind": "tool",
+      "tool": "organization-check",
+      "outcome": "completed",
+      "reason": null,
+      "elapsedMs": 2,
+      "tokens": null,
+      "cost": 0,
+      "reportedModel": null
+    },
+    {
+      "sequence": 59,
+      "type": "blackboard.published",
+      "at": 1797089586897,
+      "entryId": "0d865576-b868-466b-beb2-f5eb3e8b26a0",
+      "taskId": "1a5e6424-081e-48c6-baae-0916409c616b",
+      "authorId": "a11077a1-af9e-42a7-94d2-406f82d6a0e0",
+      "source": "6f8b0320-c74c-4b34-9073-7a676033294d",
+      "entryType": "result",
+      "claim": "fact",
+      "verification": "verified",
+      "refs": [
+        "ea175cf1-43f4-4912-bb65-bb225fe1621f"
+      ],
+      "supersedes": null,
+      "version": 1,
+      "artifactId": null
+    },
+    {
+      "sequence": 60,
+      "type": "organization.decision",
+      "at": 1797089586897,
+      "agentId": "a11077a1-af9e-42a7-94d2-406f82d6a0e0",
+      "taskId": "1a5e6424-081e-48c6-baae-0916409c616b",
+      "action": "accept",
+      "reason": "Deterministic verifier compared original acceptance criteria with the observed results",
+      "refs": [
+        "0d865576-b868-466b-beb2-f5eb3e8b26a0"
+      ]
+    },
+    {
+      "sequence": 61,
+      "type": "run.verified",
+      "at": 1797089586897,
+      "taskId": "1a5e6424-081e-48c6-baae-0916409c616b",
+      "entryId": "0d865576-b868-466b-beb2-f5eb3e8b26a0"
+    },
+    {
+      "sequence": 62,
+      "type": "task.settled",
+      "at": 1797089586897,
+      "taskId": "1a5e6424-081e-48c6-baae-0916409c616b",
+      "name": "Verify organization result",
+      "kind": "tool",
+      "agentId": "a11077a1-af9e-42a7-94d2-406f82d6a0e0",
+      "parentId": "c6666e3e-4b05-4cb4-b039-39084612a8a6",
+      "dependsOn": [
+        "93117f03-6581-4432-8af7-b2a85c4f6ec3"
+      ],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "0d865576-b868-466b-beb2-f5eb3e8b26a0"
+      ],
+      "required": false,
+      "waitForSettlement": true,
+      "phase": "verify",
+      "supersededBy": null
+    },
+    {
+      "sequence": 63,
+      "type": "run.finished",
+      "at": 1797089586897,
+      "state": "completed",
+      "reason": null,
+      "usage": {
+        "modelCalls": 8,
+        "cost": 9218,
+        "knownTokens": 9218,
+        "unknownCalls": 0,
+        "peakConcurrency": 2
+      },
+      "resultRef": "0d865576-b868-466b-beb2-f5eb3e8b26a0"
+    }
+  ],
+  "organization": {
+    "taskLedger": {
+      "objective": "Create a handoff matrix for a campus equipment dispatch. Atlas and Cedar are independent and each needs a separate result before merging.",
+      "criteria": [
+        "Exactly one sheet row for Atlas and one for Cedar, each including room, desk, ready and missing.",
+        "Ready is the sorted, unique intersection of needs and stock. Missing is the sorted set of unmet needs. Preserve the listed desk."
+      ],
+      "constraints": [
+        "Use only the fictional fixture. No external execution. Keep each worker's assignment specific to one room."
+      ],
+      "facts": [
+        "{\"room\":\"Atlas\",\"desk\":\"East\",\"needs\":[\"hdmi\",\"mic\",\"stand\"],\"stock\":[\"stand\",\"hdmi\",\"stand\"]}",
+        "{\"room\":\"Cedar\",\"desk\":\"West\",\"needs\":[\"lamp\",\"marker\",\"timer\"],\"stock\":[\"timer\",\"lamp\",\"lamp\"]}"
+      ],
+      "questions": [],
+      "nativeClients": [],
+      "subgoals": [
+        {
+          "agentId": "a11077a1-af9e-42a7-94d2-406f82d6a0e0",
+          "goal": "Create a handoff matrix for a campus equipment dispatch. Atlas and Cedar are independent and each needs a separate result before merging.",
+          "parentId": null
+        },
+        {
+          "agentId": "c7cfd2fa-6b3c-447a-a28b-b9fdcad200cb",
+          "goal": "Create a handoff matrix for the campus equipment dispatch covering rooms Atlas and Cedar. Independently assign two separate per-room workers, one for Atlas and one for Cedar, each producing a single sheet row with room, desk, ready, and missing. Ready must be the sorted unique intersection of needs and stock; missing the sorted unmet needs; preserve the listed desk. Use only the fictional fixture. Then integrate both rows into one matrix with exactly one row per room.",
+          "parentId": "a11077a1-af9e-42a7-94d2-406f82d6a0e0"
+        },
+        {
+          "agentId": "98d57d0f-a292-4733-a10c-b74cce88a0e8",
+          "goal": "Using only the fictional fixture, compute the Atlas row: room=Atlas, desk=East, ready=sorted unique intersection of needs and stock, missing=sorted unmet needs. Output a single sheet row with room, desk, ready, missing.",
+          "parentId": "c7cfd2fa-6b3c-447a-a28b-b9fdcad200cb"
+        },
+        {
+          "agentId": "d91aec33-efc2-4ff1-80f6-90893d2df3e2",
+          "goal": "Using only the fictional fixture, compute the Cedar row: room=Cedar, desk=West, ready=sorted unique intersection of needs and stock, missing=sorted unmet needs. Output a single sheet row with room, desk, ready, missing.",
+          "parentId": "c7cfd2fa-6b3c-447a-a28b-b9fdcad200cb"
+        },
+        {
+          "agentId": "14fce45b-78ea-4dfd-9dd7-df03f0ae5606",
+          "goal": "Integrate the Atlas and Cedar sheet rows into one handoff matrix with exactly one row per room, preserving room, desk, ready, and missing. Use only the fictional fixture.",
+          "parentId": "c7cfd2fa-6b3c-447a-a28b-b9fdcad200cb"
+        },
+        {
+          "agentId": "9d5c2fde-aa16-44ff-a036-6ba6bcca843f",
+          "goal": "Merge the completed Atlas row (room Atlas, desk East, ready [hdmi,stand], missing [mic]) and Cedar row (room Cedar, desk West, ready [lamp,timer], missing [marker]) into one handoff matrix with exactly one row per room, preserving room, desk, ready, and missing, using only the fictional fixture.",
+          "parentId": "14fce45b-78ea-4dfd-9dd7-df03f0ae5606"
+        }
+      ],
+      "plan": [
+        {
+          "taskId": "c6666e3e-4b05-4cb4-b039-39084612a8a6",
+          "name": "Plan organization",
+          "dependencies": [],
+          "version": 13
+        },
+        {
+          "taskId": "93117f03-6581-4432-8af7-b2a85c4f6ec3",
+          "name": "Integrate dispatch lead",
+          "dependencies": [
+            "66a18770-e777-4e96-92c9-048a1b91eb6a",
+            "09a84c13-034e-4b65-a58a-358ffd702d2a",
+            "b414d0e8-7ade-456b-87db-8cc2a0030ec0"
+          ],
+          "version": 13
+        },
+        {
+          "taskId": "16f32f30-40f5-4724-820d-e72cb2ac1938",
+          "name": "Plan dispatch lead",
+          "dependencies": [],
+          "version": 13
+        },
+        {
+          "taskId": "1a5e6424-081e-48c6-baae-0916409c616b",
+          "name": "Verify organization result",
+          "dependencies": [
+            "93117f03-6581-4432-8af7-b2a85c4f6ec3"
+          ],
+          "version": 13
+        },
+        {
+          "taskId": "66a18770-e777-4e96-92c9-048a1b91eb6a",
+          "name": "Atlas room row",
+          "dependencies": [],
+          "version": 13
+        },
+        {
+          "taskId": "09a84c13-034e-4b65-a58a-358ffd702d2a",
+          "name": "Cedar room row",
+          "dependencies": [],
+          "version": 13
+        },
+        {
+          "taskId": "b414d0e8-7ade-456b-87db-8cc2a0030ec0",
+          "name": "Integrate Matrix integrator",
+          "dependencies": [
+            "89aca39d-ba64-454a-b680-771188c17b4a"
+          ],
+          "version": 13
+        },
+        {
+          "taskId": "7f94effc-5da5-43c8-8e75-2745901c51e9",
+          "name": "Plan Matrix integrator",
+          "dependencies": [
+            "66a18770-e777-4e96-92c9-048a1b91eb6a",
+            "09a84c13-034e-4b65-a58a-358ffd702d2a"
+          ],
+          "version": 13
+        },
+        {
+          "taskId": "89aca39d-ba64-454a-b680-771188c17b4a",
+          "name": "matrix integrator",
+          "dependencies": [],
+          "version": 13
+        }
+      ]
+    },
+    "progressLedger": {
+      "counts": {
+        "completed": 9
+      },
+      "pending": [],
+      "outcomes": [
+        {
+          "taskId": "c6666e3e-4b05-4cb4-b039-39084612a8a6",
+          "state": "completed",
+          "reason": null,
+          "evidence": [],
+          "supersededBy": null
+        },
+        {
+          "taskId": "93117f03-6581-4432-8af7-b2a85c4f6ec3",
+          "state": "completed",
+          "reason": null,
+          "evidence": [
+            "ea175cf1-43f4-4912-bb65-bb225fe1621f"
+          ],
+          "supersededBy": null
+        },
+        {
+          "taskId": "16f32f30-40f5-4724-820d-e72cb2ac1938",
+          "state": "completed",
+          "reason": null,
+          "evidence": [],
+          "supersededBy": null
+        },
+        {
+          "taskId": "1a5e6424-081e-48c6-baae-0916409c616b",
+          "state": "completed",
+          "reason": null,
+          "evidence": [
+            "0d865576-b868-466b-beb2-f5eb3e8b26a0"
+          ],
+          "supersededBy": null
+        },
+        {
+          "taskId": "66a18770-e777-4e96-92c9-048a1b91eb6a",
+          "state": "completed",
+          "reason": null,
+          "evidence": [
+            "ea709b56-d140-43b0-9857-720013370e47"
+          ],
+          "supersededBy": null
+        },
+        {
+          "taskId": "09a84c13-034e-4b65-a58a-358ffd702d2a",
+          "state": "completed",
+          "reason": null,
+          "evidence": [
+            "34ae37ba-7630-41ab-b229-2ca4b2887dbb"
+          ],
+          "supersededBy": null
+        },
+        {
+          "taskId": "b414d0e8-7ade-456b-87db-8cc2a0030ec0",
+          "state": "completed",
+          "reason": null,
+          "evidence": [
+            "4a248dd9-bfc2-4620-be11-d26741b08c7e"
+          ],
+          "supersededBy": null
+        },
+        {
+          "taskId": "7f94effc-5da5-43c8-8e75-2745901c51e9",
+          "state": "completed",
+          "reason": null,
+          "evidence": [],
+          "supersededBy": null
+        },
+        {
+          "taskId": "89aca39d-ba64-454a-b680-771188c17b4a",
+          "state": "completed",
+          "reason": null,
+          "evidence": [
+            "3921236c-f031-479b-ac08-976c623b905e"
+          ],
+          "supersededBy": null
+        }
+      ],
+      "next": "verified",
+      "maxRevisions": 1
+    },
+    "rootId": "a11077a1-af9e-42a7-94d2-406f82d6a0e0",
+    "graphVersion": 13,
+    "topologyVersion": 6,
+    "state": "completed"
+  },
+  "blackboard": [
+    {
+      "id": "ea709b56-d140-43b0-9857-720013370e47",
+      "taskId": "66a18770-e777-4e96-92c9-048a1b91eb6a",
+      "authorId": "98d57d0f-a292-4733-a10c-b74cce88a0e8",
+      "source": "899a8261-f6e6-4aff-8d7f-752ff2928f46",
+      "at": 1797089583292,
+      "type": "result",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [],
+      "supersedes": null,
+      "version": 1,
+      "body": "{\"result\":{\"room\":\"Atlas\",\"desk\":\"East\",\"ready\":[\"hdmi\",\"stand\"],\"missing\":[\"mic\"]},\"report\":\"Computed from the Atlas fixture: needs [hdmi, mic, stand], stock [stand, hdmi, stand]. Sorted unique intersection = [hdmi, stand]; sorted unmet needs = [mic]. No missing evidence.\"}",
+      "artifactId": null
+    },
+    {
+      "id": "34ae37ba-7630-41ab-b229-2ca4b2887dbb",
+      "taskId": "09a84c13-034e-4b65-a58a-358ffd702d2a",
+      "authorId": "d91aec33-efc2-4ff1-80f6-90893d2df3e2",
+      "source": "575f3a56-9db4-42b3-996b-80c55728fce3",
+      "at": 1797089583553,
+      "type": "result",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [],
+      "supersedes": null,
+      "version": 1,
+      "body": "{\"result\":{\"room\":\"Cedar\",\"desk\":\"West\",\"ready\":[\"lamp\",\"timer\"],\"missing\":[\"marker\"]},\"report\":\"Computed Cedar row from fictional fixture: ready is sorted unique intersection of needs [lamp, marker, timer] and stock [timer, lamp, lamp] = [lamp, timer]; unmet needs = [marker]. No missing evidence.\"}",
+      "artifactId": null
+    },
+    {
+      "id": "3921236c-f031-479b-ac08-976c623b905e",
+      "taskId": "89aca39d-ba64-454a-b680-771188c17b4a",
+      "authorId": "9d5c2fde-aa16-44ff-a036-6ba6bcca843f",
+      "source": "7e4a0687-7675-47b9-9167-43428ca16487",
+      "at": 1797089584889,
+      "type": "result",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [],
+      "supersedes": null,
+      "version": 1,
+      "body": "{\"result\":[{\"room\":\"Atlas\",\"desk\":\"East\",\"ready\":[\"hdmi\",\"stand\"],\"missing\":[\"mic\"]},{\"room\":\"Cedar\",\"desk\":\"West\",\"ready\":[\"lamp\",\"timer\"],\"missing\":[\"marker\"]}],\"report\":\"Merged both rows into a one-row-per-room handoff matrix. Ready values are sorted unique intersections of needs and stock; missing values are sorted unmet needs. Desk assignments preserved. No external evidence was supplied or required beyond the fictional fixture.\"}",
+      "artifactId": null
+    },
+    {
+      "id": "4a248dd9-bfc2-4620-be11-d26741b08c7e",
+      "taskId": "b414d0e8-7ade-456b-87db-8cc2a0030ec0",
+      "authorId": "14fce45b-78ea-4dfd-9dd7-df03f0ae5606",
+      "source": "10178022-f111-4d74-8c90-688f44bffb6f",
+      "at": 1797089585781,
+      "type": "result",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [
+        "3921236c-f031-479b-ac08-976c623b905e"
+      ],
+      "supersedes": null,
+      "version": 1,
+      "body": "{\"result\":[{\"room\":\"Atlas\",\"desk\":\"East\",\"ready\":[\"hdmi\",\"stand\"],\"missing\":[\"mic\"]},{\"room\":\"Cedar\",\"desk\":\"West\",\"ready\":[\"lamp\",\"timer\"],\"missing\":[\"marker\"]}],\"report\":\"Integrated the single child branch result into a one-row-per-room handoff matrix. Atlas (East): ready hdmi, stand; missing mic. Cedar (West): ready lamp, timer; missing marker. Values are sorted unique intersections of needs and stock, with missing as sorted unmet needs; desks preserved. Only the fictional fixture was used. No unresolved items remain beyond the fact that only one branch result was supplied, so no independent second-source cross-check was possible.\"}",
+      "artifactId": null
+    },
+    {
+      "id": "ea175cf1-43f4-4912-bb65-bb225fe1621f",
+      "taskId": "93117f03-6581-4432-8af7-b2a85c4f6ec3",
+      "authorId": "c7cfd2fa-6b3c-447a-a28b-b9fdcad200cb",
+      "source": "dbc26607-fa14-41e8-89aa-7185e9a29d13",
+      "at": 1797089586893,
+      "type": "result",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [
+        "ea709b56-d140-43b0-9857-720013370e47",
+        "34ae37ba-7630-41ab-b229-2ca4b2887dbb",
+        "4a248dd9-bfc2-4620-be11-d26741b08c7e"
+      ],
+      "supersedes": null,
+      "version": 1,
+      "body": "{\"result\":[{\"room\":\"Atlas\",\"desk\":\"East\",\"ready\":[\"hdmi\",\"stand\"],\"missing\":[\"mic\"]},{\"room\":\"Cedar\",\"desk\":\"West\",\"ready\":[\"lamp\",\"timer\"],\"missing\":[\"marker\"]}],\"report\":\"Combined the independent Atlas and Cedar branch rows into a single handoff matrix with exactly one row per room. Independently verified both against the fixture: Atlas needs [hdmi,mic,stand] ∩ stock [stand,hdmi,stand] = [hdmi,stand]; unmet = [mic]. Cedar needs [lamp,marker,timer] ∩ stock [timer,lamp,lamp] = [lamp,timer]; unmet = [marker]. Desks preserved (East, West). All values sorted and unique. Unresolved: all branch results are marked unverified and derive from a single source each, so no independent second-source cross-check exists; this does not affect the computed values, which match the fixture. The integrator's own note about only one branch being supplied is superseded—both branch rows were present and used.\"}",
+      "artifactId": null
+    },
+    {
+      "id": "0d865576-b868-466b-beb2-f5eb3e8b26a0",
+      "taskId": "1a5e6424-081e-48c6-baae-0916409c616b",
+      "authorId": "a11077a1-af9e-42a7-94d2-406f82d6a0e0",
+      "source": "6f8b0320-c74c-4b34-9073-7a676033294d",
+      "at": 1797089586897,
+      "type": "result",
+      "claim": "fact",
+      "verification": "verified",
+      "refs": [
+        "ea175cf1-43f4-4912-bb65-bb225fe1621f"
+      ],
+      "supersedes": null,
+      "version": 1,
+      "body": "{\"actual\":[{\"room\":\"Atlas\",\"desk\":\"East\",\"ready\":[\"hdmi\",\"stand\"],\"missing\":[\"mic\"]},{\"room\":\"Cedar\",\"desk\":\"West\",\"ready\":[\"lamp\",\"timer\"],\"missing\":[\"marker\"]}],\"expected\":[{\"room\":\"Atlas\",\"desk\":\"East\",\"ready\":[\"hdmi\",\"stand\"],\"missing\":[\"mic\"]},{\"room\":\"Cedar\",\"desk\":\"West\",\"ready\":[\"lamp\",\"timer\"],\"missing\":[\"marker\"]}],\"structure\":{\"maxDepth\":3,\"parallelWorkers\":true},\"checksPassed\":true}",
+      "artifactId": null
+    }
+  ],
+  "messages": [],
+  "artifacts": []
+}

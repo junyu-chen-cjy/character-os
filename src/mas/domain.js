@@ -57,15 +57,35 @@ function spawn(run, spec, emit, parent = null) {
   const definition = typeof spec.definition === "string" ? find(run.definitions, spec.definition) : agentDefinition(spec.definition);
   if (!run.definitions.includes(definition)) run.definitions.push(definition);
   const ceiling = parent?.permissions ?? run.permissions;
+  let allocation;
+  if (run.organization) {
+    const available = parent ? remainingAllocation(run, parent) : run.budget;
+    allocation = spec.allocation ?? available;
+    allocation = Object.fromEntries(["calls", "cost"].map(key => {
+      if (!Number.isSafeInteger(allocation[key]) || allocation[key] < 0 || allocation[key] > available[key]) {
+        fail("LOCAL_ALLOCATION");
+      }
+      return [key, allocation[key]];
+    }));
+  }
   const agent = {
     id: randomUUID(), definitionId: definition.id, groupId: run.group.id, parentId: parent?.id ?? null, depth,
     goal: boundedString(spec.goal, 1200), privateState: boundedString(spec.privateState ?? "", 800, true),
     permissions: subset(spec.permissions ?? ceiling, ceiling), state: "waiting",
+    ...(allocation ? { allocation, spent: { calls: 0, cost: 0 } } : {}),
   };
   run.agents.push(agent);
   if (parent) run.topology.management.push({ from: parent.id, to: agent.id });
-  emit("agent.created", { agentId: agent.id, definitionId: definition.id, parentId: agent.parentId, depth });
+  emit("agent.created", { agentId: agent.id, definitionId: definition.id, parentId: agent.parentId, depth,
+    ...(allocation ? { allocation } : {}) });
   return agent.id;
+}
+
+function remainingAllocation(run, agent) {
+  if (!agent?.allocation) return run.budget;
+  return Object.fromEntries(["calls", "cost"].map(key => [key,
+    agent.allocation[key] - agent.spent[key] - run.agents.filter(child => child.parentId === agent.id)
+      .reduce((total, child) => total + child.allocation[key], 0)]));
 }
 
 function validateGraph(tasks) {
@@ -91,20 +111,27 @@ function addTask(run, spec, emit, parent = null) {
   const definition = find(run.definitions, agent.definitionId);
   if (agent.state === "reclaimed") fail("AGENT_RECLAIMED");
   const kind = spec.kind ?? "model";
-  if (!["model", "tool", "execution-request"].includes(kind)
-      || (kind === "execution-request") !== (definition.kind === "execution")) fail("INVALID_TASK_KIND");
+  const native = kind === "native";
+  if (!["model", "tool", "execution-request", "native"].includes(kind)
+      || (native && !run.organization) || ((kind === "execution-request" || native) !== (definition.kind === "execution"))) {
+    fail("INVALID_TASK_KIND");
+  }
   const depth = parent ? parent.depth + 1 : 0;
   if (depth >= run.budget.depth) fail("DEPTH_BUDGET");
   const permissions = subset(spec.permissions ?? agent.permissions, agent.permissions);
   if (parent) subset(permissions, parent.permissions);
   const tool = kind === "tool" ? boundedString(spec.tool, 80) : null;
   if ((tool && !permissions.includes(`tool:${tool}`))
-      || (kind === "execution-request" && !permissions.includes(`execution:${definition.client}`))) fail("PERMISSION_SCOPE");
+      || ((kind === "execution-request" || native) && !permissions.includes(`execution:${definition.client}`))) fail("PERMISSION_SCOPE");
   const task = {
     id: randomUUID(), agentId: agent.id, parentId: parent?.id ?? null, depth, kind, tool, permissions,
     name: boundedString(spec.name, 100), input: boundedString(spec.input, 2200),
     dependsOn: [...new Set(spec.dependsOn ?? [])], inboxFrom: [...new Set(spec.inboxFrom ?? [])],
     state: "pending", failure: null, result: null, claim: null, outputRefs: [],
+    ...(run.organization ? { context: structuredClone(spec.context ?? {}), required: spec.required !== false,
+      priority: Number.isInteger(spec.priority) && spec.priority >= 0 && spec.priority <= 3 ? spec.priority : 0,
+      waitForSettlement: spec.waitForSettlement === true,
+      ...(native ? { native: { ...spec.native, client: definition.client, stage: "not-requested" } } : {}) } : {}),
   };
   if (task.inboxFrom.length > 12) fail("INBOX_SCOPE");
   for (const sender of task.inboxFrom) find(run.agents, sender);
@@ -116,7 +143,11 @@ function addTask(run, spec, emit, parent = null) {
 
 function taskMeta(task) {
   const { id: taskId, name, kind, agentId, parentId, dependsOn, inboxFrom, state, failure, outputRefs } = task;
-  return { taskId, name, kind, agentId, parentId, dependsOn, inboxFrom, state, failure, outputRefs };
+  return { taskId, name, kind, agentId, parentId, dependsOn, inboxFrom, state, failure, outputRefs,
+    ...(task.context ? { required: task.required, waitForSettlement: task.waitForSettlement, phase: task.context.phase,
+      priority: task.priority ?? 0,
+      supersededBy: task.supersededBy ?? null } : {}),
+    ...(task.native ? { native: { ...task.native } } : {}) };
 }
 
 function permitLink(run, from, to, emit) {
@@ -194,5 +225,5 @@ function publish(run, task, spec, emit, at, verified = false) {
 
 module.exports = {
   MODES, TERMINAL, fail, boundedString, budget, find, subset, agentDefinition, spawn, validateGraph, addTask, taskMeta,
-  permitLink, inbox, send, publish,
+  permitLink, inbox, send, publish, remainingAllocation,
 };

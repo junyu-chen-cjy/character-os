@@ -73,6 +73,7 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
   async function prepare(args, ctx) {
     if (ctx.isTemporary || !ctx.autonomousRequested) return denial("An autonomous goal needs an explicit execution request in a persistent chat.");
     const goal = String(ctx.originalRequest || "").trim();
+    const organization = ctx.organizationBinding;
     const goals = store.listGoals();
     const parent = ctx.projectIteration !== "iterate" ? null
       : ctx.previousGoalId ? projectHeads(goals).find(row => row.taskId === ctx.previousGoalId)
@@ -101,7 +102,7 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
     const waitRequested = /等.{0,12}(?:额度|額度).{0,14}(?:恢复|恢復|重置)|(?:额度|額度).{0,14}(?:恢复|恢復|重置).{0,10}(?:继续|繼續)|\bwait.{0,22}(?:quota|allowance).{0,22}(?:reset|recover|return)/i.test(goal);
     const waitHours = waitRequested ? args.max_wait_hours ?? 24 : 0;
     if (!Number.isInteger(waitHours) || waitHours < 0 || waitHours > 168) return denial("Choose a quota waiting limit of up to seven days.");
-    const projectMode = Boolean(parent || waitHours) || args.project_mode === true || (verifyPaths.length > 1 && adaptiveRequest);
+    const projectMode = Boolean(organization || parent || waitHours) || args.project_mode === true || (verifyPaths.length > 1 && adaptiveRequest);
     if (projectMode && (!ctx.goalPlanner || !planRound)) return denial("Choose a configured Character planning model.");
     const dispatches = args.max_delegations ?? (projectMode ? 6 : 4);
     const minutes = args.max_minutes ?? 15;
@@ -120,7 +121,8 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
     const capability = CAPABILITIES.includes(args.capability) ? args.capability : parent?.scope.capability || "coding";
     const policy = POLICIES.includes(args.policy) ? args.policy : parent?.scope.policy || "balanced";
     const exactSession = ctx.structuredCoreRequest ? args.session_key : undefined;
-    const facts = await context.collect({ project, capability, ...(exactSession ? { session_key: exactSession } : {}) },
+    const facts = await context.collect({ project, capability, ...(exactSession ? { session_key: exactSession } : {}),
+      ...(organization ? { sessionKeys: organization.sessionKeys } : {}) },
       { inspectModels: true, nativeSessions: projectMode });
     const mentioned = value => value && (ctx.structuredCoreRequest || goal.toLowerCase().includes(String(value).toLowerCase()));
     const client = (!projectMode || mentioned(args.client)) && args.client;
@@ -129,6 +131,7 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
     const explicitEffort = (!projectMode || mentioned(args.effort)) && args.effort;
     const matches = facts.candidates.filter(c => c.session?.cwd && (!client || c.client === client)
       && (!sessionKey || c.session.key === sessionKey))
+      .filter(c => !organization || organization.sessionKeys.includes(c.session.key))
       .filter(c => !c.exclusions.some(reason => !["session_busy", "quota_exhausted"].includes(reason)));
     if (!matches.length) return denial("No exact desktop conversation in that project could be verified.");
     const cwd = await fs.realpath(matches[0].session.cwd);
@@ -149,7 +152,7 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
       if (!model) continue;
       const variants = [{ model, effort }];
       const basePool = quotaPoolFor?.(c.client, model);
-      if (projectMode && !explicitModel && !explicitEffort && basePool) {
+      if (projectMode && !organization && !explicitModel && !explicitEffort && basePool) {
         const alternative = catalog.find(entry => {
           const pool = quotaPoolFor?.(c.client, entry.id || entry.name);
           return pool && pool !== basePool;
@@ -169,6 +172,9 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
       }
     }
     if (!targets.length) return denial("No exact conversation and model could be included in the approved scope.");
+    if (organization && organization.sessionKeys.some(key => !targets.some(target => target.sessionKey === key))) {
+      return denial("An explicitly requested organization session could not be included in the approved scope.");
+    }
     const checkpoint = await observe(cwd, verifyPaths);
     if (parent && parent.baseline?.identity && checkpoint.identity !== parent.baseline.identity) {
       return denial("The original project directory identity changed. Verify the replacement project independently.");
@@ -180,6 +186,8 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
     const priorProject = parent ? inheritedContext(parent, store) : null;
     if (priorProject && !shareReport) delete priorProject.report;
     const scope = { cwd, goal, success, writePaths, verifyPaths, openablePaths, targets, capability, policy, shareReport,
+      ...(organization ? { organization: { runId: organization.runId, modelIdentity: organization.modelIdentity,
+        modelCalls: organization.modelCalls, modelCost: organization.modelCost, deadline: organization.deadline } } : {}),
       approvedWorkspace: approvedWorkspace(checkpoint), ...(waitHours ? { waitHours } : {}),
       ...(ctx.structuredCoreRequest ? { backgroundOnly: true } : {}),
       ...(parent ? { projectRef: refOf(parent), previousGoalId: parent.taskId, priorProject,
@@ -205,7 +213,7 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
       `Up to ${dispatches} deliveries, ${reworks} reworks and ${minutes} minutes. Stop at verified success, insufficient evidence, or budget.`,
       scope.wakeCodex && "May wake the exact Codex conversation.",
     ];
-    if (scope.planner) {
+    if (scope.planner && !scope.organization) {
       const plannerLabel = [scope.planner.model, scope.planner.effort, scope.planner.host].filter(Boolean).join(" · ");
       lines.push(say(
         `协调模型 ${plannerLabel}，最多 ${modelRequests} 次请求，${modelTokens} Token 预算。发送目标、文件元数据、步骤及额度状态${shareReport ? "，可附通过敏感内容检查的短报告" : ""}。`,
@@ -217,6 +225,12 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
           `The previous phase used ${oldLabel}. Approval binds this phase to the planner shown above.`));
       }
       if (scope.localChecks) lines.push(say("允许只读运行本项目交付物的本地功能检查。", "Allow read-only local functional checks of the project deliverable."));
+    }
+    if (scope.organization) {
+      const plannerLabel = [scope.planner.model, scope.planner.effort, scope.planner.host].filter(Boolean).join(" · ");
+      lines.push(say(
+        `组织运行 ${scope.organization.runId} 使用 ${plannerLabel}，可在上述会话、文件和时间范围内自主分解和返工，最多 ${scope.organization.modelCalls} 次认知请求和 ${scope.organization.modelCost} Token 等效预算。`,
+        `Organization ${scope.organization.runId} uses ${plannerLabel} and may decompose and rework within these named sessions, files and time limits, up to ${scope.organization.modelCalls} cognitive requests and ${scope.organization.modelCost} token-equivalent units.`));
     }
     lines.push(say("Character OS 按执行偏好投递。下属 Agent 自行控制工具，项目检查只允许使用无界面工具。",
       "Character OS follows the delivery preference. External agents control their own tools. Project checks are limited to headless tools."));
@@ -254,7 +268,8 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
       return denial("The project has another active phase or unsettled write. Review its current state.");
     }
     store.append({ kind: "goal", taskId, chatOrigin, scope, baseline, sentAt: at,
-      title: scope.goal.slice(0, 100), cwd: scope.cwd, deadline: Math.min(approval.expiresAt, at + scope.budget.minutes * MINUTE),
+      title: scope.goal.slice(0, 100), cwd: scope.cwd,
+      deadline: Math.min(approval.expiresAt, at + scope.budget.minutes * MINUTE, scope.organization?.deadline ?? Infinity),
       stage: "waiting", purpose: scope.initialReview ? "review" : "work",
       ...(scope.initialReview ? { reviewBaseline: baseline, workTaskId: scope.priorWorkTaskId } : {}),
       result: "", dispatchCount: 0, reworks: 0, reroutes: 0, nextNumber: 1,
@@ -738,7 +753,8 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
 
   function drive({ signal } = {}) {
     const at = now();
-    const goals = store.listGoals().filter(goal => activeStages.has(goal.stage) || canRecoverCliLookup(goal) || recoverableReview(goal));
+    const goals = store.listGoals().filter(goal => !goal.scope?.organization
+      && (activeStages.has(goal.stage) || canRecoverCliLookup(goal) || recoverableReview(goal)));
     const projects = [];
     for (const goal of goals) {
       if (signal?.aborted || store.runtimeSettings().globalPaused) break;

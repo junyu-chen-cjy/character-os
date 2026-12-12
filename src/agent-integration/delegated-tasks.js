@@ -170,6 +170,12 @@ function createDelegatedTasks({ file, now = Date.now, readTurns = readers, onCha
           || action.target.cwd !== session.cwd || !sameProject(goal.scope.cwd, session.cwd)
           || digest(targetScope(action.target)) !== digest(targetScope(dispatch || {}))
           || action.messageHash !== digest(prompt) || action.access !== details.access
+          || (goal.scope.organization && (details.organizationRunId !== goal.scope.organization.runId
+            || details.organizationTaskId !== action.organizationTaskId
+            || !Array.isArray(action.outputs) || !action.outputs.length
+            || digest(details.outputs || []) !== digest(action.outputs)
+            || action.outputs.some(name => !(action.access === "write" ? goal.scope.writePaths : goal.scope.verifyPaths).includes(name))))
+          || (!goal.scope.organization && (details.organizationRunId || details.organizationTaskId))
           || (session.projectReviewOnly && (!action.target.projectReviewOnly || action.purpose !== "review" || action.access !== "read_only"))
           || (action.access === "write" && (!goal.scope.writePaths.length || !["work", "revise"].includes(action.purpose)))
           || Boolean(dispatch?.wakeCodex) !== Boolean(goal.scope.wakeCodex)) {
