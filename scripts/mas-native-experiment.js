@@ -8,6 +8,8 @@ const { createMasRuntime } = require("../src/mas/runtime");
 const { bindConfiguredModel } = require("../src/mas/configured-model");
 const { createOrganization, organizationRecipe, organizationTool } = require("../src/mas/organization");
 const { roster, rosterScenario, nativeRoster, organizationLimits } = require("../src/mas/organization-experiments");
+const { societyTool } = require("../src/mas/society");
+const { availability, errorBudget, availabilityAdapter, limits } = require("../src/mas/society-experiments");
 const { createOrganizationNativeDriver } = require("../src/mas/organization-native");
 const { createTelemetry } = require("../src/telemetry/core");
 const { observeProject, sameEvidence } = require("../src/agent-integration/goal-evidence");
@@ -43,7 +45,9 @@ async function main() {
   if (!tempRoots.some(root => scratch.startsWith(root + path.sep)) || (!externalProject && fixture !== path.join(scratch, "fixture-roster"))) {
     throw new Error("Use a dedicated temporary fixture-roster Git directory.");
   }
-  const scenario = externalProject ? rosterScenario("mas-phase-2-roster.json", "mas-phase-2-summary.json") : roster;
+  const trial = state.trial ?? process.env.CHARACTER_MAS_TRIAL;
+  const hybrid = state.hybrid ?? ["availability", "error-budget"].includes(trial);
+  const scenario = hybrid ? (trial === "error-budget" ? errorBudget : availability) : externalProject ? rosterScenario("mas-phase-2-roster.json", "mas-phase-2-summary.json") : roster;
   const [source, output] = scenario.verifyPaths;
   const baseline = await observeProject(fixture, scenario.verifyPaths);
   if (state.baseline && (!sameEvidence(state.baseline.files[source], baseline.files[source])
@@ -62,7 +66,8 @@ async function main() {
     credentials: url => process.env.CHARACTER_MAS_API_KEY || (url.origin === "https://api.deepseek.com" ? process.env.DEEPSEEK_API_KEY : undefined) });
   const runtime = createMasRuntime({ filename: path.join(scratch, "native-trial.sqlite"), model: provider.model,
     recipes: { organization: organizationRecipe },
-    tools: { "organization-check": organizationTool({ "roster-summary": nativeRoster(fixture, state.baseline || baseline, scenario) }) } });
+    tools: { society: societyTool({ [scenario.verifier]: availabilityAdapter(fixture, state.baseline || baseline, scenario) }),
+      "organization-check": organizationTool({ "roster-summary": nativeRoster(fixture, state.baseline || baseline, scenario) }) } });
 
   let scheduler;
   try {
@@ -125,8 +130,8 @@ async function main() {
       if (extra.some(arg => arg !== "--with-antigravity")) throw new Error("Unknown trial option.");
       const input = extra.includes("--with-antigravity") ? { ...scenario, nativeClients: ["codex", "antigravity"] } : scenario;
       const runId = createOrganization(runtime, { model: provider.selection, projectId: fixture, input,
-        limits: { ...organizationLimits, durationMs: 540_000 }, caseId: "native-roster-v1" });
-      save({ runId, baseline, profileId: provider.selection.profileId, ...(externalProject ? { externalProject: fixture } : {}) });
+        limits: { ...(hybrid ? limits : organizationLimits), durationMs: 540_000 }, caseId: hybrid ? trial + "-v1" : "native-roster-v1" });
+      save({ runId, trial, hybrid, baseline, profileId: provider.selection.profileId, ...(externalProject ? { externalProject: fixture } : {}) });
       await runtime.drive(runId);
       const preflight = await probe();
       save({ preflight });
@@ -167,6 +172,9 @@ async function main() {
         try {
           await driver.advance(state.runId, goalId, options);
           await runtime.drive(state.runId);
+          if (hybrid && runtime.organizationScope(state.runId).state === "failed" && driver.recoverPlanning(state.runId, goalId)) {
+            await runtime.drive(state.runId);
+          }
           if (runtime.organizationScope(state.runId).state === "running") await driver.advance(state.runId, goalId, options);
         } catch (error) { failure = error; }
         finally { advancing = false; }

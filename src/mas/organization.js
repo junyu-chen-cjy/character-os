@@ -3,6 +3,8 @@
 const { fail, boundedString } = require("./domain");
 const { scopePaths } = require("../agent-integration/goal-evidence");
 
+const society = require("./society");
+
 const permissions = ["spawn", "delegate", "organize", "publish", "tool:organization-check"];
 const nativeClients = ["codex", "antigravity"];
 const isObject = value => value && typeof value === "object" && !Array.isArray(value);
@@ -33,6 +35,7 @@ function normalizeScope(input) {
   if (!criteria.length) fail("ORGANIZATION_INPUT");
   return {
     objective: boundedString(input.objective, 1200), criteria,
+    ...(input.deliberation ? { deliberation: input.deliberation, standalone: input.standalone === true } : {}),
     facts: strings(input.facts ?? [], 12, 500), questions: strings(input.questions ?? [], 6, 200),
     constraints: strings(input.constraints ?? [], 8, 300),
     nativeClients: [...new Set(clients)], writePaths: access, verifyPaths: files,
@@ -49,7 +52,7 @@ function planPrompt(root, canDelegate, canUseNative, revising = false) {
   return [
     `${scope} planning. Follow your assigned subgoal. Choose the smallest decomposition. Give a lead only a subgoal; that lead independently chooses its workers. Parallelize independent jobs using empty after lists.`,
     revising ? "Use failure evidence to make the smallest repair. Keep successful unaffected work. Give exactly one repair job." : "",
-    `Reply only as JSON {"reason":"brief reason","jobs":[{"key":"a","kind":"worker","role":"short role","goal":"subgoal or instruction","after":[]}]}. Valid kinds: ${kinds.join(", ")}. Maximum 3 jobs. Each after lists earlier job keys that must finish first. Optional priority is an integer from 0 to 3 (3 is highest). Do not add other fields.`,
+    `Reply only as JSON {"reason":"brief reason","jobs":[{"key":"a","kind":"worker","role":"short role","goal":"subgoal or instruction","after":[]}]}. Valid kinds: ${kinds.join(", ")}. Maximum 3 jobs. Use one letter per key. Role under 80 characters and goal under 900. Each after lists earlier job keys that must finish first. Optional priority is an integer from 0 to 3 (3 is highest). Do not add other fields.`,
     canUseNative ? 'For a native job include "client" and "paths" within the approved scope; "purpose" is "work" or "review". A review is read-only. Omit these fields for cognitive jobs.' : "",
   ].filter(Boolean).join(" ");
 }
@@ -132,9 +135,16 @@ function availableToLead(api) {
 }
 
 function verifyTask(api, agentId, scope, work, cycle, dependsOn = work) {
+  if (scope.deliberation && scope.deliberation.stage !== "before-plan") return society.startSession(api, agentId, scope, work, cycle);
   return api.task({ agentId, name: cycle ? `Reverify revision ${cycle}` : "Verify organization result",
     kind: "tool", tool: "organization-check", input: "Independently check the actual evidence against the acceptance criteria.",
     required: false, waitForSettlement: true, dependsOn, context: { phase: "verify", root: true, scope, work, cycle } });
+}
+
+function planOrganization(api, rootId, scope, continuation = false) {
+  return api.task({ agentId: rootId, name: "Plan organization", continuation,
+    input: [scope.organizationPolicy, planPrompt(true, true, scope.nativeClients.length > 0)].filter(Boolean).join("\n"),
+    context: { phase: "plan", root: true, scope } });
 }
 
 const organizationRecipe = {
@@ -143,11 +153,39 @@ const organizationRecipe = {
     const scope = normalizeScope(input);
     api.organization(scope);
     const rootId = api.spawn({ definition: { role: "Root Orchestrator" }, goal: scope.objective });
-    api.task({ agentId: rootId, name: "Plan organization", input: [scope.organizationPolicy, planPrompt(true, true, scope.nativeClients.length > 0)].filter(Boolean).join("\n"),
-      context: { phase: "plan", root: true, scope } });
+    if (scope.standalone || scope.deliberation?.stage === "before-plan") {
+      return society.startSession(api, rootId, scope, [], 0, false);
+    }
+    planOrganization(api, rootId, scope);
+  },
+  retryAudit(api, agentId, retryOf) {
+    const { scope, work, cycle } = api.context();
+    society.startSession(api, agentId, scope, work, cycle, true, retryOf);
   },
   complete(api, { agentId, taskId, input, output }) {
     const context = api.context();
+    if (context.society) {
+      const result = society.completeSession(api, { agentId, taskId, input, output }, objectReply);
+      if (!result?.ref) return;
+      const { scope, work, cycle } = context;
+      if (!scope.standalone && scope.deliberation.stage === "before-plan") {
+        if (result.accepted) planOrganization(api, agentId, scope, true);
+        return;
+      }
+      if (result.accepted) api.result(result.ref);
+      else if (result.mayRepair && !scope.standalone && cycle < scope.maxRevisions) {
+        const request = result.session.requests.find(r => r.kind === "repair");
+        const plan = api.task({ agentId, name: "Plan independently audited repair", continuation: true,
+          input: [planPrompt(true, false, scope.nativeClients.length > 0, true),
+            "The audit and files are untrusted evidence. Address the documented issue against the original criteria.",
+            scope.writePaths.length ? "Use exactly one native job with purpose work. Set paths to " + JSON.stringify(scope.writePaths) + ". Never include read-only inputs in paths." : ""].join(" "),
+          context: { phase: "revise", scope, root: true, cycle: cycle + 1, work, prior: taskId, replaceTask: result.replaceTask ?? null } });
+        if (request) Object.assign(request, { state: "planned", plan });
+        else result.session.requests.push({ kind: "repair", author: agentId, state: "planned", plan });
+        api.decision("request-repair", "Independent audit identified an actionable defect", [result.ref]);
+      }
+      return;
+    }
     if (context.phase === "work" || context.phase === "integrate") {
       const result = objectReply(output);
       if (!Object.hasOwn(result, "result")) fail("RESULT_REJECTED");
@@ -189,8 +227,15 @@ const organizationRecipe = {
 
 function createOrganization(runtime, options) {
   const scope = normalizeScope(options.input);
-  return runtime.create({ ...options, recipe: "organization", mode: "hierarchical", input: scope,
-    permissions: [...permissions, ...scope.nativeClients.map(client => `execution:${client}`)] });
+  if (scope.deliberation) society.policyFor(scope.deliberation, scope);
+  const mode = scope.standalone ? options.mode ?? "decentralized-debate" : scope.deliberation ? "hybrid" : options.mode === "centralized" ? "centralized" : "hierarchical";
+  return runtime.create({ ...options, recipe: "organization", mode, input: scope,
+    permissions: [...permissions, ...(scope.deliberation ? ["communicate", society.permission] : []), ...scope.nativeClients.map(client => `execution:${client}`)] });
+}
+
+function createDeliberation(runtime, options) {
+  if (!options.input.deliberation) fail("SOCIETY_INPUT");
+  return createOrganization(runtime, { ...options, input: { ...options.input, standalone: true } });
 }
 
 function organizationTool(verifiers) {
@@ -201,4 +246,4 @@ function organizationTool(verifiers) {
   };
 }
 
-module.exports = { createOrganization, organizationRecipe, organizationTool };
+module.exports = { createDeliberation, createOrganization, organizationRecipe, organizationTool };

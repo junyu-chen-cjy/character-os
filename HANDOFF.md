@@ -1,5 +1,14 @@
 # Character OS · 开发交接
 
+## MAS Phase 3 · Society Engine 与独立审计
+
+**最高验收标准**是用户在手机上只发一句自然语言目标。系统理解目标与约束、评估复杂度、自选单智能体或多智能体、动态建组并迭代下属指令，调度已批准模型及 Codex、Antigravity 完成研究、规划、设计与制作，多轮独立审计、自主返工、客观复验后向手机交付成果、证据和报告。只在必要授权、重大决策或真实阻塞时请用户介入。见 [长期架构原则](docs/project/character-os-roadmap.md)。
+
+- 从 `7d3386e0` 接续 `feature/character-mas-runtime-v1`。在 Organization 原任务图内实现 `createDeliberation` 与 `createOrganization(runtime, options)` 的前置咨询、交付后审计和返工衔接，沿用既有预算、消息、Blackboard、项目授权与原生监督。[架构、复现及 Phase 4 接口](docs/project/mas-runtime-phase-3.md)
+- [独立判断](docs/project/mas-phase-3-debate.trace.json) 的三名真实参与者起初分别选 B、A、C，交换了两次质疑和一次反例。复算 A/B/C 为 9/10/8，最终选择 C。[错误共识](docs/project/mas-phase-3-consensus.trace.json) 使用明确注入的错误证明，三人看到规范化后的重复键后全部改判。
+- 用户指定的测试项目中，[可用性首试](docs/project/mas-phase-3-availability.trace.json) 在一个 Codex 回合内自行修正，审计失败，保留作负例。[错误预算闭环](docs/project/mas-phase-3-hybrid.trace.json) 一次批准、两次真实 Codex 完成回执。两名审计者发现负值被截断，对应修复值却分歧为 −60 和 −40。程序核定 −60。首次修复计划和首组修后复验的回复未通过校验，在原批准内分别恢复认知步骤，未重发原生任务。两名新审计者和确定性检查通过。Antigravity 在线，无同项目可批准会话，未派发。
+- 94 项定向测试通过。内部实验入口保留，未改普通聊天、移动端、正式安装包及 VPS。Phase 4 接续全局架构选择与同题成本评估，优先核对验证前的预测、审计漏报与误报，保留失败样本。原生 Antigravity 仍需精确会话验收。
+
 ## MAS Phase 2 · 层级自治与原生动态返工
 
 - 在 `feature/character-mas-runtime-v1` 从 `5faf7d15` 接续。Organization Engine 提供递归主管、局部预算、版本化任务图、任务与进度账本、独立验证和返工。原生派发复用一次项目批准、Agent Registry、额度预检、Task Store 和监督调度，可信原生终态与文件证据同时回填 MAS。 [架构、复现与 Phase 3 接口](docs/project/mas-runtime-phase-2.md)

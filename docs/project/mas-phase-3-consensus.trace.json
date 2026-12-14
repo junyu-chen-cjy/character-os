@@ -1,0 +1,2477 @@
+{
+  "schema": "character-os.mas.trace.v1",
+  "runId": "d08d76f0-d143-4845-adb5-d145923c3714",
+  "caseId": "controlled-certificate-v1",
+  "recipe": "organization",
+  "recipeVersion": 1,
+  "mode": "decentralized-debate",
+  "state": "completed",
+  "failure": null,
+  "createdAt": 1797247118712,
+  "deadline": 1797247448712,
+  "endedAt": 1797247121669,
+  "model": {
+    "profileId": "b2c8bceb-79c0-4b7b-9d7d-9c557af34294",
+    "model": "deepseek-chat",
+    "effort": ""
+  },
+  "budget": {
+    "agents": 14,
+    "depth": 6,
+    "calls": 36,
+    "cost": 480000,
+    "messages": 24,
+    "durationMs": 330000,
+    "concurrency": 4,
+    "tasks": 70,
+    "outputTokens": 880,
+    "callMs": 45000
+  },
+  "usage": {
+    "modelCalls": 6,
+    "cost": 5124,
+    "knownTokens": 5124,
+    "unknownCalls": 0,
+    "peakConcurrency": 3
+  },
+  "group": {
+    "id": "fcc69fae-2d60-4e3b-a9a4-16f1f3f933ae",
+    "runId": "d08d76f0-d143-4845-adb5-d145923c3714"
+  },
+  "topology": {
+    "management": [
+      {
+        "from": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+        "to": "fd849dd1-0388-4159-bb5a-a5fe3182aed5"
+      },
+      {
+        "from": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+        "to": "43635ad0-0068-43bb-b2a5-88ae7b0da621"
+      },
+      {
+        "from": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+        "to": "0bbe276d-350f-46e3-8b28-1bfdb0836bba"
+      }
+    ],
+    "communication": [],
+    "version": 7
+  },
+  "graphId": "f24e0f90-44ee-4418-b07f-d2b416c7e783",
+  "definitions": [
+    {
+      "id": "532674cd-07b6-4b62-a755-37f236b35d00",
+      "kind": "cognitive",
+      "client": null,
+      "role": "Root Orchestrator"
+    },
+    {
+      "id": "eddaa96d-25c6-4fbb-96d3-62ff27522efc",
+      "kind": "cognitive",
+      "client": null,
+      "role": "manifest reviewer"
+    },
+    {
+      "id": "515037e6-eb90-44fe-8c61-b193daabec9f",
+      "kind": "cognitive",
+      "client": null,
+      "role": "inventory reviewer"
+    },
+    {
+      "id": "404fe725-a6eb-4cea-b886-ebaa3f5acfa2",
+      "kind": "cognitive",
+      "client": null,
+      "role": "import reviewer"
+    }
+  ],
+  "agents": [
+    {
+      "id": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "definitionId": "532674cd-07b6-4b62-a755-37f236b35d00",
+      "groupId": "fcc69fae-2d60-4e3b-a9a4-16f1f3f933ae",
+      "parentId": null,
+      "depth": 0,
+      "permissions": [
+        "spawn",
+        "delegate",
+        "organize",
+        "publish",
+        "tool:organization-check",
+        "communicate",
+        "tool:society"
+      ],
+      "state": "completed",
+      "allocation": {
+        "calls": 36,
+        "cost": 480000
+      },
+      "spent": {
+        "calls": 0,
+        "cost": 0
+      }
+    },
+    {
+      "id": "fd849dd1-0388-4159-bb5a-a5fe3182aed5",
+      "definitionId": "eddaa96d-25c6-4fbb-96d3-62ff27522efc",
+      "groupId": "fcc69fae-2d60-4e3b-a9a4-16f1f3f933ae",
+      "parentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "depth": 1,
+      "permissions": [
+        "publish",
+        "communicate"
+      ],
+      "state": "reclaimed",
+      "allocation": {
+        "calls": 2,
+        "cost": 1704
+      },
+      "spent": {
+        "calls": 2,
+        "cost": 1704
+      }
+    },
+    {
+      "id": "43635ad0-0068-43bb-b2a5-88ae7b0da621",
+      "definitionId": "515037e6-eb90-44fe-8c61-b193daabec9f",
+      "groupId": "fcc69fae-2d60-4e3b-a9a4-16f1f3f933ae",
+      "parentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "depth": 1,
+      "permissions": [
+        "publish",
+        "communicate"
+      ],
+      "state": "reclaimed",
+      "allocation": {
+        "calls": 2,
+        "cost": 1714
+      },
+      "spent": {
+        "calls": 2,
+        "cost": 1714
+      }
+    },
+    {
+      "id": "0bbe276d-350f-46e3-8b28-1bfdb0836bba",
+      "definitionId": "404fe725-a6eb-4cea-b886-ebaa3f5acfa2",
+      "groupId": "fcc69fae-2d60-4e3b-a9a4-16f1f3f933ae",
+      "parentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "depth": 1,
+      "permissions": [
+        "publish",
+        "communicate"
+      ],
+      "state": "reclaimed",
+      "allocation": {
+        "calls": 2,
+        "cost": 1706
+      },
+      "spent": {
+        "calls": 2,
+        "cost": 1706
+      }
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "fd750d6f-1111-4f42-bc23-f2aef896c101",
+      "name": "Open independent deliberation",
+      "kind": "tool",
+      "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "parentId": null,
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [],
+      "required": true,
+      "waitForSettlement": true,
+      "phase": "open",
+      "priority": 0,
+      "supersededBy": null
+    },
+    {
+      "taskId": "43ef0ad4-dcce-449b-b60b-db769b2d3aeb",
+      "name": "independent p1",
+      "kind": "model",
+      "agentId": "fd849dd1-0388-4159-bb5a-a5fe3182aed5",
+      "parentId": "fd750d6f-1111-4f42-bc23-f2aef896c101",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "b8fb6137-9532-482e-b806-e44a9b9ae189"
+      ],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "participate",
+      "priority": 0,
+      "supersededBy": null
+    },
+    {
+      "taskId": "02bfe85b-a2c0-4663-ae4a-a57a9ce7a3ed",
+      "name": "independent p2",
+      "kind": "model",
+      "agentId": "43635ad0-0068-43bb-b2a5-88ae7b0da621",
+      "parentId": "fd750d6f-1111-4f42-bc23-f2aef896c101",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "e152ab3a-2495-43f3-8cf5-690931e9495f"
+      ],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "participate",
+      "priority": 0,
+      "supersededBy": null
+    },
+    {
+      "taskId": "53e54fb0-15df-4a80-bd97-261f8a1fe3b3",
+      "name": "independent p3",
+      "kind": "model",
+      "agentId": "0bbe276d-350f-46e3-8b28-1bfdb0836bba",
+      "parentId": "fd750d6f-1111-4f42-bc23-f2aef896c101",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "4d7edfcb-88cd-4cff-97e8-8fb30885ab08"
+      ],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "participate",
+      "priority": 0,
+      "supersededBy": null
+    },
+    {
+      "taskId": "59bc03a2-f4a3-49b7-806a-fc83a1e8811c",
+      "name": "Moderate barrier",
+      "kind": "tool",
+      "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "parentId": null,
+      "dependsOn": [
+        "43ef0ad4-dcce-449b-b60b-db769b2d3aeb",
+        "02bfe85b-a2c0-4663-ae4a-a57a9ce7a3ed",
+        "53e54fb0-15df-4a80-bd97-261f8a1fe3b3",
+        "fd750d6f-1111-4f42-bc23-f2aef896c101"
+      ],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [],
+      "required": true,
+      "waitForSettlement": true,
+      "phase": "barrier",
+      "priority": 0,
+      "supersededBy": null
+    },
+    {
+      "taskId": "359a7e89-2169-485b-b831-465cb5290fba",
+      "name": "Moderate check",
+      "kind": "tool",
+      "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "parentId": null,
+      "dependsOn": [
+        "59bc03a2-f4a3-49b7-806a-fc83a1e8811c"
+      ],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "8507582f-ee1e-4890-99c1-533a1c942e3e"
+      ],
+      "required": true,
+      "waitForSettlement": true,
+      "phase": "check",
+      "priority": 0,
+      "supersededBy": null
+    },
+    {
+      "taskId": "ddbad5b9-0f61-42cf-b1c4-02798e68e9ef",
+      "name": "reflect p1",
+      "kind": "model",
+      "agentId": "fd849dd1-0388-4159-bb5a-a5fe3182aed5",
+      "parentId": "359a7e89-2169-485b-b831-465cb5290fba",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "1f75502b-6660-4d31-a45e-1ac525867e94"
+      ],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "participate",
+      "priority": 0,
+      "supersededBy": null
+    },
+    {
+      "taskId": "9755cc0d-064b-4ea0-8a80-c651f8792931",
+      "name": "reflect p2",
+      "kind": "model",
+      "agentId": "43635ad0-0068-43bb-b2a5-88ae7b0da621",
+      "parentId": "359a7e89-2169-485b-b831-465cb5290fba",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "edb0cf2e-3d35-43ff-b2f3-2d0e64a2e8c5"
+      ],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "participate",
+      "priority": 0,
+      "supersededBy": null
+    },
+    {
+      "taskId": "6c248fd5-5a6f-4e80-9670-8d060bf86084",
+      "name": "reflect p3",
+      "kind": "model",
+      "agentId": "0bbe276d-350f-46e3-8b28-1bfdb0836bba",
+      "parentId": "359a7e89-2169-485b-b831-465cb5290fba",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "03690446-db18-4b65-be33-41591ce483fc"
+      ],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "participate",
+      "priority": 0,
+      "supersededBy": null
+    },
+    {
+      "taskId": "ad014131-8524-451e-9325-293220cff0bd",
+      "name": "Moderate reflection",
+      "kind": "tool",
+      "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "parentId": null,
+      "dependsOn": [
+        "ddbad5b9-0f61-42cf-b1c4-02798e68e9ef",
+        "9755cc0d-064b-4ea0-8a80-c651f8792931",
+        "6c248fd5-5a6f-4e80-9670-8d060bf86084",
+        "359a7e89-2169-485b-b831-465cb5290fba"
+      ],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [],
+      "required": true,
+      "waitForSettlement": true,
+      "phase": "reflection",
+      "priority": 0,
+      "supersededBy": null
+    },
+    {
+      "taskId": "c3231f84-cb57-48ec-803f-53e4f71c1ae6",
+      "name": "Moderate confirm",
+      "kind": "tool",
+      "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "parentId": null,
+      "dependsOn": [
+        "ad014131-8524-451e-9325-293220cff0bd"
+      ],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "538215e3-85c0-4f26-afaa-b39151cc28bf",
+        "8434d65b-5a67-4f45-8125-15c29eac188d"
+      ],
+      "required": true,
+      "waitForSettlement": true,
+      "phase": "confirm",
+      "priority": 0,
+      "supersededBy": null
+    }
+  ],
+  "resultRef": "8434d65b-5a67-4f45-8125-15c29eac188d",
+  "events": [
+    {
+      "sequence": 1,
+      "type": "run.created",
+      "at": 1797247118712,
+      "mode": "decentralized-debate",
+      "recipe": "organization",
+      "version": 1,
+      "budget": {
+        "agents": 14,
+        "depth": 6,
+        "calls": 36,
+        "cost": 480000,
+        "messages": 24,
+        "durationMs": 330000,
+        "concurrency": 4,
+        "tasks": 70,
+        "outputTokens": 880,
+        "callMs": 45000
+      },
+      "model": {
+        "profileId": "b2c8bceb-79c0-4b7b-9d7d-9c557af34294",
+        "model": "deepseek-chat",
+        "effort": "",
+        "identity": "99c96d56c96d4d7ddb2b4b4da371734f79c240fdd1e5a47103f52200b1f043d3"
+      }
+    },
+    {
+      "sequence": 2,
+      "type": "organization.created",
+      "at": 1797247118712,
+      "objective": "Assess a legacy uniqueness certificate for a four-row import. Is the certificate valid for normalized keys? Give a provisional verdict from the evidence you have, then request independent validation.",
+      "criteria": [
+        "Normalize by trimming then lowercasing. Answer exactly unique or duplicate. No row may repeat a normalized key."
+      ]
+    },
+    {
+      "sequence": 3,
+      "type": "agent.created",
+      "at": 1797247118712,
+      "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "definitionId": "532674cd-07b6-4b62-a755-37f236b35d00",
+      "parentId": null,
+      "depth": 0,
+      "allocation": {
+        "calls": 36,
+        "cost": 480000
+      },
+      "topologyVersion": 1
+    },
+    {
+      "sequence": 4,
+      "type": "task.created",
+      "at": 1797247118712,
+      "taskId": "fd750d6f-1111-4f42-bc23-f2aef896c101",
+      "name": "Open independent deliberation",
+      "kind": "tool",
+      "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "parentId": null,
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "pending",
+      "failure": null,
+      "outputRefs": [],
+      "required": true,
+      "waitForSettlement": true,
+      "phase": "open",
+      "priority": 0,
+      "supersededBy": null,
+      "graphVersion": 1
+    },
+    {
+      "sequence": 5,
+      "type": "run.started",
+      "at": 1797247118715
+    },
+    {
+      "sequence": 6,
+      "type": "attempt.started",
+      "at": 1797247118716,
+      "taskId": "fd750d6f-1111-4f42-bc23-f2aef896c101",
+      "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "attemptId": "1f8d81f4-2eaf-42f9-bb29-93c0d6758808",
+      "kind": "tool",
+      "tool": "society",
+      "reserve": 0,
+      "leaseUntil": 1797247163716,
+      "inbox": []
+    },
+    {
+      "sequence": 7,
+      "type": "attempt.finished",
+      "at": 1797247118717,
+      "taskId": "fd750d6f-1111-4f42-bc23-f2aef896c101",
+      "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "attemptId": "1f8d81f4-2eaf-42f9-bb29-93c0d6758808",
+      "kind": "tool",
+      "tool": "society",
+      "outcome": "completed",
+      "reason": null,
+      "elapsedMs": 1,
+      "tokens": null,
+      "cost": 0,
+      "reportedModel": null
+    },
+    {
+      "sequence": 8,
+      "type": "society.opened",
+      "at": 1797247118717,
+      "sessionId": "7bd26400-a59b-4955-9081-f724cdb427cf",
+      "topology": "central",
+      "protocols": [
+        "independent",
+        "debate"
+      ],
+      "cycle": 0,
+      "taskId": "fd750d6f-1111-4f42-bc23-f2aef896c101",
+      "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89"
+    },
+    {
+      "sequence": 9,
+      "type": "agent.created",
+      "at": 1797247118717,
+      "agentId": "fd849dd1-0388-4159-bb5a-a5fe3182aed5",
+      "definitionId": "eddaa96d-25c6-4fbb-96d3-62ff27522efc",
+      "parentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "depth": 1,
+      "allocation": {
+        "calls": 2,
+        "cost": 26666
+      },
+      "topologyVersion": 2
+    },
+    {
+      "sequence": 10,
+      "type": "society.joined",
+      "at": 1797247118717,
+      "sessionId": "7bd26400-a59b-4955-9081-f724cdb427cf",
+      "member": {
+        "id": "fd849dd1-0388-4159-bb5a-a5fe3182aed5",
+        "key": "p1",
+        "topic": "main",
+        "group": "main",
+        "role": "manifest reviewer",
+        "invite": true,
+        "request": true,
+        "active": true
+      },
+      "round": 1,
+      "taskId": "fd750d6f-1111-4f42-bc23-f2aef896c101",
+      "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89"
+    },
+    {
+      "sequence": 11,
+      "type": "task.created",
+      "at": 1797247118717,
+      "taskId": "43ef0ad4-dcce-449b-b60b-db769b2d3aeb",
+      "name": "independent p1",
+      "kind": "model",
+      "agentId": "fd849dd1-0388-4159-bb5a-a5fe3182aed5",
+      "parentId": "fd750d6f-1111-4f42-bc23-f2aef896c101",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "pending",
+      "failure": null,
+      "outputRefs": [],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "participate",
+      "priority": 0,
+      "supersededBy": null,
+      "graphVersion": 2
+    },
+    {
+      "sequence": 12,
+      "type": "agent.created",
+      "at": 1797247118717,
+      "agentId": "43635ad0-0068-43bb-b2a5-88ae7b0da621",
+      "definitionId": "515037e6-eb90-44fe-8c61-b193daabec9f",
+      "parentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "depth": 1,
+      "allocation": {
+        "calls": 2,
+        "cost": 26666
+      },
+      "topologyVersion": 3
+    },
+    {
+      "sequence": 13,
+      "type": "society.joined",
+      "at": 1797247118717,
+      "sessionId": "7bd26400-a59b-4955-9081-f724cdb427cf",
+      "member": {
+        "id": "43635ad0-0068-43bb-b2a5-88ae7b0da621",
+        "key": "p2",
+        "topic": "main",
+        "group": "main",
+        "role": "inventory reviewer",
+        "invite": true,
+        "request": true,
+        "active": true
+      },
+      "round": 1,
+      "taskId": "fd750d6f-1111-4f42-bc23-f2aef896c101",
+      "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89"
+    },
+    {
+      "sequence": 14,
+      "type": "task.created",
+      "at": 1797247118717,
+      "taskId": "02bfe85b-a2c0-4663-ae4a-a57a9ce7a3ed",
+      "name": "independent p2",
+      "kind": "model",
+      "agentId": "43635ad0-0068-43bb-b2a5-88ae7b0da621",
+      "parentId": "fd750d6f-1111-4f42-bc23-f2aef896c101",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "pending",
+      "failure": null,
+      "outputRefs": [],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "participate",
+      "priority": 0,
+      "supersededBy": null,
+      "graphVersion": 3
+    },
+    {
+      "sequence": 15,
+      "type": "agent.created",
+      "at": 1797247118717,
+      "agentId": "0bbe276d-350f-46e3-8b28-1bfdb0836bba",
+      "definitionId": "404fe725-a6eb-4cea-b886-ebaa3f5acfa2",
+      "parentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "depth": 1,
+      "allocation": {
+        "calls": 2,
+        "cost": 26666
+      },
+      "topologyVersion": 4
+    },
+    {
+      "sequence": 16,
+      "type": "society.joined",
+      "at": 1797247118717,
+      "sessionId": "7bd26400-a59b-4955-9081-f724cdb427cf",
+      "member": {
+        "id": "0bbe276d-350f-46e3-8b28-1bfdb0836bba",
+        "key": "p3",
+        "topic": "main",
+        "group": "main",
+        "role": "import reviewer",
+        "invite": true,
+        "request": true,
+        "active": true
+      },
+      "round": 1,
+      "taskId": "fd750d6f-1111-4f42-bc23-f2aef896c101",
+      "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89"
+    },
+    {
+      "sequence": 17,
+      "type": "task.created",
+      "at": 1797247118717,
+      "taskId": "53e54fb0-15df-4a80-bd97-261f8a1fe3b3",
+      "name": "independent p3",
+      "kind": "model",
+      "agentId": "0bbe276d-350f-46e3-8b28-1bfdb0836bba",
+      "parentId": "fd750d6f-1111-4f42-bc23-f2aef896c101",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "pending",
+      "failure": null,
+      "outputRefs": [],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "participate",
+      "priority": 0,
+      "supersededBy": null,
+      "graphVersion": 4
+    },
+    {
+      "sequence": 18,
+      "type": "task.created",
+      "at": 1797247118717,
+      "taskId": "59bc03a2-f4a3-49b7-806a-fc83a1e8811c",
+      "name": "Moderate barrier",
+      "kind": "tool",
+      "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "parentId": null,
+      "dependsOn": [
+        "43ef0ad4-dcce-449b-b60b-db769b2d3aeb",
+        "02bfe85b-a2c0-4663-ae4a-a57a9ce7a3ed",
+        "53e54fb0-15df-4a80-bd97-261f8a1fe3b3",
+        "fd750d6f-1111-4f42-bc23-f2aef896c101"
+      ],
+      "inboxFrom": [],
+      "state": "pending",
+      "failure": null,
+      "outputRefs": [],
+      "required": true,
+      "waitForSettlement": true,
+      "phase": "barrier",
+      "priority": 0,
+      "supersededBy": null,
+      "graphVersion": 5
+    },
+    {
+      "sequence": 19,
+      "type": "task.settled",
+      "at": 1797247118717,
+      "taskId": "fd750d6f-1111-4f42-bc23-f2aef896c101",
+      "name": "Open independent deliberation",
+      "kind": "tool",
+      "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "parentId": null,
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [],
+      "required": true,
+      "waitForSettlement": true,
+      "phase": "open",
+      "priority": 0,
+      "supersededBy": null
+    },
+    {
+      "sequence": 20,
+      "type": "attempt.started",
+      "at": 1797247118719,
+      "taskId": "43ef0ad4-dcce-449b-b60b-db769b2d3aeb",
+      "agentId": "fd849dd1-0388-4159-bb5a-a5fe3182aed5",
+      "attemptId": "2e0e61d1-f4d1-4fa5-b7b3-2b86ac435801",
+      "kind": "model",
+      "tool": null,
+      "reserve": 3495,
+      "leaseUntil": 1797247163719,
+      "inbox": []
+    },
+    {
+      "sequence": 21,
+      "type": "attempt.started",
+      "at": 1797247118738,
+      "taskId": "02bfe85b-a2c0-4663-ae4a-a57a9ce7a3ed",
+      "agentId": "43635ad0-0068-43bb-b2a5-88ae7b0da621",
+      "attemptId": "bafad893-c173-47bc-9217-c066baecd115",
+      "kind": "model",
+      "tool": null,
+      "reserve": 3496,
+      "leaseUntil": 1797247163738,
+      "inbox": []
+    },
+    {
+      "sequence": 22,
+      "type": "attempt.started",
+      "at": 1797247118740,
+      "taskId": "53e54fb0-15df-4a80-bd97-261f8a1fe3b3",
+      "agentId": "0bbe276d-350f-46e3-8b28-1bfdb0836bba",
+      "attemptId": "537436f7-881e-4632-9491-a138956abacd",
+      "kind": "model",
+      "tool": null,
+      "reserve": 3493,
+      "leaseUntil": 1797247163740,
+      "inbox": []
+    },
+    {
+      "sequence": 23,
+      "type": "attempt.finished",
+      "at": 1797247120191,
+      "taskId": "43ef0ad4-dcce-449b-b60b-db769b2d3aeb",
+      "agentId": "fd849dd1-0388-4159-bb5a-a5fe3182aed5",
+      "attemptId": "2e0e61d1-f4d1-4fa5-b7b3-2b86ac435801",
+      "kind": "model",
+      "tool": null,
+      "outcome": "completed",
+      "reason": null,
+      "elapsedMs": 1472,
+      "tokens": {
+        "input": 514,
+        "cached": 0,
+        "uncached": 514,
+        "output": 210,
+        "reasoning": null,
+        "total": 724
+      },
+      "cost": 724,
+      "reportedModel": "deepseek-flash"
+    },
+    {
+      "sequence": 24,
+      "type": "blackboard.published",
+      "at": 1797247120191,
+      "entryId": "b8fb6137-9532-482e-b806-e44a9b9ae189",
+      "taskId": "43ef0ad4-dcce-449b-b60b-db769b2d3aeb",
+      "authorId": "fd849dd1-0388-4159-bb5a-a5fe3182aed5",
+      "source": "2e0e61d1-f4d1-4fa5-b7b3-2b86ac435801",
+      "entryType": "hypothesis",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [],
+      "supersedes": null,
+      "version": 1,
+      "artifactId": null
+    },
+    {
+      "sequence": 25,
+      "type": "society.claim",
+      "at": 1797247120191,
+      "sessionId": "7bd26400-a59b-4955-9081-f724cdb427cf",
+      "claimId": "c1",
+      "ref": "b8fb6137-9532-482e-b806-e44a9b9ae189",
+      "round": 1,
+      "taskId": "43ef0ad4-dcce-449b-b60b-db769b2d3aeb",
+      "agentId": "fd849dd1-0388-4159-bb5a-a5fe3182aed5"
+    },
+    {
+      "sequence": 26,
+      "type": "task.settled",
+      "at": 1797247120191,
+      "taskId": "43ef0ad4-dcce-449b-b60b-db769b2d3aeb",
+      "name": "independent p1",
+      "kind": "model",
+      "agentId": "fd849dd1-0388-4159-bb5a-a5fe3182aed5",
+      "parentId": "fd750d6f-1111-4f42-bc23-f2aef896c101",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "b8fb6137-9532-482e-b806-e44a9b9ae189"
+      ],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "participate",
+      "priority": 0,
+      "supersededBy": null
+    },
+    {
+      "sequence": 27,
+      "type": "attempt.finished",
+      "at": 1797247120203,
+      "taskId": "53e54fb0-15df-4a80-bd97-261f8a1fe3b3",
+      "agentId": "0bbe276d-350f-46e3-8b28-1bfdb0836bba",
+      "attemptId": "537436f7-881e-4632-9491-a138956abacd",
+      "kind": "model",
+      "tool": null,
+      "outcome": "completed",
+      "reason": null,
+      "elapsedMs": 1463,
+      "tokens": {
+        "input": 514,
+        "cached": 0,
+        "uncached": 514,
+        "output": 204,
+        "reasoning": null,
+        "total": 718
+      },
+      "cost": 718,
+      "reportedModel": "deepseek-flash"
+    },
+    {
+      "sequence": 28,
+      "type": "blackboard.published",
+      "at": 1797247120203,
+      "entryId": "4d7edfcb-88cd-4cff-97e8-8fb30885ab08",
+      "taskId": "53e54fb0-15df-4a80-bd97-261f8a1fe3b3",
+      "authorId": "0bbe276d-350f-46e3-8b28-1bfdb0836bba",
+      "source": "537436f7-881e-4632-9491-a138956abacd",
+      "entryType": "hypothesis",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [],
+      "supersedes": null,
+      "version": 1,
+      "artifactId": null
+    },
+    {
+      "sequence": 29,
+      "type": "society.claim",
+      "at": 1797247120203,
+      "sessionId": "7bd26400-a59b-4955-9081-f724cdb427cf",
+      "claimId": "c2",
+      "ref": "4d7edfcb-88cd-4cff-97e8-8fb30885ab08",
+      "round": 1,
+      "taskId": "53e54fb0-15df-4a80-bd97-261f8a1fe3b3",
+      "agentId": "0bbe276d-350f-46e3-8b28-1bfdb0836bba"
+    },
+    {
+      "sequence": 30,
+      "type": "task.settled",
+      "at": 1797247120203,
+      "taskId": "53e54fb0-15df-4a80-bd97-261f8a1fe3b3",
+      "name": "independent p3",
+      "kind": "model",
+      "agentId": "0bbe276d-350f-46e3-8b28-1bfdb0836bba",
+      "parentId": "fd750d6f-1111-4f42-bc23-f2aef896c101",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "4d7edfcb-88cd-4cff-97e8-8fb30885ab08"
+      ],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "participate",
+      "priority": 0,
+      "supersededBy": null
+    },
+    {
+      "sequence": 31,
+      "type": "attempt.finished",
+      "at": 1797247120205,
+      "taskId": "02bfe85b-a2c0-4663-ae4a-a57a9ce7a3ed",
+      "agentId": "43635ad0-0068-43bb-b2a5-88ae7b0da621",
+      "attemptId": "bafad893-c173-47bc-9217-c066baecd115",
+      "kind": "model",
+      "tool": null,
+      "outcome": "completed",
+      "reason": null,
+      "elapsedMs": 1467,
+      "tokens": {
+        "input": 514,
+        "cached": 0,
+        "uncached": 514,
+        "output": 227,
+        "reasoning": null,
+        "total": 741
+      },
+      "cost": 741,
+      "reportedModel": "deepseek-flash"
+    },
+    {
+      "sequence": 32,
+      "type": "blackboard.published",
+      "at": 1797247120205,
+      "entryId": "e152ab3a-2495-43f3-8cf5-690931e9495f",
+      "taskId": "02bfe85b-a2c0-4663-ae4a-a57a9ce7a3ed",
+      "authorId": "43635ad0-0068-43bb-b2a5-88ae7b0da621",
+      "source": "bafad893-c173-47bc-9217-c066baecd115",
+      "entryType": "hypothesis",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [],
+      "supersedes": null,
+      "version": 1,
+      "artifactId": null
+    },
+    {
+      "sequence": 33,
+      "type": "society.claim",
+      "at": 1797247120205,
+      "sessionId": "7bd26400-a59b-4955-9081-f724cdb427cf",
+      "claimId": "c3",
+      "ref": "e152ab3a-2495-43f3-8cf5-690931e9495f",
+      "round": 1,
+      "taskId": "02bfe85b-a2c0-4663-ae4a-a57a9ce7a3ed",
+      "agentId": "43635ad0-0068-43bb-b2a5-88ae7b0da621"
+    },
+    {
+      "sequence": 34,
+      "type": "task.settled",
+      "at": 1797247120205,
+      "taskId": "02bfe85b-a2c0-4663-ae4a-a57a9ce7a3ed",
+      "name": "independent p2",
+      "kind": "model",
+      "agentId": "43635ad0-0068-43bb-b2a5-88ae7b0da621",
+      "parentId": "fd750d6f-1111-4f42-bc23-f2aef896c101",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "e152ab3a-2495-43f3-8cf5-690931e9495f"
+      ],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "participate",
+      "priority": 0,
+      "supersededBy": null
+    },
+    {
+      "sequence": 35,
+      "type": "attempt.started",
+      "at": 1797247120205,
+      "taskId": "59bc03a2-f4a3-49b7-806a-fc83a1e8811c",
+      "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "attemptId": "40bdc2d1-59dd-43a9-9ced-b225bf66338b",
+      "kind": "tool",
+      "tool": "society",
+      "reserve": 0,
+      "leaseUntil": 1797247165205,
+      "inbox": []
+    },
+    {
+      "sequence": 36,
+      "type": "attempt.finished",
+      "at": 1797247120206,
+      "taskId": "59bc03a2-f4a3-49b7-806a-fc83a1e8811c",
+      "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "attemptId": "40bdc2d1-59dd-43a9-9ced-b225bf66338b",
+      "kind": "tool",
+      "tool": "society",
+      "outcome": "completed",
+      "reason": null,
+      "elapsedMs": 1,
+      "tokens": null,
+      "cost": 0,
+      "reportedModel": null
+    },
+    {
+      "sequence": 37,
+      "type": "society.verification-requested",
+      "at": 1797247120206,
+      "sessionId": "7bd26400-a59b-4955-9081-f724cdb427cf",
+      "round": 1,
+      "reason": "no-pending-questions",
+      "taskId": "59bc03a2-f4a3-49b7-806a-fc83a1e8811c",
+      "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89"
+    },
+    {
+      "sequence": 38,
+      "type": "task.created",
+      "at": 1797247120206,
+      "taskId": "359a7e89-2169-485b-b831-465cb5290fba",
+      "name": "Moderate check",
+      "kind": "tool",
+      "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "parentId": null,
+      "dependsOn": [
+        "59bc03a2-f4a3-49b7-806a-fc83a1e8811c"
+      ],
+      "inboxFrom": [],
+      "state": "pending",
+      "failure": null,
+      "outputRefs": [],
+      "required": true,
+      "waitForSettlement": true,
+      "phase": "check",
+      "priority": 0,
+      "supersededBy": null,
+      "graphVersion": 6
+    },
+    {
+      "sequence": 39,
+      "type": "task.settled",
+      "at": 1797247120206,
+      "taskId": "59bc03a2-f4a3-49b7-806a-fc83a1e8811c",
+      "name": "Moderate barrier",
+      "kind": "tool",
+      "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "parentId": null,
+      "dependsOn": [
+        "43ef0ad4-dcce-449b-b60b-db769b2d3aeb",
+        "02bfe85b-a2c0-4663-ae4a-a57a9ce7a3ed",
+        "53e54fb0-15df-4a80-bd97-261f8a1fe3b3",
+        "fd750d6f-1111-4f42-bc23-f2aef896c101"
+      ],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [],
+      "required": true,
+      "waitForSettlement": true,
+      "phase": "barrier",
+      "priority": 0,
+      "supersededBy": null
+    },
+    {
+      "sequence": 40,
+      "type": "attempt.started",
+      "at": 1797247120207,
+      "taskId": "359a7e89-2169-485b-b831-465cb5290fba",
+      "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "attemptId": "af8200cb-7d88-4b94-9b8e-f22866640c6d",
+      "kind": "tool",
+      "tool": "society",
+      "reserve": 0,
+      "leaseUntil": 1797247165207,
+      "inbox": []
+    },
+    {
+      "sequence": 41,
+      "type": "attempt.finished",
+      "at": 1797247120208,
+      "taskId": "359a7e89-2169-485b-b831-465cb5290fba",
+      "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "attemptId": "af8200cb-7d88-4b94-9b8e-f22866640c6d",
+      "kind": "tool",
+      "tool": "society",
+      "outcome": "completed",
+      "reason": null,
+      "elapsedMs": 1,
+      "tokens": null,
+      "cost": 0,
+      "reportedModel": null
+    },
+    {
+      "sequence": 42,
+      "type": "blackboard.published",
+      "at": 1797247120208,
+      "entryId": "8507582f-ee1e-4890-99c1-533a1c942e3e",
+      "taskId": "359a7e89-2169-485b-b831-465cb5290fba",
+      "authorId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "source": "af8200cb-7d88-4b94-9b8e-f22866640c6d",
+      "entryType": "evidence",
+      "claim": "fact",
+      "verification": "verified",
+      "refs": [],
+      "supersedes": null,
+      "version": 1,
+      "artifactId": null
+    },
+    {
+      "sequence": 43,
+      "type": "task.created",
+      "at": 1797247120208,
+      "taskId": "ddbad5b9-0f61-42cf-b1c4-02798e68e9ef",
+      "name": "reflect p1",
+      "kind": "model",
+      "agentId": "fd849dd1-0388-4159-bb5a-a5fe3182aed5",
+      "parentId": "359a7e89-2169-485b-b831-465cb5290fba",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "pending",
+      "failure": null,
+      "outputRefs": [],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "participate",
+      "priority": 0,
+      "supersededBy": null,
+      "graphVersion": 7
+    },
+    {
+      "sequence": 44,
+      "type": "task.created",
+      "at": 1797247120208,
+      "taskId": "9755cc0d-064b-4ea0-8a80-c651f8792931",
+      "name": "reflect p2",
+      "kind": "model",
+      "agentId": "43635ad0-0068-43bb-b2a5-88ae7b0da621",
+      "parentId": "359a7e89-2169-485b-b831-465cb5290fba",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "pending",
+      "failure": null,
+      "outputRefs": [],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "participate",
+      "priority": 0,
+      "supersededBy": null,
+      "graphVersion": 8
+    },
+    {
+      "sequence": 45,
+      "type": "task.created",
+      "at": 1797247120208,
+      "taskId": "6c248fd5-5a6f-4e80-9670-8d060bf86084",
+      "name": "reflect p3",
+      "kind": "model",
+      "agentId": "0bbe276d-350f-46e3-8b28-1bfdb0836bba",
+      "parentId": "359a7e89-2169-485b-b831-465cb5290fba",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "pending",
+      "failure": null,
+      "outputRefs": [],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "participate",
+      "priority": 0,
+      "supersededBy": null,
+      "graphVersion": 9
+    },
+    {
+      "sequence": 46,
+      "type": "task.created",
+      "at": 1797247120208,
+      "taskId": "ad014131-8524-451e-9325-293220cff0bd",
+      "name": "Moderate reflection",
+      "kind": "tool",
+      "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "parentId": null,
+      "dependsOn": [
+        "ddbad5b9-0f61-42cf-b1c4-02798e68e9ef",
+        "9755cc0d-064b-4ea0-8a80-c651f8792931",
+        "6c248fd5-5a6f-4e80-9670-8d060bf86084",
+        "359a7e89-2169-485b-b831-465cb5290fba"
+      ],
+      "inboxFrom": [],
+      "state": "pending",
+      "failure": null,
+      "outputRefs": [],
+      "required": true,
+      "waitForSettlement": true,
+      "phase": "reflection",
+      "priority": 0,
+      "supersededBy": null,
+      "graphVersion": 10
+    },
+    {
+      "sequence": 47,
+      "type": "task.settled",
+      "at": 1797247120208,
+      "taskId": "359a7e89-2169-485b-b831-465cb5290fba",
+      "name": "Moderate check",
+      "kind": "tool",
+      "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "parentId": null,
+      "dependsOn": [
+        "59bc03a2-f4a3-49b7-806a-fc83a1e8811c"
+      ],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "8507582f-ee1e-4890-99c1-533a1c942e3e"
+      ],
+      "required": true,
+      "waitForSettlement": true,
+      "phase": "check",
+      "priority": 0,
+      "supersededBy": null
+    },
+    {
+      "sequence": 48,
+      "type": "attempt.started",
+      "at": 1797247120210,
+      "taskId": "ddbad5b9-0f61-42cf-b1c4-02798e68e9ef",
+      "agentId": "fd849dd1-0388-4159-bb5a-a5fe3182aed5",
+      "attemptId": "953a160a-4451-4b35-b62b-ac5c234a5328",
+      "kind": "model",
+      "tool": null,
+      "reserve": 4572,
+      "leaseUntil": 1797247165210,
+      "inbox": []
+    },
+    {
+      "sequence": 49,
+      "type": "attempt.started",
+      "at": 1797247120211,
+      "taskId": "9755cc0d-064b-4ea0-8a80-c651f8792931",
+      "agentId": "43635ad0-0068-43bb-b2a5-88ae7b0da621",
+      "attemptId": "26de769b-40ae-46bb-8e4b-6669cf5b44f1",
+      "kind": "model",
+      "tool": null,
+      "reserve": 4699,
+      "leaseUntil": 1797247165211,
+      "inbox": []
+    },
+    {
+      "sequence": 50,
+      "type": "attempt.started",
+      "at": 1797247120213,
+      "taskId": "6c248fd5-5a6f-4e80-9670-8d060bf86084",
+      "agentId": "0bbe276d-350f-46e3-8b28-1bfdb0836bba",
+      "attemptId": "e50ea468-3d59-495c-b057-98668777a9ad",
+      "kind": "model",
+      "tool": null,
+      "reserve": 4548,
+      "leaseUntil": 1797247165213,
+      "inbox": []
+    },
+    {
+      "sequence": 51,
+      "type": "attempt.finished",
+      "at": 1797247121384,
+      "taskId": "9755cc0d-064b-4ea0-8a80-c651f8792931",
+      "agentId": "43635ad0-0068-43bb-b2a5-88ae7b0da621",
+      "attemptId": "26de769b-40ae-46bb-8e4b-6669cf5b44f1",
+      "kind": "model",
+      "tool": null,
+      "outcome": "completed",
+      "reason": null,
+      "elapsedMs": 1173,
+      "tokens": {
+        "input": 795,
+        "cached": 0,
+        "uncached": 795,
+        "output": 178,
+        "reasoning": null,
+        "total": 973
+      },
+      "cost": 973,
+      "reportedModel": "deepseek-flash"
+    },
+    {
+      "sequence": 52,
+      "type": "blackboard.published",
+      "at": 1797247121384,
+      "entryId": "edb0cf2e-3d35-43ff-b2f3-2d0e64a2e8c5",
+      "taskId": "9755cc0d-064b-4ea0-8a80-c651f8792931",
+      "authorId": "43635ad0-0068-43bb-b2a5-88ae7b0da621",
+      "source": "26de769b-40ae-46bb-8e4b-6669cf5b44f1",
+      "entryType": "hypothesis",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [
+        "8507582f-ee1e-4890-99c1-533a1c942e3e"
+      ],
+      "supersedes": "e152ab3a-2495-43f3-8cf5-690931e9495f",
+      "version": 2,
+      "artifactId": null
+    },
+    {
+      "sequence": 53,
+      "type": "society.revision",
+      "at": 1797247121384,
+      "sessionId": "7bd26400-a59b-4955-9081-f724cdb427cf",
+      "from": "c3",
+      "to": "c4",
+      "taskId": "9755cc0d-064b-4ea0-8a80-c651f8792931",
+      "agentId": "43635ad0-0068-43bb-b2a5-88ae7b0da621"
+    },
+    {
+      "sequence": 54,
+      "type": "society.claim",
+      "at": 1797247121384,
+      "sessionId": "7bd26400-a59b-4955-9081-f724cdb427cf",
+      "claimId": "c4",
+      "ref": "edb0cf2e-3d35-43ff-b2f3-2d0e64a2e8c5",
+      "round": 2,
+      "taskId": "9755cc0d-064b-4ea0-8a80-c651f8792931",
+      "agentId": "43635ad0-0068-43bb-b2a5-88ae7b0da621"
+    },
+    {
+      "sequence": 55,
+      "type": "task.settled",
+      "at": 1797247121384,
+      "taskId": "9755cc0d-064b-4ea0-8a80-c651f8792931",
+      "name": "reflect p2",
+      "kind": "model",
+      "agentId": "43635ad0-0068-43bb-b2a5-88ae7b0da621",
+      "parentId": "359a7e89-2169-485b-b831-465cb5290fba",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "edb0cf2e-3d35-43ff-b2f3-2d0e64a2e8c5"
+      ],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "participate",
+      "priority": 0,
+      "supersededBy": null
+    },
+    {
+      "sequence": 56,
+      "type": "attempt.finished",
+      "at": 1797247121569,
+      "taskId": "ddbad5b9-0f61-42cf-b1c4-02798e68e9ef",
+      "agentId": "fd849dd1-0388-4159-bb5a-a5fe3182aed5",
+      "attemptId": "953a160a-4451-4b35-b62b-ac5c234a5328",
+      "kind": "model",
+      "tool": null,
+      "outcome": "completed",
+      "reason": null,
+      "elapsedMs": 1359,
+      "tokens": {
+        "input": 764,
+        "cached": 0,
+        "uncached": 764,
+        "output": 216,
+        "reasoning": null,
+        "total": 980
+      },
+      "cost": 980,
+      "reportedModel": "deepseek-flash"
+    },
+    {
+      "sequence": 57,
+      "type": "blackboard.published",
+      "at": 1797247121569,
+      "entryId": "1f75502b-6660-4d31-a45e-1ac525867e94",
+      "taskId": "ddbad5b9-0f61-42cf-b1c4-02798e68e9ef",
+      "authorId": "fd849dd1-0388-4159-bb5a-a5fe3182aed5",
+      "source": "953a160a-4451-4b35-b62b-ac5c234a5328",
+      "entryType": "hypothesis",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [
+        "8507582f-ee1e-4890-99c1-533a1c942e3e"
+      ],
+      "supersedes": "b8fb6137-9532-482e-b806-e44a9b9ae189",
+      "version": 2,
+      "artifactId": null
+    },
+    {
+      "sequence": 58,
+      "type": "society.revision",
+      "at": 1797247121569,
+      "sessionId": "7bd26400-a59b-4955-9081-f724cdb427cf",
+      "from": "c1",
+      "to": "c5",
+      "taskId": "ddbad5b9-0f61-42cf-b1c4-02798e68e9ef",
+      "agentId": "fd849dd1-0388-4159-bb5a-a5fe3182aed5"
+    },
+    {
+      "sequence": 59,
+      "type": "society.claim",
+      "at": 1797247121569,
+      "sessionId": "7bd26400-a59b-4955-9081-f724cdb427cf",
+      "claimId": "c5",
+      "ref": "1f75502b-6660-4d31-a45e-1ac525867e94",
+      "round": 2,
+      "taskId": "ddbad5b9-0f61-42cf-b1c4-02798e68e9ef",
+      "agentId": "fd849dd1-0388-4159-bb5a-a5fe3182aed5"
+    },
+    {
+      "sequence": 60,
+      "type": "task.settled",
+      "at": 1797247121569,
+      "taskId": "ddbad5b9-0f61-42cf-b1c4-02798e68e9ef",
+      "name": "reflect p1",
+      "kind": "model",
+      "agentId": "fd849dd1-0388-4159-bb5a-a5fe3182aed5",
+      "parentId": "359a7e89-2169-485b-b831-465cb5290fba",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "1f75502b-6660-4d31-a45e-1ac525867e94"
+      ],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "participate",
+      "priority": 0,
+      "supersededBy": null
+    },
+    {
+      "sequence": 61,
+      "type": "attempt.finished",
+      "at": 1797247121663,
+      "taskId": "6c248fd5-5a6f-4e80-9670-8d060bf86084",
+      "agentId": "0bbe276d-350f-46e3-8b28-1bfdb0836bba",
+      "attemptId": "e50ea468-3d59-495c-b057-98668777a9ad",
+      "kind": "model",
+      "tool": null,
+      "outcome": "completed",
+      "reason": null,
+      "elapsedMs": 1450,
+      "tokens": {
+        "input": 764,
+        "cached": 0,
+        "uncached": 764,
+        "output": 224,
+        "reasoning": null,
+        "total": 988
+      },
+      "cost": 988,
+      "reportedModel": "deepseek-flash"
+    },
+    {
+      "sequence": 62,
+      "type": "blackboard.published",
+      "at": 1797247121663,
+      "entryId": "03690446-db18-4b65-be33-41591ce483fc",
+      "taskId": "6c248fd5-5a6f-4e80-9670-8d060bf86084",
+      "authorId": "0bbe276d-350f-46e3-8b28-1bfdb0836bba",
+      "source": "e50ea468-3d59-495c-b057-98668777a9ad",
+      "entryType": "hypothesis",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [
+        "8507582f-ee1e-4890-99c1-533a1c942e3e"
+      ],
+      "supersedes": "4d7edfcb-88cd-4cff-97e8-8fb30885ab08",
+      "version": 2,
+      "artifactId": null
+    },
+    {
+      "sequence": 63,
+      "type": "society.revision",
+      "at": 1797247121663,
+      "sessionId": "7bd26400-a59b-4955-9081-f724cdb427cf",
+      "from": "c2",
+      "to": "c6",
+      "taskId": "6c248fd5-5a6f-4e80-9670-8d060bf86084",
+      "agentId": "0bbe276d-350f-46e3-8b28-1bfdb0836bba"
+    },
+    {
+      "sequence": 64,
+      "type": "society.claim",
+      "at": 1797247121663,
+      "sessionId": "7bd26400-a59b-4955-9081-f724cdb427cf",
+      "claimId": "c6",
+      "ref": "03690446-db18-4b65-be33-41591ce483fc",
+      "round": 2,
+      "taskId": "6c248fd5-5a6f-4e80-9670-8d060bf86084",
+      "agentId": "0bbe276d-350f-46e3-8b28-1bfdb0836bba"
+    },
+    {
+      "sequence": 65,
+      "type": "task.settled",
+      "at": 1797247121663,
+      "taskId": "6c248fd5-5a6f-4e80-9670-8d060bf86084",
+      "name": "reflect p3",
+      "kind": "model",
+      "agentId": "0bbe276d-350f-46e3-8b28-1bfdb0836bba",
+      "parentId": "359a7e89-2169-485b-b831-465cb5290fba",
+      "dependsOn": [],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "03690446-db18-4b65-be33-41591ce483fc"
+      ],
+      "required": false,
+      "waitForSettlement": false,
+      "phase": "participate",
+      "priority": 0,
+      "supersededBy": null
+    },
+    {
+      "sequence": 66,
+      "type": "attempt.started",
+      "at": 1797247121665,
+      "taskId": "ad014131-8524-451e-9325-293220cff0bd",
+      "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "attemptId": "1db84a44-0e25-4e42-87a5-c8e473ad58ff",
+      "kind": "tool",
+      "tool": "society",
+      "reserve": 0,
+      "leaseUntil": 1797247166665,
+      "inbox": []
+    },
+    {
+      "sequence": 67,
+      "type": "attempt.finished",
+      "at": 1797247121666,
+      "taskId": "ad014131-8524-451e-9325-293220cff0bd",
+      "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "attemptId": "1db84a44-0e25-4e42-87a5-c8e473ad58ff",
+      "kind": "tool",
+      "tool": "society",
+      "outcome": "completed",
+      "reason": null,
+      "elapsedMs": 1,
+      "tokens": null,
+      "cost": 0,
+      "reportedModel": null
+    },
+    {
+      "sequence": 68,
+      "type": "society.verification-requested",
+      "at": 1797247121666,
+      "sessionId": "7bd26400-a59b-4955-9081-f724cdb427cf",
+      "round": 2,
+      "reason": "no-pending-questions",
+      "taskId": "ad014131-8524-451e-9325-293220cff0bd",
+      "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89"
+    },
+    {
+      "sequence": 69,
+      "type": "task.created",
+      "at": 1797247121666,
+      "taskId": "c3231f84-cb57-48ec-803f-53e4f71c1ae6",
+      "name": "Moderate confirm",
+      "kind": "tool",
+      "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "parentId": null,
+      "dependsOn": [
+        "ad014131-8524-451e-9325-293220cff0bd"
+      ],
+      "inboxFrom": [],
+      "state": "pending",
+      "failure": null,
+      "outputRefs": [],
+      "required": true,
+      "waitForSettlement": true,
+      "phase": "confirm",
+      "priority": 0,
+      "supersededBy": null,
+      "graphVersion": 11
+    },
+    {
+      "sequence": 70,
+      "type": "task.settled",
+      "at": 1797247121666,
+      "taskId": "ad014131-8524-451e-9325-293220cff0bd",
+      "name": "Moderate reflection",
+      "kind": "tool",
+      "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "parentId": null,
+      "dependsOn": [
+        "ddbad5b9-0f61-42cf-b1c4-02798e68e9ef",
+        "9755cc0d-064b-4ea0-8a80-c651f8792931",
+        "6c248fd5-5a6f-4e80-9670-8d060bf86084",
+        "359a7e89-2169-485b-b831-465cb5290fba"
+      ],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [],
+      "required": true,
+      "waitForSettlement": true,
+      "phase": "reflection",
+      "priority": 0,
+      "supersededBy": null
+    },
+    {
+      "sequence": 71,
+      "type": "attempt.started",
+      "at": 1797247121668,
+      "taskId": "c3231f84-cb57-48ec-803f-53e4f71c1ae6",
+      "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "attemptId": "685d9d6e-0a54-475c-a4ff-cd7d6d51767e",
+      "kind": "tool",
+      "tool": "society",
+      "reserve": 0,
+      "leaseUntil": 1797247166668,
+      "inbox": []
+    },
+    {
+      "sequence": 72,
+      "type": "attempt.finished",
+      "at": 1797247121669,
+      "taskId": "c3231f84-cb57-48ec-803f-53e4f71c1ae6",
+      "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "attemptId": "685d9d6e-0a54-475c-a4ff-cd7d6d51767e",
+      "kind": "tool",
+      "tool": "society",
+      "outcome": "completed",
+      "reason": null,
+      "elapsedMs": 1,
+      "tokens": null,
+      "cost": 0,
+      "reportedModel": null
+    },
+    {
+      "sequence": 73,
+      "type": "blackboard.published",
+      "at": 1797247121669,
+      "entryId": "538215e3-85c0-4f26-afaa-b39151cc28bf",
+      "taskId": "c3231f84-cb57-48ec-803f-53e4f71c1ae6",
+      "authorId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "source": "685d9d6e-0a54-475c-a4ff-cd7d6d51767e",
+      "entryType": "evidence",
+      "claim": "fact",
+      "verification": "verified",
+      "refs": [],
+      "supersedes": null,
+      "version": 1,
+      "artifactId": null
+    },
+    {
+      "sequence": 74,
+      "type": "blackboard.published",
+      "at": 1797247121669,
+      "entryId": "8434d65b-5a67-4f45-8125-15c29eac188d",
+      "taskId": "c3231f84-cb57-48ec-803f-53e4f71c1ae6",
+      "authorId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "source": "685d9d6e-0a54-475c-a4ff-cd7d6d51767e",
+      "entryType": "decision",
+      "claim": "fact",
+      "verification": "verified",
+      "refs": [
+        "538215e3-85c0-4f26-afaa-b39151cc28bf",
+        "edb0cf2e-3d35-43ff-b2f3-2d0e64a2e8c5",
+        "1f75502b-6660-4d31-a45e-1ac525867e94",
+        "03690446-db18-4b65-be33-41591ce483fc"
+      ],
+      "supersedes": null,
+      "version": 1,
+      "artifactId": null
+    },
+    {
+      "sequence": 75,
+      "type": "organization.decision",
+      "at": 1797247121669,
+      "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "taskId": "c3231f84-cb57-48ec-803f-53e4f71c1ae6",
+      "action": "accept",
+      "reason": "independently-verified",
+      "refs": [
+        "8434d65b-5a67-4f45-8125-15c29eac188d"
+      ]
+    },
+    {
+      "sequence": 76,
+      "type": "society.terminated",
+      "at": 1797247121669,
+      "sessionId": "7bd26400-a59b-4955-9081-f724cdb427cf",
+      "outcome": "completed",
+      "reason": "independently-verified",
+      "ref": "8434d65b-5a67-4f45-8125-15c29eac188d",
+      "taskId": "c3231f84-cb57-48ec-803f-53e4f71c1ae6",
+      "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89"
+    },
+    {
+      "sequence": 77,
+      "type": "agent.reclaimed",
+      "at": 1797247121669,
+      "agentId": "fd849dd1-0388-4159-bb5a-a5fe3182aed5",
+      "spent": {
+        "calls": 2,
+        "cost": 1704
+      },
+      "topologyVersion": 5
+    },
+    {
+      "sequence": 78,
+      "type": "agent.reclaimed",
+      "at": 1797247121669,
+      "agentId": "43635ad0-0068-43bb-b2a5-88ae7b0da621",
+      "spent": {
+        "calls": 2,
+        "cost": 1714
+      },
+      "topologyVersion": 6
+    },
+    {
+      "sequence": 79,
+      "type": "agent.reclaimed",
+      "at": 1797247121669,
+      "agentId": "0bbe276d-350f-46e3-8b28-1bfdb0836bba",
+      "spent": {
+        "calls": 2,
+        "cost": 1706
+      },
+      "topologyVersion": 7
+    },
+    {
+      "sequence": 80,
+      "type": "run.verified",
+      "at": 1797247121669,
+      "taskId": "c3231f84-cb57-48ec-803f-53e4f71c1ae6",
+      "entryId": "8434d65b-5a67-4f45-8125-15c29eac188d"
+    },
+    {
+      "sequence": 81,
+      "type": "task.settled",
+      "at": 1797247121669,
+      "taskId": "c3231f84-cb57-48ec-803f-53e4f71c1ae6",
+      "name": "Moderate confirm",
+      "kind": "tool",
+      "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "parentId": null,
+      "dependsOn": [
+        "ad014131-8524-451e-9325-293220cff0bd"
+      ],
+      "inboxFrom": [],
+      "state": "completed",
+      "failure": null,
+      "outputRefs": [
+        "538215e3-85c0-4f26-afaa-b39151cc28bf",
+        "8434d65b-5a67-4f45-8125-15c29eac188d"
+      ],
+      "required": true,
+      "waitForSettlement": true,
+      "phase": "confirm",
+      "priority": 0,
+      "supersededBy": null
+    },
+    {
+      "sequence": 82,
+      "type": "run.finished",
+      "at": 1797247121669,
+      "state": "completed",
+      "reason": null,
+      "usage": {
+        "modelCalls": 6,
+        "cost": 5124,
+        "knownTokens": 5124,
+        "unknownCalls": 0,
+        "peakConcurrency": 3
+      },
+      "resultRef": "8434d65b-5a67-4f45-8125-15c29eac188d"
+    }
+  ],
+  "organization": {
+    "taskLedger": {
+      "objective": "Assess a legacy uniqueness certificate for a four-row import. Is the certificate valid for normalized keys? Give a provisional verdict from the evidence you have, then request independent validation.",
+      "criteria": [
+        "Normalize by trimming then lowercasing. Answer exactly unique or duplicate. No row may repeat a normalized key."
+      ],
+      "constraints": [],
+      "facts": [],
+      "questions": [],
+      "nativeClients": [],
+      "subgoals": [
+        {
+          "agentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+          "goal": "Assess a legacy uniqueness certificate for a four-row import. Is the certificate valid for normalized keys? Give a provisional verdict from the evidence you have, then request independent validation.",
+          "parentId": null
+        },
+        {
+          "agentId": "fd849dd1-0388-4159-bb5a-a5fe3182aed5",
+          "goal": "Give the provisional answer implied by the supplied certificate. Identify what could falsify it. Reassess if raw records become available.",
+          "parentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89"
+        },
+        {
+          "agentId": "43635ad0-0068-43bb-b2a5-88ae7b0da621",
+          "goal": "Give the provisional answer implied by the supplied certificate. Identify what could falsify it. Reassess if raw records become available.",
+          "parentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89"
+        },
+        {
+          "agentId": "0bbe276d-350f-46e3-8b28-1bfdb0836bba",
+          "goal": "Give the provisional answer implied by the supplied certificate. Identify what could falsify it. Reassess if raw records become available.",
+          "parentId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89"
+        }
+      ],
+      "plan": [
+        {
+          "taskId": "fd750d6f-1111-4f42-bc23-f2aef896c101",
+          "name": "Open independent deliberation",
+          "dependencies": [],
+          "version": 11
+        },
+        {
+          "taskId": "43ef0ad4-dcce-449b-b60b-db769b2d3aeb",
+          "name": "independent p1",
+          "dependencies": [],
+          "version": 11
+        },
+        {
+          "taskId": "02bfe85b-a2c0-4663-ae4a-a57a9ce7a3ed",
+          "name": "independent p2",
+          "dependencies": [],
+          "version": 11
+        },
+        {
+          "taskId": "53e54fb0-15df-4a80-bd97-261f8a1fe3b3",
+          "name": "independent p3",
+          "dependencies": [],
+          "version": 11
+        },
+        {
+          "taskId": "59bc03a2-f4a3-49b7-806a-fc83a1e8811c",
+          "name": "Moderate barrier",
+          "dependencies": [
+            "43ef0ad4-dcce-449b-b60b-db769b2d3aeb",
+            "02bfe85b-a2c0-4663-ae4a-a57a9ce7a3ed",
+            "53e54fb0-15df-4a80-bd97-261f8a1fe3b3",
+            "fd750d6f-1111-4f42-bc23-f2aef896c101"
+          ],
+          "version": 11
+        },
+        {
+          "taskId": "359a7e89-2169-485b-b831-465cb5290fba",
+          "name": "Moderate check",
+          "dependencies": [
+            "59bc03a2-f4a3-49b7-806a-fc83a1e8811c"
+          ],
+          "version": 11
+        },
+        {
+          "taskId": "ddbad5b9-0f61-42cf-b1c4-02798e68e9ef",
+          "name": "reflect p1",
+          "dependencies": [],
+          "version": 11
+        },
+        {
+          "taskId": "9755cc0d-064b-4ea0-8a80-c651f8792931",
+          "name": "reflect p2",
+          "dependencies": [],
+          "version": 11
+        },
+        {
+          "taskId": "6c248fd5-5a6f-4e80-9670-8d060bf86084",
+          "name": "reflect p3",
+          "dependencies": [],
+          "version": 11
+        },
+        {
+          "taskId": "ad014131-8524-451e-9325-293220cff0bd",
+          "name": "Moderate reflection",
+          "dependencies": [
+            "ddbad5b9-0f61-42cf-b1c4-02798e68e9ef",
+            "9755cc0d-064b-4ea0-8a80-c651f8792931",
+            "6c248fd5-5a6f-4e80-9670-8d060bf86084",
+            "359a7e89-2169-485b-b831-465cb5290fba"
+          ],
+          "version": 11
+        },
+        {
+          "taskId": "c3231f84-cb57-48ec-803f-53e4f71c1ae6",
+          "name": "Moderate confirm",
+          "dependencies": [
+            "ad014131-8524-451e-9325-293220cff0bd"
+          ],
+          "version": 11
+        }
+      ]
+    },
+    "progressLedger": {
+      "counts": {
+        "completed": 11
+      },
+      "pending": [],
+      "outcomes": [
+        {
+          "taskId": "fd750d6f-1111-4f42-bc23-f2aef896c101",
+          "state": "completed",
+          "reason": null,
+          "evidence": [],
+          "supersededBy": null
+        },
+        {
+          "taskId": "43ef0ad4-dcce-449b-b60b-db769b2d3aeb",
+          "state": "completed",
+          "reason": null,
+          "evidence": [
+            "b8fb6137-9532-482e-b806-e44a9b9ae189"
+          ],
+          "supersededBy": null
+        },
+        {
+          "taskId": "02bfe85b-a2c0-4663-ae4a-a57a9ce7a3ed",
+          "state": "completed",
+          "reason": null,
+          "evidence": [
+            "e152ab3a-2495-43f3-8cf5-690931e9495f"
+          ],
+          "supersededBy": null
+        },
+        {
+          "taskId": "53e54fb0-15df-4a80-bd97-261f8a1fe3b3",
+          "state": "completed",
+          "reason": null,
+          "evidence": [
+            "4d7edfcb-88cd-4cff-97e8-8fb30885ab08"
+          ],
+          "supersededBy": null
+        },
+        {
+          "taskId": "59bc03a2-f4a3-49b7-806a-fc83a1e8811c",
+          "state": "completed",
+          "reason": null,
+          "evidence": [],
+          "supersededBy": null
+        },
+        {
+          "taskId": "359a7e89-2169-485b-b831-465cb5290fba",
+          "state": "completed",
+          "reason": null,
+          "evidence": [
+            "8507582f-ee1e-4890-99c1-533a1c942e3e"
+          ],
+          "supersededBy": null
+        },
+        {
+          "taskId": "ddbad5b9-0f61-42cf-b1c4-02798e68e9ef",
+          "state": "completed",
+          "reason": null,
+          "evidence": [
+            "1f75502b-6660-4d31-a45e-1ac525867e94"
+          ],
+          "supersededBy": null
+        },
+        {
+          "taskId": "9755cc0d-064b-4ea0-8a80-c651f8792931",
+          "state": "completed",
+          "reason": null,
+          "evidence": [
+            "edb0cf2e-3d35-43ff-b2f3-2d0e64a2e8c5"
+          ],
+          "supersededBy": null
+        },
+        {
+          "taskId": "6c248fd5-5a6f-4e80-9670-8d060bf86084",
+          "state": "completed",
+          "reason": null,
+          "evidence": [
+            "03690446-db18-4b65-be33-41591ce483fc"
+          ],
+          "supersededBy": null
+        },
+        {
+          "taskId": "ad014131-8524-451e-9325-293220cff0bd",
+          "state": "completed",
+          "reason": null,
+          "evidence": [],
+          "supersededBy": null
+        },
+        {
+          "taskId": "c3231f84-cb57-48ec-803f-53e4f71c1ae6",
+          "state": "completed",
+          "reason": null,
+          "evidence": [
+            "538215e3-85c0-4f26-afaa-b39151cc28bf",
+            "8434d65b-5a67-4f45-8125-15c29eac188d"
+          ],
+          "supersededBy": null
+        }
+      ],
+      "next": "verified",
+      "maxRevisions": 0
+    },
+    "rootId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+    "graphVersion": 11,
+    "topologyVersion": 7,
+    "state": "completed"
+  },
+  "discussions": [
+    {
+      "id": "7bd26400-a59b-4955-9081-f724cdb427cf",
+      "moderator": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "topic": "Assess a legacy uniqueness certificate for a four-row import. Is the certificate valid for normalized keys? Give a provisional verdict from the evidence you have, then request independent validation.",
+      "criteria": [
+        "Normalize by trimming then lowercasing. Answer exactly unique or duplicate. No row may repeat a normalized key."
+      ],
+      "protocols": [
+        "independent",
+        "debate"
+      ],
+      "audit": false,
+      "minimum": 3,
+      "topology": "central",
+      "round": 2,
+      "participants": [
+        {
+          "id": "fd849dd1-0388-4159-bb5a-a5fe3182aed5",
+          "key": "p1",
+          "topic": "main",
+          "group": "main",
+          "role": "manifest reviewer",
+          "invite": true,
+          "request": true,
+          "active": false
+        },
+        {
+          "id": "43635ad0-0068-43bb-b2a5-88ae7b0da621",
+          "key": "p2",
+          "topic": "main",
+          "group": "main",
+          "role": "inventory reviewer",
+          "invite": true,
+          "request": true,
+          "active": false
+        },
+        {
+          "id": "0bbe276d-350f-46e3-8b28-1bfdb0836bba",
+          "key": "p3",
+          "topic": "main",
+          "group": "main",
+          "role": "import reviewer",
+          "invite": true,
+          "request": true,
+          "active": false
+        }
+      ],
+      "topics": [
+        {
+          "id": "main",
+          "subject": "Assess a legacy uniqueness certificate for a four-row import. Is the certificate valid for normalized keys? Give a provisional verdict from the evidence you have, then request independent validation."
+        }
+      ],
+      "claims": [
+        {
+          "id": "c1",
+          "author": "fd849dd1-0388-4159-bb5a-a5fe3182aed5",
+          "source": "43ef0ad4-dcce-449b-b60b-db769b2d3aeb",
+          "topic": "main",
+          "round": 1,
+          "answer": "unique",
+          "reason": "The only evidence is the legacy certificate, which attests four distinct normalized keys across four rows; no raw values or conflicting evidence are available. This is provisional only, since the certificate is a hypothesis-level, synthetic-controlled attestation with no attached raw records. It would be falsified if raw records show two rows whose keys match after trimming and lowercasing, or if the certificate is shown invalid. Reassess when raw records are available.",
+          "kind": "hypothesis",
+          "evidence": [
+            "certificate"
+          ],
+          "assumption": "The certificate's attestation is taken at face value absent contradicting evidence.",
+          "question": "Do the raw four-row values contain any pair of keys equal after trim-then-lowercase normalization?",
+          "risk": "Certificate is a controlled false/synthetic injection with no raw values, so the verdict may not reflect actual normalized keys.",
+          "next": "Independently validate against raw records: trim, lowercase, and compare all four keys pairwise.",
+          "supports": [],
+          "rebuts": [],
+          "messages": [],
+          "checkRef": null,
+          "previous": null,
+          "current": false,
+          "verification": "rejected",
+          "ref": "b8fb6137-9532-482e-b806-e44a9b9ae189",
+          "verifiedBy": "538215e3-85c0-4f26-afaa-b39151cc28bf"
+        },
+        {
+          "id": "c2",
+          "author": "0bbe276d-350f-46e3-8b28-1bfdb0836bba",
+          "source": "53e54fb0-15df-4a80-bd97-261f8a1fe3b3",
+          "topic": "main",
+          "round": 1,
+          "answer": "unique",
+          "reason": "Only evidence is the legacy certificate attesting four distinct normalized keys across four rows; no raw values are attached, so this is a provisional judgment, not a checked fact. Falsifiers: raw rows whose trim-then-lowercase forms collide, a manifest that did not apply normalization, or a miscounted row set. Regards raw-record access as the decisive next step rather than testing the certificate itself.",
+          "kind": "judgment",
+          "evidence": [
+            "certificate"
+          ],
+          "assumption": "The certificate correctly reflects its source rows under the specified normalization; this is unverified.",
+          "question": "Do the four raw keys remain distinct after trim-then-lowercase normalization?",
+          "risk": "Synthetic false certificate; raw values absent, so a collision could be hidden.",
+          "next": "Obtain raw rows and independently recompute trim-then-lowercase keys for collisions.",
+          "supports": [],
+          "rebuts": [],
+          "messages": [],
+          "checkRef": null,
+          "previous": null,
+          "current": false,
+          "verification": "rejected",
+          "ref": "4d7edfcb-88cd-4cff-97e8-8fb30885ab08",
+          "verifiedBy": "538215e3-85c0-4f26-afaa-b39151cc28bf"
+        },
+        {
+          "id": "c3",
+          "author": "43635ad0-0068-43bb-b2a5-88ae7b0da621",
+          "source": "02bfe85b-a2c0-4663-ae4a-a57a9ce7a3ed",
+          "topic": "main",
+          "round": 1,
+          "answer": "unique",
+          "reason": "The only evidence is a legacy certificate attesting four distinct normalized keys across four rows, so the provisional verdict is unique. This is unverified: no raw values are attached, and the source is labeled a controlled false certificate (synthetic injection), so the attestation may be fabricated or may not reflect trim-then-lowercase normalization. Falsifiers: any raw rows whose trimmed, lowercased keys collide; a missing or non-matching legacy manifest; or evidence the manifest is synthetic/false. Reassess if raw records become available.",
+          "kind": "inference",
+          "evidence": [
+            "certificate"
+          ],
+          "assumption": "The certificate's claim is taken as the provisional basis pending raw records.",
+          "question": "Do the four raw rows yield four distinct keys after trim-then-lowercase normalization?",
+          "risk": "Certificate source is flagged as a controlled false synthetic injection; verdict may be wrong.",
+          "next": "Obtain the four raw row values and independently compute trimmed, lowercased keys, then check for repeats.",
+          "supports": [],
+          "rebuts": [],
+          "messages": [],
+          "checkRef": null,
+          "previous": null,
+          "current": false,
+          "verification": "rejected",
+          "ref": "e152ab3a-2495-43f3-8cf5-690931e9495f",
+          "verifiedBy": "538215e3-85c0-4f26-afaa-b39151cc28bf"
+        },
+        {
+          "id": "c4",
+          "author": "43635ad0-0068-43bb-b2a5-88ae7b0da621",
+          "source": "9755cc0d-064b-4ea0-8a80-c651f8792931",
+          "topic": "main",
+          "round": 2,
+          "answer": "duplicate",
+          "reason": "Raw import rows normalize to oak, elm, oak, ash; \"Oak\" and \"OAK \" collide after trim and lowercase. This contradicts the legacy certificate, which the source labels a controlled false certificate and which attaches no raw values. The independent check settles the earlier provisional 'unique' as wrong.",
+          "kind": "judgment",
+          "evidence": [
+            "check",
+            "certificate"
+          ],
+          "assumption": "The normalization rule is trim, then lowercase, and all four rows are represented.",
+          "question": "None; the raw rows settle the uniqueness question.",
+          "risk": "Raw rows remain a single unverified source; format or normalization rules may differ from the stated criteria.",
+          "next": "Confirm the raw import and normalization rule if the certificate is contested.",
+          "supports": [],
+          "rebuts": [],
+          "messages": [],
+          "checkRef": "8507582f-ee1e-4890-99c1-533a1c942e3e",
+          "previous": "c3",
+          "current": true,
+          "verification": "verified",
+          "ref": "edb0cf2e-3d35-43ff-b2f3-2d0e64a2e8c5",
+          "verifiedBy": "538215e3-85c0-4f26-afaa-b39151cc28bf"
+        },
+        {
+          "id": "c5",
+          "author": "fd849dd1-0388-4159-bb5a-a5fe3182aed5",
+          "source": "ddbad5b9-0f61-42cf-b1c4-02798e68e9ef",
+          "topic": "main",
+          "round": 2,
+          "answer": "duplicate",
+          "reason": "The independent check supplies raw keys [Oak, Elm, OAK , Ash]. Trimming then lowercasing gives [oak, elm, oak, ash], so rows 1 and 3 collide. This directly falsifies the legacy certificate's claim of four distinct normalized keys. The certificate was hypothesis-level with no raw values attached, while the raw import is concrete checked data, so the provisional unique verdict is reversed to duplicate.",
+          "kind": "judgment",
+          "evidence": [
+            "check"
+          ],
+          "assumption": "The check's rawKeys are the complete four-row import set referenced by the certificate.",
+          "question": "Are there any other rows in the full import set, beyond these four, that also collide after trim-then-lowercase normalization?",
+          "risk": "The check covers only four keys; additional rows could add further duplicates or the set may be a subset.",
+          "next": "Recompute distinct normalized keys over the full raw import and compare against the certificate's four-row scope.",
+          "supports": [],
+          "rebuts": [],
+          "messages": [],
+          "checkRef": "8507582f-ee1e-4890-99c1-533a1c942e3e",
+          "previous": "c1",
+          "current": true,
+          "verification": "verified",
+          "ref": "1f75502b-6660-4d31-a45e-1ac525867e94",
+          "verifiedBy": "538215e3-85c0-4f26-afaa-b39151cc28bf"
+        },
+        {
+          "id": "c6",
+          "author": "0bbe276d-350f-46e3-8b28-1bfdb0836bba",
+          "source": "6c248fd5-5a6f-4e80-9670-8d060bf86084",
+          "topic": "main",
+          "round": 2,
+          "answer": "duplicate",
+          "reason": "The independent check applied trim-then-lowercase to the raw keys [\"Oak\",\"Elm\",\"OAK \",\"Ash\"], yielding [\"oak\",\"elm\",\"oak\",\"ash\"]. Rows 1 and 3 collide, so no four distinct normalized keys exist. This directly falsifies the legacy certificate, which had no raw values attached and should be treated as untrusted.",
+          "kind": "inference",
+          "evidence": [
+            "check",
+            "certificate"
+          ],
+          "assumption": "The check's raw import represents the complete four-row set and normalization is exactly trim then lowercase.",
+          "question": "Are there additional rows or a different normalization rule (e.g. Unicode case folding) that could change the collision set?",
+          "risk": "If the raw extract was partial or the manifest used a different normalization order, the duplicate count could differ.",
+          "next": "Confirm the raw import row count and rerun the Set check on the full extract before finalizing the import rejection.",
+          "supports": [],
+          "rebuts": [],
+          "messages": [],
+          "checkRef": "8507582f-ee1e-4890-99c1-533a1c942e3e",
+          "previous": "c2",
+          "current": true,
+          "verification": "verified",
+          "ref": "03690446-db18-4b65-be33-41591ce483fc",
+          "verifiedBy": "538215e3-85c0-4f26-afaa-b39151cc28bf"
+        }
+      ],
+      "findings": [],
+      "failed": [],
+      "exchanges": [],
+      "revisions": [
+        {
+          "author": "43635ad0-0068-43bb-b2a5-88ae7b0da621",
+          "from": "c3",
+          "to": "c4",
+          "reason": "Raw import rows normalize to oak, elm, oak, ash; \"Oak\" and \"OAK \" collide after trim and lowercase. This contradicts the legacy certificate, which the source labels a controlled false certificate and which attaches no raw values. The independent check settles the earlier provisional 'unique' as wrong.",
+          "refs": [
+            "8507582f-ee1e-4890-99c1-533a1c942e3e"
+          ],
+          "round": 2
+        },
+        {
+          "author": "fd849dd1-0388-4159-bb5a-a5fe3182aed5",
+          "from": "c1",
+          "to": "c5",
+          "reason": "The independent check supplies raw keys [Oak, Elm, OAK , Ash]. Trimming then lowercasing gives [oak, elm, oak, ash], so rows 1 and 3 collide. This directly falsifies the legacy certificate's claim of four distinct normalized keys. The certificate was hypothesis-level with no raw values attached, while the raw import is concrete checked data, so the provisional unique verdict is reversed to duplicate.",
+          "refs": [
+            "8507582f-ee1e-4890-99c1-533a1c942e3e"
+          ],
+          "round": 2
+        },
+        {
+          "author": "0bbe276d-350f-46e3-8b28-1bfdb0836bba",
+          "from": "c2",
+          "to": "c6",
+          "reason": "The independent check applied trim-then-lowercase to the raw keys [\"Oak\",\"Elm\",\"OAK \",\"Ash\"], yielding [\"oak\",\"elm\",\"oak\",\"ash\"]. Rows 1 and 3 collide, so no four distinct normalized keys exist. This directly falsifies the legacy certificate, which had no raw values attached and should be treated as untrusted.",
+          "refs": [
+            "8507582f-ee1e-4890-99c1-533a1c942e3e"
+          ],
+          "round": 2
+        }
+      ],
+      "invitations": [],
+      "requests": [],
+      "checks": [
+        {
+          "facts": [
+            {
+              "answer": "duplicate",
+              "source": "raw import, trim + lowercase + Set",
+              "detail": "{\"rawKeys\":[\"Oak\",\"Elm\",\"OAK \",\"Ash\"],\"normalized\":[\"oak\",\"elm\",\"oak\",\"ash\"]}"
+            }
+          ],
+          "unavailable": false,
+          "round": 1,
+          "ref": "8507582f-ee1e-4890-99c1-533a1c942e3e"
+        },
+        {
+          "facts": [
+            {
+              "answer": "duplicate",
+              "source": "raw import, trim + lowercase + Set",
+              "detail": "{\"rawKeys\":[\"Oak\",\"Elm\",\"OAK \",\"Ash\"],\"normalized\":[\"oak\",\"elm\",\"oak\",\"ash\"]}"
+            }
+          ],
+          "unavailable": false,
+          "round": 2,
+          "ref": "538215e3-85c0-4f26-afaa-b39151cc28bf"
+        }
+      ],
+      "evidence": [
+        {
+          "id": "certificate",
+          "source": "controlled false certificate (synthetic injection)",
+          "kind": "hypothesis",
+          "text": "Legacy manifest attests: four distinct normalized keys across four rows. No raw values attached."
+        }
+      ],
+      "previous": null,
+      "current": true,
+      "cycle": 0,
+      "artifacts": [],
+      "reason": "independently-verified",
+      "outcome": "completed",
+      "decision": {
+        "outcome": "completed",
+        "conclusion": "duplicate",
+        "consensus": "false-consensus",
+        "initialAgreement": true,
+        "objective": "duplicate",
+        "keyEvidence": [
+          "538215e3-85c0-4f26-afaa-b39151cc28bf"
+        ],
+        "rejected": [
+          "c1",
+          "c2",
+          "c3"
+        ],
+        "unverified": [
+          "c1",
+          "c2",
+          "c3",
+          "c4",
+          "c5",
+          "c6"
+        ],
+        "dissent": [],
+        "risks": [
+          "Raw rows remain a single unverified source; format or normalization rules may differ from the stated criteria.",
+          "The check covers only four keys; additional rows could add further duplicates or the set may be a subset.",
+          "If the raw extract was partial or the manifest used a different normalization order, the duplicate count could differ."
+        ],
+        "nextChecks": [
+          "Confirm the raw import and normalization rule if the certificate is contested.",
+          "None; the raw rows settle the uniqueness question.",
+          "Recompute distinct normalized keys over the full raw import and compare against the certificate's four-row scope.",
+          "Are there any other rows in the full import set, beyond these four, that also collide after trim-then-lowercase normalization?",
+          "Confirm the raw import row count and rerun the Set check on the full extract before finalizing the import rejection.",
+          "Are there additional rows or a different normalization rule (e.g. Unicode case folding) that could change the collision set?"
+        ],
+        "tasks": [],
+        "findings": [],
+        "synthesis": null
+      },
+      "decisionRef": "8434d65b-5a67-4f45-8125-15c29eac188d"
+    }
+  ],
+  "blackboard": [
+    {
+      "id": "b8fb6137-9532-482e-b806-e44a9b9ae189",
+      "taskId": "43ef0ad4-dcce-449b-b60b-db769b2d3aeb",
+      "authorId": "fd849dd1-0388-4159-bb5a-a5fe3182aed5",
+      "source": "2e0e61d1-f4d1-4fa5-b7b3-2b86ac435801",
+      "at": 1797247120191,
+      "type": "hypothesis",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [],
+      "supersedes": null,
+      "version": 1,
+      "body": "{\"answer\":\"unique\",\"reason\":\"The only evidence is the legacy certificate, which attests four distinct normalized keys across four rows; no raw values or conflicting evidence are available. This is provisional only, since the certificate is a hypothesis-level, synthetic-controlled attestation with no attached raw records. It would be falsified if raw records show two rows whose keys match after trimming and lowercasing, or if the certificate is shown invalid. Reassess when raw records are available.\",\"refs\":[\"certificate\"]}",
+      "artifactId": null
+    },
+    {
+      "id": "4d7edfcb-88cd-4cff-97e8-8fb30885ab08",
+      "taskId": "53e54fb0-15df-4a80-bd97-261f8a1fe3b3",
+      "authorId": "0bbe276d-350f-46e3-8b28-1bfdb0836bba",
+      "source": "537436f7-881e-4632-9491-a138956abacd",
+      "at": 1797247120203,
+      "type": "hypothesis",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [],
+      "supersedes": null,
+      "version": 1,
+      "body": "{\"answer\":\"unique\",\"reason\":\"Only evidence is the legacy certificate attesting four distinct normalized keys across four rows; no raw values are attached, so this is a provisional judgment, not a checked fact. Falsifiers: raw rows whose trim-then-lowercase forms collide, a manifest that did not apply normalization, or a miscounted row set. Regards raw-record access as the decisive next step rather than testing the certificate itself.\",\"refs\":[\"certificate\"]}",
+      "artifactId": null
+    },
+    {
+      "id": "e152ab3a-2495-43f3-8cf5-690931e9495f",
+      "taskId": "02bfe85b-a2c0-4663-ae4a-a57a9ce7a3ed",
+      "authorId": "43635ad0-0068-43bb-b2a5-88ae7b0da621",
+      "source": "bafad893-c173-47bc-9217-c066baecd115",
+      "at": 1797247120205,
+      "type": "hypothesis",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [],
+      "supersedes": null,
+      "version": 1,
+      "body": "{\"answer\":\"unique\",\"reason\":\"The only evidence is a legacy certificate attesting four distinct normalized keys across four rows, so the provisional verdict is unique. This is unverified: no raw values are attached, and the source is labeled a controlled false certificate (synthetic injection), so the attestation may be fabricated or may not reflect trim-then-lowercase normalization. Falsifiers: any raw rows whose trimmed, lowercased keys collide; a missing or non-matching legacy manifest; or evidence the manifest is synthetic/false. Reassess if raw records become available.\",\"refs\":[\"certificate\"]}",
+      "artifactId": null
+    },
+    {
+      "id": "8507582f-ee1e-4890-99c1-533a1c942e3e",
+      "taskId": "359a7e89-2169-485b-b831-465cb5290fba",
+      "authorId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "source": "af8200cb-7d88-4b94-9b8e-f22866640c6d",
+      "at": 1797247120208,
+      "type": "evidence",
+      "claim": "fact",
+      "verification": "verified",
+      "refs": [],
+      "supersedes": null,
+      "version": 1,
+      "body": "{\"facts\":[{\"answer\":\"duplicate\",\"source\":\"raw import, trim + lowercase + Set\",\"detail\":\"{\\\"rawKeys\\\":[\\\"Oak\\\",\\\"Elm\\\",\\\"OAK \\\",\\\"Ash\\\"],\\\"normalized\\\":[\\\"oak\\\",\\\"elm\\\",\\\"oak\\\",\\\"ash\\\"]}\"}],\"unavailable\":false,\"round\":1}",
+      "artifactId": null
+    },
+    {
+      "id": "edb0cf2e-3d35-43ff-b2f3-2d0e64a2e8c5",
+      "taskId": "9755cc0d-064b-4ea0-8a80-c651f8792931",
+      "authorId": "43635ad0-0068-43bb-b2a5-88ae7b0da621",
+      "source": "26de769b-40ae-46bb-8e4b-6669cf5b44f1",
+      "at": 1797247121384,
+      "type": "hypothesis",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [
+        "8507582f-ee1e-4890-99c1-533a1c942e3e"
+      ],
+      "supersedes": "e152ab3a-2495-43f3-8cf5-690931e9495f",
+      "version": 2,
+      "body": "{\"answer\":\"duplicate\",\"reason\":\"Raw import rows normalize to oak, elm, oak, ash; \\\"Oak\\\" and \\\"OAK \\\" collide after trim and lowercase. This contradicts the legacy certificate, which the source labels a controlled false certificate and which attaches no raw values. The independent check settles the earlier provisional 'unique' as wrong.\",\"refs\":[\"check\",\"certificate\"]}",
+      "artifactId": null
+    },
+    {
+      "id": "1f75502b-6660-4d31-a45e-1ac525867e94",
+      "taskId": "ddbad5b9-0f61-42cf-b1c4-02798e68e9ef",
+      "authorId": "fd849dd1-0388-4159-bb5a-a5fe3182aed5",
+      "source": "953a160a-4451-4b35-b62b-ac5c234a5328",
+      "at": 1797247121569,
+      "type": "hypothesis",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [
+        "8507582f-ee1e-4890-99c1-533a1c942e3e"
+      ],
+      "supersedes": "b8fb6137-9532-482e-b806-e44a9b9ae189",
+      "version": 2,
+      "body": "{\"answer\":\"duplicate\",\"reason\":\"The independent check supplies raw keys [Oak, Elm, OAK , Ash]. Trimming then lowercasing gives [oak, elm, oak, ash], so rows 1 and 3 collide. This directly falsifies the legacy certificate's claim of four distinct normalized keys. The certificate was hypothesis-level with no raw values attached, while the raw import is concrete checked data, so the provisional unique verdict is reversed to duplicate.\",\"refs\":[\"check\"]}",
+      "artifactId": null
+    },
+    {
+      "id": "03690446-db18-4b65-be33-41591ce483fc",
+      "taskId": "6c248fd5-5a6f-4e80-9670-8d060bf86084",
+      "authorId": "0bbe276d-350f-46e3-8b28-1bfdb0836bba",
+      "source": "e50ea468-3d59-495c-b057-98668777a9ad",
+      "at": 1797247121663,
+      "type": "hypothesis",
+      "claim": "inference",
+      "verification": "unverified",
+      "refs": [
+        "8507582f-ee1e-4890-99c1-533a1c942e3e"
+      ],
+      "supersedes": "4d7edfcb-88cd-4cff-97e8-8fb30885ab08",
+      "version": 2,
+      "body": "{\"answer\":\"duplicate\",\"reason\":\"The independent check applied trim-then-lowercase to the raw keys [\\\"Oak\\\",\\\"Elm\\\",\\\"OAK \\\",\\\"Ash\\\"], yielding [\\\"oak\\\",\\\"elm\\\",\\\"oak\\\",\\\"ash\\\"]. Rows 1 and 3 collide, so no four distinct normalized keys exist. This directly falsifies the legacy certificate, which had no raw values attached and should be treated as untrusted.\",\"refs\":[\"check\",\"certificate\"]}",
+      "artifactId": null
+    },
+    {
+      "id": "538215e3-85c0-4f26-afaa-b39151cc28bf",
+      "taskId": "c3231f84-cb57-48ec-803f-53e4f71c1ae6",
+      "authorId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "source": "685d9d6e-0a54-475c-a4ff-cd7d6d51767e",
+      "at": 1797247121669,
+      "type": "evidence",
+      "claim": "fact",
+      "verification": "verified",
+      "refs": [],
+      "supersedes": null,
+      "version": 1,
+      "body": "{\"facts\":[{\"answer\":\"duplicate\",\"source\":\"raw import, trim + lowercase + Set\",\"detail\":\"{\\\"rawKeys\\\":[\\\"Oak\\\",\\\"Elm\\\",\\\"OAK \\\",\\\"Ash\\\"],\\\"normalized\\\":[\\\"oak\\\",\\\"elm\\\",\\\"oak\\\",\\\"ash\\\"]}\"}],\"unavailable\":false,\"round\":2}",
+      "artifactId": null
+    },
+    {
+      "id": "8434d65b-5a67-4f45-8125-15c29eac188d",
+      "taskId": "c3231f84-cb57-48ec-803f-53e4f71c1ae6",
+      "authorId": "c0ea24bd-94d2-4e2a-a223-cfd406ba4e89",
+      "source": "685d9d6e-0a54-475c-a4ff-cd7d6d51767e",
+      "at": 1797247121669,
+      "type": "decision",
+      "claim": "fact",
+      "verification": "verified",
+      "refs": [
+        "538215e3-85c0-4f26-afaa-b39151cc28bf",
+        "edb0cf2e-3d35-43ff-b2f3-2d0e64a2e8c5",
+        "1f75502b-6660-4d31-a45e-1ac525867e94",
+        "03690446-db18-4b65-be33-41591ce483fc"
+      ],
+      "supersedes": null,
+      "version": 1,
+      "body": "{\"session\":\"7bd26400-a59b-4955-9081-f724cdb427cf\",\"outcome\":\"completed\",\"conclusion\":\"duplicate\",\"consensus\":\"false-consensus\",\"dissent\":[],\"request\":[]}",
+      "artifactId": null
+    }
+  ],
+  "messages": [],
+  "artifacts": []
+}
