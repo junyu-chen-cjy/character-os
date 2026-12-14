@@ -187,7 +187,8 @@ function createAutonomousGoals({ store, registry, context, nudge, getLang, planR
     if (priorProject && !shareReport) delete priorProject.report;
     const scope = { cwd, goal, success, writePaths, verifyPaths, openablePaths, targets, capability, policy, shareReport,
       ...(organization ? { organization: { runId: organization.runId, modelIdentity: organization.modelIdentity,
-        modelCalls: organization.modelCalls, modelCost: organization.modelCost, deadline: organization.deadline } } : {}),
+        modelCalls: organization.modelCalls, modelCost: organization.modelCost, deadline: organization.deadline,
+        ...(organization.nativeBindings?.length ? { nativeBindings: organization.nativeBindings } : {}) } } : {}),
       approvedWorkspace: approvedWorkspace(checkpoint), ...(waitHours ? { waitHours } : {}),
       ...(ctx.structuredCoreRequest ? { backgroundOnly: true } : {}),
       ...(parent ? { projectRef: refOf(parent), previousGoalId: parent.taskId, priorProject,

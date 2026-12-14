@@ -6,11 +6,13 @@ const { digest, goalApprovalMatches, quoteReport } = require("../agent-integrati
 const { observeProject, withinProjectScope } = require("../agent-integration/goal-evidence");
 const { sameProject } = require("../agent-integration/task-deliverables");
 
+const { observeCodexActivity } = require("../agent-integration/native-observations");
+
 const activeGoal = new Set(["waiting", "running"]);
 const failures = new Set(["failed", "interrupted", "quota_exhausted", "cancelled", "blocked"]);
 const temporary = new Set(["session_unavailable", "project_in_use", "quota_exhausted"]);
 
-function createOrganizationNativeDriver({ runtime, store, registry, getQuota, observe = observeProject, now = Date.now }) {
+function createOrganizationNativeDriver({ runtime, store, registry, getQuota, observe = observeProject, activity = observeCodexActivity, now = Date.now }) {
   const moving = new Set();
 
   async function prepare(runId, { chat, sessionId, sessionKeys, shareReport = false, signal }) {
@@ -18,6 +20,8 @@ function createOrganizationNativeDriver({ runtime, store, registry, getQuota, ob
     if (!run.nativeClients.length || !Array.isArray(sessionKeys) || !sessionKeys.length || sessionKeys.length > 4
       || sessionKeys.some(key => typeof key !== "string" || key.length > 240
         || !run.nativeClients.some(client => key.startsWith(`${client}:`)))) fail("ORGANIZATION_TARGETS_REQUIRED");
+    if (run.nativeBindings?.length && (!shareReport || run.nativeBindings.some(b => !sessionKeys.includes(b.sessionKey))
+        || sessionKeys.some(key => !run.nativeBindings.some(b => b.sessionKey === key)))) fail("NATIVE_BINDING_MISMATCH");
     const existing = store.listGoals().find(goal => goal.scope?.organization?.runId === runId);
     if (existing) fail("ORGANIZATION_ALREADY_AUTHORIZED");
     return chat.prepareCorePlan({
@@ -26,7 +30,7 @@ function createOrganizationNativeDriver({ runtime, store, registry, getQuota, ob
         verify_paths: run.verifyPaths, share_report: shareReport, max_delegations: Math.min(6, 2 + run.maxRevisions * 2),
         max_reworks: run.maxRevisions, max_minutes: Math.ceil(run.budget.durationMs / 60_000), wake_codex: true, local_checks: true },
       approvalDeadline: run.deadline, organizationBinding: { runId, modelIdentity: run.model.identity, modelCalls: run.budget.calls,
-        modelCost: run.budget.cost, deadline: run.deadline, sessionKeys: [...new Set(sessionKeys)] }, signal,
+        modelCost: run.budget.cost, deadline: run.deadline, sessionKeys: [...new Set(sessionKeys)], nativeBindings: run.nativeBindings }, signal,
     });
   }
 
@@ -49,7 +53,8 @@ function createOrganizationNativeDriver({ runtime, store, registry, getQuota, ob
   function receiptFor(task) {
     const observed = task.observedExecution ?? {};
     return { taskId: task.taskId, sessionId: task.sessionId, turnId: task.turnId, transport: task.deliveryTransport,
-      observed: { model: observed.model ?? null, effort: observed.effort ?? null, usage: observed.usage ?? null,
+      observed: { quota: task.preflight ? { pool: task.preflight.quotaPool, state: task.preflight.quotaState, at: task.preflight.at } : null,
+        model: observed.model ?? null, effort: observed.effort ?? null, usage: observed.usage ?? null,
         startedAt: observed.startedAt ?? null, endedAt: observed.completedAt ?? null,
         completion: task.nativeEvidence?.completion ?? "unverified" } };
   }
@@ -97,8 +102,16 @@ function createOrganizationNativeDriver({ runtime, store, registry, getQuota, ob
         artifacts = action.outputs.filter(name => attested.files[name]?.hash)
           .map(name => ({ locator: name, digest: attested.files[name].hash, size: attested.files[name].size }));
         if (artifacts.length !== action.outputs.length) reason = "OUTPUT_MISSING";
-        if (goal.scope.shareReport && typeof native.result === "string" && quoteReport("", native.result)) body = native.result.slice(0, 750);
+        if (goal.scope.shareReport && typeof native.result === "string" && quoteReport("", native.result)) body = native.result.slice(0, action.protocol ? 4001 : 750);
       }
+    }
+    if (!reason && action.protocol && native.client === "codex") {
+      const data = await activity(native.sessionId, native.turnId).catch(() => null);
+      observed.children = data?.children ?? [];
+      observed.observed.tools = data?.tools ?? [];
+      const afterRead = currentGoal(runtime.organizationScope(run.id), goal.taskId);
+      if (afterRead.action?.taskId !== action.taskId || afterRead.action.settled || afterRead.stage === "paused"
+          || runtime.organizationScope(run.id).state === "paused") return;
     }
     runtime.observeNative(run.id, action.organizationTaskId, { ...observed, stage: reason ? "failed" : "completed",
       reason, artifacts, body });
@@ -117,6 +130,7 @@ function createOrganizationNativeDriver({ runtime, store, registry, getQuota, ob
 
   async function pickTarget(goal, request) {
     const matches = goal.scope.targets.filter(target => target.client === request.client
+      && (!request.protocol || request.sessionKey === target.sessionKey)
       && !target.createNewSession && !target.foregroundGrant && !target.requestForegroundConsent
       && (!target.projectReviewOnly || request.purpose === "review"));
     let retryAt = Infinity;
@@ -132,11 +146,22 @@ function createOrganizationNativeDriver({ runtime, store, registry, getQuota, ob
 
   async function dispatch(run, goal, request, signal) {
     const scope = goal.scope;
+    if (request.protocol) {
+      const binding = run.nativeBindings.find(b => b.agentId === request.agentId);
+      if (!binding || !scope.organization.nativeBindings?.some(b => digest(b) === digest(binding))
+          || !scope.shareReport || !request.sessionKey) fail("NATIVE_BINDING_MISMATCH");
+      if (request.bindingId) {
+        // Crash after SQLite claim but before external ledger write.
+        if (!request.nativeTaskId) runtime.observeNative(run.id, request.taskId, {
+          stage: "unconfirmed", reason: "NATIVE_DISPATCH_UNCONFIRMED" });
+        return;
+      }
+    }
     const access = request.purpose === "review" ? "read_only" : "write";
     const allowed = access === "write" ? scope.writePaths : scope.verifyPaths;
     const number = goal.action?.organizationTaskId === request.taskId ? goal.action.number : goal.nextNumber;
     const attempts = goal.action?.organizationTaskId === request.taskId ? (goal.action.preflights || 0) : 0;
-    const proposed = { organizationTaskId: request.taskId, number, purpose: request.purpose };
+    const proposed = { organizationTaskId: request.taskId, number, purpose: request.purpose, protocol: request.protocol };
     const prior = digest([goal.action ?? null, goal.nextNumber]);
     const canDispatch = candidate => authorized(runtime.organizationScope(run.id), candidate)
       && digest([candidate.action ?? null, candidate.nextNumber]) === prior;
@@ -172,11 +197,24 @@ function createOrganizationNativeDriver({ runtime, store, registry, getQuota, ob
       access === "write" ? `Only modify these files: ${JSON.stringify(request.paths)}.` : `Read only: ${JSON.stringify(request.paths)}.`,
       "Keep native approvals enabled. Use local headless tools only. Do not commit, push, publish, deploy, access credentials or modify any other files.",
       scope.publicNetwork ? "Use only public read-only research if necessary." : "No network access.",
-      `Current step within the above authority: ${JSON.stringify(request.instruction)}`,
-      challenge ? `Return JSON with check "${challenge}", verdict "pass", "issues" or "blocked", checked paths, and findings grounded in the artifact.`
+      request.protocol ? request.instruction : `Current step within the above authority: ${JSON.stringify(request.instruction)}`,
+      request.protocol ? "Return the requested mas.v1 JSON only." : challenge ? `Return JSON with check "${challenge}", verdict "pass", "issues" or "blocked", checked paths, and findings grounded in the artifact.`
         : "Return a brief report of the work and actual checks.",
       ...(correlationMarker ? [correlationMarker] : []),
     ].join("\n");
+    if (request.protocol) {
+      if (message.length > 8000) return endPreflight(run.id, goal, proposed, "NATIVE_INSTRUCTION_LIMIT");
+      try {
+        runtime.native.claim(run.id, request.taskId, selected.target.sessionKey, message, selected.target.pool);
+      } catch (error) {
+        if (error.code === "NATIVE_CAPACITY") {
+          runtime.observeNative(run.id, request.taskId, { stage: "waiting-native-resource", reason: error.code });
+          return;
+        }
+        if (error.code === "NATIVE_BUDGET") return endPreflight(run.id, goal, proposed, error.code);
+        throw error;
+      }
+    }
     const action = { ...proposed, baseline, access, outputs: request.paths, target: selected.target,
       message, messageHash: digest(message), taskId: null, dispatching: true, preflights: attempts + 1,
       ...(challenge ? { challenge, correlationMarker } : {}) };
@@ -197,7 +235,7 @@ function createOrganizationNativeDriver({ runtime, store, registry, getQuota, ob
     const latest = currentGoal(runtime.organizationScope(run.id), goal.taskId);
     if (latest.action.taskId) return;
     if (outcome?.taskId) fail("NATIVE_RECEIPT_MISMATCH");
-    if (temporary.has(outcome?.deliveryStatus) && action.preflights < 2 && now() + 2500 < Math.min(run.deadline, goal.deadline)) {
+    if (!request.protocol && temporary.has(outcome?.deliveryStatus) && action.preflights < 2 && now() + 2500 < Math.min(run.deadline, goal.deadline)) {
       store.update(goal.taskId, { action: { ...action, dispatching: false }, retryAt: now() + 2500, waitingReason: outcome.deliveryStatus });
       runtime.observeNative(run.id, request.taskId, { stage: "waiting-native-resource", reason: outcome.deliveryStatus });
       return;

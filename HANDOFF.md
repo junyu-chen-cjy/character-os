@@ -1,5 +1,15 @@
 # Character OS · 开发交接
 
+## MAS Phase 5 · Native Agent Provider 与统一运行观测
+
+沿用 `feature/character-mas-runtime-v1`，从 `7a610226` 接续。先读 [Phase 5 合同与恢复说明](docs/project/mas-runtime-phase-5.md)、[Codex Trace](docs/project/mas-phase-5-codex.trace.json)、[Antigravity Trace](docs/project/mas-phase-5-antigravity.trace.json)和[长期路线](docs/project/character-os-roadmap.md)。普通聊天、正式前端和部署保持原状。
+
+**最高标准**仍是手机一句目标，系统自主组织、实际制作、多轮独立审计、返工、复验并返回证据。Character OS 中任何可观测的智能体活动，都应当能够通过正式前端找到其来源、上下文、实际行为、当前状态和最终结果。L1/L2/L3 的 Native、Programmable、API 均遵守。前端须能沿项目、组织、角色、实例追到原生目录、会话、运行和子代理，反查任务，查看实际通信、输入输出、权限、工具、交付物与资源，订阅和回放，按授权干预。查询不聚焦。打开客户端由用户主动触发。取消 MAS、停止监督与确认原生中止分开记录。
+
+- `runtime.native` 提供持久绑定、认领、释放、公开活动补录和精确控制。`runtime.architecture(projectId)` 提供 graph、inspect、detail、reverse、inventory、replay、subscribe、openNative、control 和 controlNative。继续复用 AgentSpec、Message Bus、Blackboard、Task Graph、原审批与委派账本。恢复先查原票据和回合，未知状态禁止自动重发。
+- 两次真实混合组织均由已配置 API 角色询证，L2 桌面原生角色提问后续接，L3 枚举合成原文件。两次均得到 70 + 10 + 0 = 80。Codex 专用会话创建后遇旧运行超时，核实身份再绑定，两次后台回合完成，原生子代理有启动、完成及 70 分钟结果。Antigravity 独立桌面版在用户一次性授权下新建专用会话，完成两轮实测，回复与空闲均核实，厂商终态未知。未更改严格后台偏好。本次授权已用完，不得复用旧会话或重跑派发。
+- 122 项定向测试通过。原生只读、子代理数量或禁用均无硬保证，要求严格时拒绝。原生控制依赖精确活动回合与单独审批。Phase 6 继续接入 Programmable Driver，复用同一权限、预算、事件、子代理和控制接口，补齐流式事件和程序可强制的工具边界。维护独立桌面版与 CLI 的证据区分。
+
 ## MAS Phase 4 · 统一智能体规格和架构合同
 
 **最高产品标准**是用户在手机只发一句目标，系统在授权范围内自选协作架构、角色、模型与工具，完成多轮制作、独立审计、返工、客观复验并交付成果、证据与报告。只有必要授权、重大决策或真实阻塞需要用户介入。Architecture 将与 Chat、Workspace、Memory、Settings 并列，所有用户配置、检查与控制最终必须可以通过正式前端完成，无需手写文件或运行 CLI。集中建设三层混合 MAS，暂停多设备、统一账号、跨设备记忆同步、原创角色及其他非核心功能。见[长期路线](docs/project/character-os-roadmap.md)。

@@ -84,7 +84,7 @@ test("all three drivers are layer independent, hard constraints fail closed, dis
       delegationPolicy: { allowNativeSubagents: false } });
     assert.deepEqual(driverIssues(native, { disableNativeSubagents: true }), ["HARD_REQUIREMENT:disableNativeSubagents", "HARD_REQUIREMENT:readOnly"]);
     assert.equal(capabilities(driver).features.readOnly.control, "advisory");
-    assert.equal(capabilities(driver).features.nativeSubagents.status, "unknown");
+    assert.equal(capabilities(driver).features.nativeSubagents.status, provider === "codex" ? "verified" : "unknown");
   }
   assert.equal(capabilities({ kind: "native", provider: "antigravity" }).features.artifacts.status, "declared");
   assert.equal(capabilities({ kind: "programmable", provider: "codex" }).adapter, false);

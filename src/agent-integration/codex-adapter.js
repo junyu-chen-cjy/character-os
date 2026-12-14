@@ -262,10 +262,17 @@ async function readCodexTurns(threadId, limit = 3, {
   // The App Server page contains both sides and tool items. A scoped excerpt
   // must use a source that can project the requested text at the read boundary.
   if (excerptScope) return readLocal(threadId, limit, { signal, excerptScope, turnId });
-  const reply = await Promise.resolve().then(() => query("thread/turns/list", {
+  let reply = await Promise.resolve().then(() => query("thread/turns/list", {
     threadId, limit, sortDirection: "desc", itemsView: "full",
   }, { experimentalApi: true, sharedDaemon: hasSharedCodexDaemon(), timeoutMs: 3200, signal })).catch(() => ({ status: "error" }));
   signal?.throwIfAborted();
+  // A busy desktop proxy can time out while the persisted official turn is
+  // already available. Re-read metadata only, never replay a submission.
+  if (observeExecution && reply.status !== "ok" && hasSharedCodexDaemon() && query === queryCodexMetadata) {
+    reply = await query("thread/turns/list", { threadId, limit, sortDirection: "desc", itemsView: "full" },
+      { experimentalApi: true, timeoutMs: 4200, signal });
+    signal?.throwIfAborted();
+  }
   const local = await readLocal(threadId, limit, { signal, fullText: !observeExecution }).catch(error => {
     if (error?.code === "CODEX_INTERNAL_TRANSCRIPT") throw error;
     return [];
@@ -513,7 +520,10 @@ function createCodexAdapter({
       else if (hook?.badge === "interrupted") status = "interrupted";
       else if (isVisible || inSidebar || hook) status = "idle";
 
+      const [project, ambiguous] = localProjects.filter(p => p.cwd && p.cwd === thread.cwd && (!hook?.cwd || hook.cwd === thread.cwd));
       sessions.push({
+        ...(project && !ambiguous && CODEX_THREAD_ID_RE.test(project.id) ? { nativeProjectId: project.id } : {}),
+        nativeCwd: thread.cwd,
         key: `codex:${thread.id}`,
         sessionId: hook?.id || thread.id,
         rawSessionId: thread.id,

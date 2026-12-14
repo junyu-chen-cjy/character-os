@@ -374,6 +374,7 @@ function createAgentRegistry({
         };
       }
       const proj = matches[0];
+      const projectId = clientInfo.projects?.find(p => p.name === proj.name && p.cwd === proj.cwd)?.nativeProjectId;
       return {
         client: clientInfo,
         createNewSession: true,
@@ -394,6 +395,7 @@ function createAgentRegistry({
           status: "new_session",
           canDelegate: true,
           source: "new-session",
+          ...(projectId ? { nativeProjectId: projectId } : {}),
         },
         message: cleanMsg,
       };
@@ -660,6 +662,7 @@ function createAgentRegistry({
     return { confirm: {
       ...target,
       action: "send_agent_message",
+      ...(resolved.session.nativeProjectId ? { nativeProjectId: resolved.session.nativeProjectId } : {}),
       bundleId: resolved.client.bundleId,
       model: cleanModel,
       effort: cleanEffort,
@@ -691,6 +694,7 @@ function createAgentRegistry({
       const targetChecks = resolved.createNewSession
         ? ["key", "projectName"]
         : ["key", "cwd", "projectName", "isBlankDraft", "title"];
+      if (args.expectedTarget.nativeProjectId) targetChecks.push("nativeProjectId");
       if (targetChecks.some(k => resolved.session[k] !== args.expectedTarget[k])) {
         return { status: "error", stage: "failed", error: "Session or project changed since confirmation." };
       }
@@ -731,6 +735,7 @@ function createAgentRegistry({
         const failedPreflight = (deliveryStatus, error) => ({ status: "error", stage: "failed", deliveryStatus, error });
         if (checked.error || !checked.session?.canDelegate || (checked.session.kind !== "desktop" && !(projectReview && checked.session.projectReviewOnly))
             || checked.session.key !== resolved.session.key || checked.session.cwd !== resolved.session.cwd
+            || checked.session.nativeProjectId !== resolved.session.nativeProjectId
             || checked.session.projectName !== resolved.session.projectName
             || ["running", "awaiting_approval"].includes(checked.session.status)) {
           return failedPreflight("session_unavailable", "The approved project or conversation is busy or no longer verified. Review a new plan.");

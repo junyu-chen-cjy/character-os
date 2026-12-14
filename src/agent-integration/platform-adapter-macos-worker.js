@@ -1274,6 +1274,7 @@ function deliverMessage(ax, {
   createNewSession = false,
   projectCwd = "",
   expectedProject,
+  expectedProjectId,
   expectedSnippet,
   knownModels,
   restoreApp,
@@ -1349,6 +1350,10 @@ function deliverMessage(ax, {
       return Boolean(cur && cur === target);
     };
 
+    if (expectedProjectId && createNewSession && !currentSnap.projectLinks?.some(p => p.name === expectedProject && p.id === expectedProjectId)) {
+      for (const w of wins) ax.release(w.el);
+      return { status: "error", deliveryStatus: "session_mismatch", error: "Project reference changed." };
+    }
     if (createNewSession) {
       const created = ensureBlankDraftInForeground(ax, {
         bundleId,
@@ -1429,6 +1434,7 @@ function deliverMessage(ax, {
     }
 
     const sameTarget = snap => !snap.isGenerating
+      && (!expectedProjectId || snap.activeProjectId === expectedProjectId)
       && (isBlankDraft ? snap.isBlankDraft : !snap.isBlankDraft && Boolean(targetId || wantTitle) && activeMatchesTitle(snap))
       && (!expectedProject || (clientType === "codex" && !isBlankDraft && !snap.activeProjectName)
         || snap.activeProjectName === expectedProject)

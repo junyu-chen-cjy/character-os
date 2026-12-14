@@ -8,7 +8,7 @@ Character OS 负责自然语言交互、人格、目标理解、长期记忆、�
 
 用户在手机上用一句自然语言交付目标。Character OS 理解目标、约束和复杂度，自主选择单智能体或多智能体架构，动态建组、生成并迭代具体指令，按既有模型和授权调度认知实例及 Codex、Antigravity 等执行者。系统负责研究、规划、设计、制作、覆盖关键风险的多轮独立审计、自主返工和客观复验，最终把可用成果、原始证据与报告交回手机。只有必要授权、重大决策或真实阻塞才请用户介入。用户无需配置工作流或逐轮编写下属提示。
 
-这是后续阶段的产品目标。每项架构能力都应能说明它如何提高交付质量或减少用户介入。评估以实际成果、可追溯证据、权限边界与成本为准。当前 [MAS Phase 4](mas-runtime-phase-4.md) 通过内部入口验证统一架构，普通聊天维持单智能体。
+这是后续阶段的产品目标。每项架构能力都应能说明它如何提高交付质量或减少用户介入。评估以实际成果、可追溯证据、权限边界与成本为准。当前 [MAS Phase 5](mas-runtime-phase-5.md) 已在[统一架构合同](mas-runtime-phase-4.md)上验证两种桌面原生角色与 API 的真实通信，普通聊天维持单智能体。
 
 ## 当前研发优先级与前端原则
 
@@ -16,7 +16,13 @@ Character OS 负责自然语言交互、人格、目标理解、长期记忆、�
 
 **Architecture** 将与 Chat、Workspace、Memory、Settings 并列为一级模块。全部用户能力最终通过正式前端提供，覆盖角色、模型与推理档位、工具、权限、子代理、组织与通信、模板管理和复用，也覆盖任务派发检查、用量、运行干预和验收。用户无需编写配置文件或使用 CLI。前端复用同一套业务接口、真实事件和授权，禁止直读模型密钥。用户可以查看并调整架构，一句话交付仍应默认可用。
 
-后续依次推进 Native Agent Provider、Programmable Agent Provider、API Agent Provider 深化、Tool Registry 与 Capability System、混合子代理与跨 Provider Runtime、Adaptive Architecture、Architecture Studio、Autonomous Project Engine、长时运行与可靠性、手机端真实项目验收。每项可分轮推进，前端基础工作可以随合同稳定提前开展。
+### Agent Observability & Control
+
+**Character OS 中任何可观测的智能体活动，都应当能够通过正式前端找到其来源、上下文、实际行为、当前状态和最终结果。** L1、L2、L3 的 Native、Programmable 和 API 角色统一遵守。前端从 Character OS 项目、组织、角色与实例定位到原生项目和目录、会话、回合及可观察子代理，也能反查角色和任务。项目名、标题或窗口焦点不能作为唯一凭据。查询不抢焦点，只有用户主动打开时才定位原生客户端。
+
+Architecture 需提供实际派发、可展示模型输入和回复、工具调用与结果、有效权限、可见通信、文件、报告、资源与异常的统一时间线，支持历史查询、实时订阅和组织拓扑回放，贯通独立审计、返工与复验。事件来自真实接口，按来源和身份去重。禁止展示凭据、未经授权的内容或隐藏思维链。控制通过 Runtime 或 Provider 执行，能力不可用时说明原因。暂停调度、停止监督和确认原生中止分别显示。
+
+后续依次推进 Programmable Agent Provider、API Agent Provider 深化、Tool Registry 与 Capability System、混合子代理与跨 Provider Runtime、Adaptive Architecture、Architecture Studio、Autonomous Project Engine、长时运行与可靠性、手机端真实项目验收。每项可分轮推进，前端基础工作可以随合同稳定提前开展。
 
 ## 历史里程碑与保留能力
 

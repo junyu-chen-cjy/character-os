@@ -20,6 +20,7 @@ function exactTarget(card) {
     selection: { model: card.model, effort: card.effort },
     expectedTarget: {
       key: card.sessionKey,
+      ...(card.nativeProjectId ? { nativeProjectId: card.nativeProjectId } : {}),
       cwd: card.cwd || "",
       projectName: card.project || "",
       isBlankDraft: Boolean(card.isBlankDraft),
@@ -31,6 +32,7 @@ function exactTarget(card) {
 function targetScope(target) {
   return {
     client: target.client, sessionKey: target.sessionKey, project: target.project || "", cwd: target.cwd || "",
+    ...(target.expectedTarget?.nativeProjectId ? { nativeProjectId: target.expectedTarget.nativeProjectId } : {}),
     newSession: Boolean(target.createNewSession), model: target.selection?.model || "", effort: target.selection?.effort || "", pool: target.pool || "",
     ...(target.foregroundGrant ? { foregroundGrant: target.foregroundGrant } : {}),
     ...(target.projectReviewOnly ? { projectReviewOnly: true } : {}),

@@ -3,6 +3,7 @@
 const { randomUUID } = require("node:crypto");
 const path = require("node:path");
 const architecture = require("./architecture");
+const nativeProvider = require("./native-provider");
 const assignment = require("./assignment");
 const { toolRegistry, safe, list, projectPolicy } = require("./agent-spec");
 const { openMasStore } = require("./store");
@@ -68,6 +69,8 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], d
       return change(run, emitFor(run, append, at), at);
     });
   }
+
+  const native = nativeProvider.createNativeProvider({ store, mutate, discover });
 
   function unlink(run, id, emit) {
     run.topology.communication = run.topology.communication.filter(edge => {
@@ -479,10 +482,10 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], d
       reconcile(run, emit, at);
       if (run.state !== "running") return null;
       const tasks = run.graph.tasks;
-      const concurrent = tasks.filter(task => task.state === "running").length;
+      const concurrent = tasks.filter(assignment.occupying).length;
       if (concurrent >= run.budget.concurrency) return null;
       const eligible = tasks.filter(task => {
-        if (task.state !== "pending" || tasks.some(other => other.agentId === task.agentId && other.state === "running")) return false;
+        if (task.state !== "pending" || tasks.some(other => other.agentId === task.agentId && ["running", "awaiting-native"].includes(other.state))) return false;
         return task.dependsOn.every(dep => {
           const predecessor = find(tasks, dep);
           return task.waitForSettlement ? !WAITING_TASKS.has(predecessor.state) : predecessor.state === "completed";
@@ -503,7 +506,7 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], d
         const { input, prompts } = inputFor(run, task);
         const reserve = task.kind === "model" ? Buffer.byteLength(JSON.stringify(prompts), "utf8") + 64 + run.budget.outputTokens : 0;
         const capacity = remainingAllocation(run, agent);
-        if (assignment.available(run, agent, reserve, task.kind) && (task.kind !== "model" || (run.usage.modelCalls < run.budget.calls && run.usage.cost + reserve <= run.budget.cost
+        if (assignment.available(run, agent, reserve, task.kind) && (task.kind !== "model" || (run.usage.modelCalls + (run.usage.nativeDispatches ?? 0) < run.budget.calls && run.usage.cost + reserve <= run.budget.cost
           && capacity.calls > 0 && capacity.cost >= reserve))) {
           next = { task, agent, input, prompts, reserve };
           break;
@@ -521,6 +524,7 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], d
         task.dispatch = { attemptId: attempt.id, at, kind: task.kind,
           instruction: architecture.redact(task.input), tool: task.tool, managedSubagents: input.role.managedSubagents };
         if (task.kind === "model") Object.assign(task.dispatch, {
+          visibleInput: { task: input.task, messageIds: task.assignment.messages, evidenceIds: task.assignment.inputs },
           role: input.role, system: architecture.redact(prompts[0].content), requestDigest: digest(prompts),
           profileId: run.model.profileId, model: run.model.model, effort: run.model.effort, tools: input.tools.map(t => t.id),
         });
@@ -552,6 +556,9 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], d
         if (task.claim?.id !== attempt.id || run.state !== "running") return;
         if (task.dispatch) Object.assign(task.dispatch, { endedAt: at, reportedModel: response?.reportedModel ?? null,
           usage: response?.usage ?? null, resultDigest: response?.content == null ? null : digest(response.content) });
+        if (task.dispatch && response?.content != null && task.kind === "model" && !input.privateState && !input.discussion) {
+          task.dispatch.response = architecture.redact(response.content).slice(0, 6000);
+        }
         const tokens = response?.usage ?? null;
         const total = Number.isSafeInteger(tokens?.total) && tokens.total >= 0 ? tokens.total : null;
         const cost = total ?? attempt.reserve;
@@ -582,7 +589,11 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], d
           } else {
             recipeFor(run).complete(api, { ...taskMeta(task), input, output: response.content });
           }
-          for (const message of input.messages) {
+          if (task.native?.protocol) {
+            const session = nativeProvider.current(run, task.agentId);
+            if (session && (session.sessionId || !session.creationPlan)) nativeProvider.transition(session, "waiting-authorization", emit, task.id);
+          }
+          for (const message of task.native?.protocol ? [] : input.messages) {
             find(run.messages, message.id).consumed.push({ agentId: task.agentId, taskId: task.id, at });
             emit("message.consumed", { messageId: message.id, agentId: task.agentId, taskId: task.id });
           }
@@ -752,14 +763,15 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], d
     if (!run.organization || run.state !== "running" || now() >= run.deadline) return [];
     return run.graph.tasks.filter(task => task.state === "awaiting-native")
       .sort((left, right) => (right.priority ?? 0) - (left.priority ?? 0)).map(task => ({
-      ...task.native, nativeTaskId: task.native.taskId ?? null, taskId: task.id, agentId: task.agentId, parentId: task.parentId, instruction: assignment.nativeInstruction(run, task),
+      ...task.native, sessionKey: nativeProvider.current(run, task.agentId)?.sessionKey, nativeTaskId: task.native.taskId ?? null, taskId: task.id, agentId: task.agentId, parentId: task.parentId, instruction: assignment.nativeInstruction(run, task),
     }));
   }
 
   function organizationScope(id) {
     const run = store.get(id);
     if (!run.organization) fail("ORGANIZATION_SCOPE");
-    return { id, projectId: run.projectId, deadline: run.deadline, state: run.state,
+    return { id, projectId: run.projectId, nativeBindings: (run.nativeSessions ?? []).filter(s => s.sessionId && !s.releasedAt)
+      .map(({ agentId, sessionKey, specHash, id }) => ({ agentId, sessionKey, specHash, bindingId: id })), deadline: run.deadline, state: run.state,
       model: run.model, budget: run.budget, ...run.organization };
   }
 
@@ -814,15 +826,35 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], d
   }
 
   function observeNative(id, taskId, report) {
+    try { recordNative(id, taskId, report); }
+    catch (error) {
+      if (!error.nativeReply) throw error;
+      // Roll back the entire effect batch. Keep the actual receipt and an explicit rejection.
+      recordNative(id, taskId, { ...report, rejected: error.code || "NATIVE_REPLY_INVALID" });
+    }
+  }
+
+  function recordNative(id, taskId, report) {
     mutate(id, (run, emit, at) => {
       const task = find(run.graph.tasks, taskId);
       if (!task.native || !["awaiting-native", "blocked"].includes(task.state)) return;
       const { stage, taskId: nativeTaskId, sessionId, turnId, transport, observed, reason } = report;
+      const session = task.native.protocol && nativeProvider.current(run, task.agentId);
+      if (task.native.protocol && (nativeTaskId || turnId || stage === "completed" || stage === "reply-verified") && (!session || !task.native.bindingId
+          || session.id !== task.native.bindingId || session.sessionId !== sessionId
+          || !nativeTaskId || task.native.instructionHash !== report.dispatch?.hash
+          || run.graph.tasks.some(t => t.id !== taskId && (t.native?.taskId === nativeTaskId
+            || (turnId && t.native?.sessionId === sessionId && t.native.turnId === turnId))))) {
+        fail("NATIVE_RECEIPT_MISMATCH");
+      }
       if (task.native.taskId && task.native.taskId !== nativeTaskId) fail("NATIVE_RECEIPT_MISMATCH");
+      const replyOnly = stage === "reply-verified" && task.native.protocol && task.native.client === "antigravity"
+        && observed?.completion === "unverified" && observed?.desktopIdle === true && !!turnId;
+      if (stage === "reply-verified" && !replyOnly) fail("NATIVE_TERMINAL_UNVERIFIED");
       if (stage === "completed" && (!nativeTaskId || !sessionId || !turnId || observed?.completion !== "completed")) {
         fail("NATIVE_TERMINAL_UNVERIFIED");
       }
-      if ((task.native.sessionId && task.native.sessionId !== sessionId) || (task.native.turnId && task.native.turnId !== turnId)) {
+      if ((task.native.sessionId && sessionId && task.native.sessionId !== sessionId) || (task.native.turnId && task.native.turnId !== turnId)) {
         fail("NATIVE_RECEIPT_MISMATCH");
       }
       if (task.dispatch && report.dispatch) {
@@ -831,29 +863,56 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], d
         task.dispatch.nativeInstruction = architecture.redact(instruction);
         task.dispatch.nativeInstructionHash = hash;
       }
-      const latest = { ...task.native, stage, taskId: nativeTaskId ?? null, sessionId: sessionId ?? null,
+      if (session && ["started", "reply_observed"].includes(task.native.stage) && ["queued", "delivered", "dispatching"].includes(stage)) return;
+      const latest = { ...task.native, stage, taskId: nativeTaskId ?? null, sessionId: sessionId ?? task.native.sessionId ?? null,
         turnId: turnId ?? null, transport: transport ?? null, reason: reason ?? null, observed: observed ?? null };
+      if (session) {
+        if (turnId) session.turnId = turnId;
+        nativeProvider.transition(session, replyOnly ? "reply-verified" : nativeProvider.lifecycle(stage), emit, taskId, reason);
+      }
       if (digest(latest) !== digest(task.native)) {
         task.native = latest;
         emit("native.observed", { taskId, agentId: task.agentId, receipt: latest });
       }
       if (run.state !== "running" || task.state !== "awaiting-native" || at >= run.deadline) return;
-      if (stage === "completed") {
+      if (stage === "completed" || replyOnly) {
         if (task.dispatch) Object.assign(task.dispatch, { reportedModel: observed.model ?? null, effort: observed.effort ?? null,
           usage: observed.usage ?? null, endedAt: observed.endedAt ?? at });
         const base = { claim: "fact", verification: "verified" };
         for (const artifact of report.artifacts ?? []) {
           publish(run, task, { ...base, type: "artifact", body: JSON.stringify(artifact), artifact }, emit, at, true);
         }
-        publish(run, task, { type: "result", claim: "inference", body: JSON.stringify({ ...observed, report: report.body ?? null }),
+        if (task.native.protocol) {
+          if (!report.rejected && typeof report.body === "string") task.dispatch.response = architecture.redact(report.body);
+          task.native.replyDigest = digest(typeof report.body === "string" ? report.body : null);
+          task.native.children = report.children ?? [];
+          task.native.tools = observed.tools ?? [];
+          if (report.rejected) {
+            task.failure = report.rejected;
+            task.state = "failed";
+            nativeProvider.transition(session, "failed", emit, taskId, task.failure);
+            emit("native.rejected", { agentId: task.agentId, taskId, reason: task.failure });
+          } else {
+            try {
+              const reply = nativeProvider.parseReply(report.body, task);
+              nativeProvider.applyReply(commands(run, emit, at, task), reply, task, recipeFor(run), emit);
+              for (const messageId of task.assignment.messages) {
+                const message = find(run.messages, messageId);
+                message.consumed.push({ agentId: task.agentId, taskId, at });
+                emit("message.consumed", { messageId, taskId, agentId: task.agentId });
+              }
+            } catch (error) { error.nativeReply = true; throw error; }
+          }
+        } else publish(run, task, { type: "result", claim: "inference", body: JSON.stringify({ ...observed, report: report.body ?? null }),
           refs: task.outputRefs.slice() }, emit, at);
-        task.state = "completed";
-      } else if (stage === "failed") {
+        if (!task.failure) task.state = "completed";
+      } else if (["failed", "cancelled", "interrupted"].includes(stage)) {
         task.state = "failed";
         task.failure = reason ?? "NATIVE_FAILED";
       } else return;
       emit("task.settled", taskMeta(task));
-      reconcile(run, emit, at);
+      if (task.failure === "NATIVE_BUDGET") finishRun(run, "budget-exhausted", task.failure, emit, at);
+      else reconcile(run, emit, at);
     });
   }
 
@@ -882,8 +941,8 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], d
     closed = true;
     store.close();
   }
-  return { architecture: architecture.architectureService(store, registry, discover, control), registerDefinition, create, drive, control, reclaim, prepareExecutionApproval, exportTrace, close,
-    nativeRequests, observeNative, organizationScope, retryOrganizationPlanning };
+  return { architecture: architecture.architectureService(store, registry, discover, control, native), registerDefinition, create, drive, control, reclaim, prepareExecutionApproval, exportTrace, close,
+    native, nativeRequests, observeNative, organizationScope, retryOrganizationPlanning };
 }
 
 const RECIPE_FAILURES = new Set([

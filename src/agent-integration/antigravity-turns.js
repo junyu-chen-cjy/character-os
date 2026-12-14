@@ -21,7 +21,7 @@ function matchesClippedReview(expected, observed, challenge) {
 }
 
 async function readAntigravityTurns(id, limit = 3, root = path.join(os.homedir(), ".gemini", "antigravity", "brain"),
-  { excerptScope = "both", turnId, cliReview = false } = {}) {
+  { excerptScope = "both", turnId, cliReview = false, observeTools = false } = {}) {
   if (!uuid.test(id)) throw new Error("Invalid desktop conversation ID.");
   const includePrompt = excerptScope === "prompt" || excerptScope === "both";
   const includeAnswer = excerptScope === "answer" || excerptScope === "both";
@@ -71,6 +71,16 @@ async function readAntigravityTurns(id, limit = 3, root = path.join(os.homedir()
       if (turn && step.type === "PLANNER_RESPONSE" && ((Number.isSafeInteger(step.step_index) && step.step_index <= Number(turn.turnId))
           || Date.parse(step.created_at) < turn.startedAt)) continue;
       if (turn && step.type === "PLANNER_RESPONSE" && step.source === "MODEL" && step.status === "DONE") {
+        if (observeTools && selected(turn) && Number.isSafeInteger(step.step_index) && Array.isArray(step.tool_calls)) {
+          for (const [index, tool] of step.tool_calls.entries()) {
+            if (!/^[\w.:-]{1,100}$/.test(tool?.name || "")) continue;
+            const id = step.step_index + ":" + index;
+            turn.tools ??= [];
+            if (turn.tools.length < 64 && !turn.tools.some(t => t.id === id)) turn.tools.push({
+              source: "antigravity-transcript", id, type: "toolCall", name: tool.name,
+              startedAt: stepAt, status: "requested", endedAt: null });
+          }
+        }
         modelSteps.set(step.step_index, step);
         const steps = [...modelSteps.values()];
         const models = new Set(steps.map(row => row.model).filter(value => typeof value === "string" && value));

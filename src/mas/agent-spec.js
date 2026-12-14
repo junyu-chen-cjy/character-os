@@ -91,10 +91,19 @@ function capabilities(input, observation = {}) {
   }
   if (bridge) {
     const verified = provider === "codex" ? "verified" : "declared";
-    mark(["bindSession", "lifecycle", "artifacts", "usage", "subscriptionQuota"], verified, "provider",
+    mark(["lifecycle", "artifacts", "subscriptionQuota"], verified, "provider",
       provider === "codex" ? "mas-phase-3-hybrid" : "adapter-only");
-    mark(["roleInstructions", "readOnly"], "declared", "advisory", "bridge-instruction");
-    mark(["configureTools", "discoverNativeSubagents", "disableNativeSubagents", "limitNativeSubagents"],
+    mark(["bindSession", "usage"], "verified", "provider", "mas-phase-5");
+    mark(["createSession"], "verified", "provider", provider === "codex" ? "desktop-host" : "confirmed-foreground");
+    mark(["peerMessages", "independentInstance"], "verified", "runtime", "mas-native-protocol");
+    mark(["roleInstructions"], "verified", "advisory", "mas-phase-5");
+    mark(["readOnly"], "declared", "advisory", "bridge-instruction");
+    if (provider === "codex") {
+      mark(["nativeSubagents"], "verified", "advisory", "mas-phase-5");
+      mark(["discoverNativeSubagents"], "verified", "provider", "thread/items/list");
+      mark(["cancel"], "declared", "provider", "turn/interrupt");
+    }
+    mark(["pause", "resume", "configureTools", "disableNativeSubagents", "limitNativeSubagents"],
       "unsupported", "unobservable", "bridge");
   }
   const discovered = {};
@@ -118,6 +127,7 @@ function driverIssues(spec, observation) {
   if (policy.maxNative != null && policy.allowNativeSubagents !== false) required.add("limitNativeSubagents");
   if (spec.toolBindings.length && d.kind === "api") required.add("configureTools");
   if (d.kind === "native" && cap.discovered.bindSession === false) issues.push("SESSION_UNAVAILABLE");
+  if (d.kind === "native" && d.session === "create" && cap.discovered.createSession === false) issues.push("CREATION_UNAVAILABLE");
   if (spec.permissionPolicy.readOnly) required.add("readOnly");
   if (d.kind === "api" && (d.auth !== "profile" || d.resource !== "configured-profile" || d.billing !== "unknown")) {
     issues.push("UNVERIFIED_RESOURCE");
@@ -125,7 +135,7 @@ function driverIssues(spec, observation) {
   if (d.kind === "native" && (d.auth !== "unknown" || d.resource !== "unknown" || d.billing !== "unknown")) {
     issues.push("UNVERIFIED_RESOURCE");
   }
-  if (d.kind === "native" && (d.session !== "bind" || d.workspace !== "exact-root")) issues.push("SESSION_MODE_UNAVAILABLE");
+  if (d.kind === "native" && (!["create", "bind"].includes(d.session) || d.workspace !== "exact-root")) issues.push("SESSION_MODE_UNAVAILABLE");
   if (d.kind === "api" && (d.session !== "instance" || d.workspace !== "project")) issues.push("SESSION_MODE_UNAVAILABLE");
   if (d.kind !== "api" && (d.model || d.profileId || d.effort != null)) issues.push("UNVERIFIED_NATIVE_SELECTION");
   for (const name of required) {

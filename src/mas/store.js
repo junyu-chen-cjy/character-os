@@ -27,6 +27,10 @@ function openMasStore(filename) {
       version INTEGER NOT NULL, payload TEXT,
       PRIMARY KEY (project_id, kind, id, version)
     );
+    CREATE TABLE IF NOT EXISTS mas_native_sessions (
+      session_key TEXT PRIMARY KEY, run_id TEXT NOT NULL, binding_id TEXT NOT NULL UNIQUE,
+      FOREIGN KEY (run_id) REFERENCES mas_runs(id)
+    );
     CREATE TABLE IF NOT EXISTS mas_events (
       run_id TEXT NOT NULL, sequence INTEGER NOT NULL, event TEXT NOT NULL,
       PRIMARY KEY (run_id, sequence), FOREIGN KEY (run_id) REFERENCES mas_runs(id)
@@ -74,6 +78,34 @@ function openMasStore(filename) {
     return JSON.parse(row.snapshot);
   }
 
+  // Retain ownership even after local release: a used conversation still contains
+  // the previous identity. Replacing a binding requires a different session.
+  const take = db.prepare("INSERT OR IGNORE INTO mas_native_sessions VALUES (?,?,?)");
+  function claimSession(key, id, binding) {
+    if (!take.run(key, id, binding).changes) throw Object.assign(new Error("SESSION_IN_USE"), { code: "SESSION_IN_USE" });
+  }
+  const owner = db.prepare("SELECT run_id, binding_id FROM mas_native_sessions WHERE session_key=?");
+  // Older snapshots have only the parent index. Walk bound tasks on a
+  // child lookup miss, restricted to this project's immutable run snapshots.
+  const child = db.prepare(`SELECT s.run_id, s.binding_id, t.value ->> '$.id' AS task_id
+    FROM mas_native_sessions s JOIN mas_runs r ON r.id=s.run_id,
+      json_each(r.snapshot,'$.graph.tasks') t, json_each(t.value,'$.native.children') c
+    WHERE r.snapshot ->> '$.projectId' = ? AND t.value ->> '$.native.bindingId' = s.binding_id
+      AND (t.value ->> '$.native.client') || ':' || (c.value ->> '$.sessionId') = ? LIMIT 2`);
+  function lookupSession(key, project) {
+    const row = owner.get(key);
+    if (row) return row;
+    const rows = child.all(project, key);
+    return rows.length === 1 ? rows[0] : null;
+  }
+  const listeners = new Map();
+  function subscribe(id, callback) {
+    const set = listeners.get(id) ?? new Set();
+    listeners.set(id, set);
+    set.add(callback);
+    return () => { set.delete(callback); if (!set.size) listeners.delete(id); };
+  }
+
   function transact(id, change, initial) {
     db.exec("BEGIN IMMEDIATE");
     try {
@@ -86,6 +118,12 @@ function openMasStore(filename) {
       if (initial || events.length) write.run(id, JSON.stringify(run));
       for (const event of events) writeEvent.run(id, event.sequence, JSON.stringify(event));
       db.exec("COMMIT");
+      if (events.length && listeners.has(id)) {
+        const cursor = run.sequence;
+        for (const listener of listeners.get(id)) queueMicrotask(() => {
+          if (listeners.get(id)?.has(listener)) Promise.resolve().then(() => listener({ runId: id, cursor })).catch(() => {});
+        });
+      }
       return result;
     } catch (error) {
       db.exec("ROLLBACK");
@@ -106,10 +144,10 @@ function openMasStore(filename) {
     }
   }
 
-  return { get, transact, snapshot, definition, lookup, save,
+  return { get, transact, snapshot, claimSession, lookupSession, subscribe, definition, lookup, save,
     list: (project, kind) => catalog.all(project, kind).map(row => lookup(project, kind, row.id, row.version)).filter(Boolean),
     insertDefinition: (projectId, value) => insertDefinition.run(projectId, value.id, JSON.stringify(value)),
-    close: () => db.close() };
+    close: () => { listeners.clear(); db.close(); } };
 }
 
 module.exports = { openMasStore };

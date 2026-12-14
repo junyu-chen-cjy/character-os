@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const { setTimeout: delay } = require("node:timers/promises");
+const audit = require("../src/mas/native-experiment");
 const { createMasRuntime } = require("../src/mas/runtime");
 const { bindConfiguredModel } = require("../src/mas/configured-model");
 const { createOrganization, organizationRecipe, organizationTool } = require("../src/mas/organization");
@@ -32,8 +33,8 @@ const { sameProject } = require("../src/agent-integration/task-deliverables");
 
 async function main() {
   const [command, scratchPath, settingsFile, ...extra] = process.argv.slice(2);
-  if (!["probe", "start", "prepare", "approve", "resume", "trace"].includes(command) || !scratchPath || !settingsFile) {
-    throw new Error("Usage: mas-native-experiment.js <probe|start|prepare|approve|resume|trace> <scratch-dir> <chat/model.json> [session-keys or plan-id]");
+  if (!["probe", "start", "prepare", "approve", "resume", "trace", "bind", "desktop", "observations"].includes(command) || !scratchPath || !settingsFile) {
+    throw new Error("Usage: mas-native-experiment.js <probe|start|prepare|approve|resume|trace|bind|desktop|observations> <scratch-dir> <chat/model.json> [session-keys or plan-id]");
   }
   const scratch = fs.realpathSync(scratchPath);
   const stateFile = path.join(scratch, "native-trial.json");
@@ -46,15 +47,16 @@ async function main() {
     throw new Error("Use a dedicated temporary fixture-roster Git directory.");
   }
   const trial = state.trial ?? process.env.CHARACTER_MAS_TRIAL;
+  const nativeRole = ["codex", "antigravity"].includes(trial);
   const hybrid = state.hybrid ?? ["availability", "error-budget"].includes(trial);
-  const scenario = hybrid ? (trial === "error-budget" ? errorBudget : availability) : externalProject ? rosterScenario("mas-phase-2-roster.json", "mas-phase-2-summary.json") : roster;
+  const scenario = nativeRole ? { verifyPaths: [audit.file] } : hybrid ? (trial === "error-budget" ? errorBudget : availability) : externalProject ? rosterScenario("mas-phase-2-roster.json", "mas-phase-2-summary.json") : roster;
   const [source, output] = scenario.verifyPaths;
   const baseline = await observeProject(fixture, scenario.verifyPaths);
   if (state.baseline && (!sameEvidence(state.baseline.files[source], baseline.files[source])
     || state.baseline.identity !== baseline.identity || state.baseline.head !== baseline.head)) {
     throw new Error("The original fixture changed.");
   }
-  if (!state.runId && (baseline.files[output]?.state !== "absent" || baseline.files[source]?.state !== "file")) {
+  if (!state.runId && ((output && baseline.files[output]?.state !== "absent") || baseline.files[source]?.state !== "file")) {
     throw new Error("Start with the seeded synthetic fixture only.");
   }
   const save = fields => {
@@ -65,26 +67,34 @@ async function main() {
   const provider = bindConfiguredModel({ settingsFile, profileId: state.profileId || process.env.CHARACTER_MAS_PROFILE_ID, telemetry,
     credentials: url => process.env.CHARACTER_MAS_API_KEY || (url.origin === "https://api.deepseek.com" ? process.env.DEEPSEEK_API_KEY : undefined) });
   const runtime = createMasRuntime({ filename: path.join(scratch, "native-trial.sqlite"), model: provider.model,
-    recipes: { organization: organizationRecipe },
-    tools: { society: societyTool({ [scenario.verifier]: availabilityAdapter(fixture, state.baseline || baseline, scenario) }),
+    recipes: { organization: organizationRecipe, nativeAudit: audit.recipe },
+    tools: nativeRole ? { enumerate: audit.verifier(fixture, state.baseline || baseline) } : { society: societyTool({ [scenario.verifier]: availabilityAdapter(fixture, state.baseline || baseline, scenario) }),
       "organization-check": organizationTool({ "roster-summary": nativeRoster(fixture, state.baseline || baseline, scenario) }) } });
 
   let scheduler;
   try {
-    const platform = createPlatformAdapter();
+    // Node host has no Electron systemPreferences. Sample the same OS trust
+    // function used by the existing macOS worker, without requesting access.
+    const systemPreferences = command === "desktop" && process.platform === "darwin"
+      ? { isTrustedAccessibilityClient: require("koffi").load("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+        .func("bool AXIsProcessTrusted()") } : null;
+    const platform = createPlatformAdapter({ systemPreferences });
     const adapters = { codex: createCodexAdapter({ platformAdapter: platform }), antigravity: createAntigravityAdapter({ platformAdapter: platform }) };
     const store = createDelegatedTasks({ file: path.join(scratch, "native-task-ledger.json"), requireAuthorization: true,
       onChange: (task, previous) => {
         scheduler?.taskChanged(task, previous);
         if (task.organizationRunId === state.runId && task.stage !== previous?.stage) scheduler?.nudge({ delegation: true });
       } });
-    store.recoverInterruptedDispatches();
+    if (!["observations", "trace", "probe"].includes(command)) store.recoverInterruptedDispatches();
     let codexQuota;
     let antigravityCliQuota;
     let nativeQuotaStatus = "unqueried";
     const refreshAntigravityQuota = createCliQuotaRefresh({ publish: group => { antigravityCliQuota = { group }; }, minIntervalMs: 60_000 });
     const quota = createAgentTools({ getSessionSnapshot: () => ({ accountQuota: [{ codexQuota, antigravityCliQuota }] }) }).get_quota.execute;
-    const registry = createAgentRegistry({ platformAdapter: platform, adapters: Object.values(adapters), taskStore: store,
+    const foreground = command === "desktop" && trial === "antigravity" && extra[0] === "--foreground-approved"
+      && path.basename(fixture) === "character-os-acceptance-test";
+    const registry = createAgentRegistry({ platformAdapter: platform, adapters: foreground ? [adapters.antigravity] : Object.values(adapters), taskStore: store,
+      ...(foreground ? { getExecutionMode: () => "background-first" } : {}),
       getDispatchQuota: quota, onDispatch: () => scheduler?.nudge({ delegation: true }),
       getAntigravityConversationIds: () => readAntigravityLocalConversationIds(undefined, Infinity) });
     const observeTasks = async ({ signal } = {}) => {
@@ -125,6 +135,21 @@ async function main() {
       process.stdout.write(JSON.stringify(await probe(), null, 2) + "\n");
       return;
     }
+    if (nativeRole && command === "start") {
+      if (state.runId || !externalProject) throw new Error("Use a fresh scratch directory and the exact synthetic project.");
+      const { id, agentId, plan } = audit.create(runtime, fixture, provider.selection, trial, extra.includes("--bind") ? "bind" : "create");
+      const ticket = runtime.native.reserve(id, agentId, extra.includes("--bind") ? "bind" : "create");
+      save({ runId: id, trial, agentId, ticket: ticket.id, plan, baseline, profileId: provider.selection.profileId, externalProject: fixture });
+      await runtime.drive(id);
+      console.log(JSON.stringify({ runId: id, ticket: ticket.id, status: runtime.organizationScope(id).state, requests: runtime.nativeRequests(id).length }));
+      return;
+    }
+    if (command === "bind" && nativeRole) {
+      const session = await runtime.native.attach(state.runId, state.ticket, extra[0], registry);
+      save({ sessionKey: session.sessionKey });
+      console.log(JSON.stringify(session));
+      return;
+    }
     if (command === "start") {
       if (state.runId) throw new Error("This trial already exists.");
       if (extra.some(arg => arg !== "--with-antigravity")) throw new Error("Unknown trial option.");
@@ -144,7 +169,56 @@ async function main() {
       }
     }
     if (!state.runId) throw new Error("Start the native experiment first.");
+    if (command === "desktop") {
+      if (!foreground || !state.ticket || !state.baseline) throw new Error("Explicit test-only foreground grant required.");
+      const { digest, planOperations } = require("../src/agent-integration/dispatch-authorization");
+      const { createDesktopBridge } = require("../src/mas/native-desktop");
+      const bridge = createDesktopBridge({ registry, store, runtime });
+      const { runId, ticket } = state;
+      const deadline = runtime.organizationScope(runId).deadline;
+      for (let i = 0; i < 3; i++) {
+        if (state.steps?.[i]?.receipt) {
+          if (runtime.organizationScope(runId).state === "running") await runtime.drive(runId);
+          continue;
+        }
+        const previous = state.steps?.[i - 1]?.receipt?.taskId;
+        const taskId = i ? runtime.nativeRequests(runId)[0]?.taskId : null;
+        if (i && !taskId && !store.getApproval(ticket + "-" + i)?.consumed.initial) throw new Error("No eligible continuation.");
+        let planId = ticket + "-" + i;
+        const first = store.getApproval(planId)?.consumed.initial;
+        if (!i && first) {
+          const attempt = store.get(first.taskId);
+          // Only a proven pre-keyboard activation failure permits a second creation attempt.
+          if (attempt?.stage === "failed" && attempt.deliveryStatus === "activation_failed"
+              && attempt.nativeTicket === ticket && !attempt.turnId) planId += "-activation";
+        }
+        if (!store.getApproval(planId)?.consumed.initial) {
+          const card = await bridge.prepare(runId, ticket, taskId);
+          if (card.nativeProjectId !== extra[1]) throw new Error("Different native project.");
+          card.foregroundGrant = "confirmed";
+          card.continuesTaskId = previous;
+          const operations = planOperations(card);
+          const origin = { planId, sessionId: ticket, branchId: runId, userMessageId: "phase5-isolated-desktop-grant", approvedVersion: digest(operations) };
+          store.recordPlanDecision({ ...origin, source: "explicit-local-test-consent", operations, at: Date.now(), expiresAt: deadline, decision: "approved" });
+          const sent = await bridge.dispatch(runId, ticket, taskId, card, origin, previous);
+          console.error(JSON.stringify({ i, status: sent.deliveryStatus, taskId: sent.taskId, error: sent.error }));
+          if (!sent.taskId) throw new Error("Blocked before delivery.");
+        }
+        const stopAt = Math.min(deadline, Date.now() + 85000);
+        let receipt;
+        while (Date.now() < stopAt) {
+          receipt = await bridge.observe(runId, ticket, planId, state.baseline);
+          if (receipt.state === "reply-verified" || ["failed", "blocked", "cancelled"].includes(receipt.state)) break;
+          await delay(1800);
+        }
+        console.error(JSON.stringify(receipt));
+        if (receipt?.state !== "reply-verified") throw new Error("No verified desktop reply. Do not resubmit.");
+        save({ steps: [...(state.steps ?? []), { planId, taskId, receipt }] });
+        await runtime.drive(runId);
+      }
+    }
     if (command === "prepare") {
+      if (nativeRole && (extra.length !== 1 || extra[0] !== state.sessionKey)) throw new Error("Use only the bound session.");
       if (state.planId || !extra.some(key => key.startsWith("codex:"))) throw new Error("Supply the verified fixture Codex session key once.");
       await probe();
       if (extra.some(key => key.startsWith("antigravity:"))) await refreshAntigravityQuota();
@@ -185,10 +259,31 @@ async function main() {
         return Math.min(runtime.organizationScope(state.runId).deadline, Date.now() + 5000);
       } });
       scheduler.start();
-      while (!failure && ["queued", "running"].includes(runtime.organizationScope(state.runId).state)) await delay(500);
+      const stopAt = Date.now() + (nativeRole ? 145000 : 900000);
+      while (!failure && Date.now() < stopAt && ["queued", "running"].includes(runtime.organizationScope(state.runId).state)) {
+        if (nativeRole && runtime.native.sessions(state.runId).some(s => s.state === "unknown")) break;
+        await delay(500);
+      }
       while (advancing) await delay(100);
       if (failure) throw failure;
       await driver.advance(state.runId, goalId);
+    }
+    if (nativeRole && command === "observations") {
+      await runtime.native.refresh(state.runId, state.ticket, { registry, taskStore: store });
+    }
+    if (nativeRole) {
+      const service = runtime.architecture(fixture);
+      const inspection = service.inspect(state.runId, { content: true });
+      const receipt = state.planId && store.getApproval(state.planId);
+      const claims = Object.values(receipt?.consumed ?? (state.steps ?? []).map(step => store.getApproval(step.planId).consumed.initial)).map(({ taskId, messageHash, at }) => {
+        const task = store.get(taskId);
+        return { taskId, messageHash, at, sessionId: task.sessionId, turnId: task.turnId, transport: task.deliveryTransport,
+          stage: task.stage, nativeEvidence: task.nativeEvidence, preflight: task.preflight };
+      });
+      console.log(JSON.stringify({ schema: "character-os.native.v1", template: service.graph(state.plan, "template"),
+        planned: service.graph(state.runId, "planned"), inspection, claims }, null, 2));
+      if (["approve", "resume"].includes(command) && inspection.state !== "completed") process.exitCode = 1;
+      return;
     }
     const trace = runtime.exportTrace(state.runId, { evidence: true });
     process.stdout.write(JSON.stringify({ ...trace, ...(state.preflight ? { nativePreflight: state.preflight } : {}),

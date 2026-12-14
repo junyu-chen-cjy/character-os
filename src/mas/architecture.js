@@ -4,6 +4,8 @@ const { fail, boundedString, find, subset } = require("./domain");
 const { fields, one, integer, flag, key, agentSpec, driverSpec, projectPolicy, projectIssues, capabilities, resolveTools } = require("./agent-spec");
 const { digest } = require("../agent-integration/dispatch-authorization");
 
+const { timeline, details } = require("./activity");
+
 const relations = ["owns", "manages", "delegates", "communicates"];
 const relation = (type, from, to, extra) => ({ type, from, to, ...extra });
 
@@ -150,6 +152,12 @@ function graph(kind, plan, run, events = []) {
       ["communicates", run.topology.communication]]) {
       for (const e of rows ?? []) link(type, "agent:" + e.from, "agent:" + e.to);
     }
+    for (const s of run.nativeSessions ?? []) {
+      if (!s.sessionId) continue;
+      node("session:" + s.id, "native-session", { provider: s.provider, sessionId: s.sessionId, nativeProjectId: s.nativeProjectId,
+        bindingId: s.id, state: sessionState(run, s), boundAt: s.boundAt, releasedAt: s.releasedAt });
+      link("session", "agent:" + s.agentId, "session:" + s.id);
+    }
     for (const task of run.graph.tasks) {
       const id = "task:" + task.id;
       node(id, "task", { state: task.state, name: redact(task.name), version: task.assignment?.version });
@@ -160,25 +168,36 @@ function graph(kind, plan, run, events = []) {
         const ref = nativeReference(task);
         node("native:" + task.id, "native-run", ref);
         link("native-run", id, "native:" + task.id);
+        if (task.native.bindingId) link("native-turn", "session:" + task.native.bindingId, "native:" + task.id);
+        for (const { instruction, result, ...child } of task.native.children ?? []) {
+          node("child:" + child.sessionId, "native-child", { ...child, taskId: task.id, agentId: task.agentId });
+          link("native-child", "native:" + task.id, "child:" + child.sessionId);
+        }
       }
     }
     for (const m of run.messages) for (const to of m.recipients) link("message", "agent:" + m.sender, "agent:" + to, { messageId: m.id });
   }
   return { schemaVersion: 1, kind, mode: plan.mode, templateId: plan.id ?? null, templateVersion: plan.version ?? null,
     version: live ? run.sequence : plan.version, nodes: [...nodes.values()], edges,
-    history: events.filter(e => /^(agent\.|topology\.|task\.(created|replanned|reassigned|replaced)|native\.observed|message\.sent)/.test(e.type))
+    history: events.filter(e => /^(agent\.|topology\.|task\.(created|replanned|reassigned|replaced)|native\.(observed|lifecycle|metadata)|message\.sent)/.test(e.type))
       .map(({ reason, receipt, native, name, ...event }) => ({ ...event, ...(name ? { name: redact(name) } : {}) })) };
+}
+
+function sessionState(run, session) {
+  const task = run.graph.tasks.find(t => t.id === session.taskId);
+  return session.state === "completed" && task?.native?.stage === "reply-verified" ? "reply-verified" : session.state;
 }
 
 function nativeReference(task) {
   const n = task.native;
   return { providerId: n.client, sessionId: n.sessionId, runId: n.turnId, nativeTaskId: n.taskId,
-    parentRef: null, childRefs: null, internalTeam: "unobservable", instanceId: task.agentId, taskId: task.id,
-    status: n.stage, source: n.transport, createdAt: n.observed?.startedAt ?? null, completedAt: n.observed?.endedAt ?? null,
+    parentRef: null, childRefs: n.children?.length ? n.children.map(c => c.sessionId) : null,
+    internalTeam: n.children?.length ? "observed" : "unobservable", bindingId: n.bindingId, instanceId: task.agentId, taskId: task.id,
+    status: n.stage, completion: n.observed?.completion, source: n.transport, createdAt: n.observed?.startedAt ?? null, completedAt: n.observed?.endedAt ?? null,
     capabilities: capabilities({ kind: "native", provider: n.client }).features };
 }
 
-function architectureService(store, registry, discover, control) {
+function architectureService(store, registry, discover, control, native) {
   return project => {
     boundedString(project, 1024);
     const contracts = { role: agentSpec, template };
@@ -227,7 +246,7 @@ function architectureService(store, registry, discover, control) {
       graph(ref, kind) {
         if (kind === "live") {
           const { run, events } = snapshot(ref);
-          return graph(kind, run.architecture ?? {}, run, events);
+          return publicData(graph(kind, run.architecture ?? {}, run, events));
         }
         one(kind, ["template", "planned"]);
         if (kind === "planned" && typeof ref === "string") {
@@ -241,7 +260,59 @@ function architectureService(store, registry, discover, control) {
         const { run, events } = snapshot(id);
         return inspect(run, events, options);
       },
-      control(id, action) { snapshot(id); return control(id, action); },
+      detail(id, agentId, options) {
+        const { run, events } = snapshot(id);
+        return details(inspect(run, events, options), agentId);
+      },
+      reverse(sessionKey) {
+        const owner = store.lookupSession(key(sessionKey), project);
+        if (!owner) return null;
+        const run = store.get(owner.run_id);
+        if (run.projectId !== project) return null;
+        const session = find(run.nativeSessions, owner.binding_id);
+        return { runId: run.id, groupId: run.group.id, agentId: session.agentId, bindingId: session.id,
+          parentSession: owner.task_id ? session.sessionKey : null,
+          tasks: owner.task_id ? [owner.task_id] : run.graph.tasks.filter(t => t.native?.bindingId === session.id).map(t => t.id) };
+      },
+      controlNative(id, taskId, action, host) {
+        snapshot(id);
+        return native.control(id, taskId, action, host);
+      },
+      async inventory(id, agentId) {
+        const { run } = snapshot(id);
+        const member = find(run.agents, agentId);
+        const session = run.nativeSessions?.find(s => s.agentId === agentId && !s.releasedAt && s.sessionId);
+        if (session?.provider === "codex") return require("../agent-integration/native-observations").codexInventory(project);
+        return { effective: member.binding?.tools.effective ?? [], skills: null, servers: null, control: "runtime-tools-only" };
+      },
+      async openNative(id, taskId, host) {
+        const { run } = snapshot(id);
+        const task = find(run.graph.tasks, taskId);
+        if (!task.native?.taskId || !task.native.sessionId || !host?.openTaskSession) fail("NATIVE_TARGET_UNVERIFIED");
+        const match = host.taskStore?.get(task.native.taskId);
+        if (!match || match.sessionId !== task.native.sessionId || match.client !== task.native.client
+            || match.cwd !== project || match.turnId !== task.native.turnId) fail("NATIVE_TARGET_UNVERIFIED");
+        return host.openTaskSession(task.native.taskId);
+      },
+      replay(id, { after = 0, until = Number.MAX_SAFE_INTEGER } = {}) {
+        const { run, events } = snapshot(id);
+        return publicData(timeline(run, events, integer(after, Number.MAX_SAFE_INTEGER), integer(until, Number.MAX_SAFE_INTEGER)));
+      },
+      subscribe(id, listener) {
+        let cursor = snapshot(id).run.sequence;
+        if (typeof listener !== "function") fail("INVALID_LISTENER");
+        return store.subscribe(id, notice => {
+          const { run, events } = snapshot(id);
+          const batch = timeline(run, events, cursor, notice.cursor);
+          cursor = notice.cursor;
+          return listener({ ...notice, events: publicData(batch) });
+        });
+      },
+      control(id, action) {
+        snapshot(id);
+        control(id, action);
+        return { scope: "mas", state: store.get(id).state, nativeInterrupted: false };
+      },
     };
   };
 }
@@ -256,6 +327,9 @@ function inspect(run, events, { content = false, after = 0 } = {}) {
   const decisions = events.filter(e => e.type === "organization.decision");
   const tasks = run.graph.tasks.map(t => ({
     taskId: t.id, name: t.name, state: t.state, kind: t.kind, failure: t.failure,
+    nativeStage: t.native?.stage, nativeReason: t.native?.reason, nativeCompletion: t.native?.observed?.completion,
+    nativeTools: t.native?.tools, quota: t.native?.observed?.quota, nativeAnswerAt: t.native?.observed?.answerAt,
+    nativeChildren: t.native?.children?.map(({ instruction, result, ...child }) => content ? { ...child, instruction, result } : child),
     recipient: t.agentId, dependsOn: t.dependsOn, outputs: t.outputRefs, assignment: t.assignment ?? null,
     dispatch: t.dispatch ?? null, native: t.native?.turnId && t.native.sessionId ? nativeReference(t) : null,
   }));
@@ -273,6 +347,11 @@ function inspect(run, events, { content = false, after = 0 } = {}) {
       published: run.blackboard.filter(e => consumers.includes(e.taskId)).map(e => e.id) };
   });
   const view = { schemaVersion: 1, runId: run.id, projectId: run.projectId, state: run.state, failure: run.failure,
+    groupId: run.group?.id, createdAt: run.createdAt, deadline: run.deadline, endedAt: run.endedAt,
+    nativeSessions: (run.nativeSessions ?? []).map(({ title, ...s }) => ({
+      ...s, state: sessionState(run, s), ...(content ? { title } : {}), completion: run.graph.tasks.find(t => t.id === s.taskId)?.native?.observed?.completion ?? null,
+    })),
+    artifacts: run.artifacts.map(({ locator, ...item }) => content ? { ...item, locator } : item),
     usage: run.usage, budget: run.budget, cursor: run.sequence, graph: graph("live", run.architecture ?? {}, run, events),
     policy: run.projectPolicy, specs: run.specs?.map(({ systemInstructions, ...s }) =>
       content ? { ...s, systemInstructions } : s),
@@ -280,17 +359,20 @@ function inspect(run, events, { content = false, after = 0 } = {}) {
     tasks, messages, resultRef: run.resultRef,
     results: run.blackboard.map(({ id, type, authorId, taskId, verification, refs, body, current }) =>
       ({ id, type, authorId, taskId, verification, refs, current: current !== false, body: content ? body : undefined })),
-    events: events.filter(e => e.sequence > after).map(({ sequence, type, at, agentId, taskId, messageId }) =>
-      ({ sequence, type, at, agentId, taskId, messageId })) };
+    events: timeline(run, events, after, run.sequence) };
   // Only project task metadata and explicitly selected content. Private workspaces stay in the runtime.
   return JSON.parse(JSON.stringify(view, (k, v) => {
-    if (!content && ["instruction", "nativeInstruction", "system", "objective", "goal", "constraints", "criteria", "reason"].includes(k)) return undefined;
+    if (!content && ["response", "visibleInput", "instruction", "nativeInstruction", "system", "objective", "goal", "constraints", "criteria", "reason"].includes(k)) return undefined;
     return typeof v === "string" ? redact(v) : v;
   }));
 }
 
+function publicData(value) {
+  return JSON.parse(JSON.stringify(value, (_, v) => typeof v === "string" ? redact(v) : v));
+}
+
 function redact(value) {
-  return value.replace(/(?:\b(?:sk-|ghp_|github_pat_)[\w-]{12,}|\bBearer\s+\S+|\b(?:api[_-]?key|password|access[_-]?token|secret)\s*[:=]\s*\S+|-----BEGIN [\w ]*PRIVATE KEY-----[\s\S]*)/gi, "[redacted]");
+  return value.replace(/(?:\b(?:sk-|gh[pousr]_|github_pat_|AKIA)[\w-]{12,}|\bBearer\s+\S+|\b(?:api[_-]?key|password|access[_-]?token|secret|authorization|refresh[_-]?token)["']?\s*[:=]\s*["']?[^"\s,}]+|-----BEGIN [\w ]*PRIVATE KEY-----[\s\S]*)/gi, "[redacted]");
 }
 
 module.exports = { compile, issues, allowed, architectureService, redact };

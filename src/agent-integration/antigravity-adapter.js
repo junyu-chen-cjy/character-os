@@ -48,6 +48,29 @@ function readCliReviewSessions(project, homeDir = os.homedir()) {
   finally { db?.close(); }
 }
 
+// Standalone desktop metadata only. Never accept the CLI index, a remote
+// workspace, a subagent, or a project label as proof of directory ownership.
+function desktopSessions(project, homeDir = os.homedir()) {
+  if (!path.isAbsolute(project || "")) return [];
+  let db;
+  try {
+    if (fs.realpathSync(project) !== project || project === path.parse(project).root) return [];
+    const file = path.join(homeDir, ".gemini", "antigravity", "conversation_summaries.db");
+    if (!fs.existsSync(file) || (fs.existsSync(file + "-wal") && !fs.existsSync(file + "-shm"))) return [];
+    const uri = pathToFileURL(file);
+    if (!fs.existsSync(file + "-wal")) uri.searchParams.set("immutable", "1");
+    db = new (require("node:sqlite").DatabaseSync)(uri, { readOnly: true, timeout: 0 });
+    return db.prepare(`SELECT conversation_id, project_id, not_fully_idle, status, last_modified_time
+      FROM conversation_summaries WHERE workspace_uris = ? AND nesting_depth = 0 AND killed = 0
+      AND coalesce(parent_conversation_id, '') = '' ORDER BY last_modified_time DESC LIMIT 100`)
+      .all(JSON.stringify([pathToFileURL(project).href]))
+      .filter(r => CODEX_THREAD_ID_RE.test(r.conversation_id) && CODEX_THREAD_ID_RE.test(r.project_id))
+      .map(r => ({ id: r.conversation_id, projectId: r.project_id, cwd: project,
+        idle: r.not_fully_idle === 0 && r.status === "CASCADE_RUN_STATUS_IDLE", updatedAt: Date.parse(r.last_modified_time) || 0 }));
+  } catch { return []; }
+  finally { db?.close(); }
+}
+
 function readAntigravityWorkspaces(ids, homeDir = os.homedir()) {
   const result = new Map();
   const dbPath = path.join(homeDir, ".gemini", "antigravity", "conversation_summaries.db");
@@ -131,6 +154,7 @@ function createAntigravityAdapter({
   platformAdapter,
   readLocalConversationsFn = readAntigravityLocalConversationIds,
   readWorkspaces = readAntigravityWorkspaces,
+  desktopIndex = desktopSessions,
   readCliSessions = readCliReviewSessions,
   readCliTurns = readAntigravityCliTurns,
   runCli = promisify(execFile),
@@ -248,9 +272,11 @@ function createAntigravityAdapter({
       });
     }
 
+    const indexed = desktopIndex(project);
     const workspaces = readWorkspaces(desktopConvs.map(conv => conv.id));
     for (const conv of desktopConvs) {
       const hook = findMatchingHook(conv.title, conv.projectName, conv.id);
+      const record = indexed.find(r => r.id === conv.id && (!conv.projectId || conv.projectId === r.projectId));
       const workspace = workspaces.get(conv.id);
       const workspaceCwd = workspace && (!conv.projectId || workspace.projectId === conv.projectId) ? workspace.cwd : "";
       if (hook) matchedHookIds.add(hook.id);
@@ -258,7 +284,7 @@ function createAntigravityAdapter({
 
       let status = "idle";
       if (approvals.length > 0) status = "awaiting_approval";
-      else if (hook?.badge === "running" || (conv.isCurrentVisible && desktop?.isGenerating)) status = "running";
+      else if ((record && !record.idle) || hook?.badge === "running" || (conv.isCurrentVisible && desktop?.isGenerating)) status = "running";
       else if (hook?.badge === "done") status = "done";
       else if (hook?.badge === "interrupted") status = "interrupted";
 
@@ -275,6 +301,7 @@ function createAntigravityAdapter({
         currentModel: conv.isCurrentVisible ? desktop.currentModel || null : null,
         inSidebar: true,
         axSessionId: conv.id || null,
+        ...(record && workspaceCwd === record.cwd ? { nativeProjectId: record.projectId } : {}),
         title: conv.title,
         cwd: hook?.cwd || workspaceCwd,
         projectName: conv.projectName || projectNameFromPath(hook?.cwd || workspaceCwd),
@@ -352,7 +379,9 @@ function createAntigravityAdapter({
       if (seenProj.has(low)) continue;
       seenProj.add(low);
       const hookMatch = sessions.find((s) => s.projectName.toLowerCase() === low && s.cwd);
-      projects.push({ name, cwd: hookMatch?.cwd || "" });
+      const links = desktop?.projectLinks?.filter(p => p.name === name);
+      const match = links?.length === 1 && indexed.find(r => r.projectId === links[0].id);
+      projects.push({ name, cwd: match?.cwd || hookMatch?.cwd || "", ...(match ? { nativeProjectId: match.projectId } : {}) });
     }
     for (const s of sessions) {
       const low = (s.projectName || "").toLowerCase();
@@ -451,6 +480,7 @@ function createAntigravityAdapter({
       createNewSession: Boolean(createNewSession),
       projectCwd,
       expectedProject: session?.projectName,
+      expectedProjectId: session?.nativeProjectId,
       selection,
       restoreApp,
       message,
@@ -527,6 +557,6 @@ module.exports = {
   ANTIGRAVITY_CLIENT_ID,
   ANTIGRAVITY_BUNDLE_ID,
   ANTIGRAVITY_APP_PATHS,
-  readAntigravityLocalConversationIds,
+  readAntigravityLocalConversationIds, desktopSessions,
   createAntigravityAdapter,
 };
