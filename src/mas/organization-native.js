@@ -65,6 +65,7 @@ function createOrganizationNativeDriver({ runtime, store, registry, getQuota, ob
       fail("NATIVE_RECEIPT_MISMATCH");
     }
     const observed = receiptFor(native);
+    if (action.message && action.messageHash) observed.dispatch = { instruction: action.message, hash: action.messageHash };
     if (!failures.has(native.stage) && native.stage !== "completed") {
       runtime.observeNative(run.id, action.organizationTaskId, { ...observed, stage: native.stage,
         reason: native.supervisionStoppedAt ? "SUPERVISION_STOPPED" : null });

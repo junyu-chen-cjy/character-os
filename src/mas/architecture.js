@@ -1,0 +1,296 @@
+"use strict";
+
+const { fail, boundedString, find, subset } = require("./domain");
+const { fields, one, integer, flag, key, agentSpec, driverSpec, projectPolicy, projectIssues, capabilities, resolveTools } = require("./agent-spec");
+const { digest } = require("../agent-integration/dispatch-authorization");
+
+const relations = ["owns", "manages", "delegates", "communicates"];
+const relation = (type, from, to, extra) => ({ type, from, to, ...extra });
+
+function template(input) {
+  fields(input, ["schemaVersion", "id", "version", "bindings", "edges"]);
+  if (!Array.isArray(input.bindings) || !input.bindings.length || input.bindings.length > 16
+    || !Array.isArray(input.edges) || input.edges.length > 512) fail("INVALID_TEMPLATE");
+  const bindings = input.bindings.map(b => {
+    fields(b, ["key", "specId", "version", "optional"]);
+    return { key: key(b.key), specId: key(b.specId), version: integer(b.version, 1e9, 1), optional: flag(b.optional) };
+  });
+  const keys = bindings.map(b => b.key);
+  if (new Set(keys).size !== keys.length) fail("DUPLICATE_BINDING");
+  const edges = input.edges.map(edge => {
+    fields(edge, ["type", "from", "to"]);
+    if (edge.from === edge.to) fail("INVALID_LINK");
+    return relation(one(edge.type, relations), one(edge.from, keys), one(edge.to, keys));
+  });
+  if (new Set(edges.map(digest)).size !== edges.length) fail("DUPLICATE_EDGE");
+  for (const type of ["owns", "manages"]) {
+    for (const start of keys) {
+      const seen = new Set();
+      let target = start;
+      while (target) {
+        if (seen.has(target)) fail("TOPOLOGY_CYCLE");
+        seen.add(target);
+        const parents = edges.filter(e => e.type === type && e.to === target);
+        if (parents.length > 1) fail("MULTIPLE_PARENTS");
+        target = parents[0]?.from;
+      }
+    }
+  }
+  return { id: key(input.id), version: integer(input.version ?? 1, 1e9, 1),
+    schemaVersion: one(input.schemaVersion ?? 1, [1]), bindings, edges };
+}
+
+function allowed(plan, type, from, to) {
+  return plan.edges.some(e => e.type === type && e.from === from && e.to === to);
+}
+
+function compile(store, project, ref) {
+  if (ref === undefined || ref?.mode === "automatic") {
+    if (ref !== undefined) fields(ref, ["mode"]);
+    return { schemaVersion: 1, mode: "automatic", bindings: [], edges: [] };
+  }
+  fields(ref, ["id", "version", "mode", "omit"]);
+  const mode = one(ref.mode, ["template", "manual"]);
+  const saved = store.lookup(project, "template", key(ref.id), integer(ref.version, 1e9, 1));
+  if (!saved) fail("UNKNOWN_TEMPLATE");
+  const omitted = subset(ref.omit ?? [], saved.bindings.filter(b => b.optional && mode === "template").map(b => b.key));
+  const bindings = saved.bindings.filter(b => !omitted.includes(b.key)).map(binding => {
+    const spec = store.lookup(project, "role", binding.specId, binding.version);
+    if (!spec) fail("UNKNOWN_ROLE");
+    return { ...binding, spec };
+  });
+  if (!bindings.length) fail("EMPTY_PLAN");
+  if (saved.edges.some(e => e.type === "owns" && omitted.includes(e.from) && !omitted.includes(e.to))) fail("MISSING_OWNER");
+  return { ...saved, mode, bindings, edges: saved.edges.filter(e => !omitted.includes(e.from) && !omitted.includes(e.to)) };
+}
+
+function issues(plan, registry, discover, { projectPolicy: policyScope = projectPolicy(), permissions, model, preview } = {}) {
+  const problems = [];
+  const report = (binding, code) => problems.push({ binding, code });
+  for (const b of plan.bindings) {
+    const s = b.spec;
+    for (const code of projectIssues(s, policyScope, discover(s.driver))) report(b.key, code);
+    if (permissions && s.permissionPolicy.grants.some(g => !permissions.includes(g))) report(b.key, "PERMISSION_SCOPE");
+    if (model && s.driver.kind === "api" && ["profileId", "model", "effort"].some(k =>
+      s.driver[k] != null && s.driver[k] !== (model[k] ?? ""))) report(b.key, "PROFILE_CHANGED");
+    const owned = plan.edges.filter(e => e.type === "owns" && e.from === b.key);
+    const policy = s.delegationPolicy;
+    if (owned.length && (!policy.allowManagedSubagents || !s.permissionPolicy.grants.includes("spawn"))) report(b.key, "MANAGED_DENIED");
+    if (owned.length > policy.maxDirect) report(b.key, "DIRECT_LIMIT");
+    for (const e of plan.edges.filter(e => e.from === b.key)) {
+      const peer = plan.bindings.find(other => other.key === e.to).spec;
+      if (e.type === "delegates") {
+        if (!s.permissionPolicy.grants.includes("delegate")) report(b.key, "DELEGATION_DENIED");
+        const owner = plan.edges.find(edge => edge.type === "owns" && edge.to === b.key);
+        if (owner && !plan.bindings.find(binding => binding.key === owner.from).spec.delegationPolicy.allowRedelegation) {
+          report(b.key, "REDELEGATION_DENIED");
+        }
+      }
+      if (e.type === "communicates" && (!s.permissionPolicy.grants.includes("communicate")
+        || !s.communicationPolicy.layers.includes(peer.layer) || !peer.communicationPolicy.layers.includes(s.layer)
+        || !peer.contextPolicy.inbox || !s.communicationPolicy.send.some(t => peer.communicationPolicy.receive.includes(t)))) report(b.key, "COMMUNICATION_DENIED");
+      if (e.type !== "owns") continue;
+      if (!policy.roles.includes(peer.id) || !policy.drivers.includes(peer.driver.kind)) report(b.key, "CHILD_SCOPE");
+      if (peer.permissionPolicy.grants.some(g => !policy.permissionCeiling.includes(g))) report(e.to, "PERMISSION_SCOPE");
+      if (!policy.allowRedelegation && peer.delegationPolicy.allowManagedSubagents) report(e.to, "REDELEGATION_DENIED");
+    }
+    let owner = b;
+    let depth = 0;
+    let inherited;
+    for (;;) {
+      const edge = plan.edges.find(e => e.type === "owns" && e.to === owner.key);
+      if (!edge) break;
+      owner = plan.bindings.find(other => other.key === edge.from);
+      const p = owner.spec.delegationPolicy;
+      if (++depth > p.maxDepth) report(b.key, "MANAGED_DEPTH");
+      const ownerTools = resolveTools(owner.spec, registry, owner.spec.permissionPolicy.grants, inherited);
+      inherited = p.inheritTools.filter(id => ownerTools.effective.includes(id));
+    }
+    const grants = s.permissionPolicy.grants.filter(g => !permissions || permissions.includes(g));
+    const resolved = resolveTools(s, registry, grants, inherited);
+    if (preview) preview.push({ binding: b.key, tools: resolved });
+    if (resolved.unavailable.length) report(b.key, "TOOL_UNAVAILABLE");
+  }
+  return problems;
+}
+
+function graph(kind, plan, run, events = []) {
+  const live = kind === "live";
+  const nodes = new Map();
+  const edges = [];
+  const node = (id, type, info = {}) => nodes.set(id, { ...info, id, type });
+  const link = (type, from, to, extra) => edges.push(relation(type, from, to, extra));
+  const actors = live ? run.agents.map(a => ({ id: "agent:" + a.id, key: a.binding?.key,
+    spec: run.specs?.find(s => s.id === a.binding?.specId && s.version === a.binding?.version), instance: a }))
+    : plan.bindings.map(b => ({ ...b, id: "binding:" + b.key }));
+  for (const { id, key, spec, instance } of actors) {
+    node(id, live ? "instance" : "binding", { key, specId: spec?.id, version: spec?.version, identity: spec?.identity,
+      ...(live ? { state: instance.state, definitionId: instance.definitionId } : {}) });
+    if (!spec) continue;
+    const driver = "driver:" + digest(spec.driver);
+    node("layer:" + spec.layer, "layer", { layer: spec.layer });
+    link("layer", id, "layer:" + spec.layer);
+    node(driver, "driver", { driver: spec.driver });
+    link("driver", id, driver);
+    const selection = live && spec.driver.kind === "api" ? run.model : spec.driver;
+    if (selection.model) {
+      const model = { profileId: selection.profileId, name: selection.model, effort: selection.effort };
+      node("model:" + digest(model), "model", model);
+      link("model", id, "model:" + digest(model));
+    }
+    for (const tool of spec.toolBindings) {
+      node("tool:" + tool, "tool", { name: tool });
+      link("tool", id, "tool:" + tool, { state: !live ? "desired" : instance.binding.tools.effective.includes(tool) ? "effective" : "unavailable" });
+    }
+  }
+  if (!live) {
+    for (const e of plan.edges) link(e.type, "binding:" + e.from, "binding:" + e.to);
+  } else {
+    for (const [type, rows] of [["owns", run.topology.ownership], ["manages", run.topology.management],
+      ["communicates", run.topology.communication]]) {
+      for (const e of rows ?? []) link(type, "agent:" + e.from, "agent:" + e.to);
+    }
+    for (const task of run.graph.tasks) {
+      const id = "task:" + task.id;
+      node(id, "task", { state: task.state, name: redact(task.name), version: task.assignment?.version });
+      link("assigned", id, "agent:" + task.agentId);
+      if (task.assignment?.dispatcher && task.assignment.dispatcher !== task.agentId) link("delegates", "agent:" + task.assignment.dispatcher, "agent:" + task.agentId, { taskId: task.id });
+      for (const dep of task.dependsOn) link("depends-on", id, "task:" + dep);
+      if (task.native?.turnId && task.native.sessionId) {
+        const ref = nativeReference(task);
+        node("native:" + task.id, "native-run", ref);
+        link("native-run", id, "native:" + task.id);
+      }
+    }
+    for (const m of run.messages) for (const to of m.recipients) link("message", "agent:" + m.sender, "agent:" + to, { messageId: m.id });
+  }
+  return { schemaVersion: 1, kind, mode: plan.mode, templateId: plan.id ?? null, templateVersion: plan.version ?? null,
+    version: live ? run.sequence : plan.version, nodes: [...nodes.values()], edges,
+    history: events.filter(e => /^(agent\.|topology\.|task\.(created|replanned|reassigned|replaced)|native\.observed|message\.sent)/.test(e.type))
+      .map(({ reason, receipt, native, name, ...event }) => ({ ...event, ...(name ? { name: redact(name) } : {}) })) };
+}
+
+function nativeReference(task) {
+  const n = task.native;
+  return { providerId: n.client, sessionId: n.sessionId, runId: n.turnId, nativeTaskId: n.taskId,
+    parentRef: null, childRefs: null, internalTeam: "unobservable", instanceId: task.agentId, taskId: task.id,
+    status: n.stage, source: n.transport, createdAt: n.observed?.startedAt ?? null, completedAt: n.observed?.endedAt ?? null,
+    capabilities: capabilities({ kind: "native", provider: n.client }).features };
+}
+
+function architectureService(store, registry, discover, control) {
+  return project => {
+    boundedString(project, 1024);
+    const contracts = { role: agentSpec, template };
+    const read = (kind, id, version) => store.lookup(project, one(kind, Object.keys(contracts)), key(id), version);
+    function save(kind, value, expected = 0) {
+      one(kind, Object.keys(contracts));
+      const normalized = contracts[kind]({ ...value, version: integer(expected, 1e9) + 1 });
+      if (kind === "template" && normalized.bindings.some(b => !read("role", b.specId, b.version))) fail("UNKNOWN_ROLE");
+      return store.save(project, kind, normalized.id, expected, normalized);
+    }
+    function snapshot(id) {
+      const view = store.snapshot(id);
+      if (view.run.projectId !== project) fail("PERMISSION_SCOPE");
+      return view;
+    }
+    return {
+      read, save, list: (kind, layer) => store.list(project, one(kind, Object.keys(contracts))).filter(s => !layer || s.layer === layer),
+      remove: (kind, id, expected) => store.save(project, one(kind, Object.keys(contracts)), key(id), integer(expected, 1e9, 1), null),
+      copy(kind, id, to) {
+        const value = read(kind, id);
+        if (!value) fail("UNKNOWN_REFERENCE");
+        return save(kind, { ...value, id: to });
+      },
+      exportConfig(kind, id, version) {
+        const value = read(kind, id, version);
+        if (!value) fail("UNKNOWN_REFERENCE");
+        return JSON.stringify(value);
+      },
+      importConfig(kind, serialized, expected = 0) {
+        return save(kind, JSON.parse(boundedString(serialized, 512000)), expected);
+      },
+      tools: () => structuredClone(registry),
+      capabilities(input) {
+        const driver = driverSpec(input);
+        return capabilities(driver, discover(driver));
+      },
+      validate(ref, { policy, permissions, model } = {}) {
+        return issues(compile(store, project, ref), registry, discover, { projectPolicy: projectPolicy(policy), permissions, model });
+      },
+      preview(ref, { policy, permissions, model } = {}) {
+        const plan = compile(store, project, ref);
+        const bindings = [];
+        const problems = issues(plan, registry, discover, { projectPolicy: projectPolicy(policy), permissions, model, preview: bindings });
+        return { graph: graph("planned", plan), bindings, problems };
+      },
+      graph(ref, kind) {
+        if (kind === "live") {
+          const { run, events } = snapshot(ref);
+          return graph(kind, run.architecture ?? {}, run, events);
+        }
+        one(kind, ["template", "planned"]);
+        if (kind === "planned" && typeof ref === "string") {
+          const { run } = snapshot(ref);
+          if (!run.architecture) fail("UNKNOWN_TEMPLATE");
+          return graph(kind, run.architecture);
+        }
+        return graph(kind, compile(store, project, kind === "template" ? { id: ref.id, version: ref.version, mode: "manual" } : ref));
+      },
+      inspect(id, options) {
+        const { run, events } = snapshot(id);
+        return inspect(run, events, options);
+      },
+      control(id, action) { snapshot(id); return control(id, action); },
+    };
+  };
+}
+
+function inspect(run, events, { content = false, after = 0 } = {}) {
+  flag(content);
+  integer(after, Number.MAX_SAFE_INTEGER);
+  const specFor = id => {
+    const b = find(run.agents, id).binding;
+    return b && run.specs.find(s => s.id === b.specId && s.version === b.version);
+  };
+  const decisions = events.filter(e => e.type === "organization.decision");
+  const tasks = run.graph.tasks.map(t => ({
+    taskId: t.id, name: t.name, state: t.state, kind: t.kind, failure: t.failure,
+    recipient: t.agentId, dependsOn: t.dependsOn, outputs: t.outputRefs, assignment: t.assignment ?? null,
+    dispatch: t.dispatch ?? null, native: t.native?.turnId && t.native.sessionId ? nativeReference(t) : null,
+  }));
+  const messages = run.messages.map(m => {
+    const consumers = m.consumed.map(c => c.taskId);
+    return { id: m.id, projectId: run.projectId, taskId: m.taskId, sender: m.sender, senderLayer: specFor(m.sender)?.layer,
+      recipients: m.recipients.map(id => ({ id, layer: specFor(id)?.layer, consumed: m.consumed.some(c => c.agentId === id) })),
+      addressing: m.addressing, at: m.at, type: m.type, replyTo: m.replyTo, refs: m.refs,
+      source: find(run.graph.tasks, m.taskId).dispatch?.attemptId ?? m.taskId,
+      status: !consumers.length ? "pending" : consumers.length === m.recipients.length ? "consumed" : "partial",
+      consumers, body: content ? m.body : undefined, contentRef: digest(m.body),
+      tasks: tasks.filter(t => consumers.includes(t.assignment?.causedBy)).map(t => t.taskId),
+      decisions: decisions.filter(e => consumers.includes(e.taskId)).map(e => e.sequence),
+      decisionRefs: run.blackboard.filter(e => e.type === "decision" && consumers.includes(e.taskId)).map(e => e.id),
+      published: run.blackboard.filter(e => consumers.includes(e.taskId)).map(e => e.id) };
+  });
+  const view = { schemaVersion: 1, runId: run.id, projectId: run.projectId, state: run.state, failure: run.failure,
+    usage: run.usage, budget: run.budget, cursor: run.sequence, graph: graph("live", run.architecture ?? {}, run, events),
+    policy: run.projectPolicy, specs: run.specs?.map(({ systemInstructions, ...s }) =>
+      content ? { ...s, systemInstructions } : s),
+    instances: run.agents.map(a => ({ id: a.id, binding: a.binding, state: a.state, spent: a.spent })),
+    tasks, messages, resultRef: run.resultRef,
+    results: run.blackboard.map(({ id, type, authorId, taskId, verification, refs, body, current }) =>
+      ({ id, type, authorId, taskId, verification, refs, current: current !== false, body: content ? body : undefined })),
+    events: events.filter(e => e.sequence > after).map(({ sequence, type, at, agentId, taskId, messageId }) =>
+      ({ sequence, type, at, agentId, taskId, messageId })) };
+  // Only project task metadata and explicitly selected content. Private workspaces stay in the runtime.
+  return JSON.parse(JSON.stringify(view, (k, v) => {
+    if (!content && ["instruction", "nativeInstruction", "system", "objective", "goal", "constraints", "criteria", "reason"].includes(k)) return undefined;
+    return typeof v === "string" ? redact(v) : v;
+  }));
+}
+
+function redact(value) {
+  return value.replace(/(?:\b(?:sk-|ghp_|github_pat_)[\w-]{12,}|\bBearer\s+\S+|\b(?:api[_-]?key|password|access[_-]?token|secret)\s*[:=]\s*\S+|-----BEGIN [\w ]*PRIVATE KEY-----[\s\S]*)/gi, "[redacted]");
+}
+
+module.exports = { compile, issues, allowed, architectureService, redact };

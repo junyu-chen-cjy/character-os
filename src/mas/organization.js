@@ -152,7 +152,7 @@ const organizationRecipe = {
   start(api, input) {
     const scope = normalizeScope(input);
     api.organization(scope);
-    const rootId = api.spawn({ definition: { role: "Root Orchestrator" }, goal: scope.objective });
+    const rootId = api.spawn({ layer: "L1", definition: { role: "Root Orchestrator" }, goal: scope.objective });
     if (scope.standalone || scope.deliberation?.stage === "before-plan") {
       return society.startSession(api, rootId, scope, [], 0, false);
     }

@@ -3,7 +3,8 @@
 const { randomUUID } = require("node:crypto");
 
 const MODES = ["single-agent", "independent-ensemble", "centralized", "hierarchical", "decentralized-debate", "hybrid"];
-const MESSAGE_TYPES = ["task-request", "information-request", "task-response", "result", "evidence", "state", "critique"];
+const MESSAGE_TYPES = ["task-request", "information-request", "task-response", "result", "evidence", "state", "critique",
+  "resource-request", "replan-request", "audit-finding", "rework-request", "decision", "cancel", "terminate", "challenge", "rebuttal"];
 const ENTRY_TYPES = ["task-state", "finding", "hypothesis", "evidence", "observation", "decision", "result", "artifact"];
 const CLAIMS = ["fact", "inference", "hypothesis", "refuted"];
 const VERIFICATIONS = ["unverified", "verified", "rejected"];
@@ -131,7 +132,7 @@ function addTask(run, spec, emit, parent = null) {
     ...(run.organization ? { context: structuredClone(spec.context ?? {}), required: spec.required !== false,
       priority: Number.isInteger(spec.priority) && spec.priority >= 0 && spec.priority <= 3 ? spec.priority : 0,
       waitForSettlement: spec.waitForSettlement === true,
-      ...(native ? { native: { ...spec.native, client: definition.client, stage: "not-requested" } } : {}) } : {}),
+      ...(native ? { native: { paths: spec.native.paths, purpose: spec.native.purpose, client: definition.client, stage: "not-requested" } } : {}) } : {}),
   };
   if (task.inboxFrom.length > 12) fail("INBOX_SCOPE");
   for (const sender of task.inboxFrom) find(run.agents, sender);
@@ -224,6 +225,6 @@ function publish(run, task, spec, emit, at, verified = false) {
 }
 
 module.exports = {
-  MODES, TERMINAL, fail, boundedString, budget, find, subset, agentDefinition, spawn, validateGraph, addTask, taskMeta,
+  MODES, TERMINAL, MESSAGE_TYPES, MAX, fail, boundedString, budget, find, subset, agentDefinition, spawn, validateGraph, addTask, taskMeta,
   permitLink, inbox, send, publish, remainingAllocation,
 };

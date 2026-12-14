@@ -1,5 +1,14 @@
 # Character OS · 开发交接
 
+## MAS Phase 4 · 统一智能体规格和架构合同
+
+**最高产品标准**是用户在手机只发一句目标，系统在授权范围内自选协作架构、角色、模型与工具，完成多轮制作、独立审计、返工、客观复验并交付成果、证据与报告。只有必要授权、重大决策或真实阻塞需要用户介入。Architecture 将与 Chat、Workspace、Memory、Settings 并列，所有用户配置、检查与控制最终必须可以通过正式前端完成，无需手写文件或运行 CLI。集中建设三层混合 MAS，暂停多设备、统一账号、跨设备记忆同步、原创角色及其他非核心功能。见[长期路线](docs/project/character-os-roadmap.md)。
+
+- 从 `72d45d0f` 接续 `feature/character-mas-runtime-v1`。先读[架构合同、接口和复现说明](docs/project/mas-runtime-phase-4.md)及[真实验收 Trace](docs/project/mas-phase-4-architecture.trace.json)。入口为 `createMasRuntime(...).architecture(projectId)`。新增 SQLite 版本表，运行固定规格与授权。旧记录可读，原 Organization 和 Society 动态角色走同一绑定、上下文和准入检查。
+- 真实 API 正例使用既有 `deepseek-chat`，供应商回报 `deepseek-flash`。5 个实例、8 个任务、6 次模型调用、2,070 Token、4 条消息。L1 委派给已有 L2，L2 创建同层子代理并向独立同事询证，L3 从合成原始记录复算 30 − 19 = 11。另一次明确诱发的受控请求使用真实 API 176 Token，收到 `MANAGED_DENIED`，实例数保持 1。转发、递归、并发预算和原生回执使用受控测试。109 项定向测试通过。
+- 当前内部业务接口可供前端接线，未修改正式 UI、普通聊天或 VPS。Manual 严格固定，Template 只支持省略明确可选的角色。Automatic 沿用现有策略。每次运行仍固定一个 API 档案。未新派发 Codex 或 Antigravity。厂商内部团队不可观测，不能保证禁用原生子代理或硬只读。Programmable 暂无已验证执行适配器。
+- 下一步为 Native Agent Provider，优先验证精确会话、生命周期事件和可强制控制项，Antigravity 留待同项目获准会话。再按长期路线推进程序化接入、API 深化、工具、混合运行时、自适应、正式前端、自主项目、长时可靠性和手机真机验收。
+
 ## MAS Phase 3 · Society Engine 与独立审计
 
 **最高验收标准**是用户在手机上只发一句自然语言目标。系统理解目标与约束、评估复杂度、自选单智能体或多智能体、动态建组并迭代下属指令，调度已批准模型及 Codex、Antigravity 完成研究、规划、设计与制作，多轮独立审计、自主返工、客观复验后向手机交付成果、证据和报告。只在必要授权、重大决策或真实阻塞时请用户介入。见 [长期架构原则](docs/project/character-os-roadmap.md)。
@@ -7,7 +16,7 @@
 - 从 `7d3386e0` 接续 `feature/character-mas-runtime-v1`。在 Organization 原任务图内实现 `createDeliberation` 与 `createOrganization(runtime, options)` 的前置咨询、交付后审计和返工衔接，沿用既有预算、消息、Blackboard、项目授权与原生监督。[架构、复现及 Phase 4 接口](docs/project/mas-runtime-phase-3.md)
 - [独立判断](docs/project/mas-phase-3-debate.trace.json) 的三名真实参与者起初分别选 B、A、C，交换了两次质疑和一次反例。复算 A/B/C 为 9/10/8，最终选择 C。[错误共识](docs/project/mas-phase-3-consensus.trace.json) 使用明确注入的错误证明，三人看到规范化后的重复键后全部改判。
 - 用户指定的测试项目中，[可用性首试](docs/project/mas-phase-3-availability.trace.json) 在一个 Codex 回合内自行修正，审计失败，保留作负例。[错误预算闭环](docs/project/mas-phase-3-hybrid.trace.json) 一次批准、两次真实 Codex 完成回执。两名审计者发现负值被截断，对应修复值却分歧为 −60 和 −40。程序核定 −60。首次修复计划和首组修后复验的回复未通过校验，在原批准内分别恢复认知步骤，未重发原生任务。两名新审计者和确定性检查通过。Antigravity 在线，无同项目可批准会话，未派发。
-- 94 项定向测试通过。内部实验入口保留，未改普通聊天、移动端、正式安装包及 VPS。Phase 4 接续全局架构选择与同题成本评估，优先核对验证前的预测、审计漏报与误报，保留失败样本。原生 Antigravity 仍需精确会话验收。
+- 94 项定向测试通过。内部实验入口保留，未改普通聊天、移动端、正式安装包及 VPS。全局架构选择与同题成本评估移至后续 Adaptive Architecture，保留失败样本。原生 Antigravity 仍需精确会话验收。
 
 ## MAS Phase 2 · 层级自治与原生动态返工
 

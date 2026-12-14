@@ -148,6 +148,15 @@ test("native acknowledgement does not satisfy dependencies; correlated file resu
   assert.ok(result.blackboard.some(entry => entry.verification === "rejected"));
   assert.ok(result.blackboard.some(entry => entry.verification === "verified" && entry.id === result.resultRef));
   assert.deepEqual(result.tasks.filter(task => task.kind === "native").map(task => task.native.taskId), nativeTasks);
+  const view = runtime.architecture(projectId).inspect(id, { content: true });
+  const refs = view.graph.nodes.filter(n => n.type === "native-run");
+  assert.deepEqual(refs.map(n => n.nativeTaskId), nativeTasks);
+  assert.ok(refs.every(n => n.childRefs === null && n.internalTeam === "unobservable" && n.parentRef === null));
+  const revision = view.tasks.find(t => t.native?.runId === "revision-turn");
+  assert.equal(revision.dispatch.reportedModel, "native-fixture");
+  assert.equal(digest(revision.dispatch.nativeInstruction), revision.dispatch.nativeInstructionHash);
+  assert.match(revision.dispatch.nativeInstruction, /Current step within the above authority/);
+  assert.equal(runtime.architecture(projectId).inspect(id).tasks.find(t => t.native).dispatch.nativeInstruction, undefined);
 });
 
 test("paused organization consumes a real terminal only on resume and keeps supervision separate", async t => {
