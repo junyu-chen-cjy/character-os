@@ -7,10 +7,10 @@ Location: `design/architecture-studio/`
 Serve statically from the repository root (or open `index.html` directly):
 
 ```bash
-python3 -m http.server 4190 --directory design/architecture-studio
+python3 -m http.server 4190 --bind 127.0.0.1 --directory design/architecture-studio
 ```
 
-Open: `http://localhost:4190/` (default lands on `Overview`; click **Atlas Research** or visit `http://localhost:4190/#/canvas/atlas` to enter the live Studio Canvas).
+Use the existing preview if port 4190 is already serving this folder. Open the [overview](http://127.0.0.1:4190/), [简体中文画布](http://127.0.0.1:4190/?lang=zh#/canvas/atlas) or [English canvas](http://127.0.0.1:4190/?lang=en#/canvas/atlas). These pages use local mock data.
 
 ### Deep-Link & Review Parameters
 
@@ -23,6 +23,7 @@ Open: `http://localhost:4190/` (default lands on `Overview`; click **Atlas Resea
   - `#/library` — Global Role Library (`Roles`, `Tools`, `Models`)
   - `#/lab` — Architecture Templates & Research Ablation Experiments
 - **Query flags**:
+  - `?lang=zh` or `?lang=zh-CN` for Simplified Chinese, `?lang=en` for English. Place query flags before the hash.
   - `?theme=light` or `?theme=dark`
   - `?window=standalone` — Standalone macOS window chrome (hides the 5-module rail)
   - `?layout=free&flyout=1#/canvas/atlas` — Free cluster topology with Role Library drawer open
@@ -38,6 +39,7 @@ Open: `http://localhost:4190/` (default lands on `Overview`; click **Atlas Resea
 | `styles.css` | App shell (5-module rail + collapsible Architecture sidebar + standalone window mode), toolbar, segmented controls, tables, sheets, and non-canvas views (`Overview`, `Role Library`, `Templates & Lab`, `Runs`). |
 | `canvas.css` | Studio workspace layout: contextual status bar, interactive dot-grid canvas, L1–L3 swimlanes, role & subagent node cards, semantic SVG edge styles, floating tools/legend/minimap, NL diff bar, bottom dock, and right inspector. |
 | `icons.js` | Crisp 24px-grid inline SVG icon set (`I(name, size)`). |
+| `i18n.js` | Shared English and Simplified Chinese dictionaries, locale resolution, interpolation and mock-data localization. |
 | `mock-data.js` | Prototype view-model contract: Drivers, Layers, Models, Tools, reusable Library Roles, 3 representative Projects (`Atlas Research`, `Pulse Launch`, `Nimbus Refactor`), per-driver Control Boundary matrix, Templates, and Experiment matrix. |
 | `app.js` | Hash router, shell chrome, Project Switcher popover, macOS creation/editing sheets (`New project`, `New/Edit role`, `Template preview`), and list-first secondary views. |
 | `canvas.js` | Imperative pan/zoom/fit canvas engine, `Layers ↔ Free` animated layout morphing, two-tier focus spotlighting, interactive `Connect` mode, Role Library drag/add drawer, 3-intent NL architecture diff preview (`⌘K`), 5-tab Role/Edge/Project Inspector, Comms stream, and historical Replay scrubber. |
@@ -91,3 +93,13 @@ Instead of scattering 12 features into 12 separate pages or cramming everything 
 - Wire **Native Session Deep-Link** (`opennative`) to Character OS terminal/IDE focus & session launcher (`app`, `projectPath`, `sessionId`).
 - Connect **Pending Live Edits** (`CV.pending`) to the runtime’s turn/step checkpoint barrier so mid-run topology, model, permission, and budget edits commit atomically as new architecture revisions.
 - Expand `.handoff` placeholders in `Role Library → Tools / Models`, `Runs → Compare`, and `Templates & Lab → Experiments` into live MCP discovery, provider health telemetry, and batch ablation runners.
+
+## 6. Internationalization contract
+
+**All new Character OS interfaces must ship with Simplified Chinese and English together.** Use shared dictionary keys from the first implementation, including tooltips, accessible names, empty states, dialogs and validation feedback. Keep locale selection separate from model, project and agent settings.
+
+- The toolbar’s **中 / EN** button switches immediately. On load, a valid preview query takes priority over the saved `as-lang` preference. Without either, Chinese browser locales select Simplified Chinese and other locales select English. A manual switch saves the choice and updates an existing query without losing the route or other flags. Opening a preview link alone does not change the saved choice. Storage access is optional.
+- Load `i18n.js` before mock data and views. `CO.t(key, vars)` resolves the active dictionary, then English, then the key. Keep placeholders identical in both languages. Format whole messages and escape user values at HTML boundaries. Preserve product names, model IDs, paths, tool commands and user-authored text.
+- `CO.syncLocaleData()` refreshes built-in fixtures by stable IDs, document language and title. `CO.onLangChange` redraws the shell and active view. `Canvas.refreshLocale()` keeps the graph mounted, including its camera, selection, replay position, draft inputs and proposed changes. Resolve generated edits when displayed. In production, persist event keys and arguments rather than localized labels or prototype callbacks.
+- Keep node geometry stable. Allow two lines for role subtitles and wrap communication text, experiment descriptions and run notes. Size toolbar and legend controls against the available panel width. Verify both languages with the inspector open and the sidebar expanded or collapsed.
+- Review covered the overview, three canvas states, inspector tabs, communication and replay, role library, templates, experiments, runs and creation dialogs in isolated Chromium. Recheck dictionary key and placeholder parity whenever copy changes.
