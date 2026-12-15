@@ -1,4 +1,5 @@
 /* Connected surfaces use the same geometry, type and state tokens as the design. */
+.app[data-window="standalone"] .rail{visibility:hidden}
 button:disabled{cursor:not-allowed;opacity:.48}
 .side .projects{overflow:auto;flex:1}
 .projects .proj,.projects .nav{width:100%}
@@ -36,4 +37,21 @@ pre{margin:5px 0;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-wo
 .node{text-align:left;touch-action:none}
 .node .n-name{display:block}
 .board>svg{position:absolute;inset:0;pointer-events:none}
+/* Neutral monochrome studio token overrides */
+:root,[data-theme="light"]{
+  --accent:#16171a;
+  --accent-hover:#2b2d33;
+  --accent-soft:rgba(20,21,24,0.08);
+  --accent-line:rgba(20,21,24,0.22);
+  --accent-fg:#ffffff;
+}
+[data-theme="dark"]{
+  --accent:#ededf0;
+  --accent-hover:#ffffff;
+  --accent-soft:rgba(237,237,240,0.11);
+  --accent-line:rgba(237,237,240,0.28);
+  --accent-fg:#0e0f12;
+}
+.btn.primary{color:var(--accent-fg);background:var(--accent);border-color:var(--accent)}
+.btn.primary:hover{background:var(--accent-hover);border-color:var(--accent-hover)}
 @media(max-width:1150px){.app{--side-w:175px;--insp-w:294px}.toolbar{gap:6px}}

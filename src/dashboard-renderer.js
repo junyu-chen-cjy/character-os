@@ -4208,6 +4208,20 @@ async function init() {
       }
     });
   }
+  if (typeof window.dashboardAPI.onWorkbenchMode === "function") {
+    window.dashboardAPI.onWorkbenchMode((payload) => {
+      if (!payload || typeof payload !== "object") return;
+      document.documentElement.dataset.workbench = payload.embedded ? "embedded" : "standalone";
+      document.documentElement.dataset.workbenchModule = typeof payload.module === "string" ? payload.module : "";
+    });
+  }
+  if (typeof window.dashboardAPI.onThemeChange === "function") {
+    window.dashboardAPI.onThemeChange((payload) => {
+      if (payload && (payload.theme === "light" || payload.theme === "dark")) {
+        document.documentElement.dataset.theme = payload.theme;
+      }
+    });
+  }
   window.dashboardAPI.onSessionSnapshot((nextSnapshot) => {
     const hadKimiQuota = snapshotHasKimiQuota(snapshot);
     const previousSessionKey = liveSessionKey(snapshot);
@@ -4381,6 +4395,16 @@ function initQuickMode() {
   }
 }
 
-init().catch((err) => {
+if (window.dashboardAPI?.memoryOnly) {
+  document.documentElement.dataset.workbenchModule = "memory";
+  document.getElementById("wsBody").dataset.view = "memory";
+  for (const child of document.querySelectorAll(".scroll > *")) child.hidden = child.id !== "wsMemoryPanel";
+  window.dashboardAPI.onEnvironment(({ lang, effectiveTheme }) => {
+    document.documentElement.lang = lang;
+    document.documentElement.dataset.theme = effectiveTheme;
+    document.getElementById("title").textContent = lang.startsWith("zh") ? "记忆" : "Memory";
+    window.workspaceMemory.show(true, lang);
+  });
+} else init().catch((err) => {
   contentEl.textContent = err && err.message ? err.message : String(err);
 });

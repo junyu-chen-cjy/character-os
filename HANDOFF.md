@@ -1,5 +1,16 @@
 # Character OS · 开发交接
 
+## Phase 9.1 · 统一主工作台
+
+2026-12-16，从 `96073fd1` 接续，分支 `feature/character-mas-runtime-v1`。本次只交付桌面工作台。Phase 8 的软件工厂、权限和中英双语原则继续有效。
+
+- 桌宠右键菜单、Mac Dock 或悬浮栏打开工作台、聊天或架构。桌宠轻量聊天保留。命令行入口为 `--open-workbench`、`--open-chat-studio` 和 `--open-architecture`。聊天、工作区、架构、记忆、设置平级，点击左栏切换。使用左下角弹出按钮、右键或 Option / Shift 点击模块可并排打开。关闭独立窗口或点击收回即归位。已弹出的模块通过直接快捷入口聚焦原窗口。
+- `src/main.js` 组装 `src/workbench-window.js` 和 `src/shell/`。BaseWindow 按需挂载并移动同一 WebContentsView，主窗口关闭时隐藏，退出时释放。工作区继续由 Dashboard 管理并兼容快捷选择。独立记忆视图复用 Dashboard 编辑器和 Memory Core，只开放六种记忆操作，校验来源、主帧与页面。设置仍使用原 IPC 与 Settings Controller。
+- `workbench-state.json` 保存窗口位置、当前模块、工作区子页和外观。首次继承 Chat Studio 的外观偏好，右键主题按钮跟随系统。语言走全局设置。会话、项目、记忆沿用原数据源，切换和弹出期间保留页面状态，重启不自动弹出窗口。
+- 隔离验收可运行 `./node_modules/.bin/electron scripts/verify-workbench-electron.cjs`。实际 Electron 页面、Chat Service 和临时 SQLite 架构项目通过切换、五模块弹出与收回、工作区与记忆并排、草稿、项目、筛选、设置页签、主题、双语、隐藏重开和悬浮栏按钮验证。桌宠外围服务、设置、工作区和记忆数据使用隔离夹具，无真实模型或外部执行调用。
+- 定向测试覆盖工作台状态迁移、记忆 IPC、Dock、悬浮栏、聊天、Dashboard 和设置等。四项旧失败均在 `96073fd1` 复现，涉及 Dashboard 的 macOS 焦点次数、额度源码断言、抽取函数缺少 wt 和菜单的旧客户端启动列表。未改动这些既有预期。
+- `npm run deploy:mac` 已部署至 `/Applications/Character OS.app`。原签名 Character OS Local Development 和指定要求保持不变。主程序与四个 Helper 验签通过，31 个运行文件打包后逐一核对通过，提交前只移除两个记忆脚本的末尾空行，模型配置摘要未变，历史文件存在，本地 23333 服务返回 HTTP 200。未开展 Phase 9.2。
+
 ## Phase 8 · Software Factory 与 Architecture 正式入口
 
 2026-12-15，自 `d5c517dc` 继续，仍在 `feature/character-mas-runtime-v1`。长期方向为 **Software Factory（软件工厂）**。一句话，得到一个成熟的软件。人类是最高权限的总工程师，默认全自动，必要时全可控。普通聊天继续单智能体，项目动作走共用控制接口。新增正式界面从第一版起共用简体中文和英文词典。

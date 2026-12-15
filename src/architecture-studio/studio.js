@@ -24,9 +24,37 @@
   const state = { view:"nav.overview", tab:"planned", layout:"lanes", selected:null, runId:null,
     dock:"dock.comms", open:true, zoom:1, positions:new Map(), linking:null };
   let data = {}, p, run, sequence = 0, drawing = false;
+  let hostEnv = {
+    embedded: new URLSearchParams(location.search).get("workbench") === "embedded",
+    managedByWorkbench: new URLSearchParams(location.search).get("workbench") === "embedded",
+  };
   const sheet = $("sheet");
-  const theme = () => document.documentElement.dataset.theme = localStorage.getItem("as-theme") ||
-    (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  const theme = () => {
+    const resolved = hostEnv.effectiveTheme || localStorage.getItem("as-theme") ||
+      (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    document.documentElement.dataset.theme = resolved;
+  };
+  function syncWorkbenchChrome() {
+    if ($("app")) {
+      $("app").dataset.window = hostEnv.managedByWorkbench ? "standalone" : "";
+    }
+  }
+  function applyHostEnv(env) {
+    if (!env || typeof env !== "object") return;
+    const previousMode = hostEnv.embedded;
+    const previousLang = CO.lang;
+    hostEnv = { ...hostEnv, ...env };
+    if (hostEnv.effectiveTheme) {
+      localStorage.setItem("as-theme", hostEnv.effectiveTheme);
+      document.documentElement.dataset.theme = hostEnv.effectiveTheme;
+    }
+    if (typeof hostEnv.lang === "string" && hostEnv.lang) {
+      const targetLang = hostEnv.lang.toLowerCase().startsWith("zh") ? "zh" : "en";
+      if (CO.lang !== targetLang) CO.setLang(targetLang);
+    }
+    syncWorkbenchChrome();
+    if (data?.projects && (previousMode !== hostEnv.embedded || previousLang !== CO.lang)) render();
+  }
   const isLive = () => state.tab === "live";
   const readOnly = () => !!state.runId || state.dock === "dock.replay";
   const plan = () => isLive() ? data.revision : p;
@@ -155,7 +183,7 @@
     const cv = state.view==="nav.canvas" && !!p;
     const draft = $("guide")?.dataset.target===state.selected ? $("guide").value : null;
     const scroll = $("cv") && [$("cv").scrollLeft,$("cv").scrollTop];
-    $("rail").innerHTML = icon("chat",t("mod.Chat"),"chat")+b("home","","","rb","arch",'aria-current="page"')+
+    $("rail").innerHTML = hostEnv.managedByWorkbench ? "" : icon("chat",t("mod.Chat"),"chat")+b("home","","","rb","arch",'aria-current="page"')+
       '<div class="sp"></div>'+icon("tutorial",t("tutorial"),"play")+icon("theme",t("theme"),"sun")+
       b("lang",CO.lang==="zh"?"EN":"中","","rb")+b("help","?","","rb");
     $("side").innerHTML = `<div class="side-head"><h2>${t("nav.arch")}</h2>${b("side","","","ib","sidebar")}</div>`+
@@ -165,10 +193,13 @@
       data.projects.map(x => b("project",x.name,x.id,"proj truncate "+(p?.id===x.id?"open":""),"arch",`title="${esc(x.name)}"`)+
         (cv && x.id===p.id ? `<div class="proj-sub open"><div>${b("tab",t("nav.canvas"),"planned","nav","arch")}${b("tab",t("nav.runs"),"live","nav","history")}</div></div>`:"")).join("")+
       '</div>'+b("tutorial",t("tutorial"),"","nav","play");
+    const standaloneTools = (hostEnv.managedByWorkbench && !hostEnv.embedded)
+      ? icon("theme",t("theme"),"sun") + b("lang",CO.lang==="zh"?"EN":"中","","btn sm") + b("dockback",CO.lang==="zh"?"收回主窗口":"Dock","","btn sm")
+      : "";
     $("toolbar").innerHTML = b("side","","","ib","sidebar") + `<b class="truncate">${esc(cv?p.name:t(state.view))}</b><span class="grow"></span>`+
       (cv ? segment("tab",["template","planned","live"],state.tab)+help("hMode")+'<span class="grow"></span>'+ (readOnly() ? t("history") :
         b("settings",t("mode."+p.mode),"","btn","template")+b("change",t("change"),"","btn","sparkle")+
-        b("add",t("tb.newRole"),"","btn primary","plus")) : b("new",t("nav.newProj"),"","btn primary","plus"));
+        b("add",t("tb.newRole"),"","btn primary","plus")) : help("hLayer")+b("new",t("nav.newProj"),"","btn primary","plus")) + standaloneTools;
     $("view").innerHTML = cv ? canvas() : page();
     if (draft && $("guide")) $("guide").value = draft;
     if (scroll && $("cv")) $("cv").scrollTo(...scroll);
@@ -327,8 +358,21 @@
       case "tutorial": return call("tutorial",{lang:CO.lang});
       case "chat": return call("chat");
       case "help": return modal(t("help"),[...new Set([arg,"hLayer","hMode","hDriver","hRole","hTools","hGraph"].filter(Boolean))].map(k=>note(t(k))).join(""));
-      case "theme": localStorage.setItem("as-theme",document.documentElement.dataset.theme==="dark"?"light":"dark");return theme();
-      case "lang": CO.setLang();break;
+      case "theme": {
+        const nextTheme = document.documentElement.dataset.theme==="dark"?"light":"dark";
+        localStorage.setItem("as-theme", nextTheme);
+        hostEnv.effectiveTheme = nextTheme;
+        theme();
+        void architecture.command("set-theme", { theme: nextTheme });
+        return;
+      }
+      case "lang": {
+        const nextLang = CO.lang === "zh" ? "en" : "zh";
+        CO.setLang(nextLang);
+        void architecture.command("set-lang", { lang: nextLang });
+        break;
+      }
+      case "dockback": return call("dock-back");
       case "side": $("app").dataset.side=$("app").dataset.side==="closed"?"open":"closed";return;
       case "home": case "page": state.view=arg||"nav.overview";return refresh();
       case "new": return modal(t("nav.newProj"),field("name","name","","required maxlength=90")+check("choose",t("folder"),false),async f=>{
@@ -405,7 +449,11 @@
     };
     node.onlostpointercapture=()=>{ drawing=false;node.onpointermove=null; };
   });
-  CO.syncLocaleData(); theme();
+  CO.syncLocaleData(); syncWorkbenchChrome(); theme();
+  if (typeof architecture?.onEnv === "function") {
+    architecture.onEnv(applyHostEnv);
+  }
+  architecture?.command?.("env").then(res => { if (res?.value) applyHostEnv(res.value); }).catch(() => {});
   handle(()=>refresh())();
   setInterval(handle(async()=>{
     if (p && !document.hidden && !sheet.open && !drawing && !$("guide")?.matches(":focus") &&

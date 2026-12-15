@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:;">
+  <title>Character OS</title>
+  <link rel="stylesheet" href="./tokens.css">
+  <link rel="stylesheet" href="./shell.css">
+</head>
+<body>
+  <div class="workbench-shell" id="workbench-shell">
+    <nav class="shell-rail" id="shell-rail" aria-label="Character OS Modules">
+      <div class="rail-traffic-spacer" id="rail-traffic-spacer"></div>
+
+      <div class="rail-modules" id="rail-modules" role="tablist" aria-orientation="vertical"></div>
+
+      <div class="rail-spacer"></div>
+
+      <div class="rail-tools" id="rail-tools">
+        <button type="button" class="rail-tool-btn" id="btn-popout" title="">
+          <svg viewBox="0 0 16 16" aria-hidden="true" id="icon-popout">
+            <path d="M9.5 2.5h4v4M13.2 2.8 7.5 8.5M7 3.5H4A1.5 1.5 0 0 0 2.5 5v7A1.5 1.5 0 0 0 4 13.5h7a1.5 1.5 0 0 0 1.5-1.5V9"/>
+          </svg>
+        </button>
+        <button type="button" class="rail-tool-btn" id="btn-theme" title="">
+          <svg viewBox="0 0 16 16" aria-hidden="true" id="icon-theme"></svg>
+        </button>
+        <button type="button" class="rail-tool-btn rail-lang-btn" id="btn-lang" title="">EN</button>
+      </div>
+    </nav>
+
+    <main class="shell-stage" id="shell-stage">
+      <div class="shell-stage-topdrag"></div>
+      <section class="popout-card" id="popout-card" hidden>
+        <div class="popout-icon" id="popout-icon"></div>
+        <h2 class="popout-title" id="popout-title"></h2>
+        <p class="popout-desc" id="popout-desc"></p>
+        <div class="popout-actions">
+          <button type="button" class="popout-btn primary" id="btn-focus-popout"></button>
+          <button type="button" class="popout-btn" id="btn-dock-popout"></button>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="./shell.js"></script>
+</body>
+</html>

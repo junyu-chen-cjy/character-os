@@ -129,7 +129,48 @@ function createSettingsWindowRuntime(options = {}) {
     }
   }
 
+  let externalHost = null;
+  let embeddedView = null;
+
+  function ensureEmbeddedView({ WebContentsView }) {
+    if (embeddedView && !embeddedView.webContents.isDestroyed()) return embeddedView;
+    options.onBeforeCreate?.();
+    const view = new WebContentsView({
+      webPreferences: {
+        preload: preloadPath, sandbox: true, contextIsolation: true, nodeIntegration: false,
+        additionalArguments: ["--discord-default-app-id-present=" + (discordDefaultAppIdPresent ? "1" : "0")],
+      },
+    });
+    embeddedView = view;
+    const wc = view.webContents;
+    wc.setWindowOpenHandler(() => ({ action: "deny" }));
+    wc.on("will-navigate", event => event.preventDefault());
+    wc.on("did-start-loading", () => { settingsRendererLoaded = false; });
+    wc.on("render-process-gone", () => {
+      settingsRendererLoaded = false;
+      options.onRendererReset?.();
+    });
+    wc.on("did-finish-load", () => {
+      if (view !== embeddedView) return;
+      settingsRendererLoaded = true;
+      applyTextScaleToWindow();
+      sendRequestedTab(getWindow());
+    });
+    void wc.loadFile(settingsHtmlPath);
+    return view;
+  }
+
+  function activateModule({ tab } = {}) {
+    options.onBeforeShow?.();
+    const requested = normalizeRequestedTab(tab);
+    if (requested) pendingRequestedTab = requested;
+    applyTextScaleToWindow();
+    sendRequestedTab(getWindow());
+    if (embeddedView?.webContents.isCrashed()) embeddedView.webContents.reload();
+  }
+
   function getWindow() {
+    if (embeddedView && isLiveWindow(externalHost)) return externalHost;
     return settingsWindow;
   }
 
@@ -316,6 +357,7 @@ function createSettingsWindowRuntime(options = {}) {
   }
 
   function applyTitleToWindow() {
+    if (embeddedView) return;
     const win = getWindow();
     if (!isLiveWindow(win) || typeof win.setTitle !== "function") return;
     win.setTitle(getTitle());
@@ -374,6 +416,7 @@ function createSettingsWindowRuntime(options = {}) {
     const scale = getTextScale(bounds);
     applyZoomToWindow(win, scale);
     notifyTextScaleContextChanged(win);
+    if (embeddedView) return;
     const minW = scaleWidth(MIN_WIDTH, scale);
     const minH = scaleHeight(MIN_HEIGHT, scale);
     if (typeof win.setMinimumSize === "function") win.setMinimumSize(minW, minH);
@@ -452,6 +495,7 @@ function createSettingsWindowRuntime(options = {}) {
   }
 
   function open(openOptions = {}) {
+    if (options.openInWorkbench) return options.openInWorkbench(openOptions);
     const requestedTab = normalizeRequestedTab(openOptions && openOptions.tab);
     if (requestedTab) pendingRequestedTab = requestedTab;
     if (settingsWindow && !settingsWindow.isDestroyed()) {
@@ -620,6 +664,17 @@ function createSettingsWindowRuntime(options = {}) {
   }
 
   return {
+    ensureEmbeddedView,
+    activateModule,
+    getEmbeddedView: () => embeddedView,
+    getWebContents: () => embeddedView?.webContents || settingsWindow?.webContents,
+    setExternalHost: host => { externalHost = host; },
+    onHostMoved: applyTextScaleToWindow,
+    onHostHidden: () => {
+      if (!embeddedView) return;
+      options.onBeforeClosed?.();
+      options.onAfterClosed?.();
+    },
     getIconPath,
     getTaskbarDetails,
     getWindow,

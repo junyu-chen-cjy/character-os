@@ -12,11 +12,85 @@ function architectureTool(getService) {
     } };
 }
 
-function createArchitectureWindow({ app, BrowserWindow, ipcMain, dialog, catalog, openChat, beforeCreate, onShow }) {
+function createArchitectureWindow({
+  app,
+  BrowserWindow,
+  ipcMain,
+  dialog,
+  catalog,
+  openChat,
+  beforeCreate,
+  onShow,
+  getEnv = null,
+  onThemeChange = null,
+  onLangChange = null,
+  onDockBack = null,
+}) {
   let win, tutorial, control;
+  let embeddedView = null;
+  let hostWin = null;
+  let currentEnv = {
+    embedded: false,
+    managedByWorkbench: false,
+    effectiveTheme: "light",
+    themePreference: "system",
+    lang: "en",
+  };
+
   const index = path.join(__dirname, "architecture-studio", "index.html");
+  const indexUrl = pathToFileURL(index).href;
   const get = () => control ??= createStudioControl({ filename: path.join(app.getPath("userData"), "mas", "studio.sqlite"), catalog });
   const tool = architectureTool(get);
+
+  function activeWebContents() {
+    if (embeddedView && embeddedView.webContents && !embeddedView.webContents.isDestroyed?.()) {
+      return embeddedView.webContents;
+    }
+    if (win && !win.isDestroyed?.() && win.webContents && !win.webContents.isDestroyed?.()) {
+      return win.webContents;
+    }
+    return null;
+  }
+
+  function resolvedEnv() {
+    const extra = typeof getEnv === "function" ? getEnv() : null;
+    return extra && typeof extra === "object" ? { ...currentEnv, ...extra } : { ...currentEnv };
+  }
+
+  function sendEnv() {
+    const wc = activeWebContents();
+    if (!wc) return;
+    try {
+      wc.send("architecture:env", resolvedEnv());
+    } catch {}
+  }
+
+  function ensureEmbeddedView({ WebContentsView } = {}) {
+    if (embeddedView && embeddedView.webContents && !embeddedView.webContents.isDestroyed?.()) {
+      return embeddedView;
+    }
+    if (!WebContentsView) return null;
+    currentEnv.embedded = true;
+    currentEnv.managedByWorkbench = true;
+    const v = new WebContentsView({
+      webPreferences: {
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        webSecurity: true,
+        preload: path.join(__dirname, "architecture-studio", "preload.js"),
+      },
+    });
+    embeddedView = v;
+    v.webContents.setWindowOpenHandler?.(() => ({ action: "deny" }));
+    v.webContents.on?.("will-navigate", (e) => e.preventDefault());
+    v.webContents.once?.("did-finish-load", () => {
+      if (embeddedView === v) sendEnv();
+    });
+    void v.webContents.loadFile(index, { query: { workbench: "embedded" } });
+    return v;
+  }
+
   function launch(demo, lang) {
     const existing = demo ? tutorial : win;
     if (existing && !existing.isDestroyed()) {
@@ -26,8 +100,9 @@ function createArchitectureWindow({ app, BrowserWindow, ipcMain, dialog, catalog
       return existing;
     }
     beforeCreate?.();
+    const dark = resolvedEnv().effectiveTheme === "dark";
     const w = new BrowserWindow({ title: "Architecture Studio", width: 1440, height: 930, minWidth: 1024, minHeight: 680,
-      show: false, autoHideMenuBar: true, backgroundColor: "#fafaf8",
+      show: false, autoHideMenuBar: true, backgroundColor: dark ? "#0e0f12" : "#fafaf8",
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true,
         ...(demo ? { partition: "architecture-tutorial" } : { preload: path.join(__dirname, "architecture-studio", "preload.js") }) } });
     if (demo) tutorial = w;
@@ -41,16 +116,35 @@ function createArchitectureWindow({ app, BrowserWindow, ipcMain, dialog, catalog
     else w.loadFile(index);
     return w;
   }
+
   ipcMain.handle("architecture:command", async (event, op, args = {}) => {
-    if (!win || event.sender !== win.webContents || !event.senderFrame || event.senderFrame !== win.webContents.mainFrame
-      || event.senderFrame.url !== pathToFileURL(index).href) return { error: "ACCESS_DENIED" };
+    const wc = activeWebContents();
+    const frameUrl = typeof event?.senderFrame?.url === "string" ? event.senderFrame.url.split(/[?#]/)[0] : "";
+    if (!wc || event.sender !== wc || !event.senderFrame || event.senderFrame !== wc.mainFrame
+      || frameUrl !== indexUrl) return { error: "ACCESS_DENIED" };
     try {
+      if (op === "env") return { value: resolvedEnv() };
+      if (op === "set-theme") {
+        onThemeChange?.(args?.theme);
+        return { value: resolvedEnv() };
+      }
+      if (op === "set-lang") {
+        await onLangChange?.(args?.lang);
+        return { value: resolvedEnv() };
+      }
+      if (op === "dock-back") {
+        onDockBack?.();
+        return { value: true };
+      }
       if (op === "tutorial") { launch(true, args.lang); return {}; }
       if (op === "chat") { openChat(); return {}; }
       if (op === "create") {
         let root = null;
         if (args.choose) {
-          const selection = await dialog.showOpenDialog(win, { properties: ["openDirectory"] });
+          const dialogParent = (hostWin && !hostWin.isDestroyed?.()) ? hostWin : win;
+          const selection = dialogParent
+            ? await dialog.showOpenDialog(dialogParent, { properties: ["openDirectory"] })
+            : await dialog.showOpenDialog({ properties: ["openDirectory"] });
           if (selection.canceled) return { value: null };
           root = selection.filePaths[0];
         }
@@ -59,8 +153,26 @@ function createArchitectureWindow({ app, BrowserWindow, ipcMain, dialog, catalog
       return { value: await get().command(op, args) };
     } catch (e) { return { error: /^[A-Z][A-Z0-9_]{1,64}$/.test(e.code) ? e.code : "INVALID_REQUEST" }; }
   });
+
   app.once("will-quit", () => { void control?.close(); });
-  return { open: () => launch(false), tool };
+
+  return {
+    open: () => launch(false),
+    tool,
+    ensureEmbeddedView,
+    getEmbeddedView: () => embeddedView || null,
+    getWebContents: activeWebContents,
+    setHostWindow: (w) => { hostWin = w; },
+    activateModule: (opts = {}) => {
+      currentEnv.embedded = opts.embedded !== false;
+      currentEnv.managedByWorkbench = true;
+      sendEnv();
+    },
+    syncEnvironment: (env = {}) => {
+      currentEnv = { ...currentEnv, ...env, managedByWorkbench: Boolean(embeddedView || currentEnv.managedByWorkbench) };
+      sendEnv();
+    },
+  };
 }
 
 module.exports = { createArchitectureWindow, architectureTool };

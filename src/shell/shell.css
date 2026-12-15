@@ -1,0 +1,326 @@
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--co-bg);
+  color: var(--co-ink);
+  font-family: var(--co-font-sans);
+  font-size: 12px;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.workbench-shell {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  background: var(--co-bg);
+}
+
+/* ── Unified Left Navigation Rail ───────────────────────────────────────── */
+
+.shell-rail {
+  flex: none;
+  width: var(--co-rail-w);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0 6px 10px;
+  background: var(--co-bg-rail);
+  border-right: 1px solid var(--co-line);
+  z-index: 10;
+}
+
+.rail-traffic-spacer {
+  flex: none;
+  width: 100%;
+  height: 14px;
+  -webkit-app-region: drag;
+}
+
+.workbench-shell[data-platform="darwin"][data-fullscreen="false"] .rail-traffic-spacer {
+  height: 46px;
+}
+
+.rail-modules {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  -webkit-app-region: no-drag;
+}
+
+.rail-spacer {
+  flex: 1;
+  width: 100%;
+  min-height: 12px;
+  -webkit-app-region: drag;
+}
+
+.rail-item {
+  position: relative;
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--co-ink-3);
+  width: 62px;
+  padding: 7px 0 6px;
+  border-radius: var(--co-r-md);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  font: inherit;
+  transition: background 120ms var(--co-ease), color 120ms var(--co-ease), border-color 120ms var(--co-ease);
+  -webkit-app-region: no-drag;
+}
+
+.rail-item:hover {
+  background: var(--co-surface-hover);
+  color: var(--co-ink);
+}
+
+.rail-item:focus-visible,
+.rail-tool-btn:focus-visible,
+.popout-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--co-focus);
+}
+
+.rail-item.is-active {
+  background: var(--co-surface);
+  color: var(--co-ink);
+  border-color: var(--co-line-strong);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+.rail-item.is-active::before {
+  content: "";
+  position: absolute;
+  left: -6px;
+  top: 13px;
+  bottom: 13px;
+  width: 2.5px;
+  border-radius: 0 2px 2px 0;
+  background: var(--co-ink);
+}
+
+.rail-item-icon {
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+}
+
+.rail-item-icon svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.55;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.rail-item-label {
+  font-size: 10px;
+  font-weight: 520;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  max-width: 62px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rail-item.is-active .rail-item-label {
+  font-weight: 620;
+}
+
+.rail-popout-badge {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--co-ink-2);
+}
+
+/* ── Bottom Utility Controls ────────────────────────────────────────────── */
+
+.rail-tools {
+  width: 100%;
+  padding-top: 8px;
+  border-top: 1px solid var(--co-line);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  -webkit-app-region: no-drag;
+}
+
+.rail-tool-btn {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--co-ink-3);
+  width: 34px;
+  height: 30px;
+  border-radius: var(--co-r-sm);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  font: inherit;
+  transition: background 120ms var(--co-ease), color 120ms var(--co-ease), border-color 120ms var(--co-ease);
+}
+
+.rail-tool-btn:hover {
+  background: var(--co-surface-hover);
+  color: var(--co-ink);
+}
+
+.rail-tool-btn.is-highlighted {
+  color: var(--co-ink);
+  background: var(--co-surface-active);
+}
+
+.rail-tool-btn svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.55;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.rail-lang-btn {
+  font-family: var(--co-font-mono);
+  font-size: 10.5px;
+  font-weight: 620;
+  letter-spacing: 0.02em;
+}
+
+/* ── Stage Backdrop (Visible When Active Module Is Popped Out) ──────────── */
+
+.shell-stage {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  position: relative;
+  display: grid;
+  place-items: center;
+  background: var(--co-bg);
+  padding: 32px;
+}
+
+.shell-stage-topdrag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 38px;
+  -webkit-app-region: drag;
+}
+
+.popout-card {
+  width: 100%;
+  max-width: 400px;
+  padding: 28px 28px 24px;
+  background: var(--co-surface);
+  border: 1px solid var(--co-line);
+  border-radius: var(--co-r-lg);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  -webkit-app-region: no-drag;
+}
+
+.popout-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--co-r-md);
+  background: var(--co-bg-sub);
+  border: 1px solid var(--co-line);
+  color: var(--co-ink);
+  display: grid;
+  place-items: center;
+}
+
+.popout-icon svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.popout-title {
+  margin: 4px 0 0;
+  font-size: 15px;
+  font-weight: 620;
+  letter-spacing: -0.01em;
+  color: var(--co-ink);
+}
+
+.popout-desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--co-ink-2);
+}
+
+.popout-actions {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.popout-btn {
+  appearance: none;
+  height: 30px;
+  padding: 0 13px;
+  border-radius: var(--co-r-sm);
+  border: 1px solid var(--co-line-strong);
+  background: transparent;
+  color: var(--co-ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 540;
+  cursor: pointer;
+  transition: background 120ms var(--co-ease), border-color 120ms var(--co-ease);
+}
+
+.popout-btn:hover {
+  background: var(--co-surface-hover);
+}
+
+.popout-btn.primary {
+  background: var(--co-ink);
+  border-color: var(--co-ink);
+  color: var(--co-on-ink);
+}
+
+.popout-btn.primary:hover {
+  opacity: 0.9;
+}

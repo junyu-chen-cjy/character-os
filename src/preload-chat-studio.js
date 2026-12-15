@@ -26,4 +26,9 @@ contextBridge.exposeInMainWorld("characterStudioHost", {
     ipcRenderer.on("studio:open-memory", wrapped);
     return () => ipcRenderer.removeListener("studio:open-memory", wrapped);
   },
+  onWorkbenchMode: (listener) => {
+    const wrapped = (_event, payload) => listener(payload);
+    ipcRenderer.on("studio:workbench-mode", wrapped);
+    return () => ipcRenderer.removeListener("studio:workbench-mode", wrapped);
+  },
 });

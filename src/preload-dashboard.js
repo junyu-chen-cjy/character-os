@@ -7,6 +7,8 @@ const langListeners = new Set();
 const selectViewListeners = new Set();
 const telemetryUpdatedListeners = new Set();
 const memoryUpdatedListeners = new Set();
+const workbenchModeListeners = new Set();
+const themeChangeListeners = new Set();
 const quickIntentListeners = new Set();
 const quickEntriesListeners = new Set();
 const quickDismissedListeners = new Set();
@@ -54,6 +56,14 @@ ipcRenderer.on("dashboard:telemetry-updated", (_event, payload) => {
 
 ipcRenderer.on("dashboard:memory-updated", (_event, payload) => {
   notify(memoryUpdatedListeners, payload, "memory updated");
+});
+
+ipcRenderer.on("dashboard:workbench-mode", (_event, payload) => {
+  notify(workbenchModeListeners, payload, "workbench mode");
+});
+
+ipcRenderer.on("dashboard:theme-change", (_event, payload) => {
+  notify(themeChangeListeners, payload, "theme change");
 });
 
 // Dashboard keyboard mode. Narrow surface: learn about a round, refresh the
@@ -110,6 +120,8 @@ contextBridge.exposeInMainWorld("dashboardAPI", {
   },
   onTelemetryUpdated: subscribe(telemetryUpdatedListeners),
   onMemoryUpdated: subscribe(memoryUpdatedListeners),
+  onWorkbenchMode: subscribe(workbenchModeListeners),
+  onThemeChange: subscribe(themeChangeListeners),
   onSelectView: (cb) => {
     if (typeof cb !== "function") return () => {};
     selectViewListeners.add(cb);

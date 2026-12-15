@@ -1,0 +1,201 @@
+"use strict";
+
+// Run with Electron, not Node. No desktop integration, model calls or user profile.
+const { app, ipcMain, BrowserWindow, BaseWindow, nativeTheme, screen, dialog } = require("electron");
+const fs = require("node:fs");
+const path = require("node:path");
+const assert = require("node:assert/strict");
+const profile = fs.mkdtempSync(path.join(app.getPath("temp"), "character-workbench-"));
+app.setPath("userData", profile);
+app.setPath("sessionData", profile);
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+const { i18n } = require("../src/i18n");
+const { getDefaults } = require("../src/prefs");
+const errors = [];
+app.on("web-contents-created", (_event, wc) => {
+  wc.on("preload-error", (_e, _file, err) => errors.push(err.message));
+  wc.on("console-message", (details) => {
+    if (details.level === "error") errors.push(details.message);
+  });
+});
+async function check() {
+  let lang = "zh";
+  const getLang = () => lang;
+  const getI18n = () => ({ lang, translations: i18n[lang] });
+  const getSessionSnapshot = () => ({ sessions: [] });
+  const deps = { app, BrowserWindow, nativeTheme, screen, ipcMain, getLang, isAppQuitting: () => false };
+  const chatService = require("../src/chat-service").createChatService({ app, getLang });
+  const chat = require("../src/chat-studio-window").createChatStudioWindow({ ...deps, chatService });
+  const architecture = require("../src/architecture-window").createArchitectureWindow({
+    ...deps, dialog, catalog: () => chatService.architectureCatalog(),
+  });
+  const dashboard = require("../src/dashboard")({ app, getI18n, getSessionSnapshot });
+  const settings = require("../src/settings-window")(deps);
+  let reads = 0;
+  const memory = require("../src/workbench-memory").createMemorySurface({
+    ipcMain, runAction: ({ type }) => {
+      assert.equal(type, "memory-list");
+      reads++;
+      return { status: "ok", items: [] };
+    },
+  });
+  // Supply empty read-only fixtures for services owned by the pet process.
+  const snapshot = () => ({ ...getDefaults(), lang });
+  let state = {};
+  const fixtures = {
+    "dashboard:get-i18n": getI18n, "dashboard:get-snapshot": getSessionSnapshot,
+    "dashboard:get-workspace-context": () => ({}), "dashboard:quick-pending": () => null,
+    "dashboard:get-session-history": () => [], "dashboard:workspace-action": (_, action) => {
+      if (action.type === "save-ui-state") {
+        state = { ...state, ...action.state };
+        host.noteWorkspaceSubView(state.view);
+      }
+      return { status: "ok", state };
+    },
+    "settings:get-snapshot": event => {
+      assert.equal(event.sender, settings.getWindow().webContents);
+      assert.equal(event.senderFrame, event.sender.mainFrame);
+      return snapshot();
+    },
+    "settings:character-network": () => null,
+    "settings:memory-get": () => null, "settings:list-themes": () => [], "settings:list-agents": () => [],
+    "settings:get-text-scale-context": () => null, "settings:get-size-context": () => null,
+  };
+  for (const [key, handler] of Object.entries(fixtures)) ipcMain.handle(key, handler);
+  const providers = { chat, dashboard, architecture, memory, settings };
+  const host = require("../src/workbench-window").createWorkbenchWindow({
+    ...deps, providers, setLang: next => {
+      lang = next;
+      dashboard.sendI18n();
+      settings.getWebContents()?.send("settings-changed", { changes: { lang }, snapshot: snapshot() });
+    },
+  });
+  // Drive the compact pet surface through its real sandboxed preload.
+  const halo = new BrowserWindow({
+    show: false, frame: false, width: 304, height: 340,
+    webPreferences: { sandbox: true, preload: path.resolve(__dirname, "../src/preload-pet-halo.js") },
+  });
+  ipcMain.handle("pet-halo:get-state", () => ({ lang: "en" }));
+  const requests = [];
+  ipcMain.handle("pet-halo:action", (event, { type }) => {
+    assert.equal(event.sender, halo.webContents);
+    requests.push(type);
+  });
+  await halo.loadFile(path.resolve(__dirname, "../src/pet-halo.html"));
+  await delay(120);
+  const clipped = await halo.webContents.executeJavaScript(`Array.from(document.querySelectorAll(".dock-btn span"))
+    .filter(el => el.scrollWidth > el.clientWidth).map(el => el.textContent)`);
+  assert.deepEqual(clipped, []);
+  await halo.webContents.executeJavaScript('["btnArchitecture","btnWorkspace","btnChatStudio"].forEach(id => document.getElementById(id).click())');
+  await delay(60);
+  assert.deepEqual(requests, ["open-architecture", "open-workspace", "open-chat-studio"]);
+  const win = host.open({ module: "chat" });
+  halo.destroy();
+  const shell = host.getShellWebContents();
+  const js = (wc, expr) => wc.executeJavaScript(expr);
+  const click = selector => js(shell, `document.querySelector('${selector}').click()`);
+  const modules = ["chat", "workspace", "architecture", "memory", "settings"];
+  const pages = {};
+  await delay(700);
+  for (const id of modules) {
+    await click(`[data-module="${id}"]`);
+    await delay(480);
+    const wc = pages[id] = providers[id === "workspace" ? "dashboard" : id].getWebContents();
+    const text = await js(wc, "document.body.innerText.trim().slice(0,90)");
+    console.log(id, wc.id, text.replaceAll("\n", " "));
+    assert.ok(text.length > 4);
+    assert.equal(host.getActiveModule(), id);
+    assert.equal(win.contentView.children.length, 2);
+    assert.equal(win.contentView.children[1].webContents, wc);
+    assert.equal(win.contentView.children[1].getBounds().x, 76);
+    assert.equal(BaseWindow.getAllWindows().filter(w => w.isVisible()).length, 1);
+    const image = await wc.capturePage();
+    assert.ok(image.getSize().width > 0);
+    if (process.env.WORKBENCH_SHOTS) {
+      fs.writeFileSync(path.join(process.env.WORKBENCH_SHOTS, id + ".png"), image.resize({width:640}).toPNG());
+      if (id === "chat") {
+        const rail = await shell.capturePage({ x: 0, y: 0, width: 76, height: win.getContentSize()[1] });
+        fs.writeFileSync(path.join(process.env.WORKBENCH_SHOTS, "rail.png"), rail.resize({width:76}).toPNG());
+      }
+    }
+    if (id === "settings") {
+      host.open({ module: "settings", tab: "models" });
+      await delay(180);
+      assert.ok(await js(wc, 'document.getElementById("content").innerText.includes("模型")'));
+    }
+    if (id === "architecture") {
+      await js(wc, `{
+        document.querySelector('[data-action="new"]').click();
+        const input = document.querySelector('dialog input[name="name"]');
+        input.value = "Workbench-91";
+        input.form.requestSubmit();
+      }`);
+      await delay(280);
+      assert.equal(await js(wc, 'document.querySelector("#toolbar").innerText.includes("Workbench-91")'), true);
+    }
+    if (id === "chat") assert.equal(await js(wc, 'getComputedStyle(document.querySelector(".sidebar-footer")).display'), "none");
+    if (id === "chat") await js(wc, `{
+      const input = document.querySelector(".composer-textarea");
+      input.value = "draft-91"; input.dispatchEvent(new Event("input", {bubbles:true}));
+    }`);
+    if (id === "workspace") await js(wc, 'document.querySelector("[data-ws-view=projects]").click()');
+    if (id === "memory") await js(wc, 'document.querySelector("#wsMemoryPanel input").value="filter-91"');
+  }
+  assert.ok(reads > 0);
+  const initial = host.getEffectiveTheme();
+  await click("#btn-theme");
+  await click("#btn-lang");
+  await delay(300);
+  assert.equal(lang, "en");
+  assert.notEqual(host.getEffectiveTheme(), initial);
+  for (const id of modules) {
+    await click(`[data-module="${id}"]`);
+    await delay(160);
+    const [text, theme] = await js(pages[id], `[document.body.innerText,
+      document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme:dark)").matches ? "dark" : "light")]`);
+    assert.ok(text.includes({chat:"Character OS",workspace:"Projects",architecture:"Role Library",memory:"Memory",settings:"General"}[id]), id);
+    assert.equal(theme, host.getEffectiveTheme(), id);
+    if (id === "workspace") {
+      assert.equal(await js(shell, 'Array.from(document.querySelectorAll(".rail-item-label")).every(x=>x.scrollWidth<=x.clientWidth)'), true);
+    }
+    await click("#btn-popout");
+    await delay(190);
+    const other = host.getPopOutWindow(id);
+    assert.ok(other?.isVisible(), id);
+    assert.equal(other.contentView.children[0].webContents, pages[id]);
+    assert.equal(win.contentView.children.length, 1);
+    if (id === "memory") {
+      await click('[data-module="workspace"]');
+      await delay(130);
+      assert.equal(win.contentView.children[1].webContents, pages.workspace);
+      assert.ok(other.isVisible());
+      await click('[data-module="memory"]');
+    }
+    if (id === "chat" || id === "workspace") other.close();
+    else await click("#btn-popout");
+    await delay(180);
+    assert.equal(host.getPopOutWindow(id), null);
+    assert.equal(win.contentView.children[1].webContents, pages[id]);
+  }
+  assert.ok(await js(pages.settings, 'document.getElementById("content").innerText.includes("Models")'));
+  assert.equal(await js(pages.architecture, 'document.querySelector("#toolbar").innerText.includes("Workbench-91")'), true);
+  assert.equal(await js(pages.chat, 'document.querySelector(".composer-textarea").value'), "draft-91");
+  assert.equal(await js(pages.workspace, 'document.getElementById("wsBody").dataset.view'), "projects");
+  assert.equal(await js(pages.memory, 'document.querySelector("#wsMemoryPanel input").value'), "filter-91");
+  win.close();
+  await delay(80);
+  assert.equal(win.isVisible(), false);
+  assert.equal(host.open(), win);
+  host.flushState();
+  assert.equal(JSON.parse(fs.readFileSync(path.join(profile, "workbench-state.json"))).activeModule, "settings");
+  assert.deepEqual(errors, []);
+  console.log("PASS: five views, pop-out, dock, appearance, language, state and reopen");
+}
+const timeout = setTimeout(() => app.exit(2), 30000);
+app.whenReady().then(check).then(() => {
+  clearTimeout(timeout);
+  app.exit(0);
+}).catch(err => {
+  console.error(err, errors);
+  app.exit(1);
+});

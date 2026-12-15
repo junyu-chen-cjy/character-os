@@ -3,7 +3,7 @@
 (() => {
   const STRINGS = {
     en: {
-      workspace: "Workspace",
+      workspace: "Workbench", chatStudio: "Chat", architecture: "Architecture",
       unknown: "Unknown",
       noData: "No data",
       disabled: "N/A",
@@ -31,7 +31,7 @@
       teleIdle: "Recent",
     },
     zh: {
-      workspace: "工作台",
+      chatStudio: "聊天", architecture: "架构", workspace: "工作台",
       unknown: "未知",
       noData: "暂无数据",
       disabled: "停用",
@@ -59,7 +59,7 @@
       teleIdle: "最近使用",
     },
     "zh-TW": {
-      workspace: "工作台",
+      chatStudio: "聊天", architecture: "架構", workspace: "工作台",
       unknown: "未知",
       noData: "暫無資料",
       disabled: "停用",
@@ -87,7 +87,7 @@
       teleIdle: "最近使用",
     },
     ja: {
-      workspace: "ワークスペース",
+      workspace: "ワークベンチ", chatStudio: "チャット", architecture: "構成",
       unknown: "不明",
       noData: "データなし",
       disabled: "停止",
@@ -115,7 +115,7 @@
       teleIdle: "最近",
     },
     ko: {
-      workspace: "워크스페이스",
+      workspace: "워크벤치", chatStudio: "채팅", architecture: "아키텍처",
       unknown: "알 수 없음",
       noData: "데이터 없음",
       disabled: "중단",
@@ -328,6 +328,8 @@
 
   function renderDock() {
     lblWorkspace.textContent = t("workspace");
+    document.getElementById("lblChatStudio").textContent = t("chatStudio");
+    document.getElementById("lblArchitecture").textContent = t("architecture");
     const icons = state.quotaAgentIcons || {};
     syncIcon(icoCodex, svgCodex, icons.codexQuota);
     syncIcon(icoAntigravity, svgAntigravity, icons.antigravityQuota);
@@ -507,6 +509,7 @@
   document.addEventListener("pointerleave", () => window.petHaloAPI.setHovering(false));
 
   quotaPanelEl.addEventListener("click", () => window.petHaloAPI.openWorkspace("quotas"));
+  document.getElementById("btnArchitecture").addEventListener("click", () => window.petHaloAPI.openArchitecture());
   btnChatStudio.addEventListener("click", () => window.petHaloAPI.openChatStudio());
   btnCodex.addEventListener("click", () => window.petHaloAPI.launchClient("codex"));
   btnAntigravity.addEventListener("click", () => window.petHaloAPI.launchClient("antigravity"));

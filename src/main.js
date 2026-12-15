@@ -1016,6 +1016,7 @@ function maybeDestroyIdleAnimationPreviewPosterWindow() {
 
 let roamFencePickerRuntime = null;
 const settingsWindowRuntime = createSettingsWindowRuntime({
+  openInWorkbench: opts => workbench.open({ ...opts, module: "settings" }),
   app,
   BrowserWindow,
   fs,
@@ -2535,6 +2536,7 @@ const memoryExtractor = createMemoryExtractor({ memoryCore, telemetry });
 const memoryConsolidator = createMemoryConsolidator({ memoryCore, telemetry });
 memoryCore.subscribe((event) => {
   try { _dashboard?.notifyMemoryUpdated?.(event); } catch {}
+  try { memorySurface.notifyMemoryUpdated(); } catch {}
 });
 let memoryConsolidateTimer = setTimeout(() => {
   const run = () => void memoryConsolidator.maybeAutoConsolidate().catch(() => {});
@@ -3143,7 +3145,7 @@ const _dashboard = require("./dashboard")({
   focusSession: (sessionId, options) => focusDashboardSession(sessionId, options),
   isAppQuitting: () => isQuitting,
   onBeforeStandardCreate: () => { if (isMac) _menu.prepareStandardWindow(); },
-  onOrdinaryShow: (window) => _menu.registerStandardWindow(window),
+  onOrdinaryShow: (window) => _menu.registerStandardWindow(window, { releaseOnHide: true }),
   onQuotaSurfaceShown: (reason) => quotaRefreshManager?.onUserInspect(reason),
   getPetWindowBounds,
   getNearestWorkArea,
@@ -3157,7 +3159,9 @@ const _dashboard = require("./dashboard")({
   onSaveBounds: (bounds) => _settingsController.applyUpdate("dashboardWindowBounds", bounds),
   iconPath: settingsWindowRuntime.getIconPath(),
 });
-showDashboard = _dashboard.showDashboard;
+showDashboard = (opts = {}) => workbench.open({
+  ...opts, module: opts.view === "memory" ? "memory" : "workspace",
+});
 // The keyboard mode is a temporary state of the real Dashboard page, so it is
 // owned by the Dashboard rather than by a second window/renderer.
 showQuickSelect = () => _dashboard.quick.show();
@@ -3248,9 +3252,10 @@ const _petHalo = initPetHalo({
   getAgentIconUrl: (agentId) => getAgentIconUrl(agentId),
   getLang: () => lang,
   t: (key) => translate(key),
-  openDashboard: (options) => showDashboard(options),
+  openDashboard: options => options?.view ? showDashboard(options) : workbench.open(),
+  openArchitecture: () => workbench.open({ module: "architecture" }),
   openChat: () => chatWindow.open(),
-  openChatStudio: () => chatStudioWindow.open(),
+  openChatStudio: () => workbench.open({ module: "chat" }),
   onQuotaSurfaceShown: (reason) => quotaRefreshManager?.onUserInspect(reason),
   getPetWindowBounds,
   getHitRectScreen,
@@ -4990,8 +4995,11 @@ const autonomousGoals = require("./agent-integration/autonomous-goals").createAu
   refreshQuota: clients => Promise.allSettled(clients.map(id => quotaRefreshManager?.refreshSource(id, { reason: "project-round" }))),
 });
 const architectureWindow = require("./architecture-window").createArchitectureWindow({
+  onThemeChange: theme => workbench.setThemePreference(theme),
+  onLangChange: value => workbench.setGlobalLang(value),
+  onDockBack: () => workbench.dockModule("architecture"),
   app, BrowserWindow, ipcMain, dialog, catalog: () => chatService.architectureCatalog(),
-  openChat: () => chatStudioWindow.open(),
+  openChat: () => workbench.open({ module: "chat" }),
   beforeCreate: () => { if (isMac) _menu.prepareStandardWindow(); },
   onShow: window => _menu.registerStandardWindow(window),
 });
@@ -5114,6 +5122,7 @@ const characterNetwork = require("./network/character/connector").createDeviceCo
 app.once("before-quit", () => characterNetwork.stop());
 
 const chatStudioWindow = require("./chat-studio-window").createChatStudioWindow({
+  onThemePreferenceChange: theme => workbench.setThemePreference(theme),
   app,
   BrowserWindow,
   ipcMain,
@@ -5127,7 +5136,7 @@ const chatStudioWindow = require("./chat-studio-window").createChatStudioWindow(
   onBeforeStandardCreate: () => { if (isMac) _menu.prepareStandardWindow(); },
   onOrdinaryShow: (window) => _menu.registerStandardWindow(window),
   getNearestWorkArea: (cx, cy) => getNearestWorkArea(cx, cy),
-  openArchitecture: () => architectureWindow.open(),
+  openArchitecture: () => workbench.open({ module: "architecture" }),
   openWorkspace: (opts) => {
     if (opts?.view) {
       try { workspaceUiState.update({ view: opts.view }, { immediate: true }); } catch {}
@@ -5136,6 +5145,24 @@ const chatStudioWindow = require("./chat-studio-window").createChatStudioWindow(
   },
   openSettings: (opts) => settingsWindowRuntime.open(opts || {}),
   iconPath: settingsWindowRuntime.getIconPath(),
+});
+
+const memorySurface = require("./workbench-memory").createMemorySurface({
+  ipcMain, runAction: runWorkspaceActionFromDashboard,
+});
+const workbench = require("./workbench-window").createWorkbenchWindow({
+  app, ipcMain, nativeTheme, screen, getNearestWorkArea,
+  getLang: () => lang,
+  setLang: value => _settingsController.applyUpdate("lang", value),
+  isAppQuitting: () => isQuitting,
+  onBeforeStandardCreate: () => { if (isMac) _menu.prepareStandardWindow(); },
+  onOrdinaryShow: window => _menu.registerStandardWindow(window, { releaseOnHide: true }),
+  iconPath: settingsWindowRuntime.getIconPath(),
+  getWorkspaceView: () => workspaceUiState.get().view,
+  providers: {
+    chat: chatStudioWindow, dashboard: _dashboard, architecture: architectureWindow,
+    memory: memorySurface, settings: settingsWindowRuntime,
+  },
 });
 
 const chatWindow = require("./chat-window").createChatWindow({
@@ -5148,7 +5175,7 @@ const chatWindow = require("./chat-window").createChatWindow({
   memoryExtractor,
   getWorkingContext: buildMemoryWorkingContext,
   chatService,
-  onOpenStudio: (opts) => chatStudioWindow.open(opts || {}),
+  onOpenStudio: (opts) => workbench.open({ ...opts, module: "chat" }),
   getAutoExpandOnSend: () => _settingsController.get("chatAutoExpandOnSend") !== false,
   setAutoExpandOnSend: (enabled) => {
     void _settingsController.applyUpdate("chatAutoExpandOnSend", Boolean(enabled));
@@ -5249,10 +5276,10 @@ const _menuCtx = {
   getMiniMode: () => _mini.getMiniMode(),
   getMiniTransitioning: () => _mini.getMiniTransitioning(),
   miniHandleResize: (sizeKey) => _mini.handleResize(sizeKey),
-  openDashboard: () => showDashboard(),
+  openDashboard: () => workbench.open(),
   openChat: chatWindow.open,
-  openArchitecture: () => architectureWindow.open(),
-  openChatStudio: () => chatStudioWindow.open(),
+  openArchitecture: () => workbench.open({ module: "architecture" }),
+  openChatStudio: () => workbench.open({ module: "chat" }),
   restartApp: () => _restartClawdNow(),
   launchClaudeSession: (mode, cwd, sessionId) => launchClaudeSession(mode, cwd, sessionId),
   newSessionWithFolder: async (t) => {
@@ -5430,6 +5457,7 @@ const holidayAccessoryRuntime = createHolidayAccessoryRuntime({
 });
 
 const settingsEffectRouter = createSettingsEffectRouter({
+  getSettingsWindow,
   settingsController: _settingsController,
   BrowserWindow,
   updateMirrors: updateSettingsMirrors,
@@ -5442,7 +5470,7 @@ const settingsEffectRouter = createSettingsEffectRouter({
   syncWindowTitles: () => {
     settingsWindowRuntime.applyTitleToWindow();
     chatWindow.syncLang?.();
-    chatStudioWindow.syncLang?.();
+    workbench.syncLang();
     // syncLocalization pushes BOTH the native title AND fresh renderer state
     // (dictionary/lang), so an external language change from Settings keeps
     // the tutorial body, buttons, and document.title in sync with the new
@@ -5944,11 +5972,12 @@ async function runWorkspaceActionFromDashboard(payload) {
     return memoryConsolidator.runConsolidation({ force: true });
   }
   if (type === "memory-export") {
-    return exportMemoryBundleWithDialog(_dashboard?.getWindow?.() || null);
+    return exportMemoryBundleWithDialog(workbench.getPopOutWindow("memory") || workbench.getWindow());
   }
   if (type === "save-ui-state") {
     const patch = payload.state && typeof payload.state === "object" ? payload.state : payload;
     const saved = workspaceUiState.update(patch, { immediate: payload.immediate === true });
+    workbench.noteWorkspaceSubView(saved.view);
     return { status: "ok", state: saved };
   }
   if (type === "open-command") {
@@ -5956,7 +5985,7 @@ async function runWorkspaceActionFromDashboard(payload) {
     return { status: "ok" };
   }
   if (type === "open-studio") {
-    chatStudioWindow.open();
+    workbench.open({ module: "chat" });
     return { status: "ok" };
   }
   if (type === "open-settings") {
@@ -6802,8 +6831,9 @@ if (!gotTheLock) {
     codexPetMain.enqueueImportUrlsFromArgv(commandLine);
     reapplyMacVisibility();
     if (commandLine.includes("--open-chat")) void app.whenReady().then(() => chatWindow.open());
-    if (commandLine.includes("--open-architecture")) void app.whenReady().then(() => architectureWindow.open());
-    if (commandLine.includes("--open-chat-studio")) void app.whenReady().then(() => chatStudioWindow.open());
+    if (commandLine.includes("--open-workbench")) void app.whenReady().then(() => workbench.open());
+    if (commandLine.includes("--open-architecture")) void app.whenReady().then(() => workbench.open({ module: "architecture" }));
+    if (commandLine.includes("--open-chat-studio")) void app.whenReady().then(() => workbench.open({ module: "chat" }));
   });
 
   // macOS: hide dock icon early if user previously disabled it
@@ -7042,8 +7072,9 @@ if (!gotTheLock) {
     const codexHookNudgeTimer = setTimeout(maybeNudgeCodexHookHealth, 4000);
     if (codexHookNudgeTimer && typeof codexHookNudgeTimer.unref === "function") codexHookNudgeTimer.unref();
     if (process.argv.includes("--open-chat")) chatWindow.open();
-    if (process.argv.includes("--open-architecture")) architectureWindow.open();
-    if (process.argv.includes("--open-chat-studio")) chatStudioWindow.open();
+    if (process.argv.includes("--open-workbench")) workbench.open();
+    if (process.argv.includes("--open-architecture")) workbench.open({ module: "architecture" });
+    if (process.argv.includes("--open-chat-studio")) workbench.open({ module: "chat" });
   });
 
   app.on("before-quit", (event) => {

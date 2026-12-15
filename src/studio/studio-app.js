@@ -3157,9 +3157,21 @@
     toggleMemoryDrawer(true, "all");
   });
 
+  if (root.location?.search?.includes("workbench=embedded")) {
+    document.documentElement.dataset.workbench = "embedded";
+  }
+  if (root.characterStudioHost && typeof root.characterStudioHost.onWorkbenchMode === "function") {
+    root.characterStudioHost.onWorkbenchMode((payload) => {
+      document.documentElement.dataset.workbench = payload && payload.embedded ? "embedded" : "standalone";
+    });
+  }
+
   // Boot Studio
   applyStaticLocale();
   void client.init().then(() => {
+    if (typeof client.getState()?.workbenchEmbedded === "boolean") {
+      document.documentElement.dataset.workbench = client.getState().workbenchEmbedded ? "embedded" : "standalone";
+    }
     composerInputEl.focus({ preventScroll: true });
   });
 })(globalThis);

@@ -16,6 +16,7 @@ function createMacDockVisibilityCoordinator(options = {}) {
   let lastApplied = null;
   let lastPromotedRegularAt = 0;
   const standardWindows = new Set();
+  const observedWindows = new WeakSet();
   let needsDrain = false;
   let activeRun = null;
   let disposed = false;
@@ -137,12 +138,19 @@ function createMacDockVisibilityCoordinator(options = {}) {
 
   // Reserve ordinary activation before showing a native window. A minimized
   // window stays registered so the Dock and Window menu can restore it.
-  function registerStandardWindow(win) {
+  function registerStandardWindow(win, { releaseOnHide = false } = {}) {
     if (disposed || !win) return { transitioned: false, settleMs: 0 };
     const isNew = !standardWindows.has(win);
-    if (isNew) {
-      standardWindows.add(win);
+    standardWindows.add(win);
+    if (!observedWindows.has(win)) {
+      observedWindows.add(win);
       if (typeof win.on === "function") {
+        // Workbench hosts keep their page alive after a user closes the window.
+        if (releaseOnHide) win.on("hide", () => {
+          if (disposed || win.isMinimized?.() || !standardWindows.delete(win)) return;
+          needsDrain = true;
+          void scheduleDrain();
+        });
         win.on("focus", () => {
           if (disposed || !standardWindows.has(win)) return;
           promoteForStandardWindow(false);

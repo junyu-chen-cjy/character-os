@@ -640,7 +640,7 @@ function initPetHalo(ctx) {
       if (!isHaloSender(event) || !event.senderFrame || event.senderFrame !== haloWindow.webContents.mainFrame
           || !haloVisibleLogical) return { status: "error" };
       const type = payload?.type;
-      if (type !== "open-workspace" && type !== "open-command" && type !== "open-chat-studio"
+      if (type !== "open-workspace" && type !== "open-command" && type !== "open-chat-studio" && type !== "open-architecture"
           && !(type === "launch-client" && MAC_AGENT_CLIENTS.some(client => client.id === payload.clientId))) {
         return { status: "error" };
       }
@@ -652,6 +652,10 @@ function initPetHalo(ctx) {
       if (type === "open-workspace" && typeof ctx.openDashboard === "function") {
         const view = typeof payload.view === "string" ? payload.view : undefined;
         ctx.openDashboard({ source: "halo", ...(view ? { view } : {}) });
+        return { status: "ok" };
+      }
+      if (type === "open-architecture" && typeof ctx.openArchitecture === "function") {
+        ctx.openArchitecture();
         return { status: "ok" };
       }
       if (type === "open-chat-studio" && typeof ctx.openChatStudio === "function") {

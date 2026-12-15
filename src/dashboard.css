@@ -41,6 +41,14 @@ html, body { height: 100%; overflow: hidden; background: var(--bg); }
 .nav-count.warn { color: var(--warn); }
 .side-foot { margin-top: auto; padding-top: 10px; display: flex; flex-direction: column; gap: 1px; border-top: 1px solid var(--line); }
 
+/* Unified Workbench integration: Memory stands as a dedicated peer module; Workspace hides duplicate top-level module links */
+html[data-workbench-module="memory"] .side { display: none !important; }
+html[data-workbench-module="workspace"] .nav-btn[data-ws-view="memory"],
+html[data-workbench="embedded"][data-workbench-module="workspace"] #wsBtnStudio,
+html[data-workbench="embedded"][data-workbench-module="workspace"] #wsBtnSettings {
+  display: none !important;
+}
+
 /* ── main ── */
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .top {

@@ -80,6 +80,7 @@ function createChatStudioWindow({
   openArchitecture = null,
   openWorkspace = null,
   openSettings = null,
+  onThemePreferenceChange = null,
   iconPath = null,
   pagePath = path.join(__dirname, "studio", "studio.html"),
   preloadPath = path.join(__dirname, "preload-chat-studio.js"),
@@ -96,6 +97,9 @@ function createChatStudioWindow({
   const renderedCache = new WeakMap();
 
   let win = null;
+  let embeddedView = null;
+  let embeddedMode = false;
+  let embeddedFullscreen = false;
   let stateLoaded = false;
   let studioState = { ...STUDIO_STATE_DEFAULT };
   let selectedSessionId = null;
@@ -254,10 +258,22 @@ function createChatStudioWindow({
     return selectedSessionId;
   }
 
+  function getActiveWebContents() {
+    if (embeddedView && embeddedView.webContents && !embeddedView.webContents.isDestroyed?.()) {
+      return embeddedView.webContents;
+    }
+    if (win && !win.isDestroyed?.() && win.webContents && !win.webContents.isDestroyed?.()) {
+      return win.webContents;
+    }
+    return null;
+  }
+
   function snapshot() {
     loadStudioState();
     const targetId = resolveTargetSessionId();
-    const isFullscreen = Boolean(win && !win.isDestroyed?.() && win.isFullScreen?.());
+    const isFullscreen = embeddedView
+      ? Boolean(embeddedFullscreen)
+      : Boolean(win && !win.isDestroyed?.() && win.isFullScreen?.());
     const snap = chatService.buildStudioSnapshot({
       markdownRenderer: studioMarkdown,
       renderedCache,
@@ -269,6 +285,7 @@ function createChatStudioWindow({
       sidebarCollapsed: studioState.sidebarCollapsed,
       isFullscreen,
     });
+    snap.workbenchEmbedded = embeddedMode;
     if (snap.selectedId && snap.session?.messageCount && !snap.session.temporary && snap.selectedId !== studioState.lastSessionId) {
       saveStudioState({ lastSessionId: snap.selectedId });
     }
@@ -277,14 +294,16 @@ function createChatStudioWindow({
   }
 
   function publish() {
-    if (!win || win.isDestroyed?.()) return;
+    const wc = getActiveWebContents();
+    if (!wc) return;
     try {
-      win.webContents.send("studio:changed", snapshot());
+      wc.send("studio:changed", snapshot());
     } catch {}
   }
 
   function publishStreamPatch(patch) {
-    if (!win || win.isDestroyed?.()) return;
+    const wc = getActiveWebContents();
+    if (!wc) return;
     const activeTargetId = selectedSessionId || chatService.getSelectedId();
     if (activeTargetId !== patch.sessionId) return;
     if (!streamPatchSupported) {
@@ -293,7 +312,7 @@ function createChatStudioWindow({
     }
     const nextRev = ++revision;
     try {
-      win.webContents.send("studio:stream", {
+      wc.send("studio:stream", {
         sessionId: patch.sessionId,
         revision: nextRev,
         html: studioMarkdown.render(patch.text || ""),
@@ -344,10 +363,13 @@ function createChatStudioWindow({
   }
 
   function isValidSender(event) {
+    const wc = getActiveWebContents();
+    if (!wc || event?.sender !== wc) return false;
     const frame = event?.senderFrame;
     const frameUrl = frame && typeof frame.url === "string" ? frame.url : "";
-    const urlOk = frameUrl === PAGE_URL || (isCaseInsensitiveFs && frameUrl.toLowerCase() === PAGE_URL_LOWER);
-    return Boolean(win && !win.isDestroyed?.() && event.sender === win.webContents && frame && !frame.parent && urlOk);
+    const cleanUrl = frameUrl.split(/[?#]/)[0];
+    const urlOk = cleanUrl === PAGE_URL || (isCaseInsensitiveFs && cleanUrl.toLowerCase() === PAGE_URL_LOWER);
+    return Boolean(frame && !frame.parent && urlOk);
   }
 
   function handle(channel, action) {
@@ -490,7 +512,10 @@ function createChatStudioWindow({
       patch.themePreference = payload.themePreference;
     }
     saveStudioState(patch);
-    if (patch.themePreference) syncThemeBackground();
+    if (patch.themePreference) {
+      syncThemeBackground();
+      onThemePreferenceChange?.(patch.themePreference);
+    }
   });
 
   // Memory management endpoints (reusing Memory v1 Core directly, never touching SQLite in UI)
@@ -579,7 +604,8 @@ function createChatStudioWindow({
 
   if (ipcMain && typeof ipcMain.on === "function") {
     ipcMain.on("studio:stream-ready", (event) => {
-      if (win && !win.isDestroyed?.() && event.sender === win.webContents) {
+      const wc = getActiveWebContents();
+      if (wc && event.sender === wc) {
         streamPatchSupported = true;
       }
     });
@@ -620,10 +646,9 @@ function createChatStudioWindow({
     try { targetWin.webContents?.send?.("studio:focus-input"); } catch {}
   }
 
-  function open(options = {}) {
+  function applyRequestedSessionOptions(options = {}) {
     loadStudioState();
     chatService.ensureLoaded();
-
     if (options && typeof options.sessionId === "string" && chatService.findSession(options.sessionId)) {
       selectedSessionId = options.sessionId;
       const sess = chatService.findSession(options.sessionId);
@@ -640,6 +665,82 @@ function createChatStudioWindow({
         }
       }
     }
+  }
+
+  function ensureEmbeddedView({ WebContentsView } = {}) {
+    if (embeddedView && embeddedView.webContents && !embeddedView.webContents.isDestroyed?.()) {
+      return embeddedView;
+    }
+    if (!WebContentsView) return null;
+    applyRequestedSessionOptions({});
+    embeddedMode = true;
+    streamPatchSupported = false;
+    const view = new WebContentsView({
+      webPreferences: {
+        preload: preloadPath,
+        contextIsolation: true,
+        sandbox: true,
+        nodeIntegration: false,
+        spellcheck: false,
+        backgroundThrottling: false,
+      },
+    });
+    embeddedView = view;
+    view.webContents.setWindowOpenHandler?.(() => ({ action: "deny" }));
+    view.webContents.on?.("will-navigate", (event) => event.preventDefault());
+    view.webContents.once?.("did-finish-load", () => {
+      if (embeddedView !== view || view.webContents.isDestroyed?.()) return;
+      try { view.webContents.send("studio:workbench-mode", { embedded: embeddedMode }); } catch {}
+      publish();
+      try { view.webContents.send("studio:focus-input"); } catch {}
+    });
+    void view.webContents.loadFile(pagePath, { query: { workbench: "embedded" } });
+    return view;
+  }
+
+  function activateModule(options = {}) {
+    embeddedMode = options.embedded !== false;
+    applyRequestedSessionOptions(options);
+    const wc = getActiveWebContents();
+    if (!wc) return;
+    try { wc.send("studio:workbench-mode", { embedded: embeddedMode }); } catch {}
+    publish();
+    if (options?.openMemory) {
+      try { wc.send("studio:open-memory"); } catch {}
+    }
+    try { wc.send("studio:focus-input"); } catch {}
+  }
+
+  function setThemePreference(pref, { silentWorkbenchSync = false } = {}) {
+    if (!["system", "light", "dark"].includes(pref)) return;
+    loadStudioState();
+    if (studioState.themePreference === pref) {
+      publish();
+      return;
+    }
+    saveStudioState({ themePreference: pref });
+    syncThemeBackground();
+    if (!silentWorkbenchSync) {
+      onThemePreferenceChange?.(pref);
+    }
+  }
+
+  function syncEnvironment(env = {}) {
+    loadStudioState();
+    if (typeof env.embedded === "boolean") embeddedMode = env.embedded;
+    if (typeof env.isFullscreen === "boolean") embeddedFullscreen = env.isFullscreen;
+    if (["system", "light", "dark"].includes(env.themePreference) && studioState.themePreference !== env.themePreference) {
+      saveStudioState({ themePreference: env.themePreference });
+    }
+    const wc = getActiveWebContents();
+    if (wc) {
+      try { wc.send("studio:workbench-mode", { embedded: embeddedMode }); } catch {}
+    }
+    publish();
+  }
+
+  function open(options = {}) {
+    applyRequestedSessionOptions(options);
 
     if (win && !win.isDestroyed?.()) {
       publish();
@@ -772,6 +873,12 @@ function createChatStudioWindow({
   return {
     open,
     getWindow: () => win || null,
+    getWebContents: getActiveWebContents,
+    ensureEmbeddedView,
+    getEmbeddedView: () => embeddedView || null,
+    activateModule,
+    setThemePreference,
+    syncEnvironment,
     syncLang,
     getSelectedSessionId: () => selectedSessionId,
   };

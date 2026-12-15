@@ -467,7 +467,10 @@ function createSettingsEffectRouter(options = {}) {
 
     // 4. Broadcast to all renderer windows for the future settings panel.
     try {
-      for (const bw of BrowserWindow.getAllWindows()) {
+      const windows = new Set(BrowserWindow.getAllWindows());
+      const settingsHost = options.getSettingsWindow?.();
+      if (settingsHost) windows.add(settingsHost);
+      for (const bw of windows) {
         if (!bw.isDestroyed() && bw.webContents && !bw.webContents.isDestroyed()) {
           bw.webContents.send("settings-changed", {
             changes,

@@ -457,6 +457,30 @@ module.exports = function initDashboard(ctx) {
     return contents;
   }
 
+  let externalHost = null;
+  let standaloneDockBackHandler = null;
+  let pendingSelectView = "";
+  let pendingWorkbenchMode = null;
+
+  function isExternalHostActive() {
+    return Boolean(
+      externalHost
+        && externalHost.window
+        && (typeof externalHost.window.isDestroyed !== "function" || !externalHost.window.isDestroyed())
+        && (typeof externalHost.isActive !== "function" || externalHost.isActive() === true)
+    );
+  }
+
+  function isAnyDashboardSurfaceVisible() {
+    if (isExternalHostActive()) {
+      if (typeof externalHost.window.isVisible !== "function" || externalHost.window.isVisible()) return true;
+    }
+    if (dashboardWindow && !dashboardWindow.isDestroyed()) {
+      if (typeof dashboardWindow.isVisible !== "function" || dashboardWindow.isVisible()) return true;
+    }
+    return false;
+  }
+
   function sendToPage(channel, payload) {
     const contents = getWebContents();
     if (!contents) return;
@@ -509,6 +533,7 @@ module.exports = function initDashboard(ctx) {
       platform,
       electron: ctx.electron || electron,
       windowOptions: opts,
+      forceView: options.forceView === true,
     });
     dashboardWindow = dashboardHost.window;
     if (platform === "darwin") {
@@ -606,6 +631,15 @@ module.exports = function initDashboard(ctx) {
     dashboardWindow.on("close", (event) => {
       clearPendingOrdinaryShowTimer();
       persistWindowBoundsNow(createdWindow);
+      if (standaloneDockBackHandler && !isAppQuitting()) {
+        if (event && typeof event.preventDefault === "function") event.preventDefault();
+        quickMode.endForOrdinaryOpen();
+        if (typeof createdWindow.hide === "function") createdWindow.hide();
+        const cb = standaloneDockBackHandler;
+        standaloneDockBackHandler = null;
+        try { cb(); } catch {}
+        return;
+      }
       if (hideOnClose && !isAppQuitting()) {
         if (event && typeof event.preventDefault === "function") event.preventDefault();
         quickMode.endForOrdinaryOpen();
@@ -619,8 +653,13 @@ module.exports = function initDashboard(ctx) {
       applyZoomToWebContents(createdHost.webContents, getTextScale());
       sendI18n();
       sendSnapshot();
-      if (requestedInitialView && typeof createdHost.webContents.send === "function") {
-        createdHost.webContents.send("dashboard:select-view", requestedInitialView);
+      if (pendingWorkbenchMode && typeof createdHost.webContents.send === "function") {
+        createdHost.webContents.send("dashboard:workbench-mode", pendingWorkbenchMode);
+      }
+      const viewToSelect = pendingSelectView || requestedInitialView;
+      pendingSelectView = "";
+      if (viewToSelect && typeof createdHost.webContents.send === "function") {
+        createdHost.webContents.send("dashboard:select-view", viewToSelect);
       }
     });
     // `ready-to-show` never fires on BaseWindow; the host maps the first-paint
@@ -787,11 +826,11 @@ module.exports = function initDashboard(ctx) {
   // Quick mode needs the page to exist without forcing the ordinary host to
   // appear: a cold or hidden/minimized Dashboard goes straight to the quick
   // host and the ordinary window stays exactly as the user left it.
-  function ensurePageForQuickMode() {
+  function ensurePageForQuickMode(options = {}) {
     if (dashboardWindow && !dashboardWindow.isDestroyed() && dashboardHost) {
       return dashboardHost;
     }
-    createDashboardWindow({}, { autoShow: false });
+    createDashboardWindow(options, { autoShow: false });
     return dashboardHost;
   }
 
@@ -862,7 +901,7 @@ module.exports = function initDashboard(ctx) {
       return false;
     }
     const view = dashboardHost.view;
-    for (const host of [dashboardWindow, quickMode.getQuickWindow()]) {
+    for (const host of [dashboardWindow, quickMode.getQuickWindow(), externalHost && externalHost.window]) {
       if (!host || host === targetWindow) continue;
       if (typeof host.isDestroyed === "function" && host.isDestroyed()) continue;
       try { host.contentView.removeChildView(view); } catch {}
@@ -872,8 +911,9 @@ module.exports = function initDashboard(ctx) {
     } catch {
       // The page is now parented to nothing. Put it back where it belongs so
       // the caller's rollback has something to restore.
-      try { dashboardWindow.contentView.addChildView(view); } catch {}
-      dashboardHost.setHostedWindow(dashboardWindow);
+      const fallback = isExternalHostActive() ? externalHost.window : dashboardWindow;
+      try { fallback.contentView.addChildView(view); } catch {}
+      dashboardHost.setHostedWindow(fallback);
       return false;
     }
     dashboardHost.setHostedWindow(targetWindow);
@@ -883,8 +923,15 @@ module.exports = function initDashboard(ctx) {
 
   function syncViewBoundsFor(targetWindow) {
     if (!dashboardHost || !dashboardHost.usesView || !dashboardHost.view) return;
-    const host = targetWindow || quickMode.getActiveHost() || dashboardWindow;
+    const host = targetWindow || quickMode.getActiveHost() || (isExternalHostActive() ? externalHost.window : dashboardWindow);
     if (!host || (typeof host.isDestroyed === "function" && host.isDestroyed())) return;
+    if (externalHost && host === externalHost.window && typeof externalHost.getBounds === "function") {
+      try {
+        const stageBounds = externalHost.getBounds();
+        if (stageBounds) dashboardHost.view.setBounds(stageBounds);
+      } catch {}
+      return;
+    }
     let size = null;
     try { size = host.getContentSize(); } catch { size = null; }
     if (!Array.isArray(size) || size.length < 2) return;
@@ -897,7 +944,7 @@ module.exports = function initDashboard(ctx) {
   // Deliberately narrow: it must not touch minimum size, the geometry
   // baseline or pendingUserBounds, because a borrow is not user geometry.
   function applyPageScale() {
-    const host = quickMode.getActiveHost() || dashboardWindow;
+    const host = quickMode.getActiveHost() || (isExternalHostActive() ? externalHost.window : dashboardWindow);
     const bounds = getCurrentWindowBounds(host);
     applyZoomToWebContents(getWebContents(), getTextScale(bounds));
   }
@@ -911,7 +958,7 @@ module.exports = function initDashboard(ctx) {
     getSessionSnapshot: getCurrentSnapshot,
     focusSession: ctx.focusSession,
     isAppQuitting: ctx.isAppQuitting,
-    getNormalWindow: () => dashboardWindow,
+    getNormalWindow: () => (isExternalHostActive() ? externalHost.window : dashboardWindow),
     getWebContents,
     // getWebContents() filters dead pages; null alone is not death proof.
     isPageDestroyed: () => dashboardHost?.webContents?.isDestroyed() === true,
@@ -924,15 +971,109 @@ module.exports = function initDashboard(ctx) {
     focusReturnedPage: (win) => {
       // The mode has just confirmed this exact native foreground. Recheck the
       // owner's actual view attachment before focusing only its WebContents.
-      if (win !== dashboardWindow || !dashboardHost || dashboardHost.getHostedWindow() !== win) return;
+      const expectedWin = isExternalHostActive() ? externalHost.window : dashboardWindow;
+      if (win !== expectedWin || !dashboardHost || dashboardHost.getHostedWindow() !== win) return;
       const contents = getWebContents();
       if (!contents || (typeof contents.isCrashed === "function" && contents.isCrashed())) return;
       focusOwnedWebContents();
     },
   });
 
+  function ensureEmbeddedView() {
+    const host = ensurePageForQuickMode({ forceView: true });
+    return host && host.usesView ? host.view : null;
+  }
+
+  function setExternalHost(hostConfig) {
+    externalHost = hostConfig && hostConfig.window ? hostConfig : null;
+  }
+
+  function attachToExternalHost() {
+    if (!externalHost || !externalHost.window) return false;
+    quickMode.endForOrdinaryOpen();
+    ensureEmbeddedView();
+    const ok = attachViewTo(externalHost.window);
+    if (ok) applyPageScale();
+    return ok;
+  }
+
+  function detachFromExternalHost() {
+    if (!externalHost || dashboardHost?.getHostedWindow() !== externalHost.window) return;
+    if (!dashboardHost || !dashboardHost.usesView || !dashboardHost.view) return;
+    if (quickMode.isShown()) return;
+    if (externalHost && externalHost.window && (typeof externalHost.window.isDestroyed !== "function" || !externalHost.window.isDestroyed())) {
+      try { externalHost.window.contentView.removeChildView(dashboardHost.view); } catch {}
+    }
+    if (dashboardWindow && !dashboardWindow.isDestroyed()) {
+      try { dashboardWindow.contentView.addChildView(dashboardHost.view); } catch {}
+      dashboardHost.setHostedWindow(dashboardWindow);
+    }
+  }
+
+  function activateModule({ embedded = true, module: modName = "workspace", view = "" } = {}) {
+    if (typeof ctx.onQuotaSurfaceShown === "function") {
+      try { ctx.onQuotaSurfaceShown("workspace-open"); } catch {}
+    }
+    pendingWorkbenchMode = { embedded: Boolean(embedded), module: modName };
+    sendToPage("dashboard:workbench-mode", pendingWorkbenchMode);
+    sendI18n();
+    sendSnapshot();
+    if (typeof view === "string" && view) {
+      pendingSelectView = view;
+      sendToPage("dashboard:select-view", view);
+    }
+  }
+
+  function popOutStandalone({ module: modName = "workspace", view = "", onDockBack = null } = {}) {
+    standaloneDockBackHandler = typeof onDockBack === "function" ? onDockBack : null;
+    externalHost = null;
+    ensurePageForQuickMode({ forceView: true });
+    if (dashboardWindow && !dashboardWindow.isDestroyed()) {
+      attachViewTo(dashboardWindow);
+    }
+    activateModule({ embedded: false, module: modName, view });
+    return showDashboard(view ? { view } : {});
+  }
+
+  function dockBackToExternal() {
+    standaloneDockBackHandler = null;
+    quickMode.endForOrdinaryOpen();
+    if (dashboardWindow && !dashboardWindow.isDestroyed() && typeof dashboardWindow.hide === "function") {
+      try { dashboardWindow.hide(); } catch {}
+    }
+  }
+
   return {
     showDashboard,
+    ensureEmbeddedView,
+    getEmbeddedView: () => (dashboardHost && dashboardHost.usesView ? dashboardHost.view : null),
+    setExternalHost,
+    attachToExternalHost,
+    detachFromExternalHost,
+    syncExternalBounds: () => {
+      if (externalHost && externalHost.window) syncViewBoundsFor(externalHost.window);
+    },
+    onExternalHostFocus: () => {
+      quickMode.handleNormalHostFocus();
+      if (isExternalHostActive() && !quickMode.isShown() && !quickMode.isParked()) {
+        focusOwnedWebContents();
+      }
+    },
+    onExternalHostBlur: () => {
+      quickMode.handleNormalHostBlur();
+    },
+    onHostMoved: () => {
+      if (!quickMode.isShown()) applyPageScale();
+    },
+    activateModule,
+    popOutStandalone,
+    dockBackToExternal,
+    syncEnvironment(env = {}) {
+      syncThemeBackground();
+      if (env.effectiveTheme) {
+        sendToPage("dashboard:theme-change", { theme: env.effectiveTheme });
+      }
+    },
     broadcastSessionSnapshot(snapshot) {
       broadcastSessionSnapshot(snapshot);
       quickMode.broadcastSessionSnapshot(snapshot);
@@ -940,35 +1081,39 @@ module.exports = function initDashboard(ctx) {
     sendI18n,
     notifyTelemetryUpdated(payload) {
       if (!dashboardWindow || dashboardWindow.isDestroyed()) return;
-      if (typeof dashboardWindow.isVisible === "function" && !dashboardWindow.isVisible()) return;
+      if (!isAnyDashboardSurfaceVisible()) return;
       sendToPage("dashboard:telemetry-updated", payload);
     },
     notifyMemoryUpdated(payload) {
       if (!dashboardWindow || dashboardWindow.isDestroyed()) return;
-      if (typeof dashboardWindow.isVisible === "function" && !dashboardWindow.isVisible()) return;
+      if (!isAnyDashboardSurfaceVisible()) return;
       sendToPage("dashboard:memory-updated", payload);
     },
-    getWindow: () => dashboardWindow,
+    getWindow: () => (isExternalHostActive() ? externalHost.window : dashboardWindow),
+    getStandaloneWindow: () => dashboardWindow,
     getWebContents,
     // The window that currently owns the page — the modal parent and the
     // focus check must both use this, not `BrowserWindow.fromWebContents()`.
-    getActiveHost: () => quickMode.getActiveHost() || dashboardWindow,
+    getActiveHost: () => quickMode.getActiveHost() || (isExternalHostActive() ? externalHost.window : dashboardWindow),
     getHostForWebContents(sender) {
       const contents = getWebContents();
       if (!contents || !sender || sender !== contents) return null;
-      return quickMode.getActiveHost() || dashboardWindow;
+      return quickMode.getActiveHost() || (isExternalHostActive() ? externalHost.window : dashboardWindow);
     },
     // Management actions that need a modal must run against a real ordinary
     // window, so end the borrow and promote the Dashboard first.
     promoteToOrdinaryWindow() {
       quickMode.endForOrdinaryOpen();
-      if (!dashboardWindow || dashboardWindow.isDestroyed()) return null;
+      const target = isExternalHostActive() ? externalHost.window : dashboardWindow;
+      if (!target || (typeof target.isDestroyed === "function" && target.isDestroyed())) return null;
       try {
-        if (dashboardWindow.isMinimized()) dashboardWindow.restore();
-        dashboardWindow.show();
+        if (typeof target.isMinimized === "function" && target.isMinimized() && typeof target.restore === "function") {
+          target.restore();
+        }
+        if (typeof target.show === "function") target.show();
       } catch {}
       focusPage();
-      return dashboardWindow;
+      return target;
     },
     applyTextScaleToWindow,
     quick: quickMode,

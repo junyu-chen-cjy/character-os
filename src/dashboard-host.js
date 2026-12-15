@@ -39,7 +39,7 @@ function createDashboardHost(config = {}) {
   const electron = config.electron || {};
   const { webPreferences, windowOptions } = splitWindowOptions(config.windowOptions);
 
-  if (!usesWebContentsView(platform)) {
+  if (!usesWebContentsView(platform) && !config.forceView) {
     const BrowserWindow = electron.BrowserWindow;
     const window = new BrowserWindow({ ...windowOptions, webPreferences });
     return {

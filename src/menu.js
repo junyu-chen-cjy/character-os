@@ -388,7 +388,7 @@ module.exports = function initMenu(ctx) {
     applyDockVisibility,
     buildMacDockMenu,
     prepareStandardWindow: () => macDockVisibility?.prepareStandardWindow(),
-    registerStandardWindow: (win) => macDockVisibility?.registerStandardWindow(win),
+    registerStandardWindow: (win, options) => macDockVisibility?.registerStandardWindow(win, options),
     setThirdPartyFullscreenSpace: (active) => macDockVisibility?.setThirdPartyFullscreenSpace(active),
     hasStandardWindows: () => macDockVisibility?.hasStandardWindows() === true,
     isRegularActivationActive: () => macDockVisibility?.isRegularActive() === true,
