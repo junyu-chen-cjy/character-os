@@ -1,5 +1,14 @@
 # Character OS · 开发交接
 
+## MAS Phase 7.2 · Mature API Agent Harness 与正式本机部署
+
+从 `99951e7f` 接续 `feature/character-mas-runtime-v1`（上一位 Agent 在完成 Phase 7.1 提交后因额度耗尽中断，工作树干净无未提交半成品）。先读 [Phase 7.2 架构与取舍说明](docs/project/mas-runtime-phase-7-2.md) 与 [受控 HTTP 验收 Trace](docs/project/mas-phase-7-2-harness.trace.json)。普通聊天继续保持单智能体，既有 Native / Programmable 协议与回执完全保留。
+
+- **Mature API Agent Harness（零平行运行时）**：在既有 `src/mas/` SQLite 事务账本与任务图内新增 [api-harness.js](src/mas/api-harness.js)、[context-manager.js](src/mas/context-manager.js)、[working-memory.js](src/mas/working-memory.js)、[tool-governance.js](src/mas/tool-governance.js)，并扩展 [configured-model.js](src/mas/configured-model.js)、[runtime.js](src/mas/runtime.js)、[architecture.js](src/mas/architecture.js) 与 [activity.js](src/mas/activity.js)。借鉴 LangGraph 超步检查点、OpenAI Agents SDK 结构化护栏与 Microsoft Agent Framework 分层状态思想，不引入外部重型框架依赖。
+- **核心能力闭环**：支持完整 14 步流式多轮工具循环；严格分离 `modelIntents`、`approvedActions`、`executedActions`、`observedResults` 与客观 `verification`（禁止仅凭模型自述标记为已验证完成）；基于 `Model Capability Registry` 的 12 分区 Context Manager（失效条目清理、证据引用替换、原子轮次压缩、显式计入预算的可选模型辅助摘要及 6 项结构化 `pinnedState` 不变量保留）；五层隔离 Working Memory（按需检索，临时 Agent 绝不自动污染用户长期记忆）；JSON Schema 参数校验与四级副作用治理（`read-only`/`idempotent` 并行、`side-effecting` 前置落盘与去重、`approval-required` 审批挂起、崩溃结果未知时 `TOOL_OUTCOME_UNCERTAIN` fail-closed 阻塞）；角色级异构模型绑定 `createConfiguredModelCatalog`（默认继承或按角色独立绑定模型、档位与预算，锁定运行版本且零隐式切换）；跨 Driver（API + Native/Programmable）子代理异步等待（等待期释放并发槽位）与缺陷返工；无父子重复统计的资源账本与完整 Architecture 观测/回放接口。
+- **验收与测试口径核实**：通过真实本地 `node:http` 流式 SSE Mock Server 与磁盘 SQLite 完成 A—H 全部验收（`129` 项定向测试 + 隔离 Electron Studio 选择器验收全部通过；本轮零新增真实付费推理，受控 Trace 已明确标记 `controlled-local-http-mock-server`）。核实此前 Phase 6（139 项）与 Phase 7.1（109 项）测试数量差异仅来自阶段定向测试文件子集范围不同，无用例缺失或回退。ChatGPT 官方订阅推理维持 Phase 7.1 未接入边界与硬输出上限准入限制。
+- **正式 App 部署**：核实此前 `/Applications/Character OS.app` 仍停留在 12 月 12 日构建（尚未包含 Phase 7.1 推理档位选择器）。本轮测试通过后经 `npm run deploy:mac` 使用原有 `Character OS Local Development` 证书完成正式本地部署：designated requirement 不变，CDHash `4e02f0481a757ff08c2133c1921cb8cdd5b50b1c`，4 个 Helper 签名核验通过，运行 PID `6948`，`http://127.0.0.1:23333/state` 返回 HTTP 200，用户数据、Keychain 凭据、Accessibility 权限与回滚机制完整保留。API Agent Harness 核心目标已完整闭环，无需拆分 Phase 7.3，下一阶段进入 **Phase 8（Tool Registry、MCP / Skills 与细粒度权限体系）**。
+
 ## MAS Phase 7 · API Agent 与统一模型能力
 
 从 `221b11c9` 接续 `feature/character-mas-runtime-v1`。先读 [Phase 7 接口与边界](docs/project/mas-runtime-phase-7.md)。Chat Studio、手机聊天和 MAS API Driver 共用 Registry。普通聊天保持单智能体。会话选择独立于模型默认，单次覆盖不持久化。旧会话非空有效档位保留，选择「默认」后跟随模型设置。Architecture 读取绑定能力、派发与回报，厂商未回显的档位为未知。

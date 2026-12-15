@@ -5,6 +5,8 @@ const path = require("node:path");
 const architecture = require("./architecture");
 const nativeProvider = require("./native-provider");
 const assignment = require("./assignment");
+const { createApiHarnessController } = require("./api-harness");
+const { clearAgentWorkingMemory } = require("./working-memory");
 const { toolRegistry, safe, list, projectPolicy } = require("./agent-spec");
 const { openMasStore } = require("./store");
 const { digest } = require("../agent-integration/dispatch-authorization");
@@ -14,7 +16,7 @@ const {
 } = require("./domain");
 
 const TIMEOUT = "CALL_TIMEOUT";
-const WAITING_TASKS = new Set(["pending", "running", "awaiting-native"]);
+const WAITING_TASKS = new Set(["pending", "running", "awaiting-native", "awaiting-subtasks", "awaiting-approval"]);
 const GRAPH_CHANGES = new Set(["task.created", "task.replanned", "task.replaced", "task.reassigned"]);
 const TOPOLOGY_CHANGES = new Set(["agent.created", "topology.link", "topology.unlink", "agent.reclaimed"]);
 const MAX_INBOX = 12;
@@ -49,7 +51,66 @@ function organizationLedger(run, owner) {
   };
 }
 
-function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], programmableHost, discover: discoverHost = () => ({}), recipes, now = Date.now }) {
+const defaultApiHarnessRecipe = {
+  version: 1,
+  start(api, input = {}) {
+    const actorSpecs = Array.isArray(input?.agents) && input.agents.length
+      ? input.agents
+      : [{ key: "main", ...(input?.binding ? { binding: input.binding } : { definition: input?.definition ?? { role: "API Agent" } }),
+          goal: input?.goal ?? "Complete assigned task" }];
+    const agentMap = new Map();
+    for (const item of actorSpecs) {
+      const id = api.spawn({
+        ...(item.binding ? { binding: item.binding } : { definition: item.definition ?? { role: item.role || "API Agent", instructions: item.instructions || "" } }),
+        ...(item.layer ? { layer: item.layer } : {}),
+        goal: item.goal || "Complete role responsibilities",
+        ...(item.permissions ? { permissions: item.permissions } : {}),
+        ...(item.privateState ? { privateState: item.privateState } : {}),
+        ...(item.allocation ? { allocation: item.allocation } : {}),
+      });
+      agentMap.set(item.key || item.binding || id, id);
+    }
+    for (const [from, to] of input?.links ?? []) {
+      api.link(agentMap.get(from) ?? from, agentMap.get(to) ?? to);
+    }
+    const taskSpecs = Array.isArray(input?.tasks) && input.tasks.length
+      ? input.tasks
+      : [{ key: "root", agent: actorSpecs[0].key || actorSpecs[0].binding, name: input?.name || "Execute task",
+          input: input?.task || input?.goal || "Complete task", harness: input?.harness ?? true }];
+    const taskMap = new Map();
+    for (const t of taskSpecs) {
+      const tid = api.task({
+        agentId: agentMap.get(t.agent) ?? t.agent ?? [...agentMap.values()][0],
+        name: t.name || "Harness task",
+        input: t.input,
+        ...(t.goal ? { goal: t.goal } : {}),
+        ...(t.reason ? { reason: t.reason } : {}),
+        ...(t.kind ? { kind: t.kind } : {}),
+        ...(t.tool ? { tool: t.tool } : {}),
+        ...(t.permissions ? { permissions: t.permissions } : {}),
+        dependsOn: (t.dependsOn ?? []).map((k) => taskMap.get(k) ?? k),
+        inboxFrom: (t.inboxFrom ?? []).map((k) => agentMap.get(k) ?? k),
+        ...((t.kind ?? "model") === "model" ? { harness: t.harness ?? true } : {}),
+      });
+      if (t.key) taskMap.set(t.key, tid);
+    }
+  },
+  complete() {},
+};
+
+function createMasRuntime({
+  filename,
+  model,
+  tools = {},
+  toolDefinitions = [],
+  verifiers = {},
+  memoryCore = null,
+  programmableHost,
+  discover: discoverHost = () => ({}),
+  recipes = {},
+  now = Date.now,
+}) {
+  recipes = { "api-harness": defaultApiHarnessRecipe, ...recipes };
   function discover(driver) {
     const host = discoverHost(driver);
     const bound = driver.kind === "api" && model?.capabilitiesFor?.(driver);
@@ -140,7 +201,7 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], p
             || run.agents.some(row => row.parentId === id)) fail("PERMISSION_SCOPE");
         if (member.state === "reclaimed") return;
         member.state = "reclaimed";
-        member.privateState = "";
+        clearAgentWorkingMemory(member);
         // Closed leaves cannot spend their unused escrow again.
         member.allocation = { ...member.spent };
         unlink(run, id, emit);
@@ -165,7 +226,7 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], p
           if (!definition) fail("UNKNOWN_DEFINITION");
           run.definitions.push(definition);
         }
-        return assignment.bind(run, spec, task, emit, registry, discover);
+        return assignment.bind(run, spec, task, emit, registry, discover, model);
       },
       instance(binding) {
         const instance = run.agents.find(a => a.binding?.key === binding && a.state !== "reclaimed");
@@ -210,7 +271,7 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], p
         emit("task.replanned", { taskId, previous, dependsOn: target.dependsOn, byTaskId: task?.id ?? null, reason });
       },
       replace(oldId, newId, reason) {
-        if (!run.organization || !task?.permissions.includes("organize")) fail("ORGANIZATION_SCOPE");
+        if ((!run.organization && !run.architecture) || !task?.permissions.includes("organize")) fail("ORGANIZATION_SCOPE");
         const old = find(run.graph.tasks, oldId);
         const next = find(run.graph.tasks, newId);
         if (!["completed", "failed", "blocked"].includes(old.state) || old.supersededBy
@@ -285,7 +346,7 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], p
     return definition.id;
   }
 
-  function create({ projectId, mode, recipe: recipeId, model: selection, limits, permissions, input, caseId = recipeId, plan, objective, constraints = [], criteria = [], policy }) {
+  function create({ projectId, mode, recipe: recipeId, model: selection, modelBindings, limits, permissions, input, caseId = recipeId, plan, objective, constraints = [], criteria = [], policy }) {
     if (closed) fail("RUNTIME_CLOSED");
     if (!MODES.includes(mode)) fail("INVALID_MODE");
     if (!Array.isArray(permissions) || permissions.length > 24) fail("INVALID_PERMISSIONS");
@@ -301,6 +362,8 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], p
         profileId: safe(selection.profileId, 120), model: safe(selection.model, 120),
         effort: boundedString(selection.effort ?? "", 24, true), identity: boundedString(selection.identity, 128),
       },
+      ...(modelBindings ? { modelBindings: structuredClone(modelBindings) } : {}),
+      pinnedModels: {},
       budget: budget(limits), permissions: [...new Set(permissions.map(permission => boundedString(permission, 100)))],
       createdAt: at, deadline: at + limits.durationMs, endedAt: null, failure: null,
       usage: { modelCalls: 0, cost: 0, knownTokens: 0, unknownCalls: 0, peakConcurrency: 0 },
@@ -308,7 +371,7 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], p
       graph: { id: randomUUID(), tasks: [] }, definitions: [], agents: [],
       messages: [], blackboard: [], artifacts: [], resultRef: null,
     };
-    const problems = architecture.issues(run.architecture, registry, discover, run);
+    const problems = architecture.issues(run.architecture, registry, discover, { ...run, modelService: model });
     if (problems.length) fail(problems[0].code);
     const recipe = recipeFor(run);
     store.transact(id, (record, append) => {
@@ -335,8 +398,9 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], p
   function finishRun(run, state, reason, emit, at) {
     for (const task of run.graph.tasks) {
       if (task.state === "running") stopClaim(run, task, reason, emit, at);
-      if (task.state === "pending" || task.state === "awaiting-native") {
+      if (["pending", "awaiting-native", "awaiting-subtasks", "awaiting-approval"].includes(task.state)) {
         task.state = "blocked";
+        if (task.harness) task.harness.status = "blocked";
         task.failure = task.native && reason === "RUN_TIMEOUT" ? "NATIVE_OUTCOME_UNVERIFIED" : reason;
         emit("task.blocked", taskMeta(task));
       }
@@ -346,7 +410,7 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], p
     run.endedAt = at;
     for (const agent of run.agents) {
       if (agent.binding?.ownerId && assignment.role(run, find(run.agents, agent.binding.ownerId)).delegationPolicy.reclaim === "run-end") {
-        agent.privateState = "";
+        clearAgentWorkingMemory(agent);
       }
       if (agent.state !== "reclaimed") agent.state = state === "completed" ? "completed" : state;
     }
@@ -374,9 +438,28 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], p
     do {
       changed = false;
       for (const task of tasks) {
+        if (task.state === "awaiting-subtasks" && task.harness) {
+          const allSettled = task.harness.awaitedTaskIds.every((depId) => {
+            const child = tasks.find((t) => t.id === depId);
+            return !child || ["completed", "failed", "blocked"].includes(child.state);
+          });
+          if (allSettled) {
+            task.state = "pending";
+            task.harness.status = "ready";
+            emit("harness.resumed", {
+              taskId: task.id,
+              agentId: task.agentId,
+              reason: "subtasks-settled",
+              awaitedTaskIds: [...task.harness.awaitedTaskIds],
+            });
+            changed = true;
+          }
+          continue;
+        }
         if (task.state !== "pending" || task.waitForSettlement) continue;
         if (task.dependsOn.some(id => ["failed", "blocked"].includes(find(tasks, id).state))) {
           task.state = "blocked";
+          if (task.harness) task.harness.status = "blocked";
           task.failure = "DEPENDENCY_FAILED";
           emit("task.blocked", taskMeta(task));
           changed = true;
@@ -396,7 +479,7 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], p
       if (assignment.role(run, owner).delegationPolicy.reclaim === "on-settlement"
           && !run.agents.some(child => child.binding?.ownerId === member.id && child.state !== "reclaimed")) {
         member.state = "reclaimed";
-        member.privateState = "";
+        clearAgentWorkingMemory(member);
         if (member.allocation) member.allocation = { ...member.spent };
         unlink(run, member.id, emit);
         emit("agent.reclaimed", { agentId: member.id, ownerId: owner.id });
@@ -512,11 +595,22 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], p
           return null;
         }
         const { input, prompts } = inputFor(run, task);
-        const reserve = task.kind === "model" ? Buffer.byteLength(JSON.stringify(prompts), "utf8") + 64 + run.budget.outputTokens : 0;
+        const resumedHarness = Boolean(
+          task.harness && (task.harness.round > 0 || task.harness.pendingRound || task.harness.usage.modelCalls > 0)
+        );
+        const needsFreshModelCall = task.kind === "model" && !(task.harness && task.harness.pendingRound);
+        const reserve = task.kind === "model" && !resumedHarness
+          ? Buffer.byteLength(JSON.stringify(prompts), "utf8") + 64 + run.budget.outputTokens
+          : 0;
         const capacity = remainingAllocation(run, agent);
-        if (assignment.available(run, agent, reserve, task.kind) && (task.kind !== "model" || (run.usage.modelCalls + (run.usage.nativeDispatches ?? 0) < run.budget.calls && run.usage.cost + reserve <= run.budget.cost
-          && capacity.calls > 0 && capacity.cost >= reserve))) {
-          next = { task, agent, input, prompts, reserve };
+        const canAffordCall = !needsFreshModelCall || (
+          run.usage.modelCalls + (run.usage.nativeDispatches ?? 0) < run.budget.calls
+          && run.usage.cost + reserve <= run.budget.cost
+          && capacity.calls > 0
+          && capacity.cost >= reserve
+        );
+        if (assignment.available(run, agent, reserve, needsFreshModelCall ? task.kind : "tool") && canAffordCall) {
+          next = { task, agent, input, prompts, reserve, resumedHarness };
           break;
         }
       }
@@ -524,23 +618,24 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], p
         if (eligible.length && !concurrent) finishRun(run, "budget-exhausted", "MODEL_BUDGET", emit, at);
         return null;
       }
-      const { task, agent, input, prompts, reserve } = next;
+      const { task, agent, input, prompts, reserve, resumedHarness } = next;
+      const agentSelection = agent.binding?.modelSelection ?? run.model;
       const attempt = { id: randomUUID(), at, until: Math.min(at + run.budget.callMs, run.deadline), reserve };
       if (task.assignment) {
         task.assignment.inputs = input.evidence.map(e => e.id);
         task.assignment.messages = input.messages.map(m => m.id);
-        task.dispatch = { attemptId: attempt.id, at, kind: task.kind,
+        task.dispatch = { ...(task.dispatch ?? {}), attemptId: attempt.id, at, kind: task.kind,
           instruction: architecture.redact(task.input), tool: task.tool, managedSubagents: input.role.managedSubagents };
         if (task.kind === "model") Object.assign(task.dispatch, {
           visibleInput: { task: input.task, messageIds: task.assignment.messages, evidenceIds: task.assignment.inputs },
           role: input.role, system: architecture.redact(prompts[0].content), requestDigest: digest(prompts),
-          profileId: run.model.profileId, model: run.model.model, effort: run.model.effort, tools: input.tools.map(t => t.id),
+          profileId: agentSelection.profileId, model: agentSelection.model, effort: agentSelection.effort, tools: input.tools.map(t => t.id),
         });
       }
       task.claim = attempt;
       task.state = "running";
       agent.state = "running";
-      if (task.kind === "model") {
+      if (task.kind === "model" && !resumedHarness) {
         run.usage.modelCalls++;
         if (agent.spent) {
           agent.spent.calls++;
@@ -549,9 +644,26 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], p
       }
       run.usage.cost += reserve;
       run.usage.peakConcurrency = Math.max(run.usage.peakConcurrency, concurrent + 1);
-      emit("attempt.started", { taskId: task.id, agentId: task.agentId, attemptId: attempt.id,
-        kind: task.kind, tool: task.tool, reserve, leaseUntil: attempt.until, inbox: input.messages.map(message => message.id) });
-      return { task: structuredClone(task), attempt, input, prompts, selection: run.model, projectId: run.projectId,
+      if (!resumedHarness) {
+        emit("attempt.started", { taskId: task.id, agentId: task.agentId, attemptId: attempt.id,
+          kind: task.kind, ...(task.harness ? { round: 1 } : {}), tool: task.tool, reserve, leaseUntil: attempt.until,
+          inbox: input.messages.map(message => message.id) });
+      } else {
+        emit("harness.claimed", {
+          taskId: task.id,
+          agentId: task.agentId,
+          attemptId: attempt.id,
+          round: task.harness.round + (task.harness.pendingRound ? 0 : 1),
+          leaseUntil: attempt.until,
+        });
+      }
+      const wireSelection = {
+        profileId: agentSelection.profileId,
+        model: agentSelection.model,
+        effort: agentSelection.effort,
+        identity: agentSelection.identity,
+      };
+      return { task: structuredClone(task), attempt, input, prompts, selection: wireSelection, projectId: run.projectId,
         maxOutputTokens: run.budget.outputTokens, client: find(run.definitions, find(run.agents, task.agentId).definitionId).client };
     });
   }
@@ -625,6 +737,46 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], p
     }
   }
 
+  function settleHarnessTask(run, task, response, failure, emit, at, options = {}) {
+    const startedAt = task.claim?.at ?? at;
+    if (!failure) {
+      try {
+        const api = commands(run, emit, at, task);
+        const output = typeof task.harness.finalOutput === "string"
+          ? task.harness.finalOutput
+          : JSON.stringify(task.harness.finalOutput ?? {});
+        recipeFor(run).complete(api, { ...taskMeta(task), input: inputFor(run, task).input, output });
+      } catch (recipeErr) {
+        const hardRequirement = /^HARD_REQUIREMENT:[A-Za-z]+$/.test(recipeErr?.code);
+        failure = RECIPE_FAILURES.has(recipeErr?.code) || hardRequirement ? recipeErr.code : "RESULT_REJECTED";
+        task.harness.status = "failed";
+      }
+    }
+    task.claim = null;
+    task.state = failure ? "failed" : "completed";
+    task.failure = failure;
+    if (run.organization && !failure) task.completedAttempt = { startedAt, endedAt: at };
+    emit("task.settled", taskMeta(task));
+    if (["MODEL_BUDGET", "MESSAGE_BUDGET", "AGENT_BUDGET", "TASK_BUDGET", "DEPTH_BUDGET", "EVIDENCE_BUDGET",
+      "PROVIDER_BUDGET_OVERRUN"].includes(failure)) finishRun(run, "budget-exhausted", failure, emit, at);
+    else reconcile(run, emit, at);
+  }
+
+  const harnessController = createApiHarnessController({
+    store,
+    mutate,
+    model,
+    tools,
+    registry,
+    discover,
+    commandsForTask: commands,
+    availableInbox,
+    memoryCore,
+    verifiers,
+    onSettled: settleHarnessTask,
+    now,
+  });
+
   async function execute(id, work) {
     const controller = new AbortController();
     active.set(work.attempt.id, { runId: id, controller });
@@ -636,6 +788,30 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], p
       onAbort = () => reject(signal.reason);
       signal.addEventListener("abort", onAbort, { once: true });
     });
+    if (work.task.kind === "model" && work.task.harness) {
+      try {
+        signal.throwIfAborted();
+        await Promise.race([interrupted, harnessController.executeHarnessTask(id, work, { signal })]);
+      } catch (err) {
+        if (!closed) {
+          const code = signal.aborted && signal.reason?.name === "TimeoutError" ? TIMEOUT
+            : RECIPE_FAILURES.has(err?.code) ? err.code : "MODEL_ERROR";
+          mutate(id, (run, emit, at) => {
+            const task = find(run.graph.tasks, work.task.id);
+            if (task.state !== "running" || task.claim?.id !== work.attempt.id || run.state !== "running") return;
+            task.harness.status = "failed";
+            task.harness.inFlightAttemptId = null;
+            task.harness.inFlightRound = null;
+            settleHarnessTask(run, task, null, code, emit, at);
+          });
+        }
+      } finally {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", onAbort);
+        active.delete(work.attempt.id);
+      }
+      return;
+    }
     let response;
     let failure = null;
     try {
@@ -711,7 +887,29 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], p
       if (action === "cancel") finishRun(run, "cancelled", "CANCELLED", emit, at);
       else if (action === "pause" && run.state !== "paused") {
         run.state = "paused";
-        for (const task of run.graph.tasks) if (task.state === "running") stopClaim(run, task, "PAUSED_IN_FLIGHT", emit, at);
+        for (const task of run.graph.tasks) {
+          if (task.state !== "running") continue;
+          if (task.harness) {
+            const reserve = task.claim?.reserve ?? 0;
+            if (reserve > 0 && task.harness.usage.modelCalls === 0) {
+              run.usage.modelCalls = Math.max(0, run.usage.modelCalls - 1);
+              run.usage.cost = Math.max(0, run.usage.cost - reserve);
+              const ag = find(run.agents, task.agentId);
+              if (ag.spent) {
+                ag.spent.calls = Math.max(0, ag.spent.calls - 1);
+                ag.spent.cost = Math.max(0, ag.spent.cost - reserve);
+              }
+            }
+            task.claim = null;
+            task.state = "pending";
+            task.harness.status = "paused";
+            task.harness.inFlightAttemptId = null;
+            task.harness.inFlightRound = null;
+            emit("harness.paused", { taskId: task.id, agentId: task.agentId, round: task.harness.round });
+          } else {
+            stopClaim(run, task, "PAUSED_IN_FLIGHT", emit, at);
+          }
+        }
         emit("run.paused");
         reconcile(run, emit, at);
       } else if (action === "resume" && run.state === "paused") {
@@ -728,7 +926,7 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], p
       const agent = find(run.agents, agentId);
       if (agent.state === "reclaimed") return;
       if (run.graph.tasks.some(task => task.agentId === agentId && WAITING_TASKS.has(task.state))) fail("AGENT_BUSY");
-      agent.privateState = "";
+      clearAgentWorkingMemory(agent);
       agent.state = "reclaimed";
       unlink(run, agentId, emit);
       emit("agent.reclaimed", { agentId });
@@ -771,7 +969,7 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], p
 
   function nativeRequests(id, program = false) {
     const run = store.get(id);
-    if (!run.organization || run.state !== "running" || now() >= run.deadline) return [];
+    if ((!run.organization && !run.architecture) || run.state !== "running" || now() >= run.deadline) return [];
     return run.graph.tasks.filter(task => task.state === "awaiting-native" && Boolean(task.native?.programmable) === program)
       .sort((left, right) => (right.priority ?? 0) - (left.priority ?? 0)).map(task => ({
       ...task.native, sessionKey: nativeProvider.current(run, task.agentId)?.sessionKey, nativeTaskId: task.native.taskId ?? null, taskId: task.id, agentId: task.agentId, parentId: task.parentId, instruction: assignment.nativeInstruction(run, task),
@@ -938,7 +1136,8 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], p
       deadline: run.deadline, endedAt: run.endedAt, model: { profileId: run.model.profileId, model: run.model.model, effort: run.model.effort },
       budget: run.budget, usage: run.usage, group: run.group, topology: run.topology, graphId: run.graph.id,
       definitions: run.definitions.map(({ instructions, ...definition }) => definition),
-      agents: run.agents.map(({ goal, privateState, ...agent }) => agent),
+      agents: run.agents.map(({ goal, privateState, workingMemory, ...agent }) => agent),
+      ...(run.pinnedModels && Object.keys(run.pinnedModels).length ? { pinnedModels: run.pinnedModels } : {}),
       tasks: run.graph.tasks.map(taskMeta), resultRef: run.resultRef, events,
       ...(run.organization ? { organization: { ...organizationLedger(run), rootId: run.agents[0]?.id ?? null,
         graphVersion: run.graph.version, topologyVersion: run.topology.version, state: run.state } } : {}),
@@ -956,11 +1155,21 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], p
     closed = true;
     store.close();
   }
-  return { architecture: architecture.architectureService(store, registry, discover, control, native, programmable), registerDefinition, create, drive, control, reclaim, prepareExecutionApproval, exportTrace, close,
+  const architectureSvc = architecture.architectureService(store, registry, discover, control, native, programmable, {
+    modelService: model,
+    approveToolCall: harnessController.approveToolCall,
+    recoverRun: harnessController.recoverRun,
+  });
+  return {
+    architecture: architectureSvc,
+    registerDefinition, create, drive, control, reclaim, prepareExecutionApproval, exportTrace, close,
+    approveToolCall: harnessController.approveToolCall,
+    recoverHarness: harnessController.recoverRun,
     native: { ...native, reserve: (id, agentId, op) => native.reserve(id, agentId, op),
       claim: (id, taskId, sessionKey, instruction, pool) => native.claim(id, taskId, sessionKey, instruction, pool) },
     programmable, nativeRequests, observeNative: (id, taskId, report) => observeNative(id, taskId, report),
-    organizationScope, retryOrganizationPlanning };
+    organizationScope, retryOrganizationPlanning,
+  };
 }
 
 const RECIPE_FAILURES = new Set([
@@ -968,8 +1177,11 @@ const RECIPE_FAILURES = new Set([
   "INDEPENDENT_REVIEW_REQUIRED", "DRIVER_SCOPE", "MANAGED_DENIED", "DIRECT_LIMIT", "MANAGED_DEPTH", "CHILD_SCOPE", "REDELEGATION_DENIED", "RELATION_DENIED",
   "UNPLANNED_BINDING", "OWNERSHIP_SCOPE", "COMMUNICATION_DENIED", "SESSION_UNAVAILABLE",
   "AGENT_BUDGET", "MESSAGE_BUDGET", "TASK_BUDGET", "DEPTH_BUDGET", "EVIDENCE_BUDGET", "PERMISSION_SCOPE",
-  "RESULT_REJECTED", "VERIFICATION_FAILED", "PROFILE_CHANGED", "MODEL_CREDENTIAL_REQUIRED",
+  "RESULT_REJECTED", "VERIFICATION_FAILED", "PROFILE_CHANGED", "MODEL_CREDENTIAL_REQUIRED", "UNSUPPORTED_EFFORT",
   "TOOL_UNAVAILABLE", "DEPENDENCY_CYCLE", "LOCAL_ALLOCATION", "REPLACEMENT_SCOPE", "REASSIGNMENT_SCOPE",
+  "CONTEXT_BUDGET_EXCEEDED", "DUPLICATE_TOOL_CALL_LOOP", "READ_ONLY_VIOLATION", "UNREGISTERED_TOOL",
+  "TOOL_SCHEMA_INVALID", "TOOL_OUTCOME_UNCERTAIN", "UNVERIFIED_COMPLETION", "OUTPUT_FORMAT_ERROR",
+  "MAX_AGENT_ROUNDS", "AUTH_FAILED", "QUOTA_EXHAUSTED", "STREAM_INTERRUPTED", "NETWORK_ERROR", "MODEL_PROVIDER_FAULT",
 ]);
 
 module.exports = { createMasRuntime };

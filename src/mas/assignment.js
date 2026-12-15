@@ -3,6 +3,7 @@
 const { randomUUID } = require("node:crypto");
 const { fail, find, subset, boundedString, MESSAGE_TYPES, MAX, spawn, addTask } = require("./domain");
 const { agentSpec, projectIssues, resolveTools } = require("./agent-spec");
+const { resolveRoleModelSelection } = require("./configured-model");
 const { allowed, redact } = require("./architecture");
 const { digest } = require("../agent-integration/dispatch-authorization");
 
@@ -33,7 +34,7 @@ function owners(run, agent) {
   return rows;
 }
 
-function bind(run, input, parentTask, emit, registry, discover) {
+function bind(run, input, parentTask, emit, registry, discover, modelService = null) {
   const owner = parentTask && find(run.agents, parentTask.agentId);
   if (!run.architecture) return spawn(run, { ...input, permissions: subset(input.permissions ?? parentTask?.permissions ?? run.permissions, parentTask?.permissions ?? run.permissions) }, emit, owner); // persisted pre-contract recipe
   const plan = run.architecture;
@@ -58,10 +59,19 @@ function bind(run, input, parentTask, emit, registry, discover) {
     grants = subset(spec.permissionPolicy.grants, ceiling);
     if (input.permissions && digest(grants) !== digest(input.permissions)) fail("PERMISSION_SCOPE");
   }
-  const reasons = projectIssues(spec, run.projectPolicy, discover(spec.driver));
+  const discovered = discover(spec.driver);
+  const reasons = projectIssues(spec, run.projectPolicy, discovered);
   if (reasons.length) fail(reasons[0]);
+  let modelSelection = null;
   if (spec.driver.kind === "api") {
-    for (const k of ["model", "profileId", "effort"]) if (spec.driver[k] != null && spec.driver[k] !== run.model[k]) fail("PROFILE_CHANGED");
+    modelSelection = resolveRoleModelSelection({
+      bindingKey: input.binding ?? null,
+      driver: spec.driver,
+      defaultSelection: run.model,
+      modelBindings: run.modelBindings,
+      modelService,
+      discoveredCapabilities: discovered?.modelCapabilities ?? null,
+    });
   }
   let inherited;
   if (owner) {
@@ -84,7 +94,11 @@ function bind(run, input, parentTask, emit, registry, discover) {
   const agent = find(run.agents, id);
   if (!run.specs.some(s => s.id === spec.id && s.version === spec.version)) run.specs.push(spec);
   agent.binding = { key: input.binding ?? id, specId: spec.id, version: spec.version, layer: spec.layer,
-    ownerId: owner?.id ?? null, tools, specHash: digest(spec) };
+    ownerId: owner?.id ?? null, tools, specHash: digest(spec),
+    ...(modelSelection ? { modelSelection } : {}) };
+  if (modelSelection) {
+    (run.pinnedModels ??= {})[id] = modelSelection;
+  }
   agent.spent ??= { calls: 0, cost: 0 };
   if (owner) run.topology.ownership.push({ from: owner.id, to: id });
   if (!automaticMode) {
@@ -92,7 +106,9 @@ function bind(run, input, parentTask, emit, registry, discover) {
       from: run.agents.find(a => a.binding.key === e.from)?.id, to: run.agents.find(a => a.binding.key === e.to)?.id,
     })).filter(e => e.from && e.to);
   }
-  emit("agent.bound", { agentId: id, binding: agent.binding.key, layer: spec.layer, specId: spec.id, version: spec.version });
+  emit("agent.bound", { agentId: id, binding: agent.binding.key, layer: spec.layer, specId: spec.id, version: spec.version,
+    ...(modelSelection ? { model: { profileId: modelSelection.profileId, model: modelSelection.model,
+      effort: modelSelection.effort, inherited: modelSelection.inherited } } : {}) });
   return id;
 }
 
@@ -138,8 +154,10 @@ function assign(run, input, parent, emit, continuation = false) {
     if (input.native.protocol !== "mas.v1" || !task.permissions.includes("publish")) fail("NATIVE_PROTOCOL_REQUIRED");
     task.native.protocol = "mas.v1";
     if (spec.driver.kind === "programmable") {
-      if (task.native.purpose !== "review" || !run.organization.nativeClients.includes(spec.driver.provider)
-          || !Array.isArray(task.native.paths) || task.native.paths.some(p => !run.organization.verifyPaths.includes(p))) fail("PERMISSION_SCOPE");
+      if (task.native.purpose !== "review"
+          || !Array.isArray(task.native.paths) || !task.native.paths.length
+          || (run.organization && (!run.organization.nativeClients.includes(spec.driver.provider)
+            || task.native.paths.some(p => !run.organization.verifyPaths.includes(p))))) fail("PERMISSION_SCOPE");
       task.native.programmable = true;
     }
   }

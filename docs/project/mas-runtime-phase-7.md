@@ -27,3 +27,4 @@
 - 真实只读 GET /models 返回 HTTP 200。deepseek-flash 和 deepseek-v4-pro 都声明 low、high、max，默认 high。Flash 输入为文本和图片，Pro 为文本。none 来自开关映射。未发起付费推理。
 - [隔离 Electron 验收](../../test/dev/chat-studio/model-capabilities.cjs) 使用正式渲染器、preload 和主进程，网络使用本地 Mock。验证输入区选择、请求体、默认配置不变、切换、隐藏及手动能力编辑。
 - [定向测试](../../test/model-capabilities.test.js) 与聊天、遥测、Core API、手机合同及 MAS 回归共 109 项通过。请求响应、两轮工具续接、订阅授权和错误场景为受控数据。未重复派发 Phase 6 的真实混合任务。
+- **Phase 7.2 深化**：API Agent 的完整 14 步自主循环、角色级 Context Manager、五层隔离 Working Memory、多轮工具与四级副作用治理、角色级多配置模型绑定、跨 Driver 子代理异步续接及超步级恢复见 [Phase 7.2 Mature API Agent Harness](mas-runtime-phase-7-2.md) 与受控 HTTP Trace [mas-phase-7-2-harness.trace.json](mas-phase-7-2-harness.trace.json)。

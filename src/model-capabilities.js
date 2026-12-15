@@ -26,12 +26,16 @@ function validLevels(values) {
 function overrides(value) {
   if (value == null) return null;
   if (typeof value !== "object" || Array.isArray(value)
-      || Object.keys(value).some(k => !["mapping", "levels", "defaultLevel", ...features].includes(k))
+      || Object.keys(value).some(k => !["mapping", "levels", "defaultLevel", "contextWindow", "maxOutputTokens", ...features].includes(k))
       || !["reasoning_effort", "deepseek"].includes(value.mapping) || !validLevels(value.levels)
       || (value.defaultLevel && !value.levels.includes(value.defaultLevel))
       || (value.mapping === "deepseek" && value.levels.some(l => l !== "none" && !deepseekLevels.includes(l)))
+      || ("contextWindow" in value && (!Number.isSafeInteger(value.contextWindow) || value.contextWindow < 256))
+      || ("maxOutputTokens" in value && (!Number.isSafeInteger(value.maxOutputTokens) || value.maxOutputTokens < 16))
       || features.some(k => k in value && typeof value[k] !== "boolean")) throw new Error("INVALID_MODEL_CAPABILITIES");
   return { mapping: value.mapping, levels: [...value.levels], defaultLevel: value.defaultLevel || null,
+    ...("contextWindow" in value ? { contextWindow: value.contextWindow } : {}),
+    ...("maxOutputTokens" in value ? { maxOutputTokens: value.maxOutputTokens } : {}),
     ...Object.fromEntries(features.filter(k => k in value).map(k => [k, value[k]])) };
 }
 

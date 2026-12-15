@@ -1,6 +1,7 @@
 "use strict";
 
 const { fail, boundedString: text, subset, MESSAGE_TYPES, MAX } = require("./domain");
+const { SIDE_EFFECT_CLASSES, normalizeToolSchema } = require("./tool-governance");
 
 const layers = ["L1", "L2", "L3"];
 const drivers = ["api", "native", "programmable"];
@@ -107,7 +108,7 @@ function capabilities(input, observation = {}) {
   const bridge = kind === "native" && ["codex", "antigravity"].includes(provider)
     && driver.harness === provider && driver.access === "character-bridge";
   if (api) {
-    mark(["independentInstance", "roleInstructions", "configureTools", "disableNativeSubagents",
+    mark(["independentInstance", "roleInstructions", "configureTools", "readOnly", "disableNativeSubagents",
       "peerMessages", "lifecycle", "cancel", "pause", "resume", "artifacts"], "verified", "runtime", "mas-runtime");
     mark(["nativeSubagents", "createSession", "bindSession", "subscriptionQuota", "discoverNativeSubagents",
       "limitNativeSubagents"], "unsupported", "unobservable", "model-service");
@@ -218,7 +219,7 @@ function agentSpec(input) {
     "maxDepth", "maxConcurrent", "roles", "drivers", "inheritTools", "permissionCeiling", "childBudget",
     "allowRedelegation", "acceptance", "reclaim"]);
   const c = fields(input.communicationPolicy ?? {}, ["send", "receive", "broadcast", "layers"]);
-  const ctx = fields(input.contextPolicy ?? {}, ["privateState", "inbox", "blackboard"]);
+  const ctx = fields(input.contextPolicy ?? {}, ["privateState", "inbox", "blackboard", "maxContextTokens", "compaction"]);
   const memory = fields(input.memoryPolicy ?? {}, ["working", "longTerm"]);
   const verification = fields(input.verificationPolicy ?? {}, ["criteria", "independent"]);
   const managed = flag(d.allowManagedSubagents);
@@ -242,8 +243,14 @@ function agentSpec(input) {
       allowRedelegation: flag(d.allowRedelegation), acceptance: list(d.acceptance ?? [], v => safe(v, 240), 8),
       reclaim: one(d.reclaim ?? "run-end", ["run-end", "explicit", "on-settlement"]),
     },
-    contextPolicy: { privateState: flag(ctx.privateState, true), inbox: flag(ctx.inbox, true), blackboard: flag(ctx.blackboard, true) },
-    memoryPolicy: { working: flag(memory.working, true), longTerm: one(memory.longTerm ?? "disabled", ["disabled"]) },
+    contextPolicy: {
+      privateState: flag(ctx.privateState, true),
+      inbox: flag(ctx.inbox, true),
+      blackboard: flag(ctx.blackboard, true),
+      ...(ctx.maxContextTokens !== undefined ? { maxContextTokens: integer(ctx.maxContextTokens, 2_000_000, 256) } : {}),
+      ...(ctx.compaction !== undefined ? { compaction: one(ctx.compaction, ["deterministic", "model-assisted"]) } : {}),
+    },
+    memoryPolicy: { working: flag(memory.working, true), longTerm: one(memory.longTerm ?? "disabled", ["disabled", "read"]) },
     communicationPolicy: { send: subset(c.send ?? [], MESSAGE_TYPES), receive: subset(c.receive ?? [], MESSAGE_TYPES),
       broadcast: flag(c.broadcast), layers: subset(c.layers ?? layers, layers) },
     resourceBudget: limits(input.resourceBudget),
@@ -267,10 +274,17 @@ function projectIssues(spec, policy, observation) {
 }
 
 function toolSpec(input) {
-  fields(input, ["id", "kind", "description", "configurable", "provider"]);
-  return { id: key(input.id), kind: one(input.kind, toolKinds), description: safe(input.description, 280),
+  fields(input, ["id", "kind", "description", "configurable", "provider", "parameters", "sideEffect", "timeoutMs"]);
+  return {
+    id: key(input.id),
+    kind: one(input.kind, toolKinds),
+    description: safe(input.description, 280),
     configurable: flag(input.configurable, !["native-tool", "native-skill", "provider-capability"].includes(input.kind)),
-    provider: key(input.provider ?? "character") };
+    provider: key(input.provider ?? "character"),
+    ...(input.parameters !== undefined ? { parameters: normalizeToolSchema(input.parameters) } : {}),
+    ...(input.sideEffect !== undefined ? { sideEffect: one(input.sideEffect, SIDE_EFFECT_CLASSES) } : {}),
+    ...(input.timeoutMs !== undefined ? { timeoutMs: integer(input.timeoutMs, 120_000, 50) } : {}),
+  };
 }
 
 function toolRegistry(tools, declarations = []) {
@@ -285,8 +299,10 @@ function toolRegistry(tools, declarations = []) {
 function resolveTools(spec, registry, grants, inherited) {
   const desired = spec.toolBindings;
   const parentAllowed = desired.filter(id => !inherited || inherited.includes(id));
+  const readOnly = Boolean(spec.permissionPolicy?.readOnly);
   const supported = registry.filter(t => t.implemented && spec.driver.kind === "api"
-    && ["character", "local", "mcp"].includes(t.kind) && t.configurable).map(t => t.id);
+    && ["character", "local", "mcp"].includes(t.kind) && t.configurable
+    && (!readOnly || (t.sideEffect ?? "read-only") === "read-only")).map(t => t.id);
   const effective = parentAllowed.filter(id => supported.includes(id) && grants.includes("tool:" + id));
   const uncontrolled = registry.filter(t => !t.configurable && t.provider === spec.driver.provider).map(t => t.id);
   return { desired, supported, parentAllowed, effective, unavailable: desired.filter(id => !effective.includes(id)), uncontrolled };

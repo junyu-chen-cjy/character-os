@@ -99,7 +99,15 @@ async function runCharacterModelRequest({ telemetry, sessionId, project, ...opti
       },
     },
   });
-  return { content: result.content, usage, reportedModel, apiRun: result.apiRun };
+  return {
+    content: result.content,
+    ...(result.toolCalls?.length ? { toolCalls: result.toolCalls } : {}),
+    ...(result.finishReason != null ? { finishReason: result.finishReason } : {}),
+    ...(result.reasoningContent ? { reasoningContent: result.reasoningContent } : {}),
+    usage,
+    reportedModel,
+    apiRun: result.apiRun,
+  };
 }
 
 module.exports = { chatUsage, createCharacterObserver, runCharacterModelRequest };

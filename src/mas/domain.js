@@ -114,7 +114,8 @@ function addTask(run, spec, emit, parent = null) {
   const kind = spec.kind ?? "model";
   const native = kind === "native";
   if (!["model", "tool", "execution-request", "native"].includes(kind)
-      || (native && !run.organization) || ((kind === "execution-request" || native) !== (definition.kind === "execution"))) {
+      || (native && !run.organization && !(run.architecture && spec.native?.protocol === "mas.v1"))
+      || ((kind === "execution-request" || native) !== (definition.kind === "execution"))) {
     fail("INVALID_TASK_KIND");
   }
   const depth = parent ? parent.depth + 1 : 0;
@@ -124,15 +125,19 @@ function addTask(run, spec, emit, parent = null) {
   const tool = kind === "tool" ? boundedString(spec.tool, 80) : null;
   if ((tool && !permissions.includes(`tool:${tool}`))
       || ((kind === "execution-request" || native) && !permissions.includes(`execution:${definition.client}`))) fail("PERMISSION_SCOPE");
+  const { normalizeHarnessConfig, createInitialHarnessState } = require("./api-harness");
+  const harnessConfig = kind === "model" && spec.harness ? normalizeHarnessConfig(spec.harness) : null;
   const task = {
     id: randomUUID(), agentId: agent.id, parentId: parent?.id ?? null, depth, kind, tool, permissions,
     name: boundedString(spec.name, 100), input: boundedString(spec.input, 2200),
     dependsOn: [...new Set(spec.dependsOn ?? [])], inboxFrom: [...new Set(spec.inboxFrom ?? [])],
     state: "pending", failure: null, result: null, claim: null, outputRefs: [],
+    ...(harnessConfig ? { harness: createInitialHarnessState(harnessConfig) } : {}),
     ...(run.organization ? { context: structuredClone(spec.context ?? {}), required: spec.required !== false,
       priority: Number.isInteger(spec.priority) && spec.priority >= 0 && spec.priority <= 3 ? spec.priority : 0,
       waitForSettlement: spec.waitForSettlement === true,
-      ...(native ? { native: { paths: spec.native.paths, purpose: spec.native.purpose, client: definition.client, stage: "not-requested" } } : {}) } : {}),
+      ...(native ? { native: { paths: spec.native.paths, purpose: spec.native.purpose, client: definition.client, stage: "not-requested" } } : {}) }
+      : native ? { native: { paths: spec.native.paths ?? [], purpose: spec.native.purpose ?? "review", client: definition.client, stage: "not-requested" } } : {}),
   };
   if (task.inboxFrom.length > 12) fail("INBOX_SCOPE");
   for (const sender of task.inboxFrom) find(run.agents, sender);
@@ -148,7 +153,15 @@ function taskMeta(task) {
     ...(task.context ? { required: task.required, waitForSettlement: task.waitForSettlement, phase: task.context.phase,
       priority: task.priority ?? 0,
       supersededBy: task.supersededBy ?? null } : {}),
-    ...(task.native ? { native: { ...task.native } } : {}) };
+    ...(task.native ? { native: { ...task.native } } : {}),
+    ...(task.harness ? { harness: {
+      status: task.harness.status,
+      round: task.harness.round,
+      modelCalls: task.harness.usage.modelCalls,
+      toolCalls: task.harness.usage.toolCalls,
+      awaitedTaskIds: [...task.harness.awaitedTaskIds],
+      verification: task.harness.ledger.verification?.status ?? null,
+    } } : {}) };
 }
 
 function permitLink(run, from, to, emit) {

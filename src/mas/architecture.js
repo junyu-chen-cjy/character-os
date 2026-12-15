@@ -2,6 +2,7 @@
 
 const { fail, boundedString, find, subset } = require("./domain");
 const { fields, one, integer, flag, key, agentSpec, driverSpec, projectPolicy, projectIssues, capabilities, resolveTools } = require("./agent-spec");
+const { resolveRoleModelSelection } = require("./configured-model");
 const { digest } = require("../agent-integration/dispatch-authorization");
 
 const { timeline, details, resources } = require("./activity");
@@ -66,15 +67,36 @@ function compile(store, project, ref) {
   return { ...saved, mode, bindings, edges: saved.edges.filter(e => !omitted.includes(e.from) && !omitted.includes(e.to)) };
 }
 
-function issues(plan, registry, discover, { projectPolicy: policyScope = projectPolicy(), permissions, model, preview } = {}) {
+function issues(plan, registry, discover, {
+  projectPolicy: policyScope = projectPolicy(),
+  permissions,
+  model,
+  modelBindings,
+  modelService,
+  preview,
+} = {}) {
   const problems = [];
   const report = (binding, code) => problems.push({ binding, code });
   for (const b of plan.bindings) {
     const s = b.spec;
-    for (const code of projectIssues(s, policyScope, discover(s.driver))) report(b.key, code);
+    const discovered = discover(s.driver);
+    for (const code of projectIssues(s, policyScope, discovered)) report(b.key, code);
     if (permissions && s.permissionPolicy.grants.some(g => !permissions.includes(g))) report(b.key, "PERMISSION_SCOPE");
-    if (model && s.driver.kind === "api" && ["profileId", "model", "effort"].some(k =>
-      s.driver[k] != null && s.driver[k] !== (model[k] ?? ""))) report(b.key, "PROFILE_CHANGED");
+    let resolvedModel = null;
+    if ((model || modelBindings || modelService?.resolveRoleBinding) && s.driver.kind === "api") {
+      try {
+        resolvedModel = resolveRoleModelSelection({
+          bindingKey: b.key,
+          driver: s.driver,
+          defaultSelection: model,
+          modelBindings,
+          modelService,
+          discoveredCapabilities: discovered?.modelCapabilities ?? null,
+        });
+      } catch (err) {
+        report(b.key, err?.code || "PROFILE_CHANGED");
+      }
+    }
     const owned = plan.edges.filter(e => e.type === "owns" && e.from === b.key);
     const policy = s.delegationPolicy;
     if (owned.length && (!policy.allowManagedSubagents || !s.permissionPolicy.grants.includes("spawn"))) report(b.key, "MANAGED_DENIED");
@@ -110,7 +132,7 @@ function issues(plan, registry, discover, { projectPolicy: policyScope = project
     }
     const grants = s.permissionPolicy.grants.filter(g => !permissions || permissions.includes(g));
     const resolved = resolveTools(s, registry, grants, inherited);
-    if (preview) preview.push({ binding: b.key, tools: resolved });
+    if (preview) preview.push({ binding: b.key, tools: resolved, ...(resolvedModel ? { model: resolvedModel } : {}) });
     if (resolved.unavailable.length) report(b.key, "TOOL_UNAVAILABLE");
   }
   return problems;
@@ -134,8 +156,10 @@ function graph(kind, plan, run, events = []) {
     link("layer", id, "layer:" + spec.layer);
     node(driver, "driver", { driver: spec.driver });
     link("driver", id, driver);
-    const selection = live && spec.driver.kind === "api" ? run.model : spec.driver;
-    if (selection.model) {
+    const selection = live && spec.driver.kind === "api"
+      ? (instance.binding?.modelSelection ?? run.model)
+      : spec.driver;
+    if (selection?.model) {
       const model = { profileId: selection.profileId, name: selection.model, effort: selection.effort };
       node("model:" + digest(model), "model", model);
       link("model", id, "model:" + digest(model));
@@ -184,7 +208,7 @@ function graph(kind, plan, run, events = []) {
   }
   return { schemaVersion: 1, kind, mode: plan.mode, templateId: plan.id ?? null, templateVersion: plan.version ?? null,
     version: live ? run.sequence : plan.version, nodes: [...nodes.values()], edges,
-    history: events.filter(e => /^(agent\.|topology\.|task\.(created|replanned|reassigned|replaced)|native\.(observed|lifecycle|metadata)|message\.sent)/.test(e.type))
+    history: events.filter(e => /^(agent\.|topology\.|task\.(created|replanned|reassigned|replaced)|native\.(observed|lifecycle|metadata)|message\.sent|harness\.(waiting-subtasks|resumed|verified|recovered))/.test(e.type))
       .map(({ reason, receipt, native, name, ...event }) => ({ ...event, ...(name ? { name: redact(name) } : {}) })) };
 }
 
@@ -202,7 +226,88 @@ function nativeReference(task) {
     capabilities: capabilities(n.programmable ? task.assignment.driver : { kind: "native", provider: n.client }).features };
 }
 
-function architectureService(store, registry, discover, control, native, programmable) {
+function projectHarnessTask(task, { content = false } = {}) {
+  const h = task.harness;
+  if (!h) return null;
+  return {
+    version: h.version,
+    status: h.status,
+    round: h.round,
+    maxRounds: h.config.maxRounds,
+    compactionMode: h.config.compactionMode,
+    awaitedTaskIds: [...h.awaitedTaskIds],
+    consumedChildTaskIds: [...h.consumedChildTaskIds],
+    spawnedAgentIds: [...h.spawnedAgentIds],
+    delegatedTaskIds: [...h.delegatedTaskIds],
+    sentMessageIds: [...h.sentMessageIds],
+    publishedEntryIds: [...h.publishedEntryIds],
+    context: {
+      lastMetrics: h.contextState.lastMetrics,
+      compactions: h.contextState.compactions,
+      compactedRoundCount: h.contextState.compactedRounds?.length ?? 0,
+      ...(content ? {
+        pinnedState: h.contextState.pinnedState,
+        compactedRounds: h.contextState.compactedRounds,
+        modelSummary: h.contextState.modelSummary,
+      } : {}),
+    },
+    workingMemory: {
+      planSteps: h.taskMemory?.plan?.length ?? 0,
+      noteCount: h.taskMemory?.notes?.length ?? 0,
+      ...(content ? {
+        plan: h.taskMemory?.plan ?? [],
+        notes: h.taskMemory?.notes ?? [],
+        hypotheses: h.taskMemory?.hypotheses ?? [],
+        pendingChecks: h.taskMemory?.pendingChecks ?? [],
+      } : {}),
+    },
+    toolExecutions: h.toolExecutions.map((e) => ({
+      executionId: e.executionId,
+      wireCallId: e.wireCallId,
+      round: e.round,
+      toolId: e.toolId,
+      sideEffect: e.sideEffect,
+      status: e.status,
+      deduplicated: Boolean(e.deduplicated),
+      reconciled: Boolean(e.reconciled),
+      argsDigest: e.argsDigest,
+      resultDigest: e.resultDigest,
+      error: e.error,
+      startedAt: e.startedAt,
+      endedAt: e.endedAt,
+      ...(content ? { args: e.args, result: e.resultText } : {}),
+    })),
+    rounds: h.rounds.map((r) => ({
+      round: r.round,
+      attemptId: r.attemptId,
+      requestDigest: r.requestDigest,
+      contextMetrics: r.contextMetrics,
+      toolCallCount: r.toolCalls?.length ?? 0,
+      apiRun: r.apiRun ?? null,
+      usage: r.usage ?? null,
+      startedAt: r.startedAt,
+      endedAt: r.endedAt,
+      ...(content ? {
+        visibleAssistantResponse: r.assistantContent ? redact(r.assistantContent) : "",
+        modelIntent: r.modelIntent,
+        approvedActions: r.approvedActions,
+        rejectedActions: r.rejectedActions,
+      } : {}),
+    })),
+    ledger: {
+      modelIntents: h.ledger.modelIntents.map(({ prose, ...rest }) => content ? { ...rest, prose } : rest),
+      approvedActions: h.ledger.approvedActions,
+      executedActions: h.ledger.executedActions,
+      observedResults: h.ledger.observedResults,
+      verification: h.ledger.verification,
+    },
+    usage: h.usage,
+    recoveryHistory: h.recoveryHistory,
+    ...(content ? { finalOutput: h.finalOutput } : {}),
+  };
+}
+
+function architectureService(store, registry, discover, control, native, programmable, harnessHooks = {}) {
   return project => {
     boundedString(project, 1024);
     const contracts = { role: agentSpec, template };
@@ -239,13 +344,116 @@ function architectureService(store, registry, discover, control, native, program
         const driver = driverSpec(input);
         return capabilities(driver, discover(driver));
       },
-      validate(ref, { policy, permissions, model } = {}) {
-        return issues(compile(store, project, ref), registry, discover, { projectPolicy: projectPolicy(policy), permissions, model });
+      modelProfiles() {
+        return publicData(harnessHooks.modelService?.listProfiles?.() ?? []);
       },
-      preview(ref, { policy, permissions, model } = {}) {
+      verifyModelBinding(roleOrDriver, { model, modelBindings } = {}) {
+        const spec = roleOrDriver?.layer ? agentSpec(roleOrDriver) : null;
+        const driver = spec ? spec.driver : driverSpec(roleOrDriver);
+        const discovered = discover(driver);
+        const problemList = spec ? projectIssues(spec, projectPolicy(), discovered) : [];
+        let selection = null;
+        if (driver.kind === "api") {
+          try {
+            selection = resolveRoleModelSelection({
+              bindingKey: spec?.id ?? null,
+              driver,
+              defaultSelection: model ?? harnessHooks.modelService?.defaultSelection ?? null,
+              modelBindings,
+              modelService: harnessHooks.modelService,
+              discoveredCapabilities: discovered?.modelCapabilities ?? null,
+            });
+          } catch (err) {
+            problemList.push(err?.code || "PROFILE_CHANGED");
+          }
+        }
+        return publicData({
+          valid: problemList.length === 0,
+          issues: problemList,
+          driver,
+          selection,
+          capabilities: capabilities(driver, discovered),
+        });
+      },
+      bindRoleModel(roleId, expectedVersion, { profileId = null, model = null, effort = null } = {}) {
+        const existing = read("role", roleId, integer(expectedVersion, 1e9, 1));
+        if (!existing) fail("UNKNOWN_ROLE");
+        if (existing.driver.kind !== "api") fail("INVALID_CONTRACT");
+        const nextSpec = {
+          ...existing,
+          driver: {
+            ...existing.driver,
+            profileId,
+            model,
+            effort,
+          },
+        };
+        if (harnessHooks.modelService?.resolveRoleBinding) {
+          harnessHooks.modelService.resolveRoleBinding(nextSpec.driver);
+        }
+        return save("role", nextSpec, expectedVersion);
+      },
+      modelBindings(ref, { model, modelBindings } = {}) {
+        if (typeof ref === "string") {
+          const { run } = snapshot(ref);
+          return publicData({
+            mode: "live",
+            runId: run.id,
+            defaultModel: run.model,
+            bindings: run.agents.map((a) => ({
+              agentId: a.id,
+              binding: a.binding?.key ?? a.id,
+              specId: a.binding?.specId ?? null,
+              version: a.binding?.version ?? null,
+              layer: a.binding?.layer ?? null,
+              modelSelection: a.binding?.modelSelection ?? null,
+              resourceBudget: run.specs?.find((s) => s.id === a.binding?.specId && s.version === a.binding?.version)?.resourceBudget ?? null,
+            })),
+          });
+        }
+        const plan = compile(store, project, ref);
+        const rows = plan.bindings.map((b) => {
+          const d = b.spec.driver;
+          if (d.kind !== "api") {
+            return { binding: b.key, specId: b.specId, version: b.version, driverKind: d.kind, modelSelection: null };
+          }
+          let sel = null;
+          let error = null;
+          try {
+            sel = resolveRoleModelSelection({
+              bindingKey: b.key,
+              driver: d,
+              defaultSelection: model,
+              modelBindings,
+              modelService: harnessHooks.modelService,
+              discoveredCapabilities: discover(d)?.modelCapabilities ?? null,
+            });
+          } catch (err) {
+            error = err?.code || "PROFILE_CHANGED";
+          }
+          return {
+            binding: b.key,
+            specId: b.specId,
+            version: b.version,
+            driverKind: "api",
+            modelSelection: sel,
+            resourceBudget: b.spec.resourceBudget,
+            error,
+          };
+        });
+        return publicData({ mode: "planned", bindings: rows });
+      },
+      validate(ref, { policy, permissions, model, modelBindings } = {}) {
+        return issues(compile(store, project, ref), registry, discover, {
+          projectPolicy: projectPolicy(policy), permissions, model, modelBindings, modelService: harnessHooks.modelService,
+        });
+      },
+      preview(ref, { policy, permissions, model, modelBindings } = {}) {
         const plan = compile(store, project, ref);
         const bindings = [];
-        const problems = issues(plan, registry, discover, { projectPolicy: projectPolicy(policy), permissions, model, preview: bindings });
+        const problems = issues(plan, registry, discover, {
+          projectPolicy: projectPolicy(policy), permissions, model, modelBindings, modelService: harnessHooks.modelService, preview: bindings,
+        });
         return { graph: graph("planned", plan), bindings, problems };
       },
       graph(ref, kind) {
@@ -264,6 +472,51 @@ function architectureService(store, registry, discover, control, native, program
       inspect(id, options) {
         const { run, events } = snapshot(id);
         return inspect(run, events, options);
+      },
+      inspectHarness(id, taskId, { content = false } = {}) {
+        flag(content);
+        const { run, events } = snapshot(id);
+        const task = find(run.graph.tasks, taskId);
+        if (!task.harness) fail("HARNESS_REQUIRED");
+        const agent = find(run.agents, task.agentId);
+        const spec = run.specs?.find((s) => s.id === agent.binding?.specId && s.version === agent.binding?.version) ?? null;
+        return publicData({
+          schemaVersion: 1,
+          runId: run.id,
+          projectId: run.projectId,
+          taskId: task.id,
+          taskState: task.state,
+          failure: task.failure,
+          agentId: agent.id,
+          binding: agent.binding?.key ?? agent.id,
+          spec: spec ? (content ? spec : { ...spec, systemInstructions: undefined }) : null,
+          pinnedModel: agent.binding?.modelSelection ?? run.model,
+          dispatch: content ? task.dispatch : (task.dispatch ? {
+            attemptId: task.dispatch.attemptId,
+            profileId: task.dispatch.profileId,
+            model: task.dispatch.model,
+            effort: task.dispatch.effort,
+            reportedModel: task.dispatch.reportedModel,
+            contextMetrics: task.dispatch.contextMetrics,
+            apiRun: task.dispatch.apiRun,
+          } : null),
+          agentWorkingMemory: {
+            entryCount: agent.workingMemory?.entries?.length ?? 0,
+            ...(content ? { entries: agent.workingMemory?.entries ?? [] } : {}),
+          },
+          harness: projectHarnessTask(task, { content }),
+          events: timeline(run, events, 0, run.sequence).filter((e) => e.taskId === taskId || e.agentId === agent.id),
+        });
+      },
+      approveToolCall(id, taskId, executionId, decision) {
+        snapshot(id);
+        if (!harnessHooks.approveToolCall) fail("HARNESS_UNAVAILABLE");
+        return harnessHooks.approveToolCall(id, taskId, executionId, decision);
+      },
+      recoverHarness(id) {
+        snapshot(id);
+        if (!harnessHooks.recoverRun) fail("HARNESS_UNAVAILABLE");
+        return harnessHooks.recoverRun(id);
       },
       detail(id, agentId, options) {
         const { run, events } = snapshot(id);
@@ -360,7 +613,9 @@ function inspect(run, events, { content = false, after = 0 } = {}) {
     nativeTools: t.native?.tools, quota: t.native?.observed?.quota, nativeAnswerAt: t.native?.observed?.answerAt,
     nativeChildren: t.native?.children?.map(({ instruction, result, ...child }) => content ? { ...child, instruction, result } : child),
     recipient: t.agentId, dependsOn: t.dependsOn, outputs: t.outputRefs, assignment: t.assignment ?? null,
-    dispatch: t.dispatch ?? null, native: t.native?.turnId && t.native.sessionId ? nativeReference(t) : null,
+    dispatch: t.dispatch ?? null,
+    harness: projectHarnessTask(t, { content }),
+    native: t.native?.turnId && t.native.sessionId ? nativeReference(t) : null,
   }));
   const messages = run.messages.map(m => {
     const consumers = m.consumed.map(c => c.taskId);
@@ -375,23 +630,35 @@ function inspect(run, events, { content = false, after = 0 } = {}) {
       decisionRefs: run.blackboard.filter(e => e.type === "decision" && consumers.includes(e.taskId)).map(e => e.id),
       published: run.blackboard.filter(e => consumers.includes(e.taskId)).map(e => e.id) };
   });
+  const resourceLedger = resources(run);
   const view = { schemaVersion: 1, runId: run.id, projectId: run.projectId, state: run.state, failure: run.failure,
     groupId: run.group?.id, createdAt: run.createdAt, deadline: run.deadline, endedAt: run.endedAt,
     nativeSessions: (run.nativeSessions ?? []).map(({ title, ...s }) => ({
       ...s, state: sessionState(run, s), ...(content ? { title } : {}), completion: run.graph.tasks.find(t => t.id === s.taskId)?.native?.observed?.completion ?? null,
     })),
     artifacts: run.artifacts.map(({ locator, ...item }) => content ? { ...item, locator } : item),
-    usage: run.usage, budget: run.budget, cursor: run.sequence, graph: graph("live", run.architecture ?? {}, run, events),
+    usage: run.usage, budget: run.budget, resourceLedger, pinnedModels: run.pinnedModels ?? {},
+    cursor: run.sequence, graph: graph("live", run.architecture ?? {}, run, events),
     policy: run.projectPolicy, specs: run.specs?.map(({ systemInstructions, ...s }) =>
       content ? { ...s, systemInstructions } : s),
-    instances: run.agents.map(a => ({ id: a.id, binding: a.binding, state: a.state, spent: a.spent })),
+    instances: run.agents.map(a => ({
+      id: a.id,
+      binding: a.binding,
+      pinnedModel: a.binding?.modelSelection ?? null,
+      workingMemory: {
+        entryCount: a.workingMemory?.entries?.length ?? 0,
+        ...(content ? { entries: a.workingMemory?.entries ?? [] } : {}),
+      },
+      state: a.state,
+      spent: a.spent,
+    })),
     tasks, messages, resultRef: run.resultRef,
     results: run.blackboard.map(({ id, type, authorId, taskId, verification, refs, body, current }) =>
       ({ id, type, authorId, taskId, verification, refs, current: current !== false, body: content ? body : undefined })),
     events: timeline(run, events, after, run.sequence) };
   // Only project task metadata and explicitly selected content. Private workspaces stay in the runtime.
   return JSON.parse(JSON.stringify(view, (k, v) => {
-    if (!content && ["response", "visibleInput", "instruction", "instructions", "nativeInstruction", "developerInstructions", "message", "system", "objective", "goal", "constraints", "criteria", "reason"].includes(k)) return undefined;
+    if (!content && ["response", "visibleInput", "visibleRequest", "visibleAssistantResponse", "instruction", "instructions", "nativeInstruction", "developerInstructions", "message", "system", "objective", "goal", "constraints", "criteria", "reason"].includes(k)) return undefined;
     return typeof v === "string" ? redact(v) : v;
   }));
 }
@@ -404,4 +671,4 @@ function redact(value) {
   return value.replace(/(?:\b(?:sk-|gh[pousr]_|github_pat_|AKIA)[\w-]{12,}|\bBearer\s+\S+|\b(?:api[_-]?key|password|access[_-]?token|secret|authorization|refresh[_-]?token)["']?\s*[:=]\s*["']?[^"\s,}]+|-----BEGIN [\w ]*PRIVATE KEY-----[\s\S]*)/gi, "[redacted]");
 }
 
-module.exports = { compile, issues, allowed, architectureService, redact };
+module.exports = { compile, issues, allowed, architectureService, redact, projectHarnessTask };
