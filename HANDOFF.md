@@ -1,5 +1,14 @@
 # Character OS · 开发交接
 
+## Phase 9.2 · 额度感知与资源调度
+
+2026-12-16，从 `a3782004` 接续，分支 `feature/character-mas-runtime-v1`。详见 [调度架构与验收](docs/project/mas-runtime-phase-9-2.md)。
+
+- Architecture 项目工具栏「资源调度」管理优先绑定、替代授权、自动切换、优先等待、付费许可、调用预算和并发。Workspace → 额度 → 资源调度查看占用、选择依据、等待和恢复时间。默认不自动切换。普通聊天不参与改派。
+- `src/mas/resource-scheduler.js` 接入 Studio 的 API Harness 和 Codex 只读审查，复用既有额度快照、能力目录和运行账本。Antigravity 分池可见，不绕过只读和人工指导限制。SQLite 只自动唤醒未派发的等待项。预检或明确流前拒绝可在原授权和预算内重试一次。已提交但无回执的任务只核对和建议，不重发。
+- 71 项定向测试和隔离 Electron 界面验收通过。真实缓存只读核对，故障切换及恢复由受控注入验证。未耗尽订阅、未新增付费调用，未开发跨 Agent 接续。
+- `npm run deploy:mac` 已更新正式 App。原 Character OS Local Development 签名身份保持，主程序与四个 Helper 校验通过，19 个运行文件逐字节一致，模型配置摘要未变，历史文件存在，回环服务 HTTP 200。
+
 ## Phase 9.1 · 统一主工作台
 
 2026-12-16，从 `96073fd1` 接续，分支 `feature/character-mas-runtime-v1`。本次只交付桌面工作台。Phase 8 的软件工厂、权限和中英双语原则继续有效。

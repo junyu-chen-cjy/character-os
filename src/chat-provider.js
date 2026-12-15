@@ -107,7 +107,7 @@ function visibleText(content) {
     .map(part => part.text).join("");
 }
 
-async function rejectsUsageOption(response) {
+async function readRejection(response) {
   if (!response.body) return false;
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -117,7 +117,7 @@ async function rejectsUsageOption(response) {
       const { done, value } = await reader.read();
       if (done) {
         const { error } = JSON.parse(text + decoder.decode());
-        return /^(stream_options(?:\.include_usage)?|include_usage)$/.test(error?.param || "");
+        return error;
       }
       text += decoder.decode(value, { stream: true });
     }
@@ -125,6 +125,16 @@ async function rejectsUsageOption(response) {
     await reader.cancel().catch(() => {});
   }
   return false;
+}
+
+function checkReportedLimit(detail) {
+  if (!detail) return;
+  const { quotaRejection, resourceFault } = require("./resource-fault");
+  const resourceCode = quotaRejection(detail) ? "QUOTA_EXHAUSTED" : resourceFault({ code: detail.code });
+  if (resourceCode) {
+    // A response already started. Classify it, but never mark it safe to replay.
+    throw Object.assign(new ChatError("The model reported a resource error."), { resourceCode });
+  }
 }
 
 async function streamReply(options) {
@@ -211,9 +221,19 @@ async function requestReply({ endpoint, model, reasoningEffort, apiKey, messages
     body: JSON.stringify(payload),
   });
   if (!response.ok) {
+    if ([401, 402, 403, 429].includes(response.status)) {
+      const { quotaRejection, retryTime, resourceFault } = require("./resource-fault");
+      const status = response.status;
+      const detail = await readRejection(response);
+      const err = new ChatError("The model endpoint returned HTTP " + status, { httpStatus: status });
+      err.resourceCode = status === 429 && quotaRejection(detail) ? "QUOTA_EXHAUSTED" : resourceFault(err);
+      err.retryAt = retryTime(response.headers?.get?.("retry-after"));
+      err.rejectedBeforeStream = true;
+      throw err;
+    }
     // Only retry a pre-stream rejection that explicitly names the optional field.
     if (withUsage && (response.status === 400 || response.status === 422)) {
-      if (await rejectsUsageOption(response)) {
+      if (/^(stream_options(?:\.include_usage)?|include_usage)$/.test((await readRejection(response))?.param || "")) {
         throw new ChatError("The endpoint rejected streaming usage.", { code: "USAGE_OPTION_UNSUPPORTED" });
       }
     } else {
@@ -335,6 +355,7 @@ async function requestReply({ endpoint, model, reasoningEffort, apiKey, messages
     try { result = JSON.parse(json + decoder.decode()); } catch {
       throw new ChatError("The model returned invalid JSON.");
     }
+    checkReportedLimit(result?.error);
     const choice = result?.choices?.[0];
     finishReason = choice?.finish_reason ?? null;
     metadata(result);
@@ -358,6 +379,7 @@ async function requestReply({ endpoint, model, reasoningEffort, apiKey, messages
         throw new ChatError("The model returned an invalid stream event.");
       }
       if (event?.error) {
+        checkReportedLimit(event.error);
         if (hasTools && !replyLength && !toolCallsByIndex.size
           && /tool|function/i.test(String(event.error?.message || event.error || ""))) {
           throw new ChatError("This model does not support tool calling.", { code: "TOOLS_UNSUPPORTED" });

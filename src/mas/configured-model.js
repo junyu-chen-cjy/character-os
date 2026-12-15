@@ -126,7 +126,8 @@ function bindConfiguredModel({ settingsFile, profileId, credentials, telemetry, 
         maxOutputTokens,
       });
     } catch (error) {
-      if (apiRun) throw Object.assign(new Error(error?.message || "MODEL_ERROR"), { code: "MODEL_ERROR", httpStatus: error?.httpStatus, apiRun });
+      if (apiRun) throw Object.assign(new Error(error?.message || "MODEL_ERROR"), { code: "MODEL_ERROR", httpStatus: error?.httpStatus,
+        resourceCode: error?.resourceCode, retryAt: error?.retryAt, rejectedBeforeStream: error?.rejectedBeforeStream, apiRun });
       throw error;
     }
   }
@@ -185,6 +186,8 @@ function createConfiguredModelCatalog({
           model: profile.model,
           provider: resolved.capabilities.provider,
           endpointOrigin: new URL(endpoint).origin,
+          // Main-process revision guard only. Never pass ciphertext to a renderer.
+          credentialRevision: digest([profile.id, endpoint, profile.encryptedKey || ""]),
           defaultEffort: resolved.effort,
           supportedEfforts: [...resolved.capabilities.levels],
           capabilities: structuredClone(resolved.capabilities),
@@ -304,7 +307,8 @@ function createConfiguredModelCatalog({
         maxOutputTokens,
       });
     } catch (error) {
-      if (apiRun) throw Object.assign(new Error(error?.message || "MODEL_ERROR"), { code: "MODEL_ERROR", httpStatus: error?.httpStatus, apiRun });
+      if (apiRun) throw Object.assign(new Error(error?.message || "MODEL_ERROR"), { code: "MODEL_ERROR", httpStatus: error?.httpStatus,
+        resourceCode: error?.resourceCode, retryAt: error?.retryAt, rejectedBeforeStream: error?.rejectedBeforeStream, apiRun });
       throw error;
     }
   }

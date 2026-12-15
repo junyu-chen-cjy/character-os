@@ -135,6 +135,7 @@ function createProgrammable({ store, mutate, native, observeNative, discover, no
         || receipt.stage !== receipt.observed?.completion) fail("NATIVE_RECEIPT_MISMATCH");
       if (typeof receipt.body === "string") receipt.body = redact(receipt.body).slice(0, 4001);
       if (receipt.stage !== "completed") receipt.reason = "PROGRAM_" + receipt.stage.toUpperCase();
+      if (!["QUOTA_EXHAUSTED", "RATE_LIMITED", "AUTH_FAILED"].includes(receipt.resourceCode)) delete receipt.resourceCode;
       p.receipt = receipt;
       emit("program.receipt", { agentId: t.agentId, taskId, requestId: p.requestId, state: receipt.stage, source: p.interface });
     });

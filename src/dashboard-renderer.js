@@ -3473,6 +3473,33 @@ function summarizeProviderQuota(accountQuota, providerKey, now) {
 }
 
 let geminiStatusShown = false;
+const resourcePanel = document.getElementById("wsResources");
+let resourceUpdated = 0, resourcePending = false, resourceLang;
+async function refreshResourcePanel() {
+  if (!resourcePanel?.open || workspaceView !== "quotas" || resourcePending || Date.now() - resourceUpdated < 8000) return;
+  resourcePending = true;
+  resourceUpdated = Date.now();
+  const container = document.getElementById("wsResourceRows");
+  try {
+    const result = await window.dashboardAPI.workspaceAction({ type: "resource-schedule" });
+    const display = window.resourceDisplay.format(result, resourceLang);
+    const groups = [...display.jobs, [display.slots, ...display.pools]];
+    container.replaceChildren(...groups.map(lines => {
+      const block = document.createElement("div");
+      block.className = "note";
+      block.style.cssText = "white-space:pre-line;overflow-wrap:anywhere;padding:8px 0";
+      block.textContent = lines.filter(Boolean).join("\n");
+      return block;
+    }));
+  } catch {
+    container.textContent = /^zh/i.test(resourceLang) ? "调度信息暂不可用" : "Schedule unavailable";
+  } finally { resourcePending = false; }
+}
+resourcePanel?.addEventListener("toggle", () => {
+  resourceUpdated = 0;
+  void refreshResourcePanel();
+});
+
 let quotaAnalysisRequestedAt = 0;
 let quotaAnalysisPending = false;
 let quotaAnalysisSelection = null;
@@ -3745,6 +3772,14 @@ function renderWorkspaceChrome(sessions) {
   window.workspaceTelemetry?.show(showTelemetry ? "telemetry" : showTelemetryOverview ? "overview" : null, i18nPayload?.lang || "en");
   window.workspaceMemory?.show(showMemory, i18nPayload?.lang || "en");
   if (wsQuotasPanelEl) wsQuotasPanelEl.hidden = !showQuotasDetail;
+  if (resourcePanel && showQuotasDetail) {
+    if (resourceLang !== (i18nPayload?.lang || "en")) {
+      resourceLang = i18nPayload?.lang || "en";
+      resourceUpdated = 0;
+      resourcePanel.querySelector("summary").textContent = /^zh/i.test(resourceLang) ? "资源调度" : "Resource schedule";
+    }
+    void refreshResourcePanel();
+  }
   if (quotaAnalysisDetails) {
     const label = document.getElementById("wsQuotaAnalysisLabel");
     label.textContent = /^zh/i.test(i18nPayload?.lang || "") ? "订阅额度分析" : "Subscription quota analysis";

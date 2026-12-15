@@ -238,3 +238,29 @@ test("External host capabilities require every origin policy and exact provider 
   policies.push({deny:["probe"]});
   await assert.rejects(fn({url:origin},{}),/PERMISSION_SCOPE/);
 });
+
+test("Studio holds a rejected Codex preflight until fresh quota, with no first turn submitted", async t => {
+  const cwd=temp(t), observations=[];
+  const git=(...args)=>execFileSync("git",["-C",cwd,...args],{stdio:"ignore"});
+  git("init","-q");
+  fs.writeFileSync(path.join(cwd,"review.txt"),"fixture");
+  git("add","review.txt");
+  git("-c","user.name=Fixture","-c","user.email=t@example.invalid","-c","commit.gpgsign=false","commit","-qm","fixture");
+  let checks=0;
+  const adapters={codex:{async execute(){
+    checks++;
+    throw Object.assign(Error(),{code:"QUOTA_UNAVAILABLE"});
+  }}};
+  const {service,apply,start,id}=await setup(t,{adapters,scheduling:{interval:0,observations:()=>observations}},cwd);
+  await apply({action:"role",value:{name:"Codex",driver:"programmable",model:"fixture",effort:"low",files:["review.txt"]}});
+  const run=await start({type:"guidance",goal:"review",file:"review.txt"});
+  await service.settled(run);
+  const current=()=>service.scheduler.current(id);
+  service.scheduler.tick();assert.equal(checks,1);
+  assert.equal(current().state,"waiting");
+  observations.push({pool:"codex",at:Date.now()+1,minutes:300,remaining:85});
+  service.scheduler.tick();await service.settled(current().runId);
+  assert.equal(checks,2);
+  service.scheduler.tick();assert.notEqual(current().state,"waiting");
+  assert.equal(checks,2);
+});

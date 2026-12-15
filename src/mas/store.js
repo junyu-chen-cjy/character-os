@@ -31,6 +31,12 @@ function openMasStore(filename) {
       session_key TEXT PRIMARY KEY, run_id TEXT NOT NULL, binding_id TEXT NOT NULL UNIQUE,
       FOREIGN KEY (run_id) REFERENCES mas_runs(id)
     );
+    CREATE TABLE IF NOT EXISTS mas_admission (
+      project TEXT PRIMARY KEY, ticket TEXT NOT NULL, revision INTEGER NOT NULL, payload TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS mas_pool_fault (
+      pool TEXT PRIMARY KEY, payload TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS mas_events (
       run_id TEXT NOT NULL, sequence INTEGER NOT NULL, event TEXT NOT NULL,
       PRIMARY KEY (run_id, sequence), FOREIGN KEY (run_id) REFERENCES mas_runs(id)
@@ -147,7 +153,30 @@ function openMasStore(filename) {
   const history = db.prepare(`SELECT id, json_extract(snapshot,'$.caseId') AS revision,
     json_extract(snapshot,'$.createdAt') AS at, json_extract(snapshot,'$.state') AS state
     FROM mas_runs WHERE json_extract(snapshot,'$.projectId')=? ORDER BY rowid DESC LIMIT 100`);
-  return { history: project => history.all(project), get, transact, snapshot, claimSession, lookupSession, subscribe, definition, lookup, save,
+  // One current admission per Studio project. A durable fence precedes any asynchronous work.
+  const admissions = db.prepare("SELECT payload FROM mas_admission ORDER BY rowid");
+  const faults = db.prepare("SELECT payload FROM mas_pool_fault");
+  const usage = db.prepare("SELECT SUM(snapshot ->> '$.usage.modelCalls') AS calls FROM mas_runs WHERE snapshot ->> '$.projectId' = ?");
+  const scheduling = {
+    all: () => admissions.all().map(row => JSON.parse(row.payload)),
+    faults: () => faults.all().map(row => JSON.parse(row.payload)),
+    spent: project => usage.get(project).calls || 0,
+    fault(row) {
+      db.prepare("INSERT OR REPLACE INTO mas_pool_fault VALUES (?,?)").run(row.pool, JSON.stringify(row));
+    },
+    clear(pool) { db.prepare("DELETE FROM mas_pool_fault WHERE pool=?").run(pool); },
+    update(row, expected) {
+      const next = { ...row, revision: (expected?.revision || 0) + 1 };
+      const payload = JSON.stringify(next);
+      const result = expected
+        ? db.prepare("UPDATE mas_admission SET ticket=?, revision=?, payload=? WHERE project=? AND ticket=? AND revision=?")
+          .run(next.id, next.revision, payload, next.project, expected.id, expected.revision)
+        : db.prepare("INSERT OR IGNORE INTO mas_admission VALUES (?,?,?,?)").run(next.project, next.id, next.revision, payload);
+      if (!result.changes) throw Object.assign(new Error("STALE_TICKET"), { code: "STALE_TICKET" });
+      return next;
+    },
+  };
+  return { scheduling, history: project => history.all(project), get, transact, snapshot, claimSession, lookupSession, subscribe, definition, lookup, save,
     list: (project, kind) => catalog.all(project, kind).map(row => lookup(project, kind, row.id, row.version)).filter(Boolean),
     insertDefinition: (projectId, value) => insertDefinition.run(projectId, value.id, JSON.stringify(value)),
     close: () => { listeners.clear(); db.close(); } };

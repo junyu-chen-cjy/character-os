@@ -251,6 +251,19 @@ function createQuotaIntelligence({ store, telemetry, getQuotas, getCompletedTurn
     }) };
   }
 
+  // Lightweight local view for admission. Do not run historical regression on each state event.
+  function currentPools() {
+    const at = now();
+    const sources = getQuotas().filter(row => !row.sourceKey || localSources.has(row.sourceKey));
+    return [...buildUnifiedQuotaRows(sources, at), buildSparkQuotaRow(sources, at)]
+      .filter(row => row.id !== "gemini-chat").flatMap(row =>
+        [row.shortWindow, row.weeklyWindow].filter(Boolean).map(slot => ({
+          pool: row.id, minutes: slot.windowMinutes, at: slot.lastSeenAt || slot.capturedAt,
+          resetAt: slot.resetAt, source: row.providerKey, disabled: slot.disabled,
+          stale: slot.stale || slot.expired, remaining: 100 - slot.usedPercent,
+        })));
+  }
+
   function advisory({ client, model, effort, capability, pool }) {
     const id = pool || (client === "codex" ? codexPool(model) : antigravityPool(model));
     if (!id || !model || !effort) return [];
@@ -273,7 +286,7 @@ function createQuotaIntelligence({ store, telemetry, getQuotas, getCompletedTurn
     });
   }
 
-  return { observe, maintain, report, advisory, turnDebit, resolveWindow };
+  return { observe, maintain, currentPools, report, advisory, turnDebit, resolveWindow };
 }
 
 function matches(work, args) {

@@ -2517,6 +2517,7 @@ const telemetryStore = createTelemetryStore({
 const telemetry = createTelemetry({ onRecord: telemetryStore.record });
 const { createQuotaIntelligence } = require("./telemetry/quota-intelligence");
 const { groupObservations } = require("./telemetry/quota-observations");
+let notifyArchitectureResources = () => {};
 const quotaIntelligence = createQuotaIntelligence({
   store: telemetryStore, telemetry,
   getQuotas: () => _state.getAccountQuotaSnapshot(),
@@ -2524,6 +2525,7 @@ const quotaIntelligence = createQuotaIntelligence({
 });
 function recordQuotaGroup(group, source) {
   for (const row of groupObservations(group, source)) quotaIntelligence.observe(row);
+  notifyArchitectureResources();
 }
 const { createMemoryCore } = require("./memory/core");
 const { createMemoryExtractor } = require("./memory/extractor");
@@ -2653,6 +2655,7 @@ const _stateCtx = {
   broadcastSessionSnapshot: (snapshot) => {
     coreApi?.observeSnapshot(snapshot);
     quotaRefreshManager?.observeSessions(snapshot.sessions);
+    notifyArchitectureResources();
     characterRuntime?.nudge({ snapshot: true });
     const geminiEntry = snapshot?.accountQuota?.find((s) => s && s.geminiChatQuota && s.geminiChatQuota.lastSeenAt);
     if (geminiEntry) {
@@ -4999,6 +5002,18 @@ const architectureWindow = require("./architecture-window").createArchitectureWi
   onLangChange: value => workbench.setGlobalLang(value),
   onDockBack: () => workbench.dockModule("architecture"),
   app, BrowserWindow, ipcMain, dialog, catalog: () => chatService.architectureCatalog(),
+  scheduling: {
+    observations: quotaIntelligence.currentPools,
+    occupancy() {
+      const count = { codex: 0, antigravity: 0 };
+      for (const s of _state.getLastSessionSnapshot().sessions) {
+        if (s.host || (s.profileId && s.profileId !== "local") || !["working","thinking","executing"].includes(s.state)) continue;
+        if (s.agentId === "codex") count.codex++;
+        if (["antigravity", "antigravity-cli"].includes(s.agentId)) count.antigravity++;
+      }
+      return count;
+    },
+  },
   openChat: () => workbench.open({ module: "chat" }),
   beforeCreate: () => { if (isMac) _menu.prepareStandardWindow(); },
   onShow: window => _menu.registerStandardWindow(window),
@@ -5887,6 +5902,7 @@ app.on("before-quit", () => {
 
 async function runWorkspaceActionFromDashboard(payload) {
   const type = typeof payload.type === "string" ? payload.type : "";
+  if (type === "resource-schedule") return architectureWindow.resourceReport();
   if (type === "get-quota-intelligence") return quotaIntelligence.report({ days: 30, compare_days: 7 });
   if (type === "get-telemetry") {
     if (payload.nudge !== false) telemetryReader.nudge({ discover: true });
@@ -6975,6 +6991,10 @@ if (!gotTheLock) {
     createWindow();
     telemetryStore.open(telemetry, quotaIntelligence.maintain);
     quotaRefreshManager?.start();
+    try {
+      architectureWindow.restoreSchedule();
+      notifyArchitectureResources = architectureWindow.notifyResources;
+    } catch { console.warn("Character OS: resource schedule unavailable"); }
     memoryCore.open();
     characterNetwork.start();
     telemetryReader.start();

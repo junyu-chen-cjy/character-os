@@ -216,6 +216,10 @@
             <div id="wsGeminiQuotaStatus" class="note" role="status" hidden></div>
             <div id="quotaSummary" class="quota-summary" hidden></div>
             <div id="wsQuotaFallback" class="note" hidden></div>
+            <details id="wsResources" class="quota-analysis">
+              <summary>Resource schedule</summary>
+              <div id="wsResourceRows"></div>
+            </details>
             <details id="wsQuotaAnalysis" class="quota-analysis">
               <summary id="wsQuotaAnalysisLabel">Quota analysis</summary>
               <div id="wsQuotaAnalysisRows" aria-live="polite"></div>
@@ -245,6 +249,7 @@
   <script src="./dashboard-telemetry.js"></script>
   <script src="./dashboard-memory.js"></script>
   <script src="./dashboard-quota-analysis.js"></script>
+  <script src="./resource-display.js"></script>
   <script src="./dashboard-renderer.js"></script>
 </body>
 </html>

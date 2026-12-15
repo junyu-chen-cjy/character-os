@@ -82,7 +82,8 @@
     const next = await call("snapshot", {id,runId:state.runId});
     if (seq !== sequence || (poll && (sheet.open || drawing))) return;
     if (poll && next.run?.cursor === run?.cursor && next.busy === data.busy && !!next.waiting === !!data.waiting
-      && next.project.version === p.version && next.error === data.error) return;
+      && next.project.version === p.version && next.error === data.error
+      && next.scheduling?.jobs[0]?.revision === data.scheduling?.jobs[0]?.revision) return;
     data = next; p = data.project; run = data.run;
     if (isLive() && roles().length === 1 && !chosen()) state.selected = roles()[0].id;
     render();
@@ -109,6 +110,30 @@
       await refresh();
       sheet.close();
     }, "save");
+  }
+  function resourceSettings() {
+    const info = data.scheduling, policy = info.policy;
+    const display = resourceDisplay.format(info, CO.lang);
+    const available = info.resources.filter(r => !r.issue);
+    const label = r => display.binding(r) + (r.profileId ? " · " + (data.profiles.find(m => m.profileId === r.profileId)?.name || r.profileId) : "");
+    const job = info.jobs[0];
+    const queue = ["waiting","paused"].includes(job?.state) ?
+      row(b("schedule", t(job.state === "paused" ? "resume" : "pause"), job.state === "paused" ? "resume" : "pause"),
+        b("schedule", t("cancel"), "cancel")) : "";
+    modal(t("resources"), display.jobs.flat().map(note).join("") + queue +
+      note(display.slots) + display.pools.map(note).join("") +
+      info.unconfirmed.map(({pool}) => b("recharge",t("recharge")+" · "+
+        info.resources.filter(r => r.pool === pool).map(label).join(", "),pool)).join("") +
+      select("preferred","preferred",[["",t("original")], ...available.map(r => [r.id,label(r)])],policy.preferred) +
+      "<b>"+t("alternatives")+"</b>" + available.map(r => check("alternatives",label(r),policy.alternatives.includes(r.id),r.id)).join("") +
+      note(t("resHelp")) + check("auto",t("resAuto"),policy.auto) + check("waitFirst",t("waitFirst"),policy.waitFirst) +
+      check("paidFallback",t("paidFallback"),policy.paidFallback) + note(t("spent")+" · "+info.spent) +
+      field("calls","perRun",policy.apiCalls,'type="number" required min="0" max="6"') +
+      field("total","totalCalls",policy.totalCalls ?? "",'type="number" min="0" max="1000000"') +
+      field("parallel","parallel",policy.concurrency,'type="number" required min="1" max="3"'),
+      f => preview({action:"resources",value:{preferred:f.get("preferred"),alternatives:f.getAll("alternatives"),
+        auto:f.has("auto"),waitFirst:f.has("waitFirst"),paidFallback:f.has("paidFallback"),apiCalls:Number(f.get("calls")),
+        totalCalls:f.get("total")===""?null:Number(f.get("total")),concurrency:Number(f.get("parallel"))}}),"preview");
   }
   function projectSettings() {
     modal(t("project"), note(p.root || t("local")) +
@@ -167,15 +192,24 @@
       body += select("tool","tb.tools",data.effective[r.id].filter(k => ["text_digest","file_digest"].includes(k)).map(k => [k,k])) +
         field("text","text","","maxlength=1800") + (files.length ? select("file","file",files) : "");
     } else {
-      body += field("goal","task","","required maxlength=600");
+      body += field("goal","task","","required maxlength=600") + note(t("resRetry"));
+      const policy = data.scheduling?.policy;
+      if (policy?.auto && !policy.waitFirst) body += note(t("alternatives")+" · "+
+        data.scheduling.resources.filter(r => policy.alternatives.includes(r.id)).map(r => r.provider+" / "+r.model).join(", "));
       if (kind==="guidance") body += select("file","file",files) + note(t("guidance"));
       else body += note(t("api")) + (p.roles.length>1 ? check("ensemble",t("ensemble"),false) : "");
     }
     modal(t("run"),body,async f => {
-      await call("start",{type:kind,role:r.id,confirm:true,...Object.fromEntries(f),ensemble:f.has("ensemble")});
+      const started = await call("start",{type:kind,role:r.id,confirm:true,...Object.fromEntries(f),ensemble:f.has("ensemble")});
       sheet.close();
       Object.assign(state,{tab:"live",runId:null,dock:"dock.comms",open:true});
       await refresh();
+      const ticket = data.scheduling?.jobs[0];
+      if (started === ticket?.id && ticket.state === "waiting") {
+        state.tab = "planned";
+        render();
+        resourceSettings();
+      }
     }, "run");
   }
 
@@ -196,7 +230,10 @@
     const standaloneTools = (hostEnv.managedByWorkbench && !hostEnv.embedded)
       ? icon("theme",t("theme"),"sun") + b("lang",CO.lang==="zh"?"EN":"中","","btn sm") + b("dockback",CO.lang==="zh"?"收回主窗口":"Dock","","btn sm")
       : "";
+    const admission = data.scheduling?.jobs[0];
+    const queueLabel = admission?.state === "waiting" ? "resWait" : admission?.state === "paused" ? "resPaused" : "resources";
     $("toolbar").innerHTML = b("side","","","ib","sidebar") + `<b class="truncate">${esc(cv?p.name:t(state.view))}</b><span class="grow"></span>`+
+      (cv && !state.runId ? b("resources",t(queueLabel),"","btn sm") : "")+
       (cv ? segment("tab",["template","planned","live"],state.tab)+help("hMode")+'<span class="grow"></span>'+ (readOnly() ? t("history") :
         b("settings",t("mode."+p.mode),"","btn","template")+b("change",t("change"),"","btn","sparkle")+
         b("add",t("tb.newRole"),"","btn primary","plus")) : help("hLayer")+b("new",t("nav.newProj"),"","btn primary","plus")) + standaloneTools;
@@ -295,7 +332,7 @@
     const def=data.library.find(x=>x.id===(p.sources?.[r.id]?.id || r.id));
     let actions="";
     if (edit) {
-      const ready = p.mode!=="automatic" && !active;
+      const ready = p.mode!=="automatic" && !active && !["waiting","paused","unknown","reserved","running"].includes(data.scheduling?.jobs[0]?.state);
       const api = r.driver==="api";
       const program = r.driver==="programmable" && r.provider==="codex" && r.files.length && p.root;
       actions = row(b("edit",t("edit")),b("remove",t("remove")),b("publish",t("publish")),def?b("update",t("pull")+" v"+def.version,def.id):"")+
@@ -389,6 +426,17 @@
       case "toggle":state.open=!state.open;break;
       case "layout":state.layout=arg;break;
       case "zoom":state.zoom=Math.max(.5,Math.min(1.6,state.zoom+Number(arg)*.1));break;
+      case "resources":await refresh();return resourceSettings();
+      case "recharge": {
+        const fault = data.scheduling.unconfirmed.find(r => r.pool === arg);
+        return modal(t("recharge"),note(t("rechargeWarning")) +
+          data.scheduling.resources.filter(r => r.pool === arg).map(r => note(r.name+" · "+r.model)).join(""),async()=>{
+          await call("confirm-recharge",{...fault,confirm:true});sheet.close();await refresh();
+        },"recharge");
+      }
+      case "schedule":
+        await call("schedule",{ticket:data.scheduling.jobs[0].id,action:arg});
+        sheet.close();return refresh();
       case "settings":return projectSettings();
       case "change":return modal(t("change"),note(t("changeHint"))+note(t("example"))+field("text","change","","required"),
         f=>preview({action:"language",text:f.get("text")}),"preview");
@@ -457,6 +505,6 @@
   handle(()=>refresh())();
   setInterval(handle(async()=>{
     if (p && !document.hidden && !sheet.open && !drawing && !$("guide")?.matches(":focus") &&
-      (data.busy || ["queued","running"].includes(run?.state))) await refresh(p.id,true);
+      (data.busy || data.scheduling?.jobs[0]?.state === "waiting" || ["queued","running"].includes(run?.state))) await refresh(p.id,true);
   }),1000);
 })();

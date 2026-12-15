@@ -5,6 +5,8 @@ const path = require("node:path");
 const { rpc, error } = require("./program-process");
 const { digest } = require("./dispatch-authorization");
 const { parseCodexAppServerRateLimits } = require("../codex-app-server-quota");
+const { CODEX_SPARK_LIMIT_ID } = require("../../hooks/codex-rate-limits");
+const { codexPool } = require("../telemetry/usage-dimensions");
 const { observeCodexActivity } = require("./native-observations");
 
 function specialistFile(cwd, specialist) {
@@ -30,13 +32,14 @@ const base = ["app-server", ...["features.hooks=false", "features.plugins=false"
   "skills.bundled.enabled=false", 'web_search="disabled"', 'sandbox_mode="read-only"', 'approval_policy="never"',
   'shell_environment_policy.inherit="none"'].flatMap(v => ["-c", v])];
 
-async function status(client, cwd) {
+async function status(client, cwd, model) {
   const info = await client.init();
   const { account } = await client.call("account/read", { refreshToken: false });
   if (account?.type !== "chatgpt") throw error("SUBSCRIPTION_REQUIRED");
   const { config } = await client.call("config/read", { cwd });
   const { data } = await client.call("model/list", {});
-  const quota = parseCodexAppServerRateLimits(await client.call("account/rateLimits/read", {}));
+  const quota = parseCodexAppServerRateLimits(await client.call("account/rateLimits/read", {}), Date.now(),
+    codexPool(model) === "codex-spark" ? CODEX_SPARK_LIMIT_ID : "codex");
   return { config, discovery: { interface: "app-server-v2", version: info.userAgent?.split(" ")[0],
     resource: "chatgpt", plan: account.planType, quota, models: data.map(m => ({ model: m.model,
       efforts: m.supportedReasoningEfforts.map(e => e.reasoningEffort) })) } };
@@ -133,7 +136,7 @@ async function execute(ctx) {
   try {
     client = rpc(args, cwd, notify);
     signal.addEventListener("abort", abort, { once: true });
-    const { config: c, discovery } = await status(client, cwd);
+    const { config: c, discovery } = await status(client, cwd, driver.model);
     const servers = await client.call("mcpServerStatus/list", {});
     if (Object.values(c.mcp_servers ?? {}).some(m => m.enabled !== false) || servers.nextCursor
         || servers.data.some(m => Object.keys(m.tools ?? {}).length) || c.features?.plugins !== false
@@ -198,7 +201,11 @@ async function execute(ctx) {
         }
       }
     }
+    const info = turn.error?.codexErrorInfo;
+    const resourceCode = info === "usageLimitExceeded" ? "QUOTA_EXHAUSTED" :
+      info === "unauthorized" ? "AUTH_FAILED" : info === "rateLimitExceeded" ? "RATE_LIMITED" : null;
     return { stage: turn.status, sessionId: threadId, turnId, body: final, children,
+      ...(resourceCode && turn.status === "failed" ? { resourceCode } : {}),
       observed: { completion: turn.status, model: res.model, effort: res.reasoningEffort,
         tools: [...toolEvents.values()], startedAt: turn.startedAt * 1000, endedAt: turn.completedAt * 1000,
         usage: usage ?? null } };

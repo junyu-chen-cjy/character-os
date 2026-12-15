@@ -1,6 +1,18 @@
 "use strict";
 // Additional strings for the connected window. The prototype owns the shared vocabulary.
 for (const [id, [en, zh]] of Object.entries({
+  resources: ["Resources","资源调度"], preferred: ["Preferred role binding","优先角色资源"],
+  original: ["Requested role","原任务角色"], alternatives: ["Approved alternatives","允许的替代资源"],
+  recharge: ["Confirm restored API balance","确认 API 余额已恢复"],
+  rechargeWarning: ["Only confirm after checking the provider. This clears the shared error for all projects. Authorized waiting runs may start and incur charges. Balance will remain unknown.","请先在厂商处核实余额。确认将清除所有项目在此共享池的错误，已授权等待任务可能立即启动并计费。余额仍显示未知。"],
+  resHelp: ["The preferred binding and checked alternatives are authorized together. The task keeps its role, permissions and tools. A changed project requires a new confirmation.","优先资源和勾选项一并授权，限对应服务商、配置及模型组合。任务保留原角色、权限与工具。等待期间改变项目须重新确认。"],
+  resAuto: ["Allow automatic switching","允许自动切换"], waitFirst: ["Wait for the original instead of switching","优先等待原资源恢复"],
+  paidFallback: ["Allow additional paid API profiles listed above","允许使用上面指定的额外付费 API 配置"],
+  perRun: ["API calls per run (0–6)","单次运行 API 调用上限（0–6）"],
+  totalCalls: ["Project API call cap · blank for no cumulative limit","项目累计 API 调用上限，留空不设累计限额"],
+  spent: ["API calls recorded","已记录 API 调用"], parallel: ["Concurrent slots (1–3)","并发名额（1–3）"],
+  resWait: ["Waiting for resources","等待资源"], resPaused: ["Resource wait paused","已暂停等待"],
+  resRetry: ["A confirmed request may wait and start automatically when capacity returns. An explicit pre-stream rejection can be retried once within the budget.","确认后，任务可能等待额度恢复并自动启动。仅流式响应前明确拒绝的请求可在预算内重试一次。"],
   recover: ["Reconcile interrupted run","核对中断运行"],
   recovery: ["Check existing provider receipts only. An unsent draft is closed. API recovery may continue inference and incur charges.", "原生任务只核对现有回执，未派发草稿将关闭。API 恢复可能继续推理并产生费用。"],
   strict: ["Read only (otherwise require explicit effect approval)", "只读（关闭后副作用须逐次审批）"],

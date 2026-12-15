@@ -10,6 +10,8 @@ const { builtinRegistry } = require("./capability-registry");
 const { agentSpec, key, safe, one, list, integer, flag, driverIssues } = require("./agent-spec");
 const { fail, find, TERMINAL } = require("./domain");
 
+const { createResourceScheduler } = require("./resource-scheduler");
+
 const space = "studio:v1";
 const limits = { agents: 16, depth: 5, calls: 6, cost: 300000, concurrency: 3, tasks: 32,
   messages: 32, durationMs: 300000, outputTokens: 1024, callMs: 90000 };
@@ -34,7 +36,7 @@ const digestRecipe = {
   },
 };
 
-function createStudioControl({ filename, catalog, registry = builtinRegistry(), adapters, policy = {}, providerPolicy = {} }) {
+function createStudioControl({ filename, catalog, registry = builtinRegistry(), adapters, policy = {}, providerPolicy = {}, scheduling = {} }) {
   const store = openMasStore(filename);
   const pending = new Map(), approvals = new Map(), busy = new Map(), errors = new Map();
   const project = (id, version) => store.lookup(space, "project", key(id), version) ?? fail("UNKNOWN_PROJECT");
@@ -46,7 +48,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     try { return catalog().listProfiles().map(({ profileId, name, model, defaultEffort, supportedEfforts, hasKey, provider }) =>
       ({ profileId, name, model, defaultEffort, supportedEfforts, hasKey, provider })); } catch { return []; }
   }
-  const model = request => catalog().model(request);
+  const model = request => scheduler.callModel(request);
   model.resolveRoleBinding = (driver, fallback) => fallback?.identity === local.identity ? local : catalog().resolveRoleBinding(driver, fallback);
   model.capabilitiesFor = driver => driver.profileId ? catalog().capabilitiesFor(driver) : null;
 
@@ -111,6 +113,9 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
         });
       },
     } });
+  const scheduler = createResourceScheduler({ ...scheduling, store, project, catalog, dispatch,
+    tools: (p, r) => toolAccess(p, r).tools });
+
   function normalize(input, id) {
     const driver = one(input.driver ?? "api", ["api","native","programmable"]);
     return { id: key(id), name: safe(input.name.trim(), 90), layer: one(input.layer ?? "L2", ["L1","L2","L3"]),
@@ -172,7 +177,9 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     next.version++;
     next.fingerprints = bound.fingerprints;
     const action = change.action;
-    if (action === "blueprint") {
+    if (action === "resources") {
+      next.resources = scheduler.policy(p, change.value);
+    } else if (action === "blueprint") {
       const ref = store.lookup(p.id, "blueprint", key(change.source)) ?? fail("UNKNOWN_TEMPLATE");
       const saved = project(p.id, ref.revision);
       next.roles = saved.roles;
@@ -227,7 +234,8 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
   function preview(p, change) {
     const next = propose(p, change);
     const fields = ["mode","defaults","allowed","share","toolBudget","edges","roles"];
-    const diff = fields.filter(f => digest(p[f]) !== digest(next[f])).map(field => ({ field, before: p[field], after: next[field] }));
+    if (change.action === "resources") fields.push("resources");
+    const diff = fields.filter(f => digest(p[f] ?? null) !== digest(next[f] ?? null)).map(field => ({ field, before: p[field], after: next[field] }));
     const sources = Object.entries(next.sources ?? {}).map(([id, ref]) => [p.roles.some(r => r.id === id) ? id : "new",ref]);
     if (change.action === "pull") diff.push({field:"library",after:next.sources[change.target ?? next.roles.at(-1).id]});
     return { version: next.version, diff, hash: digest({ ...next, sources, roles: next.roles.map(r =>
@@ -240,6 +248,11 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     return store.save(space, "library", id, integer(expected, 1e9), { ...value, version: expected + 1 });
   }
 
+  function visibleProject(p) {
+    if (!p?.resources) return p;
+    const { pins, ...resources } = p.resources;
+    return { ...p, resources };
+  }
   const view = (p, id) => runtime.architecture(scope(p)).inspect(id, { content: true });
   function snapshot(id, runId) {
     const p = id ? project(id) : null;
@@ -249,20 +262,24 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     const run = active && view(p, active);
     const rev = history.find(h => h.id === active)?.revision.split(":")[1];
     return { projects: projects().map(({ id,name,version,mode,roles }) => ({ id,name,version,mode,count: roles.length })),
-      blueprints: p ? store.list(p.id, "blueprint") : [], library: library(), profiles: profiles(), capabilities: capabilities(), project: p,
+      blueprints: p ? store.list(p.id, "blueprint") : [], library: library(), profiles: profiles(), capabilities: capabilities(), project: visibleProject(p),
       effective: p ? Object.fromEntries(p.roles.map(r => [r.id, toolAccess(p, r).tools])) : {},
-      history, run, revision: rev ? project(p.id, Number(rev)) : null, error: errors.get(active),
+      scheduling: p ? scheduler.describe(p) : null,
+      history, run, revision: rev ? visibleProject(project(p.id, Number(rev))) : null, error: errors.get(active),
       waiting: pending.get(active)?.target, busy: busy.has(active) };
   }
   function launch(id, job) {
     if (busy.has(id)) fail("RUN_BUSY");
     busy.set(id, Promise.resolve().then(job).catch(err => errors.set(id, err.code || "RUN_ERROR")).finally(() => {
       busy.delete(id); approvals.delete(id); pending.delete(id);
+      scheduler.settled(id);
     }));
   }
   function start(p, input) {
     if (input.confirm !== true) fail("CONFIRM_REQUIRED");
     if (p.root && fs.realpathSync(p.root) !== p.root) fail("PROJECT_ROOT_CHANGED");
+    const ticket = scheduler.current(p.id);
+    if (["paused","waiting","reserved","running","unknown"].includes(ticket?.state)) fail("RUN_BUSY");
     const latest = store.history(scope(p))[0];
     if (latest && !TERMINAL.has(latest.state)) {
       const previous = store.get(latest.id);
@@ -280,6 +297,20 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     if (!program && !direct && (input.type !== "api" || selected.driver !== "api")) fail("DRIVER_SCOPE");
     const roles = !direct && !program && input.ensemble ? p.roles : [selected];
     if (roles.length > 6 || (roles.length > 1 && roles.some(r => r.driver !== "api"))) fail("DRIVER_SCOPE");
+    if (direct) return dispatch(p, input);
+    return scheduler.submit(p, { role: selected.id, type: input.type, goal: safe(input.goal, 600),
+      ensemble: roles.length > 1, ...(program ? { file: input.file } : {}) });
+  }
+  function dispatch(p, input, decision) {
+    if (p.root && fs.realpathSync(p.root) !== p.root) fail("PROJECT_ROOT_CHANGED");
+    const selected = find(p.roles, input.role);
+    const program = input.type === "guidance", direct = input.type === "integrity";
+    // Borrow only a model binding. Keep the original actor, instructions, grants,
+    // read-only restrictions, project, tool policy and exact paths.
+    const source = decision ? find(p.roles, decision.selected[0].id) : selected;
+    const role = source === selected ? selected : { ...selected, model: source.model,
+      profileId: source.profileId, effort: source.effort };
+    const roles = !direct && input.ensemble ? p.roles : [role];
     const service = runtime.architecture(scope(p));
     const specs = roles.map(r => compile(p, r, direct));
     const permissions = [...new Set(specs.flatMap(s => s.permissionPolicy.grants))];
@@ -299,7 +330,9 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
         tasks: roles.map(r => ({ agent: r.id, name: r.name, input: goal, harness: { maxRounds: 6, autoPublishResult: true } })) };
     const id = runtime.create({ projectId: scope(p), caseId: p.id + ":" + p.version, permissions,
       model: program || direct ? local : catalog().defaultSelection, plan: { id: tpl.id, version: 1, mode: p.mode },
-      limits, objective: goal, mode: roles.length === 1 ? "single-agent" : "independent-ensemble", recipe, input: args });
+      limits: decision ? { ...limits, concurrency: decision.concurrency, calls: program ? limits.calls : decision.calls } : limits, objective: goal, mode: roles.length === 1 ? "single-agent" : "independent-ensemble", recipe, input: args });
+    if (decision) store.transact(id, (_run, emit) => emit("resource.selected", Date.now(), {
+      role: selected.id, selected: decision.selected, reason: decision.reason, concurrency: decision.concurrency }));
     launch(id, async () => {
       await runtime.drive(id);
       if (program) {
@@ -307,6 +340,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
         if (task.state !== "awaiting-native") return;
         approvals.set(id, { taskId: task.taskId, action: "dispatch" });
         await service.dispatchProgram(id, task.taskId);
+        if (store.get(id).graph.tasks[0].native?.stage === "waiting-quota") runtime.control(id, "cancel");
         await runtime.drive(id);
       }
     });
@@ -319,9 +353,15 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     if (p.version !== q.version) fail("VERSION_CONFLICT");
     if (op === "preview" || op === "apply") {
       const { next, ...result } = preview(p, q.change);
-      if (op === "preview") return result;
+      if (op === "preview") {
+        for (const diff of result.diff) if (diff.field === "resources") {
+          diff.before = visibleProject(p).resources;
+          diff.after = visibleProject(next).resources;
+        }
+        return result;
+      }
       if (q.hash !== result.hash) fail("STALE_DIFF");
-      return store.save(space, "project", p.id, p.version, { ...next, at: Date.now(), by: "human" });
+      return visibleProject(store.save(space, "project", p.id, p.version, { ...next, at: Date.now(), by: "human" }));
     }
     if (op === "blueprint") {
       if (!p.roles.length) fail("EMPTY_PLAN");
@@ -330,6 +370,8 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     }
     if (op === "publish") return publish(p, q.role, q.expected);
     if (op === "start") return start(p, q);
+    if (op === "confirm-recharge" && q.confirm === true) return scheduler.acknowledge(p, q.pool, q.at);
+    if (op === "schedule") return scheduler.control(p, q.ticket, q.action);
     const id = q.runId;
     if (!id || store.history(scope(p))[0]?.id !== id) fail("READ_ONLY_HISTORY");
     const run = view(p, id);
@@ -359,6 +401,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       if (external) {
         if (!external.program?.submittedAt) {
           runtime.control(id, "cancel"); // no submission fence, no turn to interrupt
+          scheduler.settled(id);
           return;
         }
         launch(id, async () => {
@@ -367,6 +410,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
         });
       } else {
         if (q.confirm !== true) fail("CONFIRM_REQUIRED");
+        scheduler.resume(p, id);
         launch(id, async () => { await runtime.recoverHarness(id); await runtime.drive(id); });
       }
       return;
@@ -374,14 +418,21 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     if (run.tasks.some(t => t.kind === "native")) fail("PROVIDER_CONTROL_REQUIRED");
     if (op === "approve") {
       if (busy.has(id)) fail("RUN_BUSY");
-      runtime.approveToolCall(id, q.taskId, q.executionId, { approved: flag(q.approved) });
+      scheduler.resume(p, id);
+      try { runtime.approveToolCall(id, q.taskId, q.executionId, { approved: flag(q.approved) }); }
+      catch (error) { scheduler.settled(id); throw error; }
       launch(id, () => runtime.drive(id));
       return;
     }
     if (op !== "control" || (q.action === "resume" && run.state !== "paused")) fail("INVALID_CONTROL");
-    runtime.control(id, q.action);
     if (q.action === "resume") {
       await busy.get(id);
+      if (busy.has(id) || store.get(id).state !== "paused") fail("RUN_BUSY");
+      scheduler.resume(p, id);
+    }
+    runtime.control(id, q.action);
+    if (!busy.has(id) && q.action !== "resume") scheduler.settled(id);
+    if (q.action === "resume") {
       launch(id, () => runtime.drive(id));
     }
   }
@@ -396,7 +447,8 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       tasks: run?.tasks.map(({ taskId,state,recipient }) => ({ taskId,state,recipient })), budget: run?.budget, usage: run?.usage };
   }
   return { command, query, shared: () => projects().filter(p => p.share).map(({id,name}) => ({id,name})),
-    settled: id => busy.get(id), async close() {
+    scheduler, settled: id => busy.get(id), async close() {
+      scheduler.close();
       for (const gate of pending.values()) gate.cancel();
       await Promise.allSettled([...busy.values()]);
       runtime.close();

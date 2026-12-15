@@ -26,8 +26,17 @@ async function check() {
   const deps = { app, BrowserWindow, nativeTheme, screen, ipcMain, getLang, isAppQuitting: () => false };
   const chatService = require("../src/chat-service").createChatService({ app, getLang });
   const chat = require("../src/chat-studio-window").createChatStudioWindow({ ...deps, chatService });
+  const profileFixture = { profileId: "local", name: "Fixture", model: "controlled", identity:"controlled",
+    provider:"fixture", endpointOrigin:"https://fixture.invalid", supportedEfforts:[], capabilities:{tools:true} };
   const architecture = require("../src/architecture-window").createArchitectureWindow({
-    ...deps, dialog, catalog: () => chatService.architectureCatalog(),
+    ...deps, dialog, catalog: () => ({
+      listProfiles: () => [profileFixture], resolveRoleBinding: () => profileFixture,
+      model: () => errors.push("Unexpected model call"),
+    }),
+    scheduling: { interval: 0, observations: () => [
+      { pool: require("../src/mas/resource-scheduler").apiPool(profileFixture), minutes: 300, at: Date.now(), remaining: 0 },
+      { pool: "antigravity-gemini", minutes: 300, at: Date.now(), remaining: 0, resetAt: Date.now() + 60000 },
+    ] },
   });
   const dashboard = require("../src/dashboard")({ app, getI18n, getSessionSnapshot });
   const settings = require("../src/settings-window")(deps);
@@ -46,6 +55,7 @@ async function check() {
     "dashboard:get-i18n": getI18n, "dashboard:get-snapshot": getSessionSnapshot,
     "dashboard:get-workspace-context": () => ({}), "dashboard:quick-pending": () => null,
     "dashboard:get-session-history": () => [], "dashboard:workspace-action": (_, action) => {
+      if (action.type === "resource-schedule") return architecture.resourceReport();
       if (action.type === "save-ui-state") {
         state = { ...state, ...action.state };
         host.noteWorkspaceSubView(state.view);
@@ -132,13 +142,54 @@ async function check() {
       }`);
       await delay(280);
       assert.equal(await js(wc, 'document.querySelector("#toolbar").innerText.includes("Workbench-91")'), true);
+      const resources = async () => {
+        await js(wc, 'document.querySelector("[data-action=resources]").click()');
+        await delay(180);
+        assert.ok(await js(wc, 'document.querySelector("dialog[open]").innerText.includes("共享额度池耗尽")'));
+      };
+      await resources();
+      await js(wc, '{const form=document.querySelector("dialog form");form.elements.calls.value="2";form.requestSubmit();}');
+      await delay(180);
+      await js(wc, 'document.querySelector("dialog form").requestSubmit()');
+      await delay(240);
+      await resources();
+      assert.equal(await js(wc, 'document.querySelector("dialog form").elements.calls.value'), "2");
+      await js(wc, 'document.querySelector("dialog [data-action=close]").click()');
+      await js(wc, `{
+        document.querySelector("[data-action=add]").click();
+        const form = document.querySelector("dialog form");
+        form.elements.namedItem("name").value="Review";
+        form.requestSubmit();
+      }`);
+      await delay(180);
+      await js(wc, 'document.querySelector("dialog form").requestSubmit()');
+      await delay(240);
+      await js(wc, `{
+        document.querySelector("[data-action=start][data-arg=api]").click();
+        const form = document.querySelector("dialog form");
+        form.elements.goal.value="Controlled wait";
+        form.requestSubmit();
+      }`);
+      await delay(250);
+      for (const action of ["pause","resume","cancel"]) {
+        if (action !== "pause") await resources();
+        assert.ok(await js(wc, 'document.querySelector("dialog[open]").innerText.includes("Review")'));
+        await js(wc, `document.querySelector("dialog [data-action=schedule][data-arg=${action}]").click()`);
+        await delay(160);
+      }
+      assert.equal(architecture.resourceReport().jobs[0].state,"cancelled");
     }
     if (id === "chat") assert.equal(await js(wc, 'getComputedStyle(document.querySelector(".sidebar-footer")).display'), "none");
     if (id === "chat") await js(wc, `{
       const input = document.querySelector(".composer-textarea");
       input.value = "draft-91"; input.dispatchEvent(new Event("input", {bubbles:true}));
     }`);
-    if (id === "workspace") await js(wc, 'document.querySelector("[data-ws-view=projects]").click()');
+    if (id === "workspace") {
+      await js(wc, 'document.querySelector("[data-ws-view=quotas]").click();document.querySelector("#wsResources summary").click()');
+      await delay(250);
+      assert.match(await js(wc, 'document.querySelector("#wsResourceRows").innerText'), /Antigravity · Gemini.*共享额度池耗尽/);
+      await js(wc, 'document.querySelector("[data-ws-view=projects]").click()');
+    }
     if (id === "memory") await js(wc, 'document.querySelector("#wsMemoryPanel input").value="filter-91"');
   }
   assert.ok(reads > 0);

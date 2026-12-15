@@ -1,0 +1,414 @@
+"use strict";
+
+const { randomUUID } = require("node:crypto");
+const { digest } = require("../agent-integration/dispatch-authorization");
+const { codexPool, antigravityPool } = require("../telemetry/usage-dimensions");
+const { resourceFault } = require("../resource-fault");
+const { flag, integer, list, key } = require("./agent-spec");
+const { fail, find, TERMINAL } = require("./domain");
+
+const defaults = Object.freeze({ preferred: "", alternatives: [], auto: false, waitFirst: true,
+  paidFallback: false, apiCalls: 6, totalCalls: null, concurrency: 3 });
+const active = new Set(["reserved", "running", "unknown"]);
+const blocked = new Set([...active, "waiting", "paused"]);
+
+// A profile is a permission boundary. An endpoint family is a conservative capacity
+// boundary: two model names or keys on the same service never multiply the quota.
+function apiPool(profile) {
+  return "api:" + digest(profile.endpointOrigin || profile.provider || "configured-api").slice(0, 16);
+}
+
+function inventory(p, catalog, tools) {
+  let service, profiles = [];
+  try { service = catalog(); profiles = service.listProfiles(); } catch {}
+  return p.roles.map(role => {
+    const base = { id: role.id, name: role.name, driver: role.driver, provider: role.provider, model: role.model,
+      effort: role.effort, readOnly: role.readOnly, files: role.files, origins: role.origins, tools: tools(role) };
+    if (role.driver !== "api") {
+      const pool = role.provider === "codex" ? codexPool(role.model) || "codex" : antigravityPool(role.model || "");
+      return { ...base, pool, billing: "subscription", pin: digest([role.driver,role.provider,role.model,role.effort]),
+        issue: role.driver !== "programmable" || role.provider !== "codex" ? "ADAPTER_SCOPE" : null };
+    }
+    try {
+      const selected = service.resolveRoleBinding({ kind: "api", profileId: role.profileId, model: role.model, effort: role.effort });
+      const profile = profiles.find(item => item.profileId === selected.profileId) ?? fail("PROFILE_CHANGED");
+      const provider = profile.provider || "configured-api";
+      const caps = selected.capabilities ?? profile.capabilities ?? service.capabilitiesFor?.({ kind: "api", profileId: profile.profileId });
+      return { ...base, profileId: profile.profileId, model: selected.model, effort: selected.effort, provider,
+        billing: "api", pool: apiPool(profile), supportsTools: caps?.tools === true,
+        pin: digest([selected.identity, selected.profileId, selected.model, selected.effort, profile.credentialRevision || null]) };
+    } catch {
+      return { ...base, issue: "PROFILE_CHANGED", billing: "api", pool: null };
+    }
+  });
+}
+
+function policyFor(value, resources) {
+  const alternatives = list(value.alternatives || [], key, 16);
+  const preferred = value.preferred ? key(value.preferred) : "";
+  if (preferred && !alternatives.includes(preferred)) alternatives.unshift(preferred);
+  const pins = {};
+  for (const id of alternatives) {
+    const r = find(resources, id);
+    if (r.issue || !r.pin) fail("RESOURCE_UNAVAILABLE");
+    pins[id] = r.pin;
+  }
+  return { alternatives, preferred, pins, auto: flag(value.auto), waitFirst: flag(value.waitFirst, true),
+    paidFallback: flag(value.paidFallback), apiCalls: integer(value.apiCalls ?? 6, 6),
+    totalCalls: value.totalCalls == null ? null : integer(value.totalCalls, 1000000),
+    concurrency: integer(value.concurrency ?? 3, 3, 1) };
+}
+
+function compatible(primary, candidate, policy, request) {
+  if (candidate.issue) return candidate.issue;
+  if (candidate.id === primary.id) return null;
+  if (!policy.alternatives.includes(candidate.id) || policy.pins?.[candidate.id] !== candidate.pin) return "NOT_AUTHORIZED";
+  if (candidate.driver !== primary.driver || (primary.driver !== "api" && candidate.provider !== primary.provider)) return "ADAPTER_SCOPE";
+  if (candidate.billing === "api" && !policy.paidFallback) return "PAID_NOT_AUTHORIZED";
+  if (candidate.readOnly && !primary.readOnly || primary.tools.some(t => !candidate.tools.includes(t))
+      || primary.files.some(f => !candidate.files.includes(f)) || primary.origins.some(o => !candidate.origins.includes(o))
+      || request.file && !candidate.files.includes(request.file)) return "PERMISSION_SCOPE";
+  if (primary.tools.length && !candidate.supportsTools || primary.effort && candidate.effort !== primary.effort) return "CAPABILITY_MISMATCH";
+  return null;
+}
+
+function publicResource(r) {
+  const { id, name, provider, driver, model, effort, pool, billing, profileId } = r;
+  return { id, name, provider, driver, model, effort, pool, billing, profileId };
+}
+
+// Selection is side-effect free. Exposed separately so an uncertain attempt can
+// have a recommendation without entering any submission path.
+function decide({ resources, request, policy = defaults, pools, usage, limits, spent = 0, pins = {}, locked = false }) {
+  const primary = find(resources, request.role);
+  const ensemble = request.ensemble && resources.length > 1;
+  const required = ensemble ? resources : [primary];
+  const calls = Math.min(policy.apiCalls, policy.totalCalls == null ? Infinity : Math.max(0, policy.totalCalls - spent));
+  const budget = primary.driver === "api" && calls < required.length;
+  const candidates = resources.map(r => {
+    const pool = pools.get(r.pool);
+    let reason = budget ? "PROJECT_BUDGET" : ensemble ? r.issue : compatible(primary, r, policy, request);
+    if (!reason && pins[r.id] && pins[r.id] !== r.pin) reason = "PROFILE_CHANGED";
+    if (!reason && pool?.reason) reason = pool.reason;
+    const capacity = limits[r.provider] ?? limits[r.billing] ?? 1;
+    const available = Math.min(policy.concurrency, capacity - (usage.get(r.provider) || 0));
+    if (!reason && available <= 0) reason = "PROVIDER_BUSY";
+    return { ...publicResource(r), reason: reason || null, available, resetAt: pool?.resetAt || null,
+      source: pool?.source || "unknown", remaining: pool?.remaining ?? null };
+  });
+  const original = find(candidates, primary.id);
+  const others = candidates.filter(c => c.id !== primary.id && !c.reason);
+  const priority = c => c.id === policy.preferred ? 0 : c.id === primary.id ? 1 : c.billing === "subscription" ? 2 : 3;
+  const choices = [original, ...others].filter(c => !c.reason).sort((a,b) => priority(a) - priority(b));
+  const canSwitch = policy.auto && !policy.waitFirst && !ensemble && !locked &&
+    !["AUTH_FAILED","PROFILE_CHANGED","PERMISSION_SCOPE","PROJECT_BUDGET"].includes(original.reason);
+  const choice = canSwitch ? choices[0] : !original.reason ? original : null;
+  const denied = ensemble ? candidates.find(c => c.reason) : !choice ? original : null;
+  const selected = denied ? [] : ensemble ? candidates : [choice];
+  const concurrency = Math.min(policy.concurrency, ...selected.map(r => r.available));
+  const reservations = {};
+  for (const r of selected) reservations[r.provider] = Math.min(concurrency, (reservations[r.provider] || 0) + 1);
+  return { candidates, selected, reservations, calls, concurrency, recommendation: choices[0]?.id ?? null,
+    reason: denied?.reason || (ensemble ? "ENSEMBLE" : choice.id === policy.preferred ? "PREFERRED"
+      : choice.id === original.id ? "PRIMARY" : "AUTHORIZED_FALLBACK"),
+    pool: denied?.pool ?? choice?.pool, resetAt: denied?.resetAt ?? null };
+}
+
+function createResourceScheduler({ store, project, catalog, tools, dispatch, observations = () => [],
+  occupancy = () => ({}), now = Date.now, providerLimits = {}, interval = 60000 }) {
+  const db = store.scheduling;
+  const limits = { codex: 1, antigravity: 1, api: 3, ...providerLimits };
+  const resources = p => inventory(p, catalog, role => tools(p, role));
+  const current = id => db.all().find(row => row.project === id);
+  let closed = false, timer;
+
+  function pools() {
+    const at = now(), map = new Map();
+    const rows = observations();
+    const faults = db.faults();
+    for (const pool of new Set([...rows.map(r => r.pool), ...faults.map(r => r.pool)])) {
+      const slots = rows.filter(r => r.pool === pool && !r.stale && !r.disabled && Number.isFinite(r.remaining)
+        && r.remaining >= 0 && r.remaining <= 100 && r.at > 0 && r.at <= at + 60000 && (!r.resetAt || r.resetAt > at));
+      const live = slots.filter(r => !r.estimated);
+      const depleted = live.filter(r => r.remaining === 0);
+      const best = (live.length ? live : slots).sort((a,b) => a.remaining - b.remaining)[0];
+      let fault = faults.find(r => r.pool === pool);
+      if (fault?.reason === "AUTH_FAILED" && fault.scope) {
+        try {
+          if (!catalog().listProfiles().some(r => r.credentialRevision === fault.scope)) {
+            db.clear(pool);
+            fault = null;
+          }
+        } catch {}
+      }
+      const pending = fault?.windows?.filter(w => !live.some(r =>
+        r.remaining > 0 && r.minutes === w.minutes && r.at > w.at));
+      if (fault && (fault.until && at >= fault.until || pending?.length === 0 ||
+          fault.requireFresh && live.some(r => r.remaining > 0 && r.at > fault.at))) {
+        db.clear(pool);
+        fault = null;
+      }
+      // A stale or expired window is not proof of replenishment.
+      if ((depleted.length || pending?.length) && (!fault || fault.windows || fault.until)) {
+        const windows = pending || [];
+        for (const r of depleted) {
+          const old = windows.find(w => w.minutes === r.minutes);
+          if (old && old.at >= r.at) continue;
+          if (old) windows.splice(windows.indexOf(old), 1);
+          windows.push({ minutes: r.minutes, at: r.at, resetAt: r.resetAt });
+        }
+        const next = { pool, reason: "POOL_EMPTY", windows,
+          resetAt: windows.every(w => w.resetAt) ? Math.max(...windows.map(w => w.resetAt)) : null };
+        if (digest(next) !== digest(fault || null)) db.fault(next);
+        fault = next;
+      }
+      map.set(pool, { pool, source: fault && !fault.windows ? "error" : best ? best.estimated ? "estimate" : "observed" : "unknown",
+        remaining: fault?.windows && !depleted.length ? null : best?.remaining ?? null, reason: fault?.reason || null,
+        resetAt: fault ? fault.resetAt : best?.resetAt ?? null });
+    }
+    return map;
+  }
+
+  function usage(exclude) {
+    const total = new Map(Object.entries(occupancy()));
+    for (const row of db.all()) {
+      if (row.id === exclude || !active.has(row.state)) continue;
+      for (const [provider, n] of Object.entries(row.decision.reservations)) {
+        total.set(provider, ["codex","antigravity"].includes(provider) ? Math.max(total.get(provider) || 0, n) : (total.get(provider) || 0) + n);
+      }
+    }
+    return total;
+  }
+
+  function update(row, changes) {
+    return db.update({ ...row, ...changes, updatedAt: now() }, row.revision ? row : null);
+  }
+
+  function assess(p, row, supply = pools()) {
+    const list = resources(p);
+    return decide({ resources: list, policy: p.resources || defaults, request: row.request, pins: row.pins,
+      spent: db.spent(p.root || p.id), pools: supply, usage: usage(row.id), limits, locked: !!row.resumeRun });
+  }
+
+  function evaluate(row, supply) {
+    if (row.state !== "waiting" || closed) return row;
+    const p = project(row.project);
+    if (p.version !== row.version) return update(row, { state: "review", reason: "VERSION_CONFLICT", request: null });
+    const decision = assess(p, row, supply);
+    if (row.retried && row.request.type === "api") {
+      decision.calls = Math.min(decision.calls, (p.resources || defaults).apiCalls - 1);
+      if (decision.calls < 1) {
+        decision.selected = [];
+        decision.reason = "PROJECT_BUDGET";
+      }
+    }
+    if (!decision.selected.length) {
+      if (row.decision && digest(row.decision) === digest(decision)) return row;
+      return update(row, { decision, reason: decision.reason });
+    }
+    // Compare-and-swap before constructing a runtime or contacting any adapter.
+    // A crash on either side of dispatch is ambiguous and cannot be replayed.
+    const held = update(row, { state: "reserved", decision, reason: decision.reason });
+    try {
+      const runId = dispatch(p, held.request, decision);
+      return update(held, { state: "running", runId, interruption: null });
+    } catch (err) {
+      update(held, { state: "review", request: null, reason: "ADMISSION_FAILED" });
+      throw err;
+    }
+  }
+
+  function submit(p, request) {
+    const previous = current(p.id);
+    if (previous && blocked.has(previous.state)) fail("RUN_BUSY");
+    const primary = resources(p);
+    const pins = Object.fromEntries(primary.map(r => [r.id, r.pin || "unavailable"]));
+    const row = db.update({ id: randomUUID(), project: p.id, name: p.name, version: p.version,
+      request, role: request.role, scope: { role: request.role, type: request.type, ensemble: request.ensemble, file: request.file }, pins, state: "waiting", createdAt: now(), updatedAt: now() }, previous);
+    const next = evaluate(row);
+    return next.runId || next.id;
+  }
+
+  function tick() {
+    if (closed) return;
+    const waiting = db.all().filter(row => row.state === "waiting");
+    if (!waiting.length) return;
+    const supply = pools();
+    for (const row of waiting.sort((a,b) => a.createdAt - b.createdAt)) {
+      try { evaluate(row, supply); } catch (err) {
+        if (err.code !== "STALE_TICKET" && current(row.project)?.revision === row.revision) {
+          update(row, { state: "review", request: null, reason: "ADMISSION_FAILED" });
+        }
+      }
+    }
+  }
+
+  function control(p, id, action) {
+    const row = current(p.id);
+    if (!row || row.id !== id || !["waiting","paused"].includes(row.state)) fail("STALE_TICKET");
+    if (action === "cancel") return update(row, { state: "cancelled", request: null, reason: "CANCELLED" }).state;
+    if (action === "pause" && row.state === "waiting") return update(row, { state: "paused" }).state;
+    if (action === "resume" && row.state === "paused") return evaluate(update(row, { state: "waiting" })).state;
+    fail("INVALID_CONTROL");
+  }
+
+  function fault(pool, reason, retryAt, scope) {
+    if (!pool || !reason || reason === "PROJECT_BUDGET") return;
+    const at = now();
+    const resetAt = Number.isSafeInteger(retryAt) && retryAt > at ? retryAt : null;
+    const hard = reason === "QUOTA_EXHAUSTED" || reason === "QUOTA_UNAVAILABLE" ||
+      (reason === "AUTH_FAILED" && !pool.startsWith("api:"));
+    const until = hard ? (pool.startsWith("api:") ? resetAt : null)
+      : reason === "AUTH_FAILED" ? null : resetAt || at + 60000;
+    const old = db.faults().find(r => r.pool === pool);
+    if (old?.windows || old?.requireFresh && !hard || !hard && old?.until > until) return;
+    db.fault({ pool, at, reason, resetAt: resetAt || until, until, requireFresh: hard, scope });
+  }
+
+  async function callModel(request) {
+    const row = db.all().find(item => item.state === "running" && (project(item.project).root || item.project) === request.projectId);
+    if (!row) return catalog().model(request);
+    const selected = row.decision.selected.find(s => s.profileId === request.selection.profileId &&
+      s.model === request.selection.model && (s.effort || "") === (request.selection.effort || ""));
+    if (!selected) fail("PROFILE_CHANGED");
+    const service = catalog();
+    const profile = service.listProfiles().find(entry => entry.profileId === selected.profileId);
+    if (!profile || row.pins[selected.id] !== digest([request.selection.identity, selected.profileId, request.selection.model,
+        request.selection.effort, profile.credentialRevision || null])) fail("PROFILE_CHANGED");
+    const denied = pools().get(selected.pool)?.reason;
+    try {
+      if (denied) fail(denied);
+      return await service.model(request);
+    } catch (err) {
+      const reason = resourceFault(err) || denied;
+      if (reason && !closed) {
+        if (!denied) fault(selected.pool, reason, err.retryAt, profile.credentialRevision);
+        const latest = current(row.project);
+        if (latest?.runId === row.runId) update(latest, { interruption: {
+          pool: selected.pool, reason, resetAt: err.retryAt || null, at: now(), rejected: err.rejectedBeforeStream === true,
+        } });
+      }
+      throw err;
+    }
+  }
+
+  function settled(runId) {
+    if (closed) return;
+    const row = db.all().find(item => item.runId === runId);
+    if (!row) return;
+    const run = store.get(runId);
+    const task = run.graph.tasks[0];
+    const receipt = task.program?.receipt;
+    const preflight = task.native?.stage === "waiting-quota" && !task.program && !task.native.turnId;
+    const reason = receipt?.resourceCode || (preflight ? "QUOTA_UNAVAILABLE" : resourceFault({ code: task.program?.preflightFailure }));
+    const notice = reason ? { reason, pool: row.decision.pool, at: now() } : row.interruption;
+    if (reason) fault(row.decision.pool, reason);
+    const unknown = task.program?.submittedAt != null && !receipt;
+    const rejected = notice?.rejected && run.state === "failed" && run.graph.tasks.length === 1 &&
+      run.usage.modelCalls === 1 && !run.usage.knownTokens && !run.toolCount &&
+      ["QUOTA_EXHAUSTED","RATE_LIMITED"].includes(notice.reason);
+    const next = unknown ? "unknown" : (preflight || rejected) && !row.retried ? "waiting"
+      : TERMINAL.has(run.state) ? run.state : run.state === "paused" ? "user-paused" : "intervention";
+    const waiting = next === "waiting";
+    let decision = row.decision;
+    if ((unknown || notice) && row.request) {
+      const p = project(row.project);
+      if (p.version === row.version) {
+        const proposal = assess(p, row);
+        decision = { ...decision, candidates: proposal.candidates, recommendation: proposal.recommendation };
+      }
+    }
+    update(row, { state: next, decision, interruption: notice, request: waiting ? row.request : null,
+      reason: unknown ? "OUTCOME_UNKNOWN" : notice?.reason || (run.state === "budget-exhausted" ? "PROJECT_BUDGET" : run.failure || row.reason),
+      ...(waiting ? { previousRun: runId, runId: null, retried: true } : {}) });
+    queueMicrotask(tick);
+  }
+
+  function resume(p, runId) {
+    const row = current(p.id);
+    if (!row) return; // legacy runs retain the original explicit recovery path
+    if (row.runId !== runId) fail("STALE_TICKET");
+    const run = store.get(runId);
+    if (run.recipe !== "api-harness") return;
+    const pinned = project(p.id, row.version);
+    if (digest(pinned.resources || defaults) !== digest(p.resources || defaults)) fail("REVIEW_REQUIRED");
+    const policy = p.resources || defaults;
+    if (policy.totalCalls != null && db.spent(run.projectId) >= policy.totalCalls) fail("PROJECT_BUDGET");
+    const supply = pools(), used = usage(row.id);
+    for (const item of row.decision.selected) {
+      const denial = supply.get(item.pool)?.reason;
+      if (denial) fail(denial);
+      if ((used.get(item.provider) || 0) + row.decision.reservations[item.provider] >
+          (limits[item.provider] || limits.api)) fail("PROVIDER_BUSY");
+    }
+    update(row, { state: "running", interruption: null });
+  }
+
+  // For a prepaid service with no reset signal, an explicit operator confirmation
+  // can remove the previous rejection. It cannot grant permission or add funds.
+  function acknowledge(p, pool, at) {
+    const error = db.faults().find(r => r.pool === pool);
+    if (!error || error.at !== at || error.reason !== "QUOTA_EXHAUSTED" || error.until ||
+        !resources(p).some(r => r.billing === "api" && r.pool === pool)) fail("STALE_TICKET");
+    db.clear(pool);
+    tick();
+  }
+
+  function report(id) {
+    const supply = pools(), counts = usage();
+    let profiles = [];
+    try { profiles = catalog().listProfiles(); } catch {}
+    const poolsView = [...supply.values()];
+    for (const pool of ["codex","codex-spark","antigravity-gemini","antigravity-claude-gpt"]) {
+      if (!supply.has(pool)) poolsView.push({ pool, source: "unknown" });
+    }
+    for (const profile of profiles) {
+      const pool = apiPool(profile);
+      if (!poolsView.some(item => item.pool === pool)) poolsView.push({ pool, source: "unknown" });
+    }
+    const jobs = db.all().filter(row => !id || row.project === id).map(row => {
+      const { request, pins, scope, ...visible } = row;
+      const p = project(row.project);
+      const { pins: _pins, ...policy } = p.resources || defaults;
+      if (active.has(row.state) && row.version === p.version && scope) {
+        // Re-evaluate availability without exposing the goal or changing the actual reservation.
+        const proposal = assess(p, { ...row, request: scope }, supply);
+        const affected = proposal.candidates.find(c => c.reason && row.decision.selected.some(r => r.id === c.id));
+        visible.decision = { ...row.decision, candidates: proposal.candidates,
+          recommendation: affected && !scope.ensemble ? proposal.recommendation : null };
+        if (affected && !visible.interruption) visible.interruption = {
+          pool: affected.pool, reason: affected.reason, resetAt: affected.resetAt,
+        };
+      }
+      return { ...visible, policy };
+    });
+    return { pools: poolsView, profiles: profiles.map(r => ({ provider: r.provider, model: r.model, pool: apiPool(r) })),
+      jobs, occupancy: Object.fromEntries(counts), limits };
+  }
+
+  // Only unclaimed tickets may wake after restart. A missing receipt is never a free slot.
+  for (const row of db.all()) if (["reserved","running"].includes(row.state)) {
+    const run = row.runId && store.get(row.runId);
+    const state = run && TERMINAL.has(run.state) && !run.graph.tasks.some(t => t.program?.submittedAt && !t.program.receipt)
+      ? run.state : "unknown";
+    update(row, { state, request: null, reason: state === "unknown" ? "OUTCOME_UNKNOWN" : run.failure || row.reason });
+  }
+  if (interval) {
+    timer = setInterval(tick, Math.max(30000, interval));
+    timer.unref?.();
+  }
+  return { submit, control, acknowledge, tick, callModel, settled, report, current, fault, resume,
+    policy: (p, value) => policyFor(value, resources(p)),
+    describe(p) {
+      const model = report(p.id);
+      const { pins, ...policy } = p.resources || defaults;
+      const list = resources(p);
+      const unconfirmed = db.faults().filter(r => r.reason === "QUOTA_EXHAUSTED" && !r.until &&
+        list.some(item => item.billing === "api" && item.pool === r.pool)).map(({ pool, at }) => ({ pool, at }));
+      return { ...model, spent: db.spent(p.root || p.id), policy, unconfirmed,
+        resources: list.map(r => ({ ...publicResource(r), issue: r.issue })) };
+    },
+    close() { closed = true; clearInterval(timer); } };
+}
+
+module.exports = { createResourceScheduler, decide, inventory, apiPool, defaults };

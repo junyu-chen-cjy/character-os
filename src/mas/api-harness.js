@@ -141,8 +141,8 @@ function classifyModelFailure(error, signal) {
   const status = error?.httpStatus || (/^HTTP_(\d+)$/.exec(apiError) ? Number(RegExp.$1) : 0);
   const msg = String(error?.message || "");
   if (code === "PROFILE_CHANGED" || code === "MODEL_CREDENTIAL_REQUIRED" || code === "UNSUPPORTED_EFFORT") return code;
-  if (status === 401 || status === 403) return "AUTH_FAILED";
-  if (status === 402 || status === 429 || /quota|insufficient_quota|rate.?limit|balance/i.test(msg)) return "QUOTA_EXHAUSTED";
+  const resource = require("../resource-fault").resourceFault(error);
+  if (resource) return resource;
   if (/connection closed before the model finished|invalid stream event|oversized stream/i.test(msg)) return "STREAM_INTERRUPTED";
   if (apiError === "REQUEST_FAILED" || /fetch failed|ECONNRESET|ENOTFOUND|ETIMEDOUT|socket|network/i.test(msg)) return "NETWORK_ERROR";
   if (status >= 500) return "MODEL_PROVIDER_FAULT";

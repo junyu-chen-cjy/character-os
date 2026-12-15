@@ -18,6 +18,7 @@ function createArchitectureWindow({
   ipcMain,
   dialog,
   catalog,
+  scheduling,
   openChat,
   beforeCreate,
   onShow,
@@ -39,7 +40,7 @@ function createArchitectureWindow({
 
   const index = path.join(__dirname, "architecture-studio", "index.html");
   const indexUrl = pathToFileURL(index).href;
-  const get = () => control ??= createStudioControl({ filename: path.join(app.getPath("userData"), "mas", "studio.sqlite"), catalog });
+  const get = () => control ??= createStudioControl({ filename: path.join(app.getPath("userData"), "mas", "studio.sqlite"), catalog, scheduling });
   const tool = architectureTool(get);
 
   function activeWebContents() {
@@ -154,9 +155,22 @@ function createArchitectureWindow({
     } catch (e) { return { error: /^[A-Z][A-Z0-9_]{1,64}$/.test(e.code) ? e.code : "INVALID_REQUEST" }; }
   });
 
-  app.once("will-quit", () => { void control?.close(); });
+  let wakeTimer;
+  function notifyResources() {
+    if (!control || wakeTimer) return;
+    wakeTimer = setTimeout(() => {
+      wakeTimer = null;
+      control.scheduler.tick();
+    }, 750);
+    wakeTimer.unref?.();
+  }
+  app.once("will-quit", () => { clearTimeout(wakeTimer); void control?.close(); });
 
   return {
+    // Restore admission even if the user never opens the Architecture window.
+    restoreSchedule: () => get().scheduler.tick(),
+    notifyResources,
+    resourceReport: () => get().scheduler.report(),
     open: () => launch(false),
     tool,
     ensureEmbeddedView,
