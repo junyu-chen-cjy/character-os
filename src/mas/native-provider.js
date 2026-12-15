@@ -12,7 +12,7 @@ const { sameProject } = require("../agent-integration/task-deliverables");
 function member(run, agentId) {
   const agent = find(run.agents, agentId);
   const role = run.specs?.find(s => s.id === agent.binding?.specId && s.version === agent.binding.version);
-  if (role?.driver.kind !== "native" || agent.state === "reclaimed") fail("NATIVE_ROLE_REQUIRED");
+  if (!["native", "programmable"].includes(role?.driver.kind) || agent.state === "reclaimed") fail("NATIVE_ROLE_REQUIRED");
   return { agent, role };
 }
 
@@ -49,14 +49,16 @@ function exact(snapshot, provider, cwd, sessionKey) {
 }
 
 function createNativeProvider({ store, mutate, discover }) {
-  function reserve(id, agentId, operation) {
+  function reserve(id, agentId, operation, program = false) {
     return mutate(id, (run, emit, at) => {
       const { agent, role } = member(run, agentId);
       if (TERMINAL.has(run.state) || run.state === "paused" || at >= run.deadline) fail("NATIVE_INACTIVE");
       if (current(run, agentId)) fail("NATIVE_ALREADY_BOUND");
+      if (program !== (role.driver.kind === "programmable")) fail("NATIVE_ROLE_REQUIRED");
       if (role.driver.session !== operation) fail("SESSION_MODE_UNAVAILABLE");
       const session = { id: randomUUID(), agentId, specId: role.id, version: role.version, specHash: agent.binding.specHash,
         identity: role.identity, layer: role.layer, groupId: run.group.id, runId: id, cwd: run.projectId,
+        ...(program ? { interface: role.driver.access, visible: false } : {}),
         provider: role.driver.provider, operation, createdAt: at, sessionId: null, turnId: null, attempts: 0 };
       (run.nativeSessions ??= []).push(session);
       transition(session, "initializing", emit, null);
@@ -66,7 +68,7 @@ function createNativeProvider({ store, mutate, discover }) {
 
   async function attach(id, ticket, sessionKey, registry, readCreation) {
     const pending = find(store.get(id).nativeSessions ?? [], ticket);
-    if (pending.sessionId || pending.releasedAt || !sessionKey?.startsWith(pending.provider + ":")) fail("NATIVE_BINDING_MISMATCH");
+    if (pending.interface || pending.sessionId || pending.releasedAt || !sessionKey?.startsWith(pending.provider + ":")) fail("NATIVE_BINDING_MISMATCH");
     const snapshot = await registry.refresh({ force: true, project: pending.cwd, sessionKeys: [sessionKey] });
     const target = exact(snapshot, pending.provider, pending.cwd, sessionKey);
     if (pending.expectedProject && pending.expectedProject !== target.nativeProjectId) fail("NATIVE_TARGET_UNVERIFIED");
@@ -91,6 +93,27 @@ function createNativeProvider({ store, mutate, discover }) {
     });
   }
 
+  // A newly allocated, empty thread from the trusted local App Server host.
+  // Desktop binding and its creation challenge stay on the separate AX path.
+  function bindEmptyThread(id, ticket, response) {
+    return mutate(id, (run, emit, at) => {
+      const s = find(run.nativeSessions, ticket);
+      const thread = response.thread;
+      if (s.provider !== "codex" || s.interface || s.operation !== "create" || s.releasedAt || s.sessionId
+          || run.state !== "running" || at >= run.deadline || response.cwd !== run.projectId
+          || response.modelProvider !== "openai" || response.sandbox?.type !== "readOnly" || response.sandbox.networkAccess
+          || response.approvalPolicy !== "never" || thread?.cwd !== run.projectId || !uuid.test(thread.id)
+          || !Array.isArray(thread.turns) || thread.turns.length || thread.parentThreadId || thread.forkedFromId
+          || !Number.isFinite(thread.createdAt) || thread.createdAt < Math.floor(s.createdAt / 1000)) fail("NATIVE_TARGET_UNVERIFIED");
+      const sessionKey = "codex:" + thread.id;
+      store.claimSession(sessionKey, id, s.id);
+      Object.assign(s, { sessionId: thread.id, sessionKey, nativeProjectId: thread.projectId ?? null,
+        basis: "app-server:thread/start", visible: false, boundAt: at, selection: { model: response.model, effort: response.reasoningEffort } });
+      transition(s, "ready", emit, null);
+      return structuredClone(s);
+    });
+  }
+
   async function provision(id, agentId, { registry, sessionKey, createSession, readCreation }) {
     const op = sessionKey ? "bind" : "create";
     if (op === "create" && typeof createSession !== "function") fail("CREATION_UNAVAILABLE");
@@ -108,7 +131,7 @@ function createNativeProvider({ store, mutate, discover }) {
   function claimCreation(id, ticket, planId, projectId, previousFailure) {
     mutate(id, (run, emit, at) => {
       const s = find(run.nativeSessions, ticket);
-      if (run.state !== "running" || at >= run.deadline || s.sessionId || s.releasedAt
+      if (s.interface || run.state !== "running" || at >= run.deadline || s.sessionId || s.releasedAt
           || s.operation !== "create" || !uuid.test(projectId)) fail("NATIVE_INACTIVE");
       if (s.creationPlan && (!previousFailure || previousFailure !== s.creationPlan
           || s.expectedProject !== projectId || s.creationRetry || planId === s.creationPlan)) fail("NATIVE_CREATION_PENDING");
@@ -132,14 +155,17 @@ function createNativeProvider({ store, mutate, discover }) {
 
   // Persist the fence before the external side effect. An ambiguous submit must
   // be reconciled with the existing task ledger, never blindly resubmitted.
-  function claim(id, taskId, sessionKey, instruction, pool) {
+  function claim(id, taskId, sessionKey, instruction, pool, program) {
     return mutate(id, (run, emit, at) => {
       const task = find(run.graph.tasks, taskId);
       const s = current(run, task.agentId);
       const { agent, role } = member(run, task.agentId);
       if (run.state !== "running" || at >= run.deadline || task.state !== "awaiting-native"
-        || !s || !s.sessionId || s.sessionKey !== sessionKey || task.native.bindingId
-        || !["ready", "completed", "reply-verified", "waiting-resource", "waiting-authorization"].includes(s.state)) fail("NATIVE_BINDING_MISMATCH");
+        || !s || Boolean(s.interface) !== Boolean(program) || (!program && !s.sessionId) || s.sessionKey !== sessionKey || task.native.bindingId
+        || !["initializing", "ready", "completed", "reply-verified", "waiting-resource", "waiting-authorization"].includes(s.state)) fail("NATIVE_BINDING_MISMATCH");
+      if (program && (program.approval.expiresAt <= at || run.graph.tasks.some(t =>
+          t.program?.approval.id === program.approval.id || t.quotaChecks?.some(q => q.approval.id === program.approval.id)
+          || t.program?.interventions?.some(i => i.id === program.approval.id)))) fail("STALE_PROGRAM");
       if (run.graph.tasks.filter(assignment.occupying).length >= run.budget.concurrency) fail("NATIVE_CAPACITY");
       if ((run.usage.nativeDispatches ?? 0) + run.usage.modelCalls >= run.budget.calls
           || remainingAllocation(run, agent).calls < 1
@@ -152,6 +178,12 @@ function createNativeProvider({ store, mutate, discover }) {
       s.attempts++;
       s.turnId = null;
       s.pool = pool || null;
+      if (program) {
+        delete s.priorInputId;
+        delete task.native.reason;
+        task.program = program;
+        emit("program.claimed", { source: program.interface, taskId, agentId: agent.id, bindingId: s.id, requestId: program.requestId });
+      }
       task.native.bindingId = s.id;
       task.native.sessionId = s.sessionId;
       task.native.initializationVersion = role.version;
@@ -166,7 +198,7 @@ function createNativeProvider({ store, mutate, discover }) {
   async function refresh(id, ticket, { registry, taskStore, activity, read } = {}) {
     const run = store.get(id);
     const s = find(run.nativeSessions ?? [], ticket);
-    if (!s.sessionKey || s.releasedAt) fail("NATIVE_BINDING_MISMATCH");
+    if (s.interface || !s.sessionKey || s.releasedAt) fail("NATIVE_BINDING_MISMATCH");
     const snapshot = await registry.refresh({ force: true, project: s.cwd, sessionKeys: [s.sessionKey] });
     const target = exact(snapshot, s.provider, s.cwd, s.sessionKey);
     if (s.nativeProjectId && target.nativeProjectId !== s.nativeProjectId) fail("NATIVE_TARGET_UNVERIFIED");
@@ -218,7 +250,7 @@ function createNativeProvider({ store, mutate, discover }) {
     const task = find(run.graph.tasks, taskId);
     const n = task.native;
     const tool = action === "interrupt" ? tools?.cancel_agent_task : action === "steer" ? tools?.supplement_agent_task : null;
-    if (n?.client !== "codex" || !tool || !n.turnId || n.stage !== "started") {
+    if (n?.programmable || n?.client !== "codex" || !tool || !n.turnId || n.stage !== "started") {
       return { status: "unsupported", action, reason: "EXACT_ACTIVE_CONTROL_UNAVAILABLE" };
     }
     if (!c || !chatOrigin || c.client !== "codex" || c.action !== action || c.taskId !== n.taskId || c.turnId !== n.turnId
@@ -232,7 +264,7 @@ function createNativeProvider({ store, mutate, discover }) {
     return result;
   }
 
-  return { reserve, provision, attach, release, claim, claimCreation, control, refresh,
+  return { reserve, provision, bindEmptyThread, attach, release, claim, claimCreation, control, refresh,
     sessions: id => store.get(id).nativeSessions ?? [],
     capabilities: driver => capabilities(driver, discover(driver)) };
 }

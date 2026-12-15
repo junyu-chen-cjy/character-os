@@ -1,5 +1,14 @@
 # Character OS · 开发交接
 
+## MAS Phase 6 · Programmable Agent Provider
+
+从 `801cb2d0` 沿用 `feature/character-mas-runtime-v1`。先读 [Phase 6 架构与官方能力矩阵](docs/project/mas-runtime-phase-6.md)、[三 Driver 真实 Trace](docs/project/mas-phase-6-hybrid.trace.json) 和 [长期路线](docs/project/character-os-roadmap.md)。普通聊天、正式 UI、部署未改。最高验收标准仍是手机一句目标到自主制作、独立审计、返工、复验和交付。Architecture 一级模块最终应让用户追溯和控制每一层、每种 Driver 的可见活动，查询不抢焦点。
+
+- `src/mas/programmable.js` 复用 AgentSpec、既有外部任务、原生会话和 SQLite 事件。可信宿主注入 programmableHost.authorize。先 drive，再由项目 Architecture 的 dispatchProgram 执行已准备任务。inspectProgram、resources、subscribe、replay、controlProgram、recoverProgram 和 releaseProgram 提供正式业务入口。恢复只认精确历史或已落盘回执，未知提交不得重发。当前限受控 review 任务，写入制作沿用原有执行通道。
+- [Codex](docs/project/mas-phase-6-codex.trace.json) 实测 Plus、结构化结果、子线程与独立硬只读负例。[追加](docs/project/mas-phase-6-steer.trace.json) 和[中止](docs/project/mas-phase-6-interrupt.trace.json) 分开。后者确认 interrupted。子角色路径可见，未证实完整 TOML 加载，硬禁子代理和总数上限仍前置拒绝。
+- [Antigravity](docs/project/mas-phase-6-antigravity.trace.json) 实测 agy CLI 后台 SUCCESS 和进程退出，使用已有额度，关闭额外 credits。套餐、桌面终态与硬只读尚未证实。CLI 与桌面不得混同。
+- 三 Driver 混合委派完成并独立验算为 58。一次性 API 授权已用完，deepseek-chat 请求、deepseek-flash 回报、206 输入及 14 输出。不得重发。139 项定向测试通过。Phase 7 继续 API Agent，Phase 8 深化工具与权限，订阅推理需独立 OAuth 授权，尚未接入。多设备、账户、VPS 和完整 UI 继续冻结。
+
 ## MAS Phase 5 · Native Agent Provider 与统一运行观测
 
 沿用 `feature/character-mas-runtime-v1`，从 `7a610226` 接续。先读 [Phase 5 合同与恢复说明](docs/project/mas-runtime-phase-5.md)、[Codex Trace](docs/project/mas-phase-5-codex.trace.json)、[Antigravity Trace](docs/project/mas-phase-5-antigravity.trace.json)和[长期路线](docs/project/character-os-roadmap.md)。普通聊天、正式前端和部署保持原状。

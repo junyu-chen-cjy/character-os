@@ -7,7 +7,7 @@ const drivers = ["api", "native", "programmable"];
 const toolKinds = ["character", "local", "mcp", "native-tool", "native-skill", "provider-capability"];
 const features = [
   "independentInstance", "createSession", "bindSession", "roleInstructions", "selectModel", "selectEffort",
-  "configureTools", "readOnly", "nativeSubagents", "limitNativeSubagents", "disableNativeSubagents",
+  "configureTools", "steer", "structuredOutput", "background", "readOnly", "nativeSubagents", "limitNativeSubagents", "disableNativeSubagents",
   "discoverNativeSubagents", "peerMessages", "lifecycle", "cancel", "pause", "resume", "usage", "subscriptionQuota", "artifacts",
 ];
 const secrets = /(?:\b(?:sk-|ghp_|github_pat_)[\w-]{12,}|-----BEGIN [A-Z ]*PRIVATE KEY|\bBearer\s+\S+|\b(?:api[_-]?key|password|access[_-]?token|secret)\s*[:=]\s*\S+)/i;
@@ -48,13 +48,37 @@ function integer(value, max, min = 0) {
   return value;
 }
 
+function programSpec(input, provider) {
+  fields(input, ["version", "sandbox", "shell", "maxConcurrent", "specialist", "agent", "timeoutMs"]);
+  one(provider, ["codex", "antigravity"]);
+  const codex = provider === "codex";
+  const child = input.specialist;
+  if (child) {
+    fields(child, ["name", "description", "instructions", "model", "effort"]);
+    if (!codex || !/^[a-z][a-z0-9_]{0,39}$/.test(child.name)) fail("SPECIALIST_UNAVAILABLE");
+  }
+  return {
+    version: one(input.version, [1]),
+    sandbox: one(input.sandbox, codex ? ["read-only"] : ["terminal-restricted"]),
+    shell: one(input.shell ?? (codex ? "sandboxed" : "deny"), codex ? ["sandboxed", "disabled"] : ["deny"]),
+    maxConcurrent: input.maxConcurrent == null ? null : integer(input.maxConcurrent, 4, 1),
+    agent: input.agent == null ? null : key(input.agent),
+    timeoutMs: integer(input.timeoutMs ?? 120000, 300000, 1000),
+    specialist: child ? { name: key(child.name), description: safe(child.description, 200),
+      instructions: safe(child.instructions, 800), model: key(child.model), effort: key(child.effort) } : null,
+  };
+}
+
 function driverSpec(input = {}) {
   fields(input, ["kind", "provider", "harness", "access", "auth", "resource", "billing", "model", "profileId", "effort",
-    "workspace", "session", "required", "observability", "controls"]);
+    "workspace", "session", "program", "required", "observability", "controls"]);
   const kind = one(input.kind ?? "api", drivers);
   const api = kind === "api";
   const provider = key(input.provider ?? (api ? "configured-api" : "unbound"));
+  const program = input.program && kind === "programmable" ? programSpec(input.program, provider) : null;
+  if (input.program !== undefined && !program) fail("INVALID_CONTRACT");
   return {
+    ...(program ? { program } : {}),
     kind, provider, harness: key(input.harness ?? (api ? "character-mas" : provider)),
     access: key(input.access ?? (api ? "model-service" : kind === "native" ? "character-bridge" : "unspecified")),
     auth: one(input.auth ?? (api ? "profile" : "unknown"), ["profile", "subscription", "api-key", "local", "unknown"]),
@@ -106,6 +130,22 @@ function capabilities(input, observation = {}) {
     mark(["pause", "resume", "configureTools", "disableNativeSubagents", "limitNativeSubagents"],
       "unsupported", "unobservable", "bridge");
   }
+  const program = kind === "programmable" && driver.program?.version === 1 && driver.harness === provider
+    && driver.access === (provider === "codex" ? "app-server-v2" : "agy-stream-json");
+  if (program) {
+    mark(["independentInstance", "peerMessages", "artifacts"], "verified", "runtime", "mas.v1");
+    mark(["createSession", "lifecycle", "selectModel", "usage", "subscriptionQuota", "structuredOutput", "background"], "verified", "provider", driver.access);
+    mark(["roleInstructions"], "verified", provider === "codex" ? "provider" : "advisory", driver.access);
+    mark(["pause", "bindSession", "limitNativeSubagents"], "unsupported", "unobservable", driver.access);
+    mark(["resume"], "declared", "provider", "owned-session-only");
+    if (provider === "codex") {
+      mark(["selectEffort", "readOnly", "steer", "cancel", "discoverNativeSubagents"], "verified", "provider", "app-server-v2");
+      mark(["nativeSubagents"], "verified", "advisory", "project-agent");
+      mark(["disableNativeSubagents"], "declared", "provider", "agents.enabled");
+    } else {
+      mark(["readOnly", "steer", "cancel", "disableNativeSubagents"], "unsupported", "unobservable", "agy-stream-json");
+    }
+  }
   const discovered = {};
   for (const name of features) {
     if (typeof observation[name] !== "boolean") continue;
@@ -113,7 +153,7 @@ function capabilities(input, observation = {}) {
     if (!observation[name]) mark([name], "unsupported", "unobservable", "discovery");
     else if (matrix[name].status === "unknown") mark([name], "declared", "unobservable", "discovery");
   }
-  return { schemaVersion: 1, provider, kind, adapter: api || bridge, discovered, features: matrix };
+  return { schemaVersion: 1, provider, kind, adapter: Boolean(api || bridge || program), discovered, features: matrix };
 }
 
 function driverIssues(spec, observation) {
@@ -137,7 +177,17 @@ function driverIssues(spec, observation) {
   }
   if (d.kind === "native" && (!["create", "bind"].includes(d.session) || d.workspace !== "exact-root")) issues.push("SESSION_MODE_UNAVAILABLE");
   if (d.kind === "api" && (d.session !== "instance" || d.workspace !== "project")) issues.push("SESSION_MODE_UNAVAILABLE");
-  if (d.kind !== "api" && (d.model || d.profileId || d.effort != null)) issues.push("UNVERIFIED_NATIVE_SELECTION");
+  if (d.kind === "native" && (d.model || d.profileId || d.effort != null)) issues.push("UNVERIFIED_NATIVE_SELECTION");
+  if (d.kind === "programmable" && cap.adapter) {
+    const codex = d.provider === "codex";
+    if (d.session !== "create" || d.workspace !== "exact-root") issues.push("SESSION_MODE_UNAVAILABLE");
+    if (d.auth !== "subscription" || d.resource !== (codex ? "chatgpt" : "google-ai")
+        || d.billing !== "subscription" || d.profileId) issues.push("UNVERIFIED_RESOURCE");
+    if (!d.model || !/^[a-zA-Z0-9_.-]{1,100}$/.test(d.model) || !d.effort) issues.push("MODEL_REQUIRED");
+    if (d.program.agent && codex) issues.push("UNSUPPORTED_AGENT");
+    if (d.program.maxConcurrent && (!codex || policy.allowNativeSubagents !== true)) issues.push("SUBAGENT_CONCURRENCY");
+    if (d.program.specialist && policy.allowNativeSubagents !== true) issues.push("SPECIALIST_UNAVAILABLE");
+  }
   for (const name of required) {
     const row = cap.features[name];
     if (row.status !== "verified" || !["runtime", "provider"].includes(row.control)) issues.push("HARD_REQUIREMENT:" + name);

@@ -52,7 +52,7 @@ function bind(run, input, parentTask, emit, registry, discover) {
     const plannedOwner = plan.edges.find(e => e.type === "owns" && e.to === binding.key)?.from;
     if (plannedOwner !== owner?.binding.key) fail("OWNERSHIP_SCOPE");
     spec = binding.spec;
-    const native = spec.driver.kind === "native";
+    const native = ["native", "programmable"].includes(spec.driver.kind);
     definition = { role: spec.identity, instructions: spec.systemInstructions,
       ...(native ? { kind: "execution", client: spec.driver.provider } : {}) };
     grants = subset(spec.permissionPolicy.grants, ceiling);
@@ -133,9 +133,15 @@ function assign(run, input, parent, emit, continuation = false) {
   if (!run.architecture) return id;
   const task = find(run.graph.tasks, id);
   const spec = role(run, agent);
+  if (spec.driver.kind === "programmable" && !task.native) fail("NATIVE_PROTOCOL_REQUIRED");
   if (task.native && (input.native.protocol || run.architecture.mode !== "automatic")) {
     if (input.native.protocol !== "mas.v1" || !task.permissions.includes("publish")) fail("NATIVE_PROTOCOL_REQUIRED");
     task.native.protocol = "mas.v1";
+    if (spec.driver.kind === "programmable") {
+      if (task.native.purpose !== "review" || !run.organization.nativeClients.includes(spec.driver.provider)
+          || !Array.isArray(task.native.paths) || task.native.paths.some(p => !run.organization.verifyPaths.includes(p))) fail("PERMISSION_SCOPE");
+      task.native.programmable = true;
+    }
   }
   if (task.tool && !agent.binding.tools.effective.includes(task.tool)) fail("TOOL_UNAVAILABLE");
   for (const sender of task.inboxFrom) checkRoute(run, "communicates", find(run.agents, sender), agent);

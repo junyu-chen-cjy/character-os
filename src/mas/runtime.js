@@ -49,7 +49,7 @@ function organizationLedger(run, owner) {
   };
 }
 
-function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], discover = () => ({}), recipes, now = Date.now }) {
+function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], programmableHost, discover = () => ({}), recipes, now = Date.now }) {
   tools = { ...tools };
   const registry = toolRegistry(tools, toolDefinitions);
   const store = openMasStore(filename);
@@ -71,6 +71,9 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], d
   }
 
   const native = nativeProvider.createNativeProvider({ store, mutate, discover });
+
+  const programmable = require("./programmable").createProgrammable({ store, mutate, native, discover, now, host: programmableHost,
+    observeNative: (id, taskId, report) => observeNative(id, taskId, report, true) });
 
   function unlink(run, id, emit) {
     run.topology.communication = run.topology.communication.filter(edge => {
@@ -758,10 +761,10 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], d
     return plan;
   }
 
-  function nativeRequests(id) {
+  function nativeRequests(id, program = false) {
     const run = store.get(id);
     if (!run.organization || run.state !== "running" || now() >= run.deadline) return [];
-    return run.graph.tasks.filter(task => task.state === "awaiting-native")
+    return run.graph.tasks.filter(task => task.state === "awaiting-native" && Boolean(task.native?.programmable) === program)
       .sort((left, right) => (right.priority ?? 0) - (left.priority ?? 0)).map(task => ({
       ...task.native, sessionKey: nativeProvider.current(run, task.agentId)?.sessionKey, nativeTaskId: task.native.taskId ?? null, taskId: task.id, agentId: task.agentId, parentId: task.parentId, instruction: assignment.nativeInstruction(run, task),
     }));
@@ -770,7 +773,7 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], d
   function organizationScope(id) {
     const run = store.get(id);
     if (!run.organization) fail("ORGANIZATION_SCOPE");
-    return { id, projectId: run.projectId, nativeBindings: (run.nativeSessions ?? []).filter(s => s.sessionId && !s.releasedAt)
+    return { id, projectId: run.projectId, nativeBindings: (run.nativeSessions ?? []).filter(s => s.sessionId && !s.interface && !s.releasedAt)
       .map(({ agentId, sessionKey, specHash, id }) => ({ agentId, sessionKey, specHash, bindingId: id })), deadline: run.deadline, state: run.state,
       model: run.model, budget: run.budget, ...run.organization };
   }
@@ -825,19 +828,20 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], d
     });
   }
 
-  function observeNative(id, taskId, report) {
-    try { recordNative(id, taskId, report); }
+  function observeNative(id, taskId, report, program = false) {
+    try { recordNative(id, taskId, report, program); }
     catch (error) {
       if (!error.nativeReply) throw error;
       // Roll back the entire effect batch. Keep the actual receipt and an explicit rejection.
-      recordNative(id, taskId, { ...report, rejected: error.code || "NATIVE_REPLY_INVALID" });
+      recordNative(id, taskId, { ...report, rejected: error.code || "NATIVE_REPLY_INVALID" }, program);
     }
   }
 
-  function recordNative(id, taskId, report) {
+  function recordNative(id, taskId, report, program) {
     mutate(id, (run, emit, at) => {
       const task = find(run.graph.tasks, taskId);
       if (!task.native || !["awaiting-native", "blocked"].includes(task.state)) return;
+      if (Boolean(task.native.programmable) !== program) fail("PROGRAM_RECEIPT_REQUIRED");
       const { stage, taskId: nativeTaskId, sessionId, turnId, transport, observed, reason } = report;
       const session = task.native.protocol && nativeProvider.current(run, task.agentId);
       if (task.native.protocol && (nativeTaskId || turnId || stage === "completed" || stage === "reply-verified") && (!session || !task.native.bindingId
@@ -875,9 +879,11 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], d
         emit("native.observed", { taskId, agentId: task.agentId, receipt: latest });
       }
       if (run.state !== "running" || task.state !== "awaiting-native" || at >= run.deadline) return;
-      if (stage === "completed" || replyOnly) {
-        if (task.dispatch) Object.assign(task.dispatch, { reportedModel: observed.model ?? null, effort: observed.effort ?? null,
+      if (task.dispatch && observed && ["completed", "reply-verified", "interrupted", "failed", "cancelled"].includes(stage)) {
+        Object.assign(task.dispatch, { reportedModel: observed.model ?? null, effort: observed.effort ?? null,
           usage: observed.usage ?? null, endedAt: observed.endedAt ?? at });
+      }
+      if (stage === "completed" || replyOnly) {
         const base = { claim: "fact", verification: "verified" };
         for (const artifact of report.artifacts ?? []) {
           publish(run, task, { ...base, type: "artifact", body: JSON.stringify(artifact), artifact }, emit, at, true);
@@ -938,11 +944,15 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], d
 
   function close() {
     if (active.size) fail("RUNTIME_BUSY");
+    programmable.close();
     closed = true;
     store.close();
   }
-  return { architecture: architecture.architectureService(store, registry, discover, control, native), registerDefinition, create, drive, control, reclaim, prepareExecutionApproval, exportTrace, close,
-    native, nativeRequests, observeNative, organizationScope, retryOrganizationPlanning };
+  return { architecture: architecture.architectureService(store, registry, discover, control, native, programmable), registerDefinition, create, drive, control, reclaim, prepareExecutionApproval, exportTrace, close,
+    native: { ...native, reserve: (id, agentId, op) => native.reserve(id, agentId, op),
+      claim: (id, taskId, sessionKey, instruction, pool) => native.claim(id, taskId, sessionKey, instruction, pool) },
+    programmable, nativeRequests, observeNative: (id, taskId, report) => observeNative(id, taskId, report),
+    organizationScope, retryOrganizationPlanning };
 }
 
 const RECIPE_FAILURES = new Set([

@@ -4,7 +4,7 @@ const { fail, boundedString, find, subset } = require("./domain");
 const { fields, one, integer, flag, key, agentSpec, driverSpec, projectPolicy, projectIssues, capabilities, resolveTools } = require("./agent-spec");
 const { digest } = require("../agent-integration/dispatch-authorization");
 
-const { timeline, details } = require("./activity");
+const { timeline, details, resources } = require("./activity");
 
 const relations = ["owns", "manages", "delegates", "communicates"];
 const relation = (type, from, to, extra) => ({ type, from, to, ...extra });
@@ -154,7 +154,7 @@ function graph(kind, plan, run, events = []) {
     }
     for (const s of run.nativeSessions ?? []) {
       if (!s.sessionId) continue;
-      node("session:" + s.id, "native-session", { provider: s.provider, sessionId: s.sessionId, nativeProjectId: s.nativeProjectId,
+      node("session:" + s.id, "native-session", { provider: s.provider, interface: s.interface, visible: s.visible, sessionId: s.sessionId, nativeProjectId: s.nativeProjectId,
         bindingId: s.id, state: sessionState(run, s), boundAt: s.boundAt, releasedAt: s.releasedAt });
       link("session", "agent:" + s.agentId, "session:" + s.id);
     }
@@ -164,6 +164,11 @@ function graph(kind, plan, run, events = []) {
       link("assigned", id, "agent:" + task.agentId);
       if (task.assignment?.dispatcher && task.assignment.dispatcher !== task.agentId) link("delegates", "agent:" + task.assignment.dispatcher, "agent:" + task.agentId, { taskId: task.id });
       for (const dep of task.dependsOn) link("depends-on", id, "task:" + dep);
+      if (task.program) {
+        node("program:" + task.id, "program-run", { requestId: task.program.requestId, interface: task.program.interface,
+          state: task.native.stage, sessionId: task.native.sessionId, turnId: task.native.turnId, taskId: task.id });
+        link("program-run", id, "program:" + task.id);
+      }
       if (task.native?.turnId && task.native.sessionId) {
         const ref = nativeReference(task);
         node("native:" + task.id, "native-run", ref);
@@ -190,14 +195,14 @@ function sessionState(run, session) {
 
 function nativeReference(task) {
   const n = task.native;
-  return { providerId: n.client, sessionId: n.sessionId, runId: n.turnId, nativeTaskId: n.taskId,
+  return { providerId: n.client, identitySource: task.program?.identitySource, sessionId: n.sessionId, runId: n.turnId, nativeTaskId: n.taskId,
     parentRef: null, childRefs: n.children?.length ? n.children.map(c => c.sessionId) : null,
     internalTeam: n.children?.length ? "observed" : "unobservable", bindingId: n.bindingId, instanceId: task.agentId, taskId: task.id,
     status: n.stage, completion: n.observed?.completion, source: n.transport, createdAt: n.observed?.startedAt ?? null, completedAt: n.observed?.endedAt ?? null,
-    capabilities: capabilities({ kind: "native", provider: n.client }).features };
+    capabilities: capabilities(n.programmable ? task.assignment.driver : { kind: "native", provider: n.client }).features };
 }
 
-function architectureService(store, registry, discover, control, native) {
+function architectureService(store, registry, discover, control, native, programmable) {
   return project => {
     boundedString(project, 1024);
     const contracts = { role: agentSpec, template };
@@ -274,6 +279,20 @@ function architectureService(store, registry, discover, control, native) {
           parentSession: owner.task_id ? session.sessionKey : null,
           tasks: owner.task_id ? [owner.task_id] : run.graph.tasks.filter(t => t.native?.bindingId === session.id).map(t => t.id) };
       },
+      resources(id) {
+        const { run } = snapshot(id);
+        return publicData(resources(run));
+      },
+      inspectProgram(id, taskId, options) { snapshot(id); return programmable.inspect(id, taskId, options); },
+      releaseProgram(id, agentId) {
+        const { run } = snapshot(id);
+        if (!run.nativeSessions?.some(s => s.agentId === agentId && s.interface && !s.releasedAt)) fail("PROGRAM_REQUIRED");
+        return programmable.release(id, agentId);
+      },
+      discoverProgram(provider) { return programmable.discover(provider, project); },
+      dispatchProgram(id, taskId) { snapshot(id); return programmable.dispatch(id, taskId); },
+      recoverProgram(id, taskId) { snapshot(id); return programmable.recover(id, taskId); },
+      controlProgram(id, taskId, action, message) { snapshot(id); return programmable.control(id, taskId, action, message); },
       controlNative(id, taskId, action, host) {
         snapshot(id);
         return native.control(id, taskId, action, host);
@@ -282,12 +301,18 @@ function architectureService(store, registry, discover, control, native) {
         const { run } = snapshot(id);
         const member = find(run.agents, agentId);
         const session = run.nativeSessions?.find(s => s.agentId === agentId && !s.releasedAt && s.sessionId);
+        if (session?.interface) {
+          const effective = run.graph.tasks.find(t => t.id === session.taskId)?.program?.effective;
+          return { control: "provider-session", source: session.interface, effective: effective?.tools ?? null,
+            shell: effective?.shell ?? null, servers: effective?.mcpTools === 0 ? [] : null, skills: null };
+        }
         if (session?.provider === "codex") return require("../agent-integration/native-observations").codexInventory(project);
         return { effective: member.binding?.tools.effective ?? [], skills: null, servers: null, control: "runtime-tools-only" };
       },
       async openNative(id, taskId, host) {
         const { run } = snapshot(id);
         const task = find(run.graph.tasks, taskId);
+        if (task.native?.programmable) fail("NO_DESKTOP_BINDING");
         if (!task.native?.taskId || !task.native.sessionId || !host?.openTaskSession) fail("NATIVE_TARGET_UNVERIFIED");
         const match = host.taskStore?.get(task.native.taskId);
         if (!match || match.sessionId !== task.native.sessionId || match.client !== task.native.client
@@ -327,7 +352,11 @@ function inspect(run, events, { content = false, after = 0 } = {}) {
   const decisions = events.filter(e => e.type === "organization.decision");
   const tasks = run.graph.tasks.map(t => ({
     taskId: t.id, name: t.name, state: t.state, kind: t.kind, failure: t.failure,
-    nativeStage: t.native?.stage, nativeReason: t.native?.reason, nativeCompletion: t.native?.observed?.completion,
+    program: t.program && { interface: t.program.interface, requestId: t.program.requestId, submittedAt: t.program.submittedAt,
+      approval: t.program.approval, processId: t.program.pid, effective: t.program.effective, schema: t.program.schema,
+      identitySource: t.program.identitySource, requestHash: t.program.requestHash, providerTerminal: t.program.providerTerminal,
+      interventions: t.program.interventions, instruction: content ? t.program.instruction : undefined },
+    providerStatus: t.native?.observed?.providerStatus, inputStep: t.native?.observed?.inputStep, nativeStage: t.native?.stage, nativeReason: t.native?.reason, nativeCompletion: t.native?.observed?.completion,
     nativeTools: t.native?.tools, quota: t.native?.observed?.quota, nativeAnswerAt: t.native?.observed?.answerAt,
     nativeChildren: t.native?.children?.map(({ instruction, result, ...child }) => content ? { ...child, instruction, result } : child),
     recipient: t.agentId, dependsOn: t.dependsOn, outputs: t.outputRefs, assignment: t.assignment ?? null,
@@ -362,7 +391,7 @@ function inspect(run, events, { content = false, after = 0 } = {}) {
     events: timeline(run, events, after, run.sequence) };
   // Only project task metadata and explicitly selected content. Private workspaces stay in the runtime.
   return JSON.parse(JSON.stringify(view, (k, v) => {
-    if (!content && ["response", "visibleInput", "instruction", "nativeInstruction", "system", "objective", "goal", "constraints", "criteria", "reason"].includes(k)) return undefined;
+    if (!content && ["response", "visibleInput", "instruction", "instructions", "nativeInstruction", "developerInstructions", "message", "system", "objective", "goal", "constraints", "criteria", "reason"].includes(k)) return undefined;
     return typeof v === "string" ? redact(v) : v;
   }));
 }
