@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Architecture Studio — Character OS</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="canvas.css">
+</head>
+<body>
+<div class="app" id="app">
+  <nav class="rail" id="rail" aria-label="Modules"></nav>
+  <aside class="side" id="side" aria-label="Architecture navigation"></aside>
+  <main class="main">
+    <header class="toolbar" id="toolbar"></header>
+    <div class="view" id="view"></div>
+  </main>
+</div>
+<div id="toasts" aria-live="polite"></div>
+<script src="icons.js"></script>
+<script src="mock-data.js"></script>
+<script src="app.js"></script>
+<script src="canvas.js"></script>
+<script>CO.boot();</script>
+</body>
+</html>

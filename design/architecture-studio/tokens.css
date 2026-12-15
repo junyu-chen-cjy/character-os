@@ -1,0 +1,129 @@
+/* Character OS — Architecture Studio · Design Tokens
+   Single source of truth. Warm neutral chrome + precision indigo accent, consistent with Workspace v2
+   and extended with canvas, driver, relation, and control-boundary tokens. */
+:root {
+  /* Type */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "PingFang SC", "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  --fs-title: 17px;     /* module / section title */
+  --fs-h: 13.5px;       /* row / card header */
+  --fs-body: 13px;
+  --fs-meta: 12px;      /* secondary */
+  --fs-micro: 10.5px;   /* overlines, badges, units */
+  --lh: 1.42;
+
+  /* Space (4pt grid) */
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 20px; --s6: 28px; --s7: 40px;
+
+  /* Radius — restrained macOS desktop geometry */
+  --r-xs: 4px; --r-sm: 6px; --r-md: 8px; --r-lg: 11px; --r-pill: 999px;
+
+  /* Motion */
+  --ease: cubic-bezier(.2,.7,.2,1);
+  --ease-io: cubic-bezier(.65,0,.35,1);
+  --dur-1: 120ms; --dur-2: 200ms; --dur-3: 380ms;
+
+  /* Shell & studio proportions */
+  --rail-w: 52px;
+  --side-w: 232px;
+  --insp-w: 344px;
+  --toolbar-h: 46px;
+  --dock-h: 192px;
+  --dock-h-min: 36px;
+
+  /* Node geometry (mirrored in canvas.js) */
+  --node-w: 212px; --node-h: 80px; --sub-w: 148px; --sub-h: 32px;
+}
+
+/* ---------- Light ---------- */
+:root, [data-theme="light"] {
+  color-scheme: light;
+  --bg: #f3f3ef;              /* window chrome */
+  --surface: #ffffff;         /* primary work surface */
+  --surface-2: #efefe9;       /* controls, wells, chips */
+  --surface-3: #e4e4dd;       /* active tracks, hover controls */
+  --glass: rgba(255,255,253,.88);
+  --flyout-bg: rgba(255,255,254,.96);
+  --line: rgba(20,20,26,.08);
+  --line-strong: rgba(20,20,26,.16);
+  --ink: #141418;
+  --ink-2: #575760;
+  --ink-3: #8a8a94;
+  --accent: #3f54e6;
+  --accent-soft: rgba(63,84,230,.09);
+  --accent-ring: rgba(63,84,230,.20);
+  --ok: #1b9663;     --ok-soft: rgba(27,150,99,.11);
+  --warn: #c47408;   --warn-soft: rgba(196,116,8,.12);
+  --danger: #cf3b3b; --danger-soft: rgba(207,59,59,.11);
+
+  /* Canvas */
+  --canvas: #f9f9f6;
+  --grid-dot: rgba(20,20,26,.12);
+  --lane-a: rgba(20,20,26,.022);
+  --lane-line: rgba(20,20,26,.07);
+  --node-bg: #ffffff;
+  --node-foot: rgba(20,20,26,.024);
+  --node-line: rgba(20,20,26,.13);
+  --node-shadow: 0 1px 2px rgba(20,20,26,.05), 0 5px 14px -7px rgba(20,20,26,.12);
+  --node-shadow-lift: 0 2px 5px rgba(20,20,26,.07), 0 14px 28px -10px rgba(20,20,26,.20);
+  --av-bg: #eeeee8;
+
+  /* Relations (distinct semantics → distinct stroke grammar) */
+  --e-delegate: #363640;       /* solid + filled arrow : task delegation */
+  --e-comm: #3f54e6;           /* dashed + open head   : message channel */
+  --e-own: #8d8d98;            /* dotted + origin dot  : subagent owner  */
+
+  /* Drivers — identity accents only, never status */
+  --drv-native: #353640;       --drv-native-soft: rgba(53,54,64,.09);
+  --drv-prog: #a83279;         --drv-prog-soft: rgba(168,50,121,.10);
+  --drv-api: #097fa3;          --drv-api-soft: rgba(9,127,163,.10);
+
+  --scrim: rgba(12,12,16,.34);
+  --shadow-pop: 0 12px 42px -8px rgba(20,20,26,.24), 0 2px 6px rgba(20,20,26,.07);
+  --shadow-float: 0 1px 2px rgba(20,20,26,.06), 0 8px 22px -8px rgba(20,20,26,.15);
+}
+
+/* ---------- Dark ---------- */
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0c0d10;
+  --surface: #141519;
+  --surface-2: #1c1e23;
+  --surface-3: #26282f;
+  --glass: rgba(22,23,28,.86);
+  --flyout-bg: rgba(21,22,27,.96);
+  --line: rgba(255,255,255,.075);
+  --line-strong: rgba(255,255,255,.15);
+  --ink: #ededf2;
+  --ink-2: #a2a2ad;
+  --ink-3: #6c6d78;
+  --accent: #7b8cff;
+  --accent-soft: rgba(123,140,255,.14);
+  --accent-ring: rgba(123,140,255,.28);
+  --ok: #3dcf8e;     --ok-soft: rgba(61,207,142,.13);
+  --warn: #f0a63a;   --warn-soft: rgba(240,166,58,.14);
+  --danger: #ff6b6b; --danger-soft: rgba(255,107,107,.14);
+
+  --canvas: #0f1014;
+  --grid-dot: rgba(255,255,255,.10);
+  --lane-a: rgba(255,255,255,.022);
+  --lane-line: rgba(255,255,255,.065);
+  --node-bg: #191b20;
+  --node-foot: rgba(255,255,255,.026);
+  --node-line: rgba(255,255,255,.115);
+  --node-shadow: 0 1px 2px rgba(0,0,0,.45), 0 6px 18px -8px rgba(0,0,0,.65);
+  --node-shadow-lift: 0 2px 5px rgba(0,0,0,.45), 0 16px 32px -10px rgba(0,0,0,.78);
+  --av-bg: #25272e;
+
+  --e-delegate: #c0c1cc;
+  --e-comm: #7b8cff;
+  --e-own: #72737f;
+
+  --drv-native: #d0d1dc;       --drv-native-soft: rgba(208,209,220,.11);
+  --drv-prog: #ee7fc0;         --drv-prog-soft: rgba(238,127,192,.13);
+  --drv-api: #4cc4e6;          --drv-api-soft: rgba(76,196,230,.13);
+
+  --scrim: rgba(0,0,0,.58);
+  --shadow-pop: 0 16px 48px -8px rgba(0,0,0,.72), 0 2px 8px rgba(0,0,0,.45);
+  --shadow-float: 0 1px 2px rgba(0,0,0,.45), 0 10px 26px -8px rgba(0,0,0,.62);
+}
