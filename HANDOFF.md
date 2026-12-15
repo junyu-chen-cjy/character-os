@@ -1,5 +1,16 @@
 # Character OS · 开发交接
 
+## Phase 8 · Software Factory 与 Architecture 正式入口
+
+2026-12-15，自 `d5c517dc` 继续，仍在 `feature/character-mas-runtime-v1`。长期方向为 **Software Factory（软件工厂）**。一句话，得到一个成熟的软件。人类是最高权限的总工程师，默认全自动，必要时全可控。普通聊天继续单智能体，项目动作走共用控制接口。新增正式界面从第一版起共用简体中文和英文词典。
+
+- 从 Chat Studio 侧栏「架构」、桌宠菜单或 `--open-architecture` 进入。正式窗口沿用已确认的三层画布、自由拓扑、检查器与底部 Dock，复用原型样式、图标与中英字典。教程单独隔离。先读 [Phase 8 架构与使用说明](docs/project/mas-runtime-phase-8.md)、[脱敏回执](docs/project/mas-phase-8-studio.trace.json) 和 [DESIGN.md](design/architecture-studio/DESIGN.md)。
+- `src/mas/studio-control.js` 持有现有 Runtime 和 SQLite 版本库。项目角色、库定义、真实实例和运行分离。模板与文本提议通过 Diff 校验，新运行固定新版本。收紧工具和预算影响后续派发。聊天工具 `query_architecture` 只读显式共享的项目元数据，不可发送或执行。
+- `capability-registry.js` 复用 AgentSpec 和 Harness 执行治理。`mcp-client.js` 仅供获授权宿主注册、发现与复核绑定，不自动运行第三方程序。受控 stdio 真实进程验收通过。正式窗口可执行本地摘要、经确认的 API 任务及 Codex 可编程只读复核。
+- 隔离 Electron 正式界面通过。真实 Codex 订阅一次，空会话绑定后按实例发送，返回 `STUDIO-8-OK`。聊天注册工具核对同一实例和会话。完整 Chat Studio 工具循环用模拟模型验证，本轮无付费 API 请求。117 项定向测试含修复后复验共通过 115 项。遗留 Settings 繁中键集与 Dashboard 的 `badgeRunning` 在原始提交即可复现。
+- 已用原身份 `Character OS Local Development` 部署到 `/Applications/Character OS.app`。指定要求未变，主程序与四个 Helper 验签通过，服务 HTTP 200，33 个代码及界面文件与安装包一致，模型配置校验值未变。
+- 后续 Phase 9 混合 Runtime，10 自适应架构，11 剩余正式交互，12 自主项目引擎。真实付费 Harness 综合验收、ChatGPT 应用 OAuth、Antigravity 桌面终态与严格后台、原生子团队的完整强制限制、DSH、完整大型项目交付仍未完成。不要把教程、可配置项或受控验收当作已上线的执行能力。
+
 ## MAS Phase 7.2 · Mature API Agent Harness 与正式本机部署
 
 从 `99951e7f` 接续 `feature/character-mas-runtime-v1`（上一位 Agent 在完成 Phase 7.1 提交后因额度耗尽中断，工作树干净无未提交半成品）。先读 [Phase 7.2 架构与取舍说明](docs/project/mas-runtime-phase-7-2.md) 与 [受控 HTTP 验收 Trace](docs/project/mas-phase-7-2-harness.trace.json)。普通聊天继续保持单智能体，既有 Native / Programmable 协议与回执完全保留。

@@ -77,6 +77,7 @@ function createChatStudioWindow({
   onBeforeStandardCreate = null,
   onOrdinaryShow = null,
   getNearestWorkArea = null,
+  openArchitecture = null,
   openWorkspace = null,
   openSettings = null,
   iconPath = null,
@@ -562,6 +563,10 @@ function createChatStudioWindow({
       return { status: "error", error: "Consolidator unavailable." };
     }
     return memoryConsolidator.runConsolidation({ force: true });
+  });
+  handle("open-architecture", () => {
+    openArchitecture?.();
+    return { status: "ok" };
   });
   handle("open-workspace", (payload = {}) => {
     openWorkspace?.(payload && typeof payload === "object" ? payload : {});

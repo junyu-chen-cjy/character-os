@@ -608,7 +608,7 @@ function inspect(run, events, { content = false, after = 0 } = {}) {
     program: t.program && { interface: t.program.interface, requestId: t.program.requestId, submittedAt: t.program.submittedAt,
       approval: t.program.approval, processId: t.program.pid, effective: t.program.effective, schema: t.program.schema,
       identitySource: t.program.identitySource, requestHash: t.program.requestHash, providerTerminal: t.program.providerTerminal,
-      interventions: t.program.interventions, instruction: content ? t.program.instruction : undefined },
+      interventions: t.program.interventions, guidance: content ? t.program.guidance : undefined, instruction: content ? t.program.instruction : undefined },
     providerStatus: t.native?.observed?.providerStatus, inputStep: t.native?.observed?.inputStep, nativeStage: t.native?.stage, nativeReason: t.native?.reason, nativeCompletion: t.native?.observed?.completion,
     nativeTools: t.native?.tools, quota: t.native?.observed?.quota, nativeAnswerAt: t.native?.observed?.answerAt,
     nativeChildren: t.native?.children?.map(({ instruction, result, ...child }) => content ? { ...child, instruction, result } : child),

@@ -4,6 +4,12 @@ Character OS 是 **Agent of Agents**，即管理下属智能体的跨 AI 生态�
 
 Character OS 负责自然语言交互、人格、目标理解、长期记忆、任务分解、Agent 与资源选择、上下文传递、授权、持续监督、成果评估、返工、接续、主动反馈与经验学习。复杂 Computer Use、联网研究、文件处理和工程开发交给具备对应能力的成熟下属 Agent。Chat Studio、Workspace、Telemetry、额度监控、桌宠及设置继续保留。
 
+## Software Factory（软件工厂）
+
+Character OS 的第二个产品名称和长期应用方向是 Software Factory。**一句话，得到一个成熟的软件。** 人类是拥有最高权限的总工程师。默认全自动，必要时全可控。从自然语言目标出发，自主理解需求、生成架构、组织智能体、完成设计和开发、独立审计、多轮返工、确定性测试并交付可用软件与证据。
+
+Chat Studio 和 Architecture 共同访问 MAS 控制接口。前者负责交流、查询和自然语言控制，后者负责组织设计、绑定、运行观测和干预。真实权限、任务图、预算、生命周期与版本由 Runtime 管理。Provider 负责实际执行。已有业务动作优先使用结构化接口，复杂 Computer Use 交给具有真实能力的外部 Agent。日常聊天保留单智能体。所有新增正式界面默认支持简体中文与英文，复用字典、保留用户语言选择，教程与真实执行严格隔离。
+
 ## 最高验收标准
 
 用户在手机上用一句自然语言交付目标。Character OS 理解目标、约束和复杂度，自主选择单智能体或多智能体架构，动态建组、生成并迭代具体指令，按既有模型和授权调度认知实例及 Codex、Antigravity 等执行者。系统负责研究、规划、设计、制作、覆盖关键风险的多轮独立审计、自主返工和客观复验，最终把可用成果、原始证据与报告交回手机。只有必要授权、重大决策或真实阻塞才请用户介入。用户无需配置工作流或逐轮编写下属提示。
@@ -20,7 +26,7 @@ Character OS 负责自然语言交互、人格、目标理解、长期记忆、�
 
 Native、Programmable、API 可共用官方传输。每种 Driver 的控制责任、授权范围和计费来源须独立。角色规格区分用户意图、厂商声明、本机验证与单次实际生效值。硬要求缺乏证据时拒绝准入。原生子代理和 MAS 创建的实例分开治理，父子用量不得重复记账。精确恢复优先于重发，订阅不可用时不自动改走付费 API。
 
-Phase 6 已实测 Codex App Server 精确回合、追加、中止与文件写保护，以及 Antigravity CLI 后台结构化结果。CLI 不能替代桌面终态证据。[Phase 7.1](mas-runtime-phase-7.md) 统一普通聊天与 MAS API Driver 的模型能力来源、请求映射和运行记录；[Phase 7.2](mas-runtime-phase-7-2.md) 将 API Driver 深化为具备 14 步自主循环、Context Manager、五层隔离工作记忆、多轮工具副作用治理、角色级异构模型绑定、跨 Driver 子代理异步续接与超步级恢复的成熟 API Agent Harness。模型声明、实际发送、厂商确认须独立追溯。会话调整不改全局配置，未知能力不展示为可用。官方 ChatGPT 计划推理尚未接入，必须独立注册授权并满足任务预算。Phase 8 建设 Tool Registry，验证工具、技能、MCP 和厂商内部团队的可控边界。后续混合调度按能力、授权和实际证据决策。
+Phase 6 已实测 Codex App Server 精确回合、追加、中止与文件写保护，以及 Antigravity CLI 后台结构化结果。CLI 不能替代桌面终态证据。[Phase 7.1](mas-runtime-phase-7.md) 统一普通聊天与 MAS API Driver 的模型能力来源、请求映射和运行记录；[Phase 7.2](mas-runtime-phase-7-2.md) 将 API Driver 深化为具备 14 步自主循环、Context Manager、五层隔离工作记忆、多轮工具副作用治理、角色级异构模型绑定、跨 Driver 子代理异步续接与超步级恢复的成熟 API Agent Harness。模型声明、实际发送、厂商确认须独立追溯。会话调整不改全局配置，未知能力不展示为可用。官方 ChatGPT 计划推理尚未接入，必须独立注册授权并满足任务预算。[Phase 8](mas-runtime-phase-8.md) 已接入正式架构窗口、统一能力注册、受控 MCP、项目级角色绑定与精确 Codex 通信。后续按证据与授权推进 Phase 9 混合 Runtime、Phase 10 自适应架构、Phase 11 剩余正式前端和 Phase 12 自主项目引擎。
 
 ### Agent Observability & Control
 

@@ -58,9 +58,32 @@ function options(driver, enabled, servers) {
     ...servers.map(name => "mcp_servers." + name + ".enabled=false")].flatMap(v => ["-c", v]));
 }
 
+// The Studio launch must suppress configured stdio servers even on the very
+// first config probe. Unsupported TOML shapes require explicit host review.
+function studioOptions(cwd, driver) {
+  const names = new Set();
+  const dirs = new Set([require("node:os").homedir(), "/etc"]);
+  for (let dir = cwd; ; dir = path.dirname(dir)) {
+    dirs.add(dir);
+    if (dir === path.dirname(dir)) break;
+  }
+  for (const dir of dirs) {
+    const file = path.join(dir, dir === "/etc" ? "codex" : ".codex", "config.toml");
+    if (!fs.existsSync(file)) continue;
+    if (fs.realpathSync(file) !== file || fs.statSync(file).size > 1024 * 1024) throw error("MCP_CONFIG_UNVERIFIED");
+    for (const line of fs.readFileSync(file, "utf8").split(/\r?\n/)) {
+      if (!line.includes("mcp_servers") || /^\s*#/.test(line)) continue;
+      const match = /^\s*\[mcp_servers\.([\w-]+)(?:\.[\w-]+)*\]\s*(?:#.*)?$/.exec(line);
+      if (!match) throw error("MCP_CONFIG_UNVERIFIED");
+      names.add(match[1]);
+    }
+  }
+  return options(driver, false, [...names]);
+}
+
 async function execute(ctx) {
   const { cwd, driver, emit, signal, instruction, requestId, schema, sessionId, specialist, enabled } = ctx;
-  const probe = rpc(base, cwd, () => {});
+  const probe = rpc(ctx.beforeTurn ? studioOptions(cwd, driver) : base, cwd, () => {});
   let names;
   try {
     await probe.init();
@@ -150,7 +173,10 @@ async function execute(ctx) {
       const reply = await client.call("turn/steer", { threadId, expectedTurnId: turnId, input: [{ type: "text", text: message }] });
       if (reply.turnId !== turnId) throw error("CONTROL_UNCONFIRMED");
     });
-    const request = { threadId, clientUserMessageId: requestId, input: [{ type: "text", text: instruction }],
+    // Studio can prepare an empty thread without starting a paid/subscription turn.
+    const text = ctx.beforeTurn ? await ctx.beforeTurn(threadId) : instruction;
+    signal.throwIfAborted();
+    const request = { threadId, clientUserMessageId: requestId, input: [{ type: "text", text }],
       effort: driver.effort, model: driver.model, outputSchema: schema };
     emit("submitting", { method: "turn/start", requestHash: digest(request) });
     const started = await client.call("turn/start", request);

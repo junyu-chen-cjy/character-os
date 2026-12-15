@@ -87,9 +87,21 @@ Instead of scattering 12 features into 12 separate pages or cramming everything 
 
 ---
 
-## 5. Handoff Notes for Formal Implementation
+## 5. Phase 8 product integration
 
-- Replace `mock-data.js` with live stores backing `Project`, `ArchitectureRevision`, `RoleDefinition`, `RoleInstance`, `RelationEdge`, and runtime event streams.
+The signed desktop app opens `src/architecture-studio/index.html` from Chat Studio, the pet menu or `--open-architecture`. It shares this directory’s layout and canvas CSS, icons, tokens and locale runtime. The product loads `src/architecture-studio/locale.js` for extra strings. Add English and Simplified Chinese keys together from the first implementation of each new view.
+
+- The main process owns project state. `src/architecture-window.js` validates the sender and forwards actions to `src/mas/studio-control.js`. The renderer owns local view choices such as zoom, selection and free-layout coordinates. The product never imports `mock-data.js`.
+- Planned edits and template or library pulls show a versioned diff. Live nodes resolve to actual instance IDs. The inspector displays the pinned revision. Revocations and tighter budgets apply to subsequent calls. Read-only replay uses stored events. Never present pending delivery as a provider receipt.
+- Project context, allowed files, sessions and memory stay out of library publishing. Chat can query shared metadata only after project-level opt-in. Native capabilities must show enforcement limits.
+- Use the repeatable tour to teach role creation, binding, communication and intervention. `tutorial.js` runs on the prototype in a separate memory-only partition with no privileged preload. Keep the simulation label visible throughout.
+- [Phase 8 engineering notes](../../docs/project/mas-runtime-phase-8.md) describe the available commands, verification and limits.
+
+### Remaining design targets
+
+The following original design targets continue to guide later releases.
+
+- Extend live coverage to the remaining experiment and advanced organization views. Keep prototype data confined to the tour.
 - Wire **Native Session Deep-Link** (`opennative`) to Character OS terminal/IDE focus & session launcher (`app`, `projectPath`, `sessionId`).
 - Connect **Pending Live Edits** (`CV.pending`) to the runtime’s turn/step checkpoint barrier so mid-run topology, model, permission, and budget edits commit atomically as new architecture revisions.
 - Expand `.handoff` placeholders in `Role Library → Tools / Models`, `Runs → Compare`, and `Templates & Lab → Experiments` into live MCP discovery, provider health telemetry, and batch ablation runners.

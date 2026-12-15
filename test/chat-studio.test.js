@@ -993,3 +993,40 @@ test("Chat Studio keeps global error banner outside hidden empty transcript and 
     assert.ok(!/lastCompositionEndAt\s*<\s*(?:50|60)\b/.test(src), `${rel} must not blindly swallow post-commit Enter for 50-60ms`);
   }
 });
+
+test("Chat Studio queries the same Architecture instance through a scoped tool without starting another run",async t=>{
+  const service = require("../src/mas/studio-control").createStudioControl({filename:":memory:"});
+  t.after(()=>service.close());
+  const {id}=await service.command("create",{name:"Shared"});
+  let version=1;
+  for(const change of [{action:"project",mode:"manual",allowed:["text_digest"],defaults:[],share:true,toolBudget:2},
+    {action:"role",value:{name:"A",allow:["text_digest"]}}]){
+    const q={id,version,change};
+    const {hash}=await service.command("preview",q);
+    await service.command("apply",{...q,hash});
+    version++;
+  }
+  const role=(await service.command("snapshot",{id})).project.roles[0].id;
+  const runId=await service.command("start",{id,version,role,type:"integrity",tool:"text_digest",text:"private fixture",confirm:true});
+  await service.settled(runId);
+  const {run}=await service.command("snapshot",{id});
+  const messages=[];
+  t.mock.method(globalThis,"fetch",async(_,options)=>{
+    const request=JSON.parse(options.body);
+    messages.push(request);
+    const delta=messages.length===1 ? {tool_calls:[{index:0,id:"read1",function:{name:"query_architecture",arguments:JSON.stringify({projectId:id})}}]} : {content:"received"};
+    return new Response(streamFromFrames([{choices:[{delta,finish_reason:delta.content?"stop":"tool_calls"}]}]),{headers:{"content-type":"text/event-stream"}});
+  });
+  const h=createDualWindowHarness(makeTempDir(t),{toolsRegistry:{query_architecture:require("../src/architecture-window").architectureTool(()=>service)}});
+  h.studio.open();
+  const client=h.createStudioClient();
+  await client.init();
+  await client.saveModelProfile({name:"Fixture",baseUrl:"https://api.deepseek.com/v1",model:"deepseek-chat",effort:"",apiKey:"fixture",clearKey:false,systemPrompt:""});
+  await client.sendMessage("查询架构工作台的角色实例");
+  for(let i=0;i<50 && messages.length<2;i++)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.deepEqual(messages[0].tools.map(row=>row.function.name),["query_architecture"]);
+  const reply=messages[1].messages.find(row=>row.role==="tool").content;
+  assert.ok(reply.includes(run.instances[0].id));
+  assert.ok(!reply.includes("private fixture"));
+  assert.equal((await service.command("snapshot",{id})).history.length,1);
+});

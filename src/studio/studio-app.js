@@ -17,6 +17,7 @@
       untitled: "新对话",
       tempUntitled: "临时对话",
       memoryNav: "记忆管理",
+      architectureNav: "架构",
       workspaceNav: "工作台",
       settingsNav: "设置",
       themeLight: "浅色外观",
@@ -193,6 +194,7 @@
       untitled: "New chat",
       tempUntitled: "Temporary chat",
       memoryNav: "Memory",
+      architectureNav: "Architecture",
       workspaceNav: "Workspace",
       settingsNav: "Settings",
       themeLight: "Light theme",
@@ -637,6 +639,7 @@
 
     el("sidebar-search").placeholder = t("searchPlaceholder");
     el("lbl-sidebar-memory").textContent = t("memoryNav");
+    el("lbl-sidebar-architecture").textContent = t("architectureNav");
     el("lbl-sidebar-workspace").textContent = t("workspaceNav");
     el("lbl-sidebar-settings").textContent = t("settingsNav");
     el("tag-temp-chat").textContent = t("tempBadge");
@@ -2382,6 +2385,7 @@
 
   el("btn-sidebar-memory").addEventListener("click", () => toggleMemoryDrawer(true, "all"));
   el("btn-topbar-memory").addEventListener("click", () => toggleMemoryDrawer(!memoryDrawerOpen));
+  el("btn-sidebar-architecture").addEventListener("click", () => void client.openArchitecture());
   el("btn-sidebar-workspace").addEventListener("click", () => void client.openWorkspace());
   el("btn-sidebar-settings").addEventListener("click", () => void client.openSettings());
 

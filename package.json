@@ -204,6 +204,7 @@
       "LICENSE",
       "NOTICE.md",
       "src/**/*",
+      "design/architecture-studio/**/*",
       "assets/LICENSE",
       "assets/character-os-icon.png",
       "assets/character-os-icon.icns",

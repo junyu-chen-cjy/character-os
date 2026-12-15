@@ -1,0 +1,100 @@
+{
+  "schema": 1,
+  "date": "2026-12-15",
+  "source": "isolated Electron / Architecture Studio / automated DOM clicks in the real window / formal IPC / MAS",
+  "projectPicker": "controlled temporary Git fixture",
+  "modelCatalog": "two real profile records, credentials disabled in fixture",
+  "tutorial": {
+    "simulated": true,
+    "nodes": 13,
+    "privilegedBridge": false
+  },
+  "local": {
+    "tool": "text_digest",
+    "input": "abc",
+    "verifiedInWindow": "ba7816bf",
+    "type": "deterministic"
+  },
+  "native": {
+    "provider": "codex",
+    "driver": "programmable",
+    "transport": "app-server-v2",
+    "resource": "chatgpt",
+    "model": "gpt-6.3-astra",
+    "effort": "low",
+    "attempts": 1,
+    "dispatched": 1,
+    "runHash": "1f0a42324cd79262",
+    "instanceHash": "56a4e1cf12490a87",
+    "sessionHash": "ae216764f0b90850",
+    "turnHash": "4ec6fcafcb560a67",
+    "sender": "human",
+    "targetHash": "56a4e1cf12490a87",
+    "threadHash": "ae216764f0b90850",
+    "body": "Return exactly STUDIO-8-OK in judgment. No tools. No file access.",
+    "result": "STUDIO-8-OK",
+    "providerTerminal": "completed",
+    "status": "completed",
+    "completion": "completed",
+    "tools": 0,
+    "children": 0,
+    "usage": {
+      "scope": "thread",
+      "source": "thread/tokenUsage/updated",
+      "input": 7419,
+      "output": 55,
+      "total": 7474
+    },
+    "events": [
+      {
+        "sequence": 13,
+        "at": 1797344911646,
+        "type": "program.session"
+      },
+      {
+        "sequence": 14,
+        "at": 1797344911769,
+        "type": "program.guidance"
+      },
+      {
+        "sequence": 15,
+        "at": 1797344911770,
+        "type": "program.submitting"
+      },
+      {
+        "sequence": 17,
+        "at": 1797344911775,
+        "type": "program.started"
+      },
+      {
+        "sequence": 63,
+        "at": 1797344917082,
+        "type": "program.terminal"
+      },
+      {
+        "sequence": 65,
+        "at": 1797344917096,
+        "type": "program.receipt"
+      },
+      {
+        "sequence": 67,
+        "at": 1797344917119,
+        "type": "native.observed"
+      },
+      {
+        "sequence": 70,
+        "at": 1797344917119,
+        "type": "native.reply"
+      },
+      {
+        "sequence": 72,
+        "at": 1797344917119,
+        "type": "run.finished"
+      }
+    ],
+    "chatTool": "query_architecture via registered tool, same instance and thread before send, same thread after receipt. No chat inference.",
+    "interpretation": "Exact session delivery and public reply verified. Not independent verification of a software task."
+  },
+  "apiModelCalls": 0,
+  "additionalPaidRequests": 0
+}

@@ -189,8 +189,29 @@ function createProgrammable({ store, mutate, native, observeNative, discover, no
       }
       event(id, taskId, requestId, type, data);
     };
+    const beforeTurn = host.guidance && driver.provider === "codex" ? async sessionId => {
+      const target = { id, agentId: agent.id, taskId, sessionId, requestId, deadline: approval.expiresAt };
+      const message = safe(await host.guidance(target, controller.signal), 600);
+      const text = safe(instruction + "\nHuman guidance for this review (no additional authority): " + JSON.stringify(message), 8000);
+      if (redact(text) !== text) fail("SECRET_IN_CONFIGURATION");
+      const grant = await authorize({ ...target, action: "guide", instruction: text });
+      controller.signal.throwIfAborted();
+      if (!withinProjectScope(baseline, await observeProject(cwd, paths), [])) fail("STALE_PROGRAM");
+      mutate(id, (r, append, at) => {
+        const t = find(r.graph.tasks, taskId);
+        const s = current(r, agent.id);
+        if (r.state !== "running" || at >= grant.expiresAt || t.state !== "awaiting-native"
+          || !s || s.id !== t.native.bindingId || s.sessionId !== sessionId || s.taskId !== taskId
+          || t.program.requestId !== requestId || t.program.submittedAt || t.program.guidance) fail("STALE_PROGRAM");
+        t.program.guidance = { ...grant, sender: "human", message, sessionId, agentId: agent.id, at };
+        t.program.instruction = text;
+        t.native.instructionHash = digest(text);
+        append("program.guidance", { agentId: agent.id, taskId, sessionId, requestId, source: driver.access });
+      });
+      return text;
+    } : undefined;
     try {
-      const result = await adapters[driver.provider].execute({ ...scope, identity, specialist, schema,
+      const result = await adapters[driver.provider].execute({ ...scope, identity, specialist, schema, beforeTurn,
         emit, signal: controller.signal, controls: fn => { active.control = fn; } });
       return await record(id, taskId, result);
     } catch (err) {

@@ -106,6 +106,7 @@
       consolidateMemories: () => call("memory-consolidate"),
 
       // Cross-Window Navigation
+      openArchitecture: () => call("open-architecture"),
       openWorkspace: (opts = {}) => call("open-workspace", opts),
       openSettings: (opts = {}) => call("open-settings", opts),
     };

@@ -1903,11 +1903,13 @@ function createChatService({
 
     const desktopTools = request.desktop?.enabled ? Object.fromEntries(Object.entries(computerUse.tools)
       .filter(([name]) => request.desktop.offers(name))) : {};
-    const decisionTools = new Set(["get_decision_context", "recommend_agent", "prepare_decision_plan", "prepare_agent_followup",
+    const decisionTools = new Set(["query_architecture", "get_decision_context", "recommend_agent", "prepare_decision_plan", "prepare_agent_followup",
       "revoke_decision_authorization", "set_decision_preference", "list_decisions", "list_delegated_tasks",
       "search_agent_sessions", "list_agent_sessions", "list_agents", "get_agent_status", "list_agent_models", "list_projects", "get_task_result",
       "get_work_summary", "get_quota", "query_quota_intelligence", "search_memory", "list_memory", "control_runtime", "list_runtime_tasks", "send_agent_message"]);
-    const toolScope = coreRequest ? new Set(["list_agents", "get_quota", "get_task_usage", "get_agent_activity", "query_quota_intelligence", "query_generation_metrics", "query_telemetry_history"])
+    const architectureQuery = !coreRequest && !regenerate && !requiredDecisionTool && toolsRegistry?.query_architecture
+      && /query_architecture|Architecture Studio|架构工作(?:室|台)/i.test(latestUserText);
+    const toolScope = architectureQuery ? new Set(["query_architecture"]) : coreRequest ? new Set(["list_agents", "get_quota", "get_task_usage", "get_agent_activity", "query_quota_intelligence", "query_generation_metrics", "query_telemetry_history"])
       : observeAgent ? new Set(["get_agent_activity", "read_session_history", "get_task_usage", "get_task_result"])
       : requireTaskUsage ? new Set(["get_task_usage", "get_agent_activity", "read_session_history", "list_chat_agent_tasks",
       "get_work_summary", "list_autonomous_goals", "query_quota_intelligence", "query_telemetry_history"])
@@ -2619,6 +2621,18 @@ function createChatService({
     createCoreChat,
     coreSession,
     coreModels,
+    // Main-process only. Keep decryption and endpoint identity checks in the profile owner.
+    architectureCatalog() {
+      ensureLoaded();
+      return require("./mas/configured-model").createConfiguredModelCatalog({
+        settingsFile: dataPath("model.json"), telemetry,
+        credentials(url, id) {
+          const profile = savedProfile(id);
+          if (new URL(parseEndpoint(profile.baseUrl)).href !== url.href) throw new Error("PROFILE_CHANGED");
+          return decryptKey(profile);
+        },
+      });
+    },
     setCoreModel,
     corePlan,
     prepareCorePlan,

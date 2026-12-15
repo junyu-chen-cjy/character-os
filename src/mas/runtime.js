@@ -100,6 +100,7 @@ const defaultApiHarnessRecipe = {
 
 function createMasRuntime({
   filename,
+  storage,
   model,
   tools = {},
   toolDefinitions = [],
@@ -118,7 +119,7 @@ function createMasRuntime({
   }
   tools = { ...tools };
   const registry = toolRegistry(tools, toolDefinitions);
-  const store = openMasStore(filename);
+  const store = storage ?? openMasStore(filename);
   const active = new Map();
   let closed = false;
 
@@ -826,7 +827,8 @@ function createMasRuntime({
         if (work.task.assignment && !work.input.tools.some(t => t.id === work.task.tool)) fail("PERMISSION_SCOPE");
         const tool = Object.hasOwn(tools, work.task.tool) && tools[work.task.tool];
         if (!tool) fail("TOOL_UNAVAILABLE");
-        response = { content: await Promise.race([interrupted, tool(work.input, { signal })]) };
+        response = { content: await Promise.race([interrupted, tool(work.input, { signal, runId: id, taskId: work.task.id, agentId: work.task.agentId,
+          executionId: work.attempt.id, direct: true })]) };
       }
       signal.throwIfAborted();
     } catch (error) {

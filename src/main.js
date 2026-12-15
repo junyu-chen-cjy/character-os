@@ -4989,7 +4989,14 @@ const autonomousGoals = require("./agent-integration/autonomous-goals").createAu
   quotaPoolFor: (client, model) => ({ codex: codexAdapter, antigravity: antigravityAdapter }[client]?.quotaPoolForModel?.(model)),
   refreshQuota: clients => Promise.allSettled(clients.map(id => quotaRefreshManager?.refreshSource(id, { reason: "project-round" }))),
 });
+const architectureWindow = require("./architecture-window").createArchitectureWindow({
+  app, BrowserWindow, ipcMain, dialog, catalog: () => chatService.architectureCatalog(),
+  openChat: () => chatStudioWindow.open(),
+  beforeCreate: () => { if (isMac) _menu.prepareStandardWindow(); },
+  onShow: window => _menu.registerStandardWindow(window),
+});
 const personalAgentTools = {
+  query_architecture: architectureWindow.tool,
   ...autonomousGoals.tools,
   ...require("./experience-tools").createExperienceTools({
     experience: experienceCore, memory: memoryCore, store: taskStore, getLang: () => lang,
@@ -5120,6 +5127,7 @@ const chatStudioWindow = require("./chat-studio-window").createChatStudioWindow(
   onBeforeStandardCreate: () => { if (isMac) _menu.prepareStandardWindow(); },
   onOrdinaryShow: (window) => _menu.registerStandardWindow(window),
   getNearestWorkArea: (cx, cy) => getNearestWorkArea(cx, cy),
+  openArchitecture: () => architectureWindow.open(),
   openWorkspace: (opts) => {
     if (opts?.view) {
       try { workspaceUiState.update({ view: opts.view }, { immediate: true }); } catch {}
@@ -5243,6 +5251,7 @@ const _menuCtx = {
   miniHandleResize: (sizeKey) => _mini.handleResize(sizeKey),
   openDashboard: () => showDashboard(),
   openChat: chatWindow.open,
+  openArchitecture: () => architectureWindow.open(),
   openChatStudio: () => chatStudioWindow.open(),
   restartApp: () => _restartClawdNow(),
   launchClaudeSession: (mode, cwd, sessionId) => launchClaudeSession(mode, cwd, sessionId),
@@ -6793,6 +6802,7 @@ if (!gotTheLock) {
     codexPetMain.enqueueImportUrlsFromArgv(commandLine);
     reapplyMacVisibility();
     if (commandLine.includes("--open-chat")) void app.whenReady().then(() => chatWindow.open());
+    if (commandLine.includes("--open-architecture")) void app.whenReady().then(() => architectureWindow.open());
     if (commandLine.includes("--open-chat-studio")) void app.whenReady().then(() => chatStudioWindow.open());
   });
 
@@ -7032,6 +7042,7 @@ if (!gotTheLock) {
     const codexHookNudgeTimer = setTimeout(maybeNudgeCodexHookHealth, 4000);
     if (codexHookNudgeTimer && typeof codexHookNudgeTimer.unref === "function") codexHookNudgeTimer.unref();
     if (process.argv.includes("--open-chat")) chatWindow.open();
+    if (process.argv.includes("--open-architecture")) architectureWindow.open();
     if (process.argv.includes("--open-chat-studio")) chatStudioWindow.open();
   });
 

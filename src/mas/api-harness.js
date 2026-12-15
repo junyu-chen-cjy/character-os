@@ -799,17 +799,19 @@ function createApiHarnessController({
       signal?.throwIfAborted();
       const startedAt = now();
       // Durable pre-execution fence in SQLite BEFORE side effect occurs
-      mutate(runId, (run, emit, at) => {
+      const claimed = mutate(runId, (run, emit, at) => {
         const task = find(run.graph.tasks, taskId);
         const target = task.harness.toolExecutions.find((e) => e.executionId === record.executionId);
-        if (!target || !["planned", "retryable"].includes(target.status)) return;
+        if (run.state !== 'running' || at >= run.deadline || !target || !["planned", "retryable"].includes(target.status)) return false;
         target.status = "dispatched";
         target.startedAt = at;
         emit("tool.dispatched", {
           taskId: task.id, agentId: task.agentId, executionId: target.executionId,
           wireCallId: target.wireCallId, tool: target.toolId, sideEffect: target.sideEffect,
         });
+        return true;
       });
+      if (!claimed) return;
 
       const regMeta = registry.find((t) => t.id === record.toolId);
       const timeoutMs = Math.min(

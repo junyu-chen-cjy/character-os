@@ -1,0 +1,405 @@
+"use strict";
+
+const fs = require("node:fs");
+const { randomUUID } = require("node:crypto");
+const { digest } = require("../agent-integration/dispatch-authorization");
+const { scopePaths } = require("../agent-integration/goal-evidence");
+const { createMasRuntime } = require("./runtime");
+const { openMasStore } = require("./store");
+const { builtinRegistry } = require("./capability-registry");
+const { agentSpec, key, safe, one, list, integer, flag, driverIssues } = require("./agent-spec");
+const { fail, find, TERMINAL } = require("./domain");
+
+const space = "studio:v1";
+const limits = { agents: 16, depth: 5, calls: 6, cost: 300000, concurrency: 3, tasks: 32,
+  messages: 32, durationMs: 300000, outputTokens: 1024, callMs: 90000 };
+const local = { profileId: "local", model: "local-tools", identity: "deterministic" };
+const guidanceRecipe = {
+  version: 1,
+  start(api, { binding, file, goal }) {
+    const agentId = api.spawn({ binding, goal });
+    api.task({ agentId, kind: "native", name: "Codex · review",
+      native: { protocol: "mas.v1", purpose: "review", paths: [file] },
+      input: "Follow the human review guidance. No tools, no subagents, no changes. Put the answer in judgment. Return empty messages and null request." });
+  },
+  complete() {},
+};
+const digestRecipe = {
+  version: 1,
+  start(api, { binding, tool, input }) {
+    api.task({ agentId: api.spawn({ binding, goal: tool }), name: tool, kind: "tool", tool, input });
+  },
+  complete(api, { output }) {
+    api.result(api.publish({ type: "result", body: JSON.stringify(output), claim: "fact", verification: "verified" }));
+  },
+};
+
+function createStudioControl({ filename, catalog, registry = builtinRegistry(), adapters, policy = {}, providerPolicy = {} }) {
+  const store = openMasStore(filename);
+  const pending = new Map(), approvals = new Map(), busy = new Map(), errors = new Map();
+  const project = (id, version) => store.lookup(space, "project", key(id), version) ?? fail("UNKNOWN_PROJECT");
+  const projects = () => store.list(space, "project");
+  const scope = p => p.root || p.id;
+  const library = () => store.list(space, "library");
+  const capabilities = () => registry.catalog();
+  function profiles() {
+    try { return catalog().listProfiles().map(({ profileId, name, model, defaultEffort, supportedEfforts, hasKey, provider }) =>
+      ({ profileId, name, model, defaultEffort, supportedEfforts, hasKey, provider })); } catch { return []; }
+  }
+  const model = request => catalog().model(request);
+  model.resolveRoleBinding = (driver, fallback) => fallback?.identity === local.identity ? local : catalog().resolveRoleBinding(driver, fallback);
+  model.capabilitiesFor = driver => driver.profileId ? catalog().capabilitiesFor(driver) : null;
+
+  function toolAccess(p, role) {
+    const policies = [policy, providerPolicy, { allow: p.allowed }, { deny: role.deny, readOnly: role.readOnly }];
+    const selection = registry.resolve({ ...role, role: role.id, defaults: p.defaults, policies });
+    return { ...selection, policies };
+  }
+  const bound = registry.harness((item, ctx) => store.transact(ctx.runId, (run, emit) => {
+    const task = find(run.graph.tasks, ctx.taskId), agent = find(run.agents, ctx.agentId);
+    if (task.agentId !== agent.id || run.state !== "running" || task.state !== "running" || Date.now() >= run.deadline
+        || !agent.binding.tools.effective.includes(item.id) || !task.permissions.includes("tool:" + item.id)) fail("PERMISSION_SCOPE");
+    const [id, rev] = run.caseId.split(":");
+    const pinned = project(id, Number(rev)), current = project(id);
+    const policies = [], owners = [];
+    let actor = agent;
+    while (actor) {
+      const roleId = actor.binding.key;
+      for (const config of [pinned, current]) {
+        const r = find(config.roles, roleId);
+        if (scope(config) !== run.projectId || r.driver !== "api" || !toolAccess(config, r).tools.includes(item.id)
+          || config.fingerprints[item.id] !== digest(item)) fail("CAPABILITY_CHANGED");
+        if ((actor.toolCount ?? 0) >= r.toolBudget || (run.toolCount ?? 0) >= config.toolBudget) fail("TOOL_BUDGET");
+        policies.push({ allow: [item.id], files: r.files, origins: r.origins });
+      }
+      owners.push(actor);
+      actor = actor.binding.ownerId ? find(run.agents, actor.binding.ownerId) : null;
+    }
+    const record = task.harness?.toolExecutions.find(e => e.executionId === ctx.executionId);
+    if (ctx.direct ? task.claim.id !== ctx.executionId : record?.status !== "dispatched" || record.toolId !== item.id) fail("STALE_EXECUTION");
+    if ((run.toolReservations ??= []).includes(ctx.executionId)) fail("STALE_EXECUTION");
+    run.toolReservations.push(ctx.executionId);
+    for (const owner of owners) owner.toolCount = (owner.toolCount ?? 0) + 1;
+    run.toolCount = (run.toolCount ?? 0) + 1;
+    emit("tool.reserved", Date.now(), { agentId: agent.id, taskId: task.id, executionId: ctx.executionId, tool: item.id, version: item.version });
+    const scopes = [policy, providerPolicy].map(host => ({ ...host, files: host.files ?? policies[0].files }));
+    return { policies: [...policies, ...scopes], grants: task.permissions, root: current.root, driver: "api",
+      approved: task.harness?.approvals[ctx.executionId]?.approved === true };
+  }));
+  const runtime = createMasRuntime({ storage: store, model, ...bound, recipes: { guidance: guidanceRecipe, integrity: digestRecipe },
+    programmableHost: {
+      adapters,
+      authorize(target) {
+        const approval = approvals.get(target.id);
+        if (!approval || approval.action !== target.action || approval.taskId !== target.taskId ||
+          (approval.sessionId && (approval.sessionId !== target.sessionId || approval.requestId !== target.requestId))
+          || (approval.turnId && approval.turnId !== target.turnId)) return null;
+        approvals.delete(target.id);
+        return { id: randomUUID(), scopeHash: digest(target), expiresAt: target.deadline };
+      },
+      guidance(target, signal) {
+        return new Promise((resolve, reject) => {
+          const cancel = () => { pending.delete(target.id); reject(new Error("GUIDANCE_CANCELLED")); };
+          if (signal.aborted) return cancel();
+          signal.addEventListener("abort", cancel, { once: true });
+          pending.set(target.id, { target, cancel, submit(body) {
+            pending.delete(target.id);
+            signal.removeEventListener("abort", cancel);
+            approvals.set(target.id, { ...target, action: "guide" });
+            resolve(body);
+          } });
+        });
+      },
+    } });
+  function normalize(input, id) {
+    const driver = one(input.driver ?? "api", ["api","native","programmable"]);
+    return { id: key(id), name: safe(input.name.trim(), 90), layer: one(input.layer ?? "L2", ["L1","L2","L3"]),
+      driver, provider: driver === "api" ? "configured-api" : one(input.provider ?? "codex", ["codex","antigravity"]),
+      responsibility: input.responsibility ? safe(input.responsibility, 300) : "",
+      profileId: driver === "api" && input.profileId ? safe(input.profileId) : null,
+      model: input.model ? safe(input.model) : null, effort: input.effort ? key(input.effort) : null,
+      allow: list(input.allow ?? []), deny: list(input.deny ?? []), skills: list(input.skills ?? []),
+      groups: list(input.groups ?? []), inherit: flag(input.inherit, driver === "api"), readOnly: flag(input.readOnly, true),
+      toolBudget: integer(input.toolBudget ?? 6, 100), files: scopePaths(input.files ?? []), origins: list(input.origins ?? [], origin => {
+        const url = new URL(origin);
+        if (url.protocol !== "https:" || origin !== url.origin || !policy.origins?.includes(origin) || !providerPolicy.origins?.includes(origin)) fail("NETWORK_SCOPE");
+        return origin;
+      }) };
+  }
+  function compile(p, role, direct = false) {
+    const { tools, guidance, excluded } = toolAccess(p, role);
+    if (role.driver === "api" && !role.readOnly && tools.some(id => !["read-only","approval-required"].includes(registry.read(id).sideEffect))) fail("APPROVAL_REQUIRED");
+    if (excluded.some(id => !Object.hasOwn(bound.tools, id) || role.driver !== "api")) fail("TOOL_UNAVAILABLE");
+    const { id, provider, layer, name, responsibility, model, effort, profileId } = role;
+    if (role.driver === "programmable" && provider === "codex" && !role.readOnly) fail("READ_ONLY_REQUIRED");
+    const codex = provider === "codex";
+    let driver = direct ? {} : { kind: "api", profileId, model, effort };
+    const grants = ["publish","communicate", ...tools.map(t => "tool:" + t)];
+    if (role.driver !== "api") {
+      if (tools.length || role.groups.length || role.skills.length || role.inherit) fail("DRIVER_SCOPE");
+      grants.push("execution:" + provider);
+      driver = role.driver === "native" ? { kind: "native", provider, session: "create", model, effort }
+        : { kind: "programmable", provider, access: codex ? "app-server-v2" : "agy-stream-json",
+          auth: "subscription", resource: codex ? "chatgpt" : "google-ai", billing: "subscription",
+          session: "create", workspace: "exact-root", model, effort,
+          program: { version: 1, sandbox: codex ? "read-only" : "terminal-restricted", shell: codex ? "disabled" : "deny", timeoutMs: 240000 } };
+    } else if (!direct && (profileId || model || effort)) {
+      if (!profileId) fail("PROFILE_REQUIRED");
+      catalog().resolveRoleBinding(driver);
+    }
+    const spec = agentSpec({ id, layer, identity: name, responsibilities: responsibility ? [responsibility] : [],
+      driver, toolBindings: tools, permissionPolicy: { grants, readOnly: role.readOnly },
+      delegationPolicy: { allowNativeSubagents: role.driver === "api" ? false : null },
+      communicationPolicy: { send: ["result","task-request"], receive: ["result","task-request"] },
+      systemInstructions: guidance.map(s => s.content).join("\n") });
+    const issues = driverIssues(spec);
+    if (issues.length) fail(issues[0]);
+    return spec;
+  }
+
+  function create(name, root = null) {
+    const id = randomUUID();
+    if (root) {
+      root = fs.realpathSync(root);
+      if (!fs.statSync(root).isDirectory() || projects().some(p => p.root === root)) fail("PROJECT_ROOT_IN_USE");
+    }
+    return store.save(space, "project", id, 0, { id, name: safe(name.trim(), 90), root, version: 1,
+      roles: [], edges: [], mode: "manual", at: Date.now(), by: "human", defaults: ["text_digest"], allowed: ["text_digest"],
+      fingerprints: bound.fingerprints, toolBudget: 12, share: false });
+  }
+  function propose(p, change) {
+    const next = structuredClone(p);
+    next.version++;
+    next.fingerprints = bound.fingerprints;
+    const action = change.action;
+    if (action === "blueprint") {
+      const ref = store.lookup(p.id, "blueprint", key(change.source)) ?? fail("UNKNOWN_TEMPLATE");
+      const saved = project(p.id, ref.revision);
+      next.roles = saved.roles;
+      next.sources = saved.sources || {};
+      next.edges = saved.edges;
+      next.mode = "template";
+    } else if (action === "language") {
+      const text = safe(change.text.trim(), 200);
+      const add = /^(?:添加|新增|add)\s*(L[123])\s*(?:角色|role)?\s+(.+)$/i.exec(text);
+      const effort = /^(?:将|set )?(.+?)(?:的推理档位改为| effort to )\s*(\w+)$/i.exec(text);
+      const link = /^(.+?)\s*(?:连接到|->|links to)\s*(.+)$/i.exec(text);
+      const byName = name => next.roles.find(r => r.name === name.trim()) ?? fail("UNKNOWN_ROLE");
+      if (add) return propose(p, { action: "role", value: { name: add[2], layer: add[1].toUpperCase() } });
+      if (effort) return propose(p, { action: "role", value: { ...byName(effort[1]), effort: effort[2] } });
+      if (link) return propose(p, { action: "link", from: byName(link[1]).id, to: byName(link[2]).id });
+      fail("UNSUPPORTED_PROPOSAL");
+    } else if (action === "project") {
+      next.defaults = list(change.defaults);
+      next.allowed = list(change.allowed);
+      next.toolBudget = integer(change.toolBudget, 200);
+      next.share = flag(change.share);
+      next.mode = one(change.mode, ["automatic","manual","template"]);
+      if (next.defaults.some(id => !next.allowed.includes(id)) || next.allowed.some(id => !Object.hasOwn(bound.tools, id))) fail("TOOL_UNAVAILABLE");
+    } else if (action === "role" || action === "pull") {
+      const source = action === "pull" ? store.lookup(space, "library", key(change.source)) ?? fail("UNKNOWN_ROLE") : change.value;
+      const id = action === "pull" ? change.target : source.id;
+      const role = normalize(source, id || randomUUID());
+      if (action === "pull") {
+        next.sources ??= {};
+        next.sources[role.id] = { id: source.id, version: source.version };
+      }
+      if (id) next.roles[next.roles.indexOf(find(next.roles, id))] = role;
+      else next.roles.push(role);
+      if (next.roles.length > 16 || next.roles.some(r => r.id !== role.id && r.name === role.name)) fail("INVALID_ROLE");
+    } else if (action === "link") {
+      const from = find(p.roles, change.from).id, to = find(p.roles, change.to).id;
+      if (from === to) fail("INVALID_LINK");
+      const match = next.edges.find(e => e.from === from && e.to === to);
+      if (match && !change.remove) fail("DUPLICATE_EDGE");
+      if (change.remove) next.edges = next.edges.filter(e => e !== match);
+      else next.edges.push({ from, to, type: "communicates" });
+    } else if (action === "remove") {
+      find(next.roles, change.id);
+      if (next.sources) delete next.sources[change.id];
+      next.roles = next.roles.filter(r => r.id !== change.id);
+      next.edges = next.edges.filter(e => e.from !== change.id && e.to !== change.id);
+    } else fail("INVALID_CHANGE");
+    for (const r of next.roles) compile(next, r);
+    return next;
+  }
+
+  function preview(p, change) {
+    const next = propose(p, change);
+    const fields = ["mode","defaults","allowed","share","toolBudget","edges","roles"];
+    const diff = fields.filter(f => digest(p[f]) !== digest(next[f])).map(field => ({ field, before: p[field], after: next[field] }));
+    const sources = Object.entries(next.sources ?? {}).map(([id, ref]) => [p.roles.some(r => r.id === id) ? id : "new",ref]);
+    if (change.action === "pull") diff.push({field:"library",after:next.sources[change.target ?? next.roles.at(-1).id]});
+    return { version: next.version, diff, hash: digest({ ...next, sources, roles: next.roles.map(r =>
+      p.roles.some(old => old.id === r.id) ? r : { ...r, id: "new" }) }), next };
+  }
+  function publish(p, id, expected) {
+    const { files, origins, ...role } = find(p.roles, id);
+    // Reconstruct exclusively from the configuration schema. Never serialize an instance or project.
+    const value = normalize(role, id);
+    return store.save(space, "library", id, integer(expected, 1e9), { ...value, version: expected + 1 });
+  }
+
+  const view = (p, id) => runtime.architecture(scope(p)).inspect(id, { content: true });
+  function snapshot(id, runId) {
+    const p = id ? project(id) : null;
+    const history = p ? store.history(scope(p)) : [];
+    if (runId && !history.some(h => h.id === runId)) fail("PERMISSION_SCOPE");
+    const active = runId || history[0]?.id;
+    const run = active && view(p, active);
+    const rev = history.find(h => h.id === active)?.revision.split(":")[1];
+    return { projects: projects().map(({ id,name,version,mode,roles }) => ({ id,name,version,mode,count: roles.length })),
+      blueprints: p ? store.list(p.id, "blueprint") : [], library: library(), profiles: profiles(), capabilities: capabilities(), project: p,
+      effective: p ? Object.fromEntries(p.roles.map(r => [r.id, toolAccess(p, r).tools])) : {},
+      history, run, revision: rev ? project(p.id, Number(rev)) : null, error: errors.get(active),
+      waiting: pending.get(active)?.target, busy: busy.has(active) };
+  }
+  function launch(id, job) {
+    if (busy.has(id)) fail("RUN_BUSY");
+    busy.set(id, Promise.resolve().then(job).catch(err => errors.set(id, err.code || "RUN_ERROR")).finally(() => {
+      busy.delete(id); approvals.delete(id); pending.delete(id);
+    }));
+  }
+  function start(p, input) {
+    if (input.confirm !== true) fail("CONFIRM_REQUIRED");
+    if (p.root && fs.realpathSync(p.root) !== p.root) fail("PROJECT_ROOT_CHANGED");
+    const latest = store.history(scope(p))[0];
+    if (latest && !TERMINAL.has(latest.state)) {
+      const previous = store.get(latest.id);
+      if (busy.has(latest.id) || Date.now() < previous.deadline) fail("RUN_BUSY");
+      runtime.control(latest.id, "cancel"); // reconcile records the actual timeout first
+    }
+    const selected = find(p.roles, input.role);
+    const direct = input.type === "integrity";
+    const program = input.type === "guidance";
+    if (p.mode === "automatic") fail("AUTOMATIC_NOT_CONNECTED");
+    if (direct && !toolAccess(p, selected).tools.includes(input.tool)) fail("PERMISSION_SCOPE");
+    if (direct && input.tool === "file_digest" && (!p.root || !selected.files.includes(input.file))) fail("FILE_SCOPE");
+    if (direct && (selected.driver !== "api" || !["file_digest","text_digest"].includes(input.tool))) fail("DRIVER_SCOPE");
+    if (program && (selected.driver !== "programmable" || selected.provider !== "codex" || !p.root || !selected.files.includes(input.file))) fail("DRIVER_SCOPE");
+    if (!program && !direct && (input.type !== "api" || selected.driver !== "api")) fail("DRIVER_SCOPE");
+    const roles = !direct && !program && input.ensemble ? p.roles : [selected];
+    if (roles.length > 6 || (roles.length > 1 && roles.some(r => r.driver !== "api"))) fail("DRIVER_SCOPE");
+    const service = runtime.architecture(scope(p));
+    const specs = roles.map(r => compile(p, r, direct));
+    const permissions = [...new Set(specs.flatMap(s => s.permissionPolicy.grants))];
+    const bindings = specs.map(s => {
+      const previous = service.read("role", s.id);
+      const row = service.save("role", s, previous?.version || 0);
+      return { key: s.id, specId: s.id, version: row.version };
+    });
+    const edges = roles.length > 1 ? p.edges : [];
+    const tpl = service.save("template", { id: randomUUID(), bindings, edges });
+    const goal = direct ? input.tool : safe(input.goal, 600);
+    const recipe = program ? "guidance" : direct ? "integrity" : "api-harness";
+    const args = direct ? { binding: selected.id, tool: input.tool,
+      input: JSON.stringify(input.tool === "text_digest" ? { text: safe(input.text, 1800) } : { file: safe(input.file) }) }
+      : program ? { binding: selected.id, file: input.file, goal }
+      : { agents: roles.map(r => ({ key: r.id, binding: r.id, goal })), links: edges.map(e => [e.from, e.to]),
+        tasks: roles.map(r => ({ agent: r.id, name: r.name, input: goal, harness: { maxRounds: 6, autoPublishResult: true } })) };
+    const id = runtime.create({ projectId: scope(p), caseId: p.id + ":" + p.version, permissions,
+      model: program || direct ? local : catalog().defaultSelection, plan: { id: tpl.id, version: 1, mode: p.mode },
+      limits, objective: goal, mode: roles.length === 1 ? "single-agent" : "independent-ensemble", recipe, input: args });
+    launch(id, async () => {
+      await runtime.drive(id);
+      if (program) {
+        const task = view(p, id).tasks[0];
+        if (task.state !== "awaiting-native") return;
+        approvals.set(id, { taskId: task.taskId, action: "dispatch" });
+        await service.dispatchProgram(id, task.taskId);
+        await runtime.drive(id);
+      }
+    });
+    return id;
+  }
+  async function command(op, q = {}) {
+    if (op === "snapshot") return snapshot(q.id, q.runId);
+    if (op === "create") return create(q.name, q.root);
+    const p = project(q.id);
+    if (p.version !== q.version) fail("VERSION_CONFLICT");
+    if (op === "preview" || op === "apply") {
+      const { next, ...result } = preview(p, q.change);
+      if (op === "preview") return result;
+      if (q.hash !== result.hash) fail("STALE_DIFF");
+      return store.save(space, "project", p.id, p.version, { ...next, at: Date.now(), by: "human" });
+    }
+    if (op === "blueprint") {
+      if (!p.roles.length) fail("EMPTY_PLAN");
+      const id = randomUUID();
+      return store.save(p.id, "blueprint", id, 0, { id, revision: p.version, name: safe(q.name, 90) });
+    }
+    if (op === "publish") return publish(p, q.role, q.expected);
+    if (op === "start") return start(p, q);
+    const id = q.runId;
+    if (!id || store.history(scope(p))[0]?.id !== id) fail("READ_ONLY_HISTORY");
+    const run = view(p, id);
+    if (TERMINAL.has(run.state)) fail("RUN_INACTIVE");
+    if (op === "send" || op === "interrupt") {
+      const instance = find(run.instances, q.agentId);
+      const session = run.nativeSessions.find(s => s.agentId === instance.id && s.sessionId && !s.releasedAt);
+      if (!session || session.provider !== "codex" || session.sessionId !== q.sessionId || run.state !== "running") fail("NATIVE_BINDING_MISMATCH");
+      const gate = pending.get(id);
+      const task = run.tasks.find(t => t.recipient === instance.id && t.taskId === session.taskId);
+      if (!task || task.state !== "awaiting-native" || !busy.has(id)) fail("CONTROL_UNAVAILABLE");
+      if (gate) {
+        if (gate.target.sessionId !== session.sessionId || gate.target.agentId !== instance.id || gate.target.taskId !== task.taskId) fail("STALE_PROGRAM");
+        if (op === "interrupt") gate.cancel();
+        else gate.submit(safe(q.message.trim(), 600));
+        return { status: op === "send" ? "pending" : "abandoned" };
+      }
+      const action = op === "send" ? "steer" : "interrupt";
+      if (!task.native?.runId || q.turnId !== task.native.runId || approvals.has(id)) fail("CONTROL_UNAVAILABLE");
+      approvals.set(id, { action, taskId: task.taskId, requestId: task.program.requestId, sessionId: q.sessionId, turnId: q.turnId });
+      try { return await runtime.architecture(scope(p)).controlProgram(id, task.taskId, action, q.message); }
+      finally { approvals.delete(id); }
+    }
+    if (op === "recover") {
+      if (busy.has(id)) fail("RUN_BUSY");
+      const external = run.tasks.find(t => t.kind === "native");
+      if (external) {
+        if (!external.program?.submittedAt) {
+          runtime.control(id, "cancel"); // no submission fence, no turn to interrupt
+          return;
+        }
+        launch(id, async () => {
+          await runtime.architecture(scope(p)).recoverProgram(id, external.taskId);
+          await runtime.drive(id);
+        });
+      } else {
+        if (q.confirm !== true) fail("CONFIRM_REQUIRED");
+        launch(id, async () => { await runtime.recoverHarness(id); await runtime.drive(id); });
+      }
+      return;
+    }
+    if (run.tasks.some(t => t.kind === "native")) fail("PROVIDER_CONTROL_REQUIRED");
+    if (op === "approve") {
+      if (busy.has(id)) fail("RUN_BUSY");
+      runtime.approveToolCall(id, q.taskId, q.executionId, { approved: flag(q.approved) });
+      launch(id, () => runtime.drive(id));
+      return;
+    }
+    if (op !== "control" || (q.action === "resume" && run.state !== "paused")) fail("INVALID_CONTROL");
+    runtime.control(id, q.action);
+    if (q.action === "resume") {
+      await busy.get(id);
+      launch(id, () => runtime.drive(id));
+    }
+  }
+  function query(id) {
+    const p = project(id);
+    if (!p.share) fail("PROJECT_PRIVATE");
+    const history = store.history(scope(p));
+    const run = history.length ? runtime.architecture(scope(p)).inspect(history[0].id) : null;
+    return { id, name: p.name, version: p.version, roles: p.roles.map(({ id,name,driver }) => ({ id,name,driver })),
+      state: run?.state, instances: run?.instances.map(({ id,binding }) => ({ id, role: binding.key })),
+      sessions: run?.nativeSessions.map(({ agentId,provider,sessionId,state,turnId }) => ({ agentId,provider,sessionId,state,turnId })),
+      tasks: run?.tasks.map(({ taskId,state,recipient }) => ({ taskId,state,recipient })), budget: run?.budget, usage: run?.usage };
+  }
+  return { command, query, shared: () => projects().filter(p => p.share).map(({id,name}) => ({id,name})),
+    settled: id => busy.get(id), async close() {
+      for (const gate of pending.values()) gate.cancel();
+      await Promise.allSettled([...busy.values()]);
+      runtime.close();
+    } };
+}
+module.exports = { createStudioControl };

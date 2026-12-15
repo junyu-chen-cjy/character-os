@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Architecture Studio — Character OS</title>
+<link rel="stylesheet" href="../../design/architecture-studio/tokens.css">
+<link rel="stylesheet" href="../../design/architecture-studio/styles.css">
+<link rel="stylesheet" href="../../design/architecture-studio/canvas.css">
+<link rel="stylesheet" href="studio.css">
+</head>
+<body>
+<div class="app" id="app">
+  <nav class="rail" id="rail" aria-label="Modules"></nav>
+  <aside class="side" id="side" aria-label="Architecture navigation"></aside>
+  <main class="main">
+    <header class="toolbar" id="toolbar"></header>
+    <div class="view" id="view"></div>
+  </main>
+</div>
+<div id="toasts" aria-live="polite"></div>
+<script src="../../design/architecture-studio/icons.js"></script>
+<script src="../../design/architecture-studio/i18n.js"></script>
+<dialog id="sheet"></dialog>
+<script src="locale.js"></script>
+<script src="studio.js"></script>
+</body>
+</html>

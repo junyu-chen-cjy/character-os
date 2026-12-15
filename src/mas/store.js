@@ -144,7 +144,10 @@ function openMasStore(filename) {
     }
   }
 
-  return { get, transact, snapshot, claimSession, lookupSession, subscribe, definition, lookup, save,
+  const history = db.prepare(`SELECT id, json_extract(snapshot,'$.caseId') AS revision,
+    json_extract(snapshot,'$.createdAt') AS at, json_extract(snapshot,'$.state') AS state
+    FROM mas_runs WHERE json_extract(snapshot,'$.projectId')=? ORDER BY rowid DESC LIMIT 100`);
+  return { history: project => history.all(project), get, transact, snapshot, claimSession, lookupSession, subscribe, definition, lookup, save,
     list: (project, kind) => catalog.all(project, kind).map(row => lookup(project, kind, row.id, row.version)).filter(Boolean),
     insertDefinition: (projectId, value) => insertDefinition.run(projectId, value.id, JSON.stringify(value)),
     close: () => { listeners.clear(); db.close(); } };
