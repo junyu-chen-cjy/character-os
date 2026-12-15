@@ -1,5 +1,8 @@
 "use strict";
 
+const { resolveCapabilities, requestParameters, EFFORTS } = require("./model-capabilities");
+const { chatUsage } = require("./telemetry/chat-usage");
+
 const MAX_REPLY_LENGTH = 256 * 1024;
 const MAX_EVENT_LENGTH = 2 * 1024 * 1024;
 const MAX_TOOL_ARGS_LENGTH = 64 * 1024;
@@ -126,17 +129,34 @@ async function rejectsUsageOption(response) {
 
 async function streamReply(options) {
   const host = typeof options.endpoint === "string" ? new URL(options.endpoint, "https://unknown.invalid").hostname : "";
-  const includeUsage = Boolean(options.telemetry && host === "api.openai.com");
+  const cap = options.capabilities ?? resolveCapabilities(options);
+  const includeUsage = Boolean(options.telemetry && host === "api.openai.com" && cap.streaming !== false);
   async function attempt(withUsage, retry) {
     const observer = publishTelemetry(options.telemetry, "start", { retry });
+    const run = { requestedModel: options.model, reportedModel: null, protocol: cap.protocol, provider: cap.provider,
+      requestedEffort: options.reasoningEffort || null, effortSource: options.effortSource || (options.reasoningEffort ? "request" : "provider"),
+      sentEffort: null, confirmedEffort: null, providerDefault: cap.defaultLevel, mapping: cap.mapping,
+      capabilitySource: cap.source, usage: null, error: null, startedAt: Date.now() };
+    const aborted = () => {
+      run.endedAt = Date.now();
+      run.error = options.signal.reason?.name === "TimeoutError" ? "TIMEOUT" : "CANCELLED";
+      try { options.onRun?.({ ...run }); } catch {}
+    };
+    options.signal?.addEventListener("abort", aborted, { once: true });
     try {
-      const result = await requestReply(options, observer, { withUsage, deepseek: host === "api.deepseek.com" });
+      const result = await requestReply(options, observer, { withUsage, cap, run });
       publishTelemetry(observer, "finish", "completed");
-      return result;
+      return options.onRun ? { ...result, apiRun: run } : result;
     } catch (error) {
       const cancelled = options.signal?.aborted && options.signal.reason?.name !== "TimeoutError";
       publishTelemetry(observer, "finish", cancelled ? "cancelled" : "failed");
+      run.error = cancelled ? "CANCELLED" : error.httpStatus ? "HTTP_" + error.httpStatus
+        : error instanceof ChatError ? error.code || "INVALID_RESPONSE" : "REQUEST_FAILED";
       throw error;
+    } finally {
+      run.endedAt = Date.now();
+      options.signal?.removeEventListener("abort", aborted);
+      if (!options.signal?.aborted) { try { options.onRun?.(run); } catch {} }
     }
   }
   try {
@@ -147,17 +167,37 @@ async function streamReply(options) {
   }
 }
 
-async function requestReply({ endpoint, model, reasoningEffort, apiKey, messages, tools, toolChoice, maxOutputTokens, signal, onDelta, onReasoning, onToolCallDelta, onRequest }, telemetry, { withUsage, deepseek }) {
+async function requestReply({ endpoint, model, reasoningEffort, apiKey, messages, tools, toolChoice, maxOutputTokens, signal, onDelta, onReasoning, onToolCallDelta, onRequest }, telemetry, { withUsage, cap, run }) {
+  const deepseek = cap.mapping === "deepseek";
+  let parameters;
+  try { parameters = requestParameters(cap, reasoningEffort, maxOutputTokens); }
+  catch { throw new ChatError("Unsupported model parameters.", { code: "MODEL_PARAMETERS_UNSUPPORTED" }); }
+  function metadata(frame) {
+    const reported = frame?.model;
+    if (typeof reported === "string" && /^[\w.\-:/ ]{1,160}$/.test(reported)
+        && !(apiKey && reported.includes(apiKey)) && !/sk-|Bearer |ghp_/i.test(reported)) run.reportedModel = reported;
+    const echoed = frame?.reasoning_effort;
+    if (echoed && EFFORTS.has(echoed)) run.confirmedEffort = echoed;
+    if (frame?.thinking?.type === "disabled" && deepseek) run.confirmedEffort = "none";
+    run.usage = chatUsage(frame?.usage) ?? run.usage;
+    publishTelemetry(telemetry, "usage", frame?.usage, run.reportedModel);
+  }
   const hasTools = Array.isArray(tools) && tools.length > 0;
+  if (hasTools && cap.tools === false) throw new ChatError("Tools disabled for this model.", { code: "TOOLS_UNSUPPORTED" });
+  if (cap.vision === false && messages.some(m => Array.isArray(m.content) && m.content.some(part => part?.type === "image_url"))) {
+    throw new ChatError("Image input disabled for this model.", { code: "IMAGE_INPUT_REJECTED" });
+  }
   const payload = {
     model,
     messages,
-    stream: true,
+    stream: cap.streaming !== false,
     ...(withUsage ? { stream_options: { include_usage: true } } : {}),
-    ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
-    ...(Number.isInteger(maxOutputTokens) ? { max_tokens: maxOutputTokens } : {}),
+    ...parameters,
     ...(hasTools ? { tools, tool_choice: toolChoice || "auto" } : {}),
   };
+  run.sentEffort = payload.thinking?.type === "disabled" ? "none" : payload.reasoning_effort ?? null;
+  run.thinking = payload.thinking?.type ?? null;
+  run.streaming = payload.stream;
   try { onRequest?.(payload); } catch {}
   const response = await fetch(endpoint, {
     method: "POST",
@@ -297,7 +337,7 @@ async function requestReply({ endpoint, model, reasoningEffort, apiKey, messages
     }
     const choice = result?.choices?.[0];
     finishReason = choice?.finish_reason ?? null;
-    publishTelemetry(telemetry, "usage", result?.usage, result?.model);
+    metadata(result);
     handleReasoning(choice?.message?.reasoning_content);
     append(choice?.message?.content, false);
     if (Array.isArray(choice?.message?.tool_calls)) {
@@ -326,14 +366,14 @@ async function requestReply({ endpoint, model, reasoningEffort, apiKey, messages
       }
       const choices = event?.choices;
       const choice = Array.isArray(choices) ? choices.find(item => item?.index === 0) || choices[0] : null;
-      if (event?.usage || event?.model) publishTelemetry(telemetry, "usage", event.usage, event.model);
+      metadata(event);
       handleReasoning(choice?.delta?.reasoning_content ?? choice?.delta?.reasoning);
       append(choice?.delta?.content ?? choice?.text, true);
       // A compatible server can send the complete message in the final SSE
       // frame. This is a visible reply but supplies no streaming rate samples.
-      if (!replyLength && choice?.message) {
+      if (choice?.message) {
         if (!reportedReasoning) handleReasoning(choice.message.reasoning_content);
-        append(choice.message.content, false);
+        if (!replyLength) append(choice.message.content, false);
         if (!toolCallsByIndex.size && Array.isArray(choice.message.tool_calls)) {
           choice.message.tool_calls.forEach((call, index) => mergeToolCallDelta({ ...call, index }));
         }
@@ -363,4 +403,4 @@ async function requestReply({ endpoint, model, reasoningEffort, apiKey, messages
     ...(toolCalls.length && reasoningContent ? { reasoningContent } : {}) };
 }
 
-module.exports = { ChatError, parseEndpoint, streamReply, answerText };
+module.exports = { ChatError, parseEndpoint, streamReply, answerText, readEvents };

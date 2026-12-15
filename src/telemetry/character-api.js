@@ -1,20 +1,10 @@
 "use strict";
 
 const { randomUUID } = require("node:crypto");
-const { count, fingerprint, label, projectFromPath, tokenCounts, estimateVisibleTokens, sourceMetric } = require("./core");
+const { count, fingerprint, label, projectFromPath, estimateVisibleTokens, sourceMetric } = require("./core");
 const { streamReply } = require("../chat-provider");
 
-function chatUsage(usage) {
-  if (!usage || typeof usage !== "object") return null;
-  const tokens = tokenCounts({
-    input: usage.prompt_tokens,
-    cached: usage.prompt_tokens_details?.cached_tokens ?? usage.prompt_cache_hit_tokens,
-    output: usage.completion_tokens,
-    reasoning: usage.completion_tokens_details?.reasoning_tokens,
-    total: usage.total_tokens,
-  });
-  return Object.values(tokens).some(value => value !== null) ? tokens : null;
-}
+const { chatUsage } = require("./chat-usage");
 
 function createCharacterObserver(telemetry, { sessionId, project, model, effort, retry: userRetry = false }) {
   const meta = { sessionId: fingerprint("character", sessionId), model, effort,
@@ -94,7 +84,7 @@ async function runCharacterModelRequest({ telemetry, sessionId, project, ...opti
   let usage = null;
   let reportedModel = null;
   const result = await streamReply({
-    ...options, allowUsageRetry: false,
+    ...options, allowUsageRetry: false, onRun: options.onRun ?? (() => {}),
     telemetry: {
       start(config) {
         const observation = observer?.start(config);
@@ -109,7 +99,7 @@ async function runCharacterModelRequest({ telemetry, sessionId, project, ...opti
       },
     },
   });
-  return { content: result.content, usage, reportedModel };
+  return { content: result.content, usage, reportedModel, apiRun: result.apiRun };
 }
 
 module.exports = { chatUsage, createCharacterObserver, runCharacterModelRequest };

@@ -111,7 +111,13 @@ function capabilities(input, observation = {}) {
       "peerMessages", "lifecycle", "cancel", "pause", "resume", "artifacts"], "verified", "runtime", "mas-runtime");
     mark(["nativeSubagents", "createSession", "bindSession", "subscriptionQuota", "discoverNativeSubagents",
       "limitNativeSubagents"], "unsupported", "unobservable", "model-service");
-    mark(["selectModel", "selectEffort", "usage"], "declared", "provider", "configured-profile");
+    mark(["selectModel", "usage"], "declared", "provider", "configured-profile");
+    const bound = observation.modelCapabilities;
+    if (bound?.levels?.length) {
+      mark(["selectEffort"], "declared", "provider", bound.source);
+    } else if (bound && bound.source !== "unknown") {
+      mark(["selectEffort"], "unsupported", "unobservable", bound.source);
+    }
   }
   if (bridge) {
     const verified = provider === "codex" ? "verified" : "declared";
@@ -153,7 +159,8 @@ function capabilities(input, observation = {}) {
     if (!observation[name]) mark([name], "unsupported", "unobservable", "discovery");
     else if (matrix[name].status === "unknown") mark([name], "declared", "unobservable", "discovery");
   }
-  return { schemaVersion: 1, provider, kind, adapter: Boolean(api || bridge || program), discovered, features: matrix };
+  return { schemaVersion: 1, provider, kind, adapter: Boolean(api || bridge || program), discovered, features: matrix,
+    ...(api && observation.modelCapabilities ? { modelCapabilities: observation.modelCapabilities } : {}) };
 }
 
 function driverIssues(spec, observation) {

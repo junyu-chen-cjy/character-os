@@ -33,7 +33,7 @@ function page(rows, { offset = 0, limit = 30 } = {}) {
     nextOffset: offset + limit < rows.length ? offset + limit : null };
 }
 
-const modelView = model => pick(model, ["id", "name", "model", "effort", "supportedEfforts", "imageInput", "hasKey", "keyNeedsReentry"]);
+const modelView = model => pick(model, ["id", "name", "model", "effort", "sessionEffort", "profileEffort", "effortSource", "capabilities", "supportedEfforts", "imageInput", "hasKey", "keyNeedsReentry"]);
 const plannerView = model => pick(model, ["profileId", "model", "effort", "host"]);
 const fileView = file => pick(file, ["name", "path", "status", "size", "taskId"]);
 const stepView = step => ({
@@ -197,7 +197,7 @@ function createCoreService({ chat, tasks, goals, registry, tools, quota, memory,
     },
     send: ({ params, body }) => {
       const session = existingChat(params.chatId);
-      const next = chat.send(body.text, { sessionId: session.id, surface: "core-api" });
+      const next = chat.send(body.text, { sessionId: session.id, surface: "core-api", effort: body.effort });
       return { chatId: next.id, userMessageId: chat.coreMessageId(next.messages.findLast(message => message.role === "user")) };
     },
     editMessage: request => reviseChat(request, true),

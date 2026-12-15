@@ -438,7 +438,8 @@ function renderChat() {
   });
   composer = node("form", { className: "composer", submit: event => { event.preventDefault(); void send(); } },
     node("div", { className: "composer-box" }, field, node("div", { className: "row space" },
-      button("选择模型", modelsDialog, "model ghost"),
+      node("div", { className: "row model-options" }, button("选择模型", modelsDialog, "model ghost"),
+        node("span", { className: "effort-choice" })),
       node("button", { type: "submit", className: "button primary", "data-send": "true" }, "发送"))));
   page.replaceChildren(area, composer);
   renderThread();
@@ -452,8 +453,37 @@ function updateComposer() {
   const selected = state.models?.profiles?.find(model => model.id === state.draftModel?.profileId);
   const profile = selected || state.chat?.model || state.models?.profiles?.find(model => model.id === state.models.defaultId);
   const model = composer.querySelector(".model");
-  model.textContent = profile ? [profile.name || profile.model, state.draftModel?.effort || profile.effort].filter(Boolean).join(" · ") : "选择模型";
+  model.textContent = profile ? profile.name || profile.model : "选择模型";
   model.disabled = !bag.allowed("chat") || busy || state.working;
+  const holder = composer.querySelector(".effort-choice");
+  const levels = profile?.supportedEfforts || [];
+  const chosen = state.draftModel?.effort ?? profile?.sessionEffort ?? "";
+  const base = profile?.profileEffort || profile?.capabilities?.defaultLevel;
+  const signature = JSON.stringify([state.chatId, profile?.id, levels, chosen, base]);
+  if (holder.dataset.key !== signature) {
+    holder.dataset.key = signature;
+    holder.replaceChildren();
+    if (levels.length) {
+      const id = state.chatId;
+      const menu = picker([["", base ? "默认 · " + base : "默认"], ...levels.map(v => [v, v])], chosen, "推理档位");
+      menu.addEventListener("change", async () => {
+        if (id !== state.chatId || state.working) return;
+        const selection = { profileId: profile.id, effort: menu.value };
+        state.working = true;
+        updateComposer();
+        await handle(async () => {
+          if (id) await write("PATCH", "/chats/" + encodeURIComponent(id) + "/model", selection);
+          else state.draftModel = selection;
+          await refresh();
+        });
+        holder.dataset.key = "";
+        state.working = false;
+        updateComposer();
+      });
+      holder.append(menu);
+    }
+  }
+  if (holder.firstChild) holder.firstChild.disabled = model.disabled || Boolean(state.plan);
   const action = composer.querySelector("[data-send]");
   action.textContent = stop ? "停止" : "发送";
   action.disabled = !bag.allowed("chat") || state.working || transport.state().phase !== "online" ||
@@ -584,9 +614,9 @@ function modelsDialog() {
   function showEfforts() {
     const profile = profiles.find(model => model.id === picked.value);
     effort = picker([["", "默认"], ...(profile?.supportedEfforts || []).map(name => [name, name])],
-      (state.chat?.model?.id === picked.value ? state.chat.model.effort : null) ||
-      (state.draftModel?.profileId === picked.value ? state.draftModel.effort : null) || profile?.effort || "", "推理档位");
-    options.replaceChildren(label("推理档位", effort));
+      (state.chat?.model?.id === picked.value ? state.chat.model.sessionEffort : null) ??
+      (state.draftModel?.profileId === picked.value ? state.draftModel.effort : null) ?? "", "推理档位");
+    options.replaceChildren(...(profile?.supportedEfforts?.length ? [label("推理档位", effort)] : []));
   }
   picked.addEventListener("change", showEfforts);
   showEfforts();

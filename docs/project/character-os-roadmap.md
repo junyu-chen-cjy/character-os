@@ -20,7 +20,7 @@ Character OS 负责自然语言交互、人格、目标理解、长期记忆、�
 
 Native、Programmable、API 可共用官方传输。每种 Driver 的控制责任、授权范围和计费来源须独立。角色规格区分用户意图、厂商声明、本机验证与单次实际生效值。硬要求缺乏证据时拒绝准入。原生子代理和 MAS 创建的实例分开治理，父子用量不得重复记账。精确恢复优先于重发，订阅不可用时不自动改走付费 API。
 
-Phase 6 已实测 Codex App Server 精确回合、追加、中止与文件写保护，以及 Antigravity CLI 后台结构化结果。CLI 不能替代桌面终态证据。Phase 7 深化 API Agent，评估独立授权的官方 ChatGPT 计划推理接口。Phase 8 建设 Tool Registry，验证工具、技能、MCP 和厂商内部团队的可控边界。后续混合调度按能力、授权和实际证据决策。
+Phase 6 已实测 Codex App Server 精确回合、追加、中止与文件写保护，以及 Antigravity CLI 后台结构化结果。CLI 不能替代桌面终态证据。[Phase 7](mas-runtime-phase-7.md) 统一普通聊天与 MAS API Driver 的模型能力来源、请求映射和运行记录。模型声明、实际发送、厂商确认须独立追溯。会话调整不改全局配置，未知能力不展示为可用。官方 ChatGPT 计划推理尚未接入，必须独立注册授权并满足任务预算。Phase 8 建设 Tool Registry，验证工具、技能、MCP 和厂商内部团队的可控边界。后续混合调度按能力、授权和实际证据决策。
 
 ### Agent Observability & Control
 

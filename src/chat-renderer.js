@@ -1130,7 +1130,7 @@ function renderModelPicker() {
   picker.ariaLabel = `${t("chatModelsHeading")} · ${label}`;
   picker.title = state.model.model ? `${label} · ${state.model.model}` : t("addModel");
   const sessionId = state.selectedId;
-  const key = JSON.stringify([currentLang, sessionId, state.model.id, state.model.effort, state.model.supportedEfforts,
+  const key = JSON.stringify([currentLang, sessionId, state.model.id, state.model.effort, state.model.sessionEffort, state.model.supportedEfforts,
     state.defaultModelId, state.models.map(p => [p.id, p.name, p.model])]);
   if (key === modelOptionsKey) return;
   modelOptionsKey = key;
@@ -1164,10 +1164,10 @@ function renderModelPicker() {
     for (const value of ["", ...profile.supportedEfforts]) {
       const option = document.createElement("option");
       option.value = value;
-      option.textContent = value || t("providerDefault");
+      option.textContent = value || [t("defaultModel"), profile.profileEffort || profile.capabilities?.defaultLevel].filter(Boolean).join(" · ");
       effort.append(option);
     }
-    effort.value = profile.effort || "";
+    effort.value = profile.sessionEffort || "";
     effort.addEventListener("change", () => action(() => window.chat.setReasoningEffort(profile.id, effort.value, sessionId)));
     choices.push(effort);
   }
@@ -1346,6 +1346,27 @@ async function action(run, errorTarget = view === "history" ? el("history-error"
 }
 
 let editingProfileId = "";
+let profileRevision = 0;
+
+async function refreshProfileEffort(preferred = "") {
+  const rev = ++profileRevision;
+  const select = el("reasoning-effort");
+  select.disabled = true;
+  const result = await window.chat.previewModel({ id: editingProfileId, baseUrl: el("base-url").value, model: el("model-id").value });
+  if (rev !== profileRevision) return;
+  const cap = result?.data;
+  const levels = cap?.levels || [];
+  select.replaceChildren(new Option([t("providerDefault"), cap?.defaultLevel].filter(Boolean).join(" · "), ""),
+    ...levels.map(level => new Option(level, level)));
+  select.disabled = !levels.length;
+  select.value = levels.includes(preferred) ? preferred : "";
+  el("model-image-input").disabled = cap?.vision === false;
+  if (cap?.vision === false) el("model-image-input").checked = false;
+}
+
+for (const field of ["base-url", "model-id"]) {
+  el(field).addEventListener("input", () => void refreshProfileEffort());
+}
 
 function editProfile(id) {
   const profile = state.models.find(p => p.id === id) || {};
@@ -1354,7 +1375,7 @@ function editProfile(id) {
   el("profile-name").value = profile.name || "";
   el("base-url").value = profile.baseUrl || "";
   el("model-id").value = profile.model || "";
-  el("reasoning-effort").value = profile.effort || "";
+  void refreshProfileEffort(profile.effort);
   el("api-key").value = "";
   el("api-key").placeholder = profile.hasKey ? t("apiKeySavedPlaceholder") : t("apiKeyPlaceholder");
   el("key-hint").textContent = profile.hasKey ? t("keySavedHint") : t("keyHint");
@@ -1696,12 +1717,16 @@ el("discover-models").addEventListener("click", async () => {
     return result;
   }, el("settings-error"));
   if (!ok || id !== editingProfileId || baseUrl !== el("base-url").value || view !== "model") return;
+  void refreshProfileEffort(el("reasoning-effort").value);
   const select = el("remote-models");
   select.replaceChildren(new Option(t("modelId"), ""), ...(models || []).map(model => new Option(model, model)));
   select.hidden = false;
 });
 el("remote-models").addEventListener("change", event => {
-  if (event.target.value) el("model-id").value = event.target.value;
+  if (event.target.value) {
+    el("model-id").value = event.target.value;
+    void refreshProfileEffort();
+  }
 });
 
 function profileInput() {

@@ -4,11 +4,12 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { createHash, randomUUID } = require("node:crypto");
 const { atomicWriteJson } = require("./quota-credential-store");
+const { resolveCapabilities, overrides } = require("./model-capabilities");
 const { ChatError, parseEndpoint, streamReply } = require("./chat-provider");
 const {
   DEFAULT_PROFILE,
   EFFORTS,
-  getSupportedReasoningEfforts,
+  sessionProfile, bindingFields,
   loadProfiles,
   publicProfile,
   validateModelProfile,
@@ -405,7 +406,9 @@ function createChatService({
   let blankDraft = null;
   let draftSelected = false;
   const listeners = new Set();
-  const unreadableKeys = new WeakSet();
+  const unreadableKeys = new Set();
+  const catalog = new Map();
+  const refreshed = new Set();
   const decryptedKeyCache = new Map();
   const ephemeralMsgIds = new WeakMap();
 
@@ -666,11 +669,8 @@ function createChatService({
       throw new ChatError("Finish the current reply or plan before changing its model.", { code: "CHAT_BUSY" });
     }
     const profile = savedProfile(profileId);
-    const nextEffort = effort ?? profile.effort;
-    if (!EFFORTS.has(nextEffort) || (nextEffort && !getSupportedReasoningEfforts(profile).includes(nextEffort))) {
-      throw new ChatError("This model does not support the requested reasoning effort.");
-    }
-    updateSessionInPlace({ ...session, modelSelection: modelSelection({ ...profile, effort: nextEffort }) });
+    sessionProfile(profile, "", effort);
+    updateSessionInPlace({ ...session, modelSelection: modelSelection(profile, effort || "") });
     notifyChanged("session-model-updated", { sessionId });
   }
 
@@ -823,28 +823,33 @@ function createChatService({
     }
   }
 
-  function activeProfile(session = findSession(getSelectedId())) {
-    ensureLoaded();
-    const selected = session?.modelSelection;
-    const profile = settings.profiles.find(p => p.id === selected?.id);
-    if (profile) return EFFORTS.has(selected.effort) ? { ...profile, effort: selected.effort } : profile;
-    return selected?.id ? DEFAULT_PROFILE : settings.profiles.find(p => p.id === settings.defaultId) || DEFAULT_PROFILE;
+  function modelKey(profile) {
+    return digest([profile.baseUrl, profile.model]);
   }
 
-  function modelSelection(profile) {
-    return profile.id ? { id: profile.id, effort: profile.effort || "" } : undefined;
+  function activeProfile(session = findSession(getSelectedId()), requestEffort) {
+    ensureLoaded();
+    const selected = session?.modelSelection;
+    const profile = settings.profiles.find(p => p.id === (selected?.id || settings.defaultId));
+    if (!profile) return DEFAULT_PROFILE;
+    const compatible = !selected?.modelKey || selected.modelKey === modelKey(profile);
+    return sessionProfile(profile, compatible ? selected?.effort : "", requestEffort);
+  }
+
+  function modelSelection(profile, effort = profile.sessionEffort || "") {
+    return profile.id ? { id: profile.id, modelKey: modelKey(profile), effort } : undefined;
   }
 
   function goalPlannerProfile(profile) {
     return { profileId: profile.id, model: profile.model, effort: profile.effort || "", host: new URL(parseEndpoint(profile.baseUrl)).host,
-      identity: digest([profile.id, profile.baseUrl, profile.model, profile.effort || ""]) };
+      identity: digest(bindingFields(profile, profile.baseUrl)) };
   }
 
   async function planBackgroundGoal({ profile: approved, sessionId, project, messages, maxOutputTokens, signal, beforeRequest }) {
     // The credential stays inside ChatService. A profile switch cannot move project data to another endpoint.
     ensureLoaded();
     const profile = settings.profiles.filter(p => !approved.profileId || p.id === approved.profileId)
-      .map(p => ({ ...p, effort: approved.effort || "" }))
+      .map(p => ({ ...p, capabilities: resolveCapabilities(p), effort: approved.effort || "" }))
       .find(p => goalPlannerProfile(p).identity === approved.identity);
     if (!profile) throw new ChatError("The approved planning profile was deleted or its model or endpoint changed.");
     signal?.throwIfAborted();
@@ -866,14 +871,14 @@ function createChatService({
     const { content, usage } = await runCharacterModelRequest({
       telemetry, sessionId, project,
       endpoint: parseEndpoint(profile.baseUrl), apiKey, model: profile.model, reasoningEffort: profile.effort,
-      messages, maxOutputTokens, signal,
+      capabilities: profile.capabilities, messages, maxOutputTokens, signal,
     });
     return { content, usage };
   }
 
   function publicProfileWithKeyStatus(profile) {
     const pub = publicProfile(profile);
-    return unreadableKeys.has(profile) ? { ...pub, keyNeedsReentry: true } : pub;
+    return unreadableKeys.has(profile.id) ? { ...pub, keyNeedsReentry: true } : pub;
   }
 
   function persistProfiles(next) {
@@ -905,7 +910,7 @@ function createChatService({
       } catch {
         throw new ChatError("The system could not encrypt the API key.");
       }
-    });
+    }, metadataFor(input));
     const profiles = existing ? settings.profiles.map((p) => (p === existing ? profile : p)) : [...settings.profiles, profile];
     persistProfiles({
       ...settings,
@@ -915,6 +920,7 @@ function createChatService({
     });
     if (!existing || existing.encryptedKey !== profile.encryptedKey) {
       decryptedKeyCache.delete(profile.id);
+      unreadableKeys.delete(profile.id);
     }
     return publicProfileWithKeyStatus(profile);
   }
@@ -923,26 +929,28 @@ function createChatService({
     const profile = savedProfile(id);
     const target = sessionId ? findSession(sessionId) : create();
     if (!target) throw new ChatError("Chat not found.");
+    if (active?.sessionId === target.id || currentPlan(target)) throw new ChatError("Chat busy.", { code: "CHAT_BUSY" });
     if (target.modelSelection?.id !== profile.id) {
       updateSessionInPlace({ ...target, modelSelection: modelSelection(profile) });
       notifyChanged("session-model-updated", { sessionId: target.id });
     }
-    return publicProfileWithKeyStatus(profile);
+    return publicProfileWithKeyStatus(activeProfile(findSession(target.id)));
   }
 
   function setModelEffort({ id, effort, sessionId = getSelectedId() } = {}) {
     ensureLoaded();
     const session = sessionId ? findSession(sessionId) : create();
     if (!session) throw new ChatError("Chat not found.");
+    if (active?.sessionId === session.id || currentPlan(session)) throw new ChatError("Chat busy.", { code: "CHAT_BUSY" });
     const target = activeProfile(session);
     if (!target.id || (id && id !== target.id)) throw new ChatError("The chat's selected model changed.");
     const nextEffort = typeof effort === "string" ? effort.trim() : "";
     if (!EFFORTS.has(nextEffort)) throw new ChatError("Unsupported reasoning effort.");
-    const supported = getSupportedReasoningEfforts(target);
+    const supported = target.capabilities.levels;
     if (nextEffort && !supported.includes(nextEffort)) {
       throw new ChatError("This model does not support the requested reasoning effort.");
     }
-    const updated = { ...target, effort: nextEffort };
+    const updated = sessionProfile(savedProfile(target.id), nextEffort);
     updateSessionInPlace({ ...session, modelSelection: modelSelection(updated) });
     notifyChanged("session-model-updated", { sessionId: session.id });
     return publicProfileWithKeyStatus(updated);
@@ -976,18 +984,18 @@ function createChatService({
     }
     const cached = profile?.id ? decryptedKeyCache.get(profile.id) : null;
     if (cached && cached.encryptedKey === profile.encryptedKey) {
-      unreadableKeys.delete(profile);
+      unreadableKeys.delete(profile.id);
       return cached.apiKey;
     }
     requireSecureStorage();
     try {
       const key = safeStorage.decryptString(Buffer.from(profile.encryptedKey, "base64"));
       if (profile?.id) decryptedKeyCache.set(profile.id, { encryptedKey: profile.encryptedKey, apiKey: key });
-      unreadableKeys.delete(profile);
+      unreadableKeys.delete(profile.id);
       return key;
     } catch {
       if (profile?.id) decryptedKeyCache.delete(profile.id);
-      unreadableKeys.add(profile);
+      unreadableKeys.add(profile.id);
       notifyChanged("key-unreadable");
       throw new ChatError(
         resolveLang().startsWith("zh")
@@ -1011,10 +1019,41 @@ function createChatService({
     return { baseUrl, apiKey };
   }
 
+  function metadataFor(input) {
+    if (!input?.baseUrl || !input.model) return;
+    return catalog.get(parseEndpoint(input.baseUrl))?.get(input.model.trim());
+  }
+
+  function previewModel(input) {
+    ensureLoaded();
+    const model = String(input.model || "").trim();
+    const baseUrl = String(input.baseUrl || "").trim();
+    const existing = settings.profiles.find(p => p.id === input.id && p.model === model && p.baseUrl === baseUrl);
+    return resolveCapabilities({ baseUrl, model, metadata: metadataFor({ baseUrl, model }) ?? existing?.metadata,
+      effort: existing?.effort, capabilityOverride: input.capabilityOverride === undefined
+        ? existing?.capabilityOverride : overrides(input.capabilityOverride) });
+  }
+
+  async function loadCatalog(request) {
+    const rows = new Map();
+    const ids = await discoverCompatibleModels({ ...request, onMetadata: row => rows.set(row.model, row) });
+    const endpoint = parseEndpoint(request.baseUrl);
+    if (rows.size) {
+      catalog.set(endpoint, rows);
+      const profiles = settings.profiles.map(p => {
+        const metadata = rows.get(p.model);
+        return metadata && parseEndpoint(p.baseUrl) === endpoint && digest(p.metadata ?? null) !== digest(metadata)
+          ? { ...p, metadata } : p;
+      });
+      if (profiles.some((p, i) => p !== settings.profiles[i])) persistProfiles({ ...settings, profiles });
+    }
+    return ids;
+  }
+
   async function listModels(input) {
     const request = modelRequest(input);
     try {
-      return await discoverCompatibleModels(request);
+      return await loadCatalog(request);
     } catch (err) {
       if (err instanceof ChatError) throw err;
       throw new ChatError("Could not load models. Enter a Model ID manually.");
@@ -1024,7 +1063,7 @@ function createChatService({
   async function testModel(input) {
     const request = modelRequest(input);
     try {
-      return await testCompatibleConnection({ ...request, model: input?.model, effort: input?.effort });
+      return await testCompatibleConnection({ ...request, model: input?.model, effort: input?.effort, capabilities: previewModel(input) });
     } catch (err) {
       if (err instanceof ChatError) throw err;
       throw new ChatError("The connection test could not verify a model response.");
@@ -1087,6 +1126,7 @@ function createChatService({
       ...(request.computerTask ? { computerTask: request.computerTask } : {}),
       createdAt: Date.now(),
       model: request.modelConfig?.model || "",
+      ...(request.apiRuns?.length ? { apiRuns: request.apiRuns } : {}),
       ...(request.modelConfig?.reasoningEffort ? { effort: request.modelConfig.reasoningEffort } : {}),
       ...(request.reasoningDurationMs ? { reasoningDurationMs: request.reasoningDurationMs } : {}),
       ...(request.isRemoteEndpoint === false ? { localOnly: true } : {}),
@@ -1410,7 +1450,7 @@ function createChatService({
     }
     const profile = activeProfile(session);
     if (organizationBinding && (toolName !== "prepare_autonomous_goal" || !profile.id
-        || digest([profile.id, parseEndpoint(profile.baseUrl), profile.model, profile.effort || ""]) !== organizationBinding.modelIdentity)) {
+        || digest(bindingFields(profile, parseEndpoint(profile.baseUrl))) !== organizationBinding.modelIdentity)) {
       throw new ChatError("The approved organization model no longer matches the chat profile.", { code: "PLAN_UNAVAILABLE" });
     }
     const originalRequest = previousGoalId ? `${text}\nPrevious phase: ${previousGoalId}` : text;
@@ -1768,7 +1808,7 @@ function createChatService({
         goal: latestUserText,
         intent: desktopIntent,
         endpoint,
-        imageInput: profile.imageInput,
+        imageInput: profile.capabilities?.vision === false ? false : profile.imageInput,
         language: getLang?.(),
         stop: () => stop({ sessionId: session.id }),
       });
@@ -1886,7 +1926,7 @@ function createChatService({
       ? (allowReadOnlyTools ? buildReadOnlyRegistry(toolsRegistry) : null)
       : toolScope ? Object.fromEntries(Object.entries(toolsRegistry || {}).filter(([key]) => toolScope.has(key))) : toolsRegistry;
     const useAgentTurn = Boolean(
-      effectiveRegistry
+      profile.capabilities?.tools !== false && effectiveRegistry
       && typeof effectiveRegistry === "object"
       && Object.keys(effectiveRegistry).length > 0,
     );
@@ -1939,6 +1979,14 @@ function createChatService({
         messageBytes: wireMessages.map(m => typeof m.content === "string" ? Buffer.byteLength(m.content) : 0),
       }) + "\n");
     } : undefined;
+    // Refresh once per official endpoint using only an already unlocked key.
+    // The active turn keeps its frozen mapping through all tool continuations.
+    if (profile.capabilities?.provider === "deepseek" && profile.capabilities.levels.length && apiKey && !refreshed.has(endpoint) && !catalog.has(endpoint)) {
+      refreshed.add(endpoint);
+      void loadCatalog({ baseUrl: profile.baseUrl, apiKey }).catch(() => {});
+    }
+    const apiOptions = { capabilities: profile.capabilities, effortSource: profile.effortSource,
+      onRun(row) { (request.apiRuns ??= []).push(row); } };
     const desktopUnavailable = desktopIntent && !useAgentTurn;
     const runPromise = desktopUnavailable
       ? Promise.resolve({ text: desktopIntent.complex
@@ -1946,7 +1994,7 @@ function createChatService({
         : (zh ? "本轮没有执行电脑操作。请检查设置中的电脑操作开关，或发送一条新的基础操作指令。" : "No desktop operation ran. Check the Computer Use setting or send a new basic operation request.") })
       : useAgentTurn
       ? runAgentTurn({
-        endpoint,
+        ...apiOptions, endpoint,
         model: profile.model,
         reasoningEffort: profile.effort,
         apiKey,
@@ -2023,7 +2071,7 @@ function createChatService({
         ].filter(Boolean).join("\n\n");
         const plainMessages = system ? [{ role: "system", content: system }, ...messages] : messages;
         return streamReply({
-          endpoint,
+          ...apiOptions, endpoint,
           model: profile.model,
           reasoningEffort: profile.effort,
           apiKey,
@@ -2142,7 +2190,7 @@ function createChatService({
       if (response) return appendLocalExchange(existing, text.trim(), response);
     }
 
-    const profile = activeProfile(existing);
+    const profile = activeProfile(existing, opts.effort);
     if (!profile.baseUrl || !profile.model) throw new ChatError("Configure your model before sending.");
     const endpoint = parseEndpoint(profile.baseUrl);
     const apiKey = decryptKey(profile);
@@ -2442,7 +2490,7 @@ function createChatService({
         text,
         createdAt: message.createdAt || null,
         model: message.model || "",
-        effort: message.effort || "",
+        effort: message.effort || "", apiRuns: message.apiRuns,
         reasoningDurationMs: message.reasoningDurationMs || 0,
         localOnly: Boolean(message.localOnly),
         status: message.status || "done",
@@ -2608,7 +2656,7 @@ function createChatService({
     setDefaultModel,
     deleteModel,
     clearCredentialCache,
-    listModels,
+    listModels, previewModel,
     testModel,
     buildCompanionSnapshot,
     buildStudioSnapshot,

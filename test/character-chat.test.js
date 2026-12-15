@@ -181,7 +181,8 @@ test("chat choices persist independently and background projects keep their appr
     telemetry: { session() {}, visible() {}, record: row => records.push(row) },
   });
   const service = open();
-  const defaults = { systemPrompt: "", apiKey: "", clearKey: false };
+  const defaults = { systemPrompt: "", apiKey: "", clearKey: false,
+    capabilityOverride: { mapping: "reasoning_effort", levels: ["low", "high"] } };
   const alpha = service.saveModel({ ...defaults, baseUrl: "https://alpha.example/v1", model: "gpt-6-fixture-a" });
   const beta = service.saveModel({ ...defaults, baseUrl: "https://beta.example/v1", model: "gpt-6-fixture-b" });
   const snap = (s, id) => s.buildStudioSnapshot({ selectedSessionId: id, renderedCache: new Map(),
@@ -212,7 +213,7 @@ test("chat choices persist independently and background projects keep their appr
   assert.equal(snap(restarted, second.id).model.effort, "low");
   assert.equal(snap(restarted, restarted.create().id).model.id, beta.id);
   const binding = (profile, effort) => ({ profileId: profile.id, effort,
-    identity: digest([profile.id, profile.baseUrl, profile.model, effort]) });
+    identity: digest([profile.id, profile.baseUrl, profile.model, effort, profile.capabilityOverride]) });
   const one = binding(alpha, "high");
   const two = binding(beta, "low");
   const plan = (profile, sessionId, project, marker) => restarted.planBackgroundGoal({ profile, sessionId, project,

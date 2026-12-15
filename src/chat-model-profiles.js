@@ -4,34 +4,31 @@ const { randomUUID } = require("node:crypto");
 const { ChatError, parseEndpoint } = require("./chat-provider");
 
 const DEFAULT_PROFILE = Object.freeze({ id: "", name: "", baseUrl: "", model: "", systemPrompt: "", encryptedKey: "", effort: "" });
-const EFFORTS = new Set(["", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
+const { EFFORTS, resolveCapabilities, resolveEffort, overrides, readMetadata, requestParameters } = require("./model-capabilities");
 
 function getSupportedReasoningEfforts(profile) {
-  const modelId = typeof profile?.model === "string" ? profile.model.trim().toLowerCase() : "";
-  const configuredEffort = typeof profile?.effort === "string" && EFFORTS.has(profile.effort) ? profile.effort : "";
-  if (!modelId) return configuredEffort ? [configuredEffort] : [];
+  return resolveCapabilities(profile).levels;
+}
 
-  let supported = [];
-  if (/^o1-(preview|mini)($|[-_])/.test(modelId)) {
-    supported = [];
-  } else if (/^(o1|o3|o4)($|[-_])/.test(modelId)) {
-    supported = ["low", "medium", "high"];
-  } else if (/^(gpt-5|gpt-6)/.test(modelId) || /codex/.test(modelId)) {
-    supported = ["minimal", "low", "medium", "high", "xhigh"];
-  } else if (/^grok-(3-mini|4)/.test(modelId)) {
-    supported = ["low", "high"];
-  } else if (/^gemini-(2\.5|3|4)/.test(modelId)) {
-    supported = ["none", "low", "medium", "high"];
-  } else if (/^claude-(3[-.]7|(sonnet|opus)[-.]4)/.test(modelId)) {
-    supported = ["low", "medium", "high"];
-  } else if (/^(qwq|qwen3)/.test(modelId)) {
-    supported = ["low", "medium", "high"];
-  }
+function bindingFields(profile, endpoint) {
+  const result = [profile.id, endpoint, profile.model, profile.effort || ""];
+  if (profile.capabilityOverride) result.push(overrides(profile.capabilityOverride));
+  return result;
+}
 
-  if (configuredEffort && !supported.includes(configuredEffort)) {
-    return [...supported, configuredEffort];
+function sessionProfile(profile, sessionEffort, requestEffort) {
+  const capabilities = resolveCapabilities(profile);
+  const usableSession = capabilities.levels.includes(sessionEffort) ? sessionEffort : "";
+  let resolved;
+  try {
+    resolved = resolveEffort(capabilities, { request: requestEffort, session: usableSession, profile: profile.effort });
+  } catch {
+    throw new ChatError("This model does not support the requested reasoning effort.", { code: "UNSUPPORTED_EFFORT" });
   }
-  return supported;
+  return { ...profile, capabilities, supportedEfforts: capabilities.levels,
+    imageInput: profile.imageInput === true && capabilities.vision !== false, sessionEffort: usableSession,
+    profileEffort: resolveEffort(capabilities, { profile: profile.effort }).requested || "",
+    effort: resolved.requested || "", effortSource: resolved.source };
 }
 
 function loadProfiles(saved) {
@@ -52,7 +49,9 @@ function loadProfiles(saved) {
   throw new ChatError("The model settings file is invalid.");
 }
 
-function publicProfile({ id, name, baseUrl, model, systemPrompt, effort, encryptedKey, imageInput }) {
+function publicProfile(input) {
+  const { id, name, baseUrl, model, systemPrompt, effort, encryptedKey, imageInput, capabilities,
+    sessionEffort, profileEffort, effortSource } = input.capabilities ? input : sessionProfile(input);
   return {
     id,
     name,
@@ -61,12 +60,13 @@ function publicProfile({ id, name, baseUrl, model, systemPrompt, effort, encrypt
     systemPrompt,
     effort,
     hasKey: Boolean(encryptedKey),
-    imageInput: imageInput === true,
-    supportedEfforts: getSupportedReasoningEfforts({ baseUrl, model, effort }),
+    imageInput: imageInput === true && capabilities.vision !== false,
+    supportedEfforts: capabilities.levels, sessionEffort, profileEffort, effortSource, capabilities,
+    ...(input.capabilityOverride ? { capabilityOverride: overrides(input.capabilityOverride) } : {}),
   };
 }
 
-function validateModelProfile(input, existing, encryptKey) {
+function validateModelProfile(input, existing, encryptKey, metadata) {
   const { systemPrompt, apiKey, clearKey, imageInput } = input;
   const baseUrl = typeof input.baseUrl === "string" ? input.baseUrl.trim() : "";
   const model = typeof input.model === "string" ? input.model.trim() : "";
@@ -80,14 +80,24 @@ function validateModelProfile(input, existing, encryptKey) {
   }
   const endpoint = parseEndpoint(baseUrl);
   const sameEndpoint = existing?.baseUrl && parseEndpoint(existing.baseUrl) === endpoint;
+  const unchanged = sameEndpoint && existing.model === model;
+  let capabilityOverride;
+  try {
+    capabilityOverride = overrides(input.capabilityOverride === undefined && unchanged ? existing.capabilityOverride : input.capabilityOverride);
+  } catch { throw new ChatError("Invalid model capability override."); }
+  const fields = { model, baseUrl, effort, capabilityOverride, metadata: metadata ?? (unchanged ? existing.metadata : undefined) };
+  const cap = resolveCapabilities(fields);
+  if (capabilityOverride && cap.provider !== "compatible") throw new ChatError("Overrides require a custom endpoint.");
+  if (effort && !cap.levels.includes(effort)) throw new ChatError("This model does not support the requested reasoning effort.");
   const encryptedKey = apiKey ? encryptKey(apiKey) : (sameEndpoint && !clearKey ? existing.encryptedKey : "");
   return {
     id: existing?.id || randomUUID(), name, baseUrl, model, systemPrompt, effort, encryptedKey,
+    ...(capabilityOverride ? { capabilityOverride } : {}), ...(fields.metadata ? { metadata: fields.metadata } : {}),
     imageInput: imageInput === undefined ? Boolean(sameEndpoint && existing.model === model && existing.imageInput === true) : imageInput,
   };
 }
 
-async function discoverCompatibleModels({ baseUrl, apiKey, fetchFn = fetch }) {
+async function discoverCompatibleModels({ baseUrl, apiKey, fetchFn = fetch, onMetadata }) {
   const endpoint = new URL(parseEndpoint(baseUrl));
   endpoint.pathname = endpoint.pathname.replace(/\/chat\/completions$/, "/models");
   const response = await fetchFn(endpoint, { redirect: "error", signal: AbortSignal.timeout(10_000),
@@ -109,22 +119,30 @@ async function discoverCompatibleModels({ baseUrl, apiKey, fetchFn = fetch }) {
     raw += decoder.decode();
     const listed = JSON.parse(raw).data;
     if (!Array.isArray(listed)) throw new ChatError("This endpoint does not expose a compatible model list.");
-    return [...new Set(listed.map(item => item?.id).filter(id => typeof id === "string" && id && id.length <= 512))].slice(0, 300);
+    const safe = listed.filter(row => typeof row?.id === "string" && row.id && row.id.length <= 512
+      && !(apiKey && row.id.includes(apiKey)) && !/^(?:Bearer |sk-|ghp_)/i.test(row.id)).slice(0, 300);
+    if (onMetadata) {
+      for (const item of safe) {
+        const metadata = readMetadata(endpoint, item);
+        if (metadata) onMetadata(metadata);
+      }
+    }
+    return [...new Set(safe.map(item => item.id))];
   } finally {
     await reader.cancel().catch(() => {});
   }
 }
 
-async function testCompatibleConnection({ baseUrl, apiKey, model, effort, fetchFn = fetch }) {
+async function testCompatibleConnection({ baseUrl, apiKey, model, effort, metadata, capabilityOverride, capabilities, fetchFn = fetch }) {
   const endpoint = parseEndpoint(baseUrl);
   if (typeof model !== "string" || !model.trim() || model.length > 512) throw new ChatError("Enter a Model ID to test.");
+  const cap = capabilities ?? resolveCapabilities({ baseUrl, model, effort, metadata, capabilityOverride });
   const response = await fetchFn(endpoint, { method: "POST", redirect: "error", signal: AbortSignal.timeout(15_000),
     headers: { "Content-Type": "application/json", ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
     body: JSON.stringify({
       model: model.trim(),
       messages: [{ role: "user", content: "Reply OK." }],
-      ...(new URL(endpoint).hostname === "api.openai.com" ? { max_completion_tokens: 16 } : { max_tokens: 16 }),
-      ...(EFFORTS.has(effort) && effort ? { reasoning_effort: effort } : {}),
+      ...requestParameters(cap, effort, 16),
       stream: false,
     }),
   });
@@ -146,10 +164,11 @@ async function testCompatibleConnection({ baseUrl, apiKey, model, effort, fetchF
     if (!Array.isArray(reply.choices) || !reply.choices.length || !reply.choices[0]?.message) {
       throw new ChatError("The endpoint did not return a compatible model response.");
     }
-    return typeof reply.model === "string" && /^[\w.\-:/ ]{1,160}$/.test(reply.model) ? reply.model : model.trim();
+    return typeof reply.model === "string" && !(apiKey && reply.model.includes(apiKey))
+      && !/^(?:Bearer |sk-|ghp_)/i.test(reply.model) && /^[\w.\-:/ ]{1,160}$/.test(reply.model) ? reply.model : model.trim();
   } finally {
     await reader.cancel().catch(() => {});
   }
 }
 
-module.exports = { DEFAULT_PROFILE, EFFORTS, getSupportedReasoningEfforts, loadProfiles, publicProfile, validateModelProfile, discoverCompatibleModels, testCompatibleConnection };
+module.exports = { bindingFields, sessionProfile, DEFAULT_PROFILE, EFFORTS, getSupportedReasoningEfforts, loadProfiles, publicProfile, validateModelProfile, discoverCompatibleModels, testCompatibleConnection };

@@ -1,5 +1,12 @@
 # Character OS · 开发交接
 
+## MAS Phase 7 · API Agent 与统一模型能力
+
+从 `221b11c9` 接续 `feature/character-mas-runtime-v1`。先读 [Phase 7 接口与边界](docs/project/mas-runtime-phase-7.md)。Chat Studio、手机聊天和 MAS API Driver 共用 Registry。普通聊天保持单智能体。会话选择独立于模型默认，单次覆盖不持久化。旧会话非空有效档位保留，选择「默认」后跟随模型设置。Architecture 读取绑定能力、派发与回报，厂商未回显的档位为未知。
+
+- DeepSeek 官方目录实测 Flash 和 V4 Pro 均支持 low、high、max，默认 high，none 走关闭思考。保留旧 deepseek-chat 配置。109 项定向测试和隔离 Electron 验收通过。推理使用 Mock，本轮零付费推理，Phase 6 的一次性授权已用完。
+- ChatGPT 计划推理仅完成受限协议适配，尚无应用注册、OAuth 宿主或用户授权，正式界面标记未接入。不得借用其他客户端凭据。当前 MAS 要求服务端硬输出上限，预览通道不满足。Phase 8 继续 Tool Registry 与权限约束，保留原三 Driver 任务审批、执行和审计合同。
+
 ## MAS Phase 6 · Programmable Agent Provider
 
 从 `801cb2d0` 沿用 `feature/character-mas-runtime-v1`。先读 [Phase 6 架构与官方能力矩阵](docs/project/mas-runtime-phase-6.md)、[三 Driver 真实 Trace](docs/project/mas-phase-6-hybrid.trace.json) 和 [长期路线](docs/project/character-os-roadmap.md)。普通聊天、正式 UI、部署未改。最高验收标准仍是手机一句目标到自主制作、独立审计、返工、复验和交付。Architecture 一级模块最终应让用户追溯和控制每一层、每种 Driver 的可见活动，查询不抢焦点。

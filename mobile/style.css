@@ -1291,7 +1291,9 @@ textarea { resize: vertical; }
   padding: 9px;
 }
 .composer-box textarea { border: 0; background: transparent; resize: none; padding: 5px 8px; min-height: 44px; max-height: 126px; }
-.composer .model { max-width: 66%; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer .model-options { min-width: 0; flex: 1; flex-wrap: nowrap; gap: 4px; }
+.composer .effort-choice select { width: auto; max-width: 110px; padding: 5px; font-size: 13px; }
+.composer .model { min-width: 0; max-width: 66%; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 dialog {
   color: var(--ink);

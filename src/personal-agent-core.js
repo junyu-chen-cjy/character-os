@@ -100,7 +100,7 @@ function isAbortError(error, parentSignal) {
 async function runAgentTurn({
   endpoint,
   model,
-  reasoningEffort,
+  reasoningEffort, capabilities, effortSource, onRun,
   apiKey,
   messages,
   userSystemPrompt = "",
@@ -208,7 +208,7 @@ async function runAgentTurn({
       result = await streamReplyFn({
         endpoint,
         model,
-        reasoningEffort,
+        reasoningEffort, capabilities, effortSource, onRun,
         apiKey,
         messages: wireMessages(),
         tools: toolsEnabled ? toolSchemas : undefined,
@@ -238,7 +238,7 @@ async function runAgentTurn({
         result = await streamReplyFn({
           endpoint,
           model,
-          reasoningEffort,
+          reasoningEffort, capabilities, effortSource, onRun,
           apiKey,
           messages: wireMessages(),
           signal,

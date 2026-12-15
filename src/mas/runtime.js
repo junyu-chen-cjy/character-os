@@ -49,7 +49,12 @@ function organizationLedger(run, owner) {
   };
 }
 
-function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], programmableHost, discover = () => ({}), recipes, now = Date.now }) {
+function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], programmableHost, discover: discoverHost = () => ({}), recipes, now = Date.now }) {
+  function discover(driver) {
+    const host = discoverHost(driver);
+    const bound = driver.kind === "api" && model?.capabilitiesFor?.(driver);
+    return bound ? { ...host, modelCapabilities: bound } : host;
+  }
   tools = { ...tools };
   const registry = toolRegistry(tools, toolDefinitions);
   const store = openMasStore(filename);
@@ -557,7 +562,7 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], p
       mutate(id, (run, emit, at) => {
         const task = find(run.graph.tasks, claimed.id);
         if (task.claim?.id !== attempt.id || run.state !== "running") return;
-        if (task.dispatch) Object.assign(task.dispatch, { endedAt: at, reportedModel: response?.reportedModel ?? null,
+        if (task.dispatch) Object.assign(task.dispatch, { endedAt: at, apiRun: response?.apiRun, reportedModel: response?.reportedModel ?? null,
           usage: response?.usage ?? null, resultDigest: response?.content == null ? null : digest(response.content) });
         if (task.dispatch && response?.content != null && task.kind === "model" && !input.privateState && !input.discussion) {
           task.dispatch.response = architecture.redact(response.content).slice(0, 6000);
@@ -581,7 +586,7 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], p
         emit("attempt.finished", {
           taskId: task.id, agentId: task.agentId, attemptId: attempt.id, kind: task.kind, tool: task.tool,
           outcome: failure ? "failed" : "completed", reason: failure, elapsedMs: at - attempt.at,
-          tokens, cost, reportedModel: response?.reportedModel ?? null,
+          tokens, cost, apiRun: response?.apiRun, reportedModel: response?.reportedModel ?? null,
         });
         if (!failure) {
           const api = commands(run, emit, at, task);
@@ -649,6 +654,9 @@ function createMasRuntime({ filename, model, tools = {}, toolDefinitions = [], p
       }
       signal.throwIfAborted();
     } catch (error) {
+      if (work.task.kind === "model" && error.apiRun) {
+        response = { apiRun: error.apiRun, reportedModel: error.apiRun.reportedModel, usage: error.apiRun.usage };
+      }
       failure = signal.aborted ? TIMEOUT : RECIPE_FAILURES.has(error.code) ? error.code
         : work.task.kind === "model" ? "MODEL_ERROR" : "TOOL_ERROR";
     } finally {

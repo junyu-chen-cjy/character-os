@@ -301,9 +301,9 @@ test("Model reasoning effort capability detection never fabricates unsupported t
   assert.deepEqual(getSupportedReasoningEfforts({ model: "deepseek-reasoner" }), []);
   assert.deepEqual(getSupportedReasoningEfforts({ model: "qwen2.5-0.5b-instruct" }), []);
   assert.deepEqual(getSupportedReasoningEfforts({ model: "gpt-4o" }), []);
-  assert.deepEqual(getSupportedReasoningEfforts({ model: "o3" }), ["low", "medium", "high"]);
-  assert.deepEqual(getSupportedReasoningEfforts({ model: "gpt-5.2" }), ["minimal", "low", "medium", "high", "xhigh"]);
-  assert.deepEqual(getSupportedReasoningEfforts({ model: "gemini-2.5-pro" }), ["none", "low", "medium", "high"]);
+  assert.deepEqual(getSupportedReasoningEfforts({ baseUrl: "https://api.openai.com/v1", model: "o3" }), ["low", "medium", "high"]);
+  assert.deepEqual(getSupportedReasoningEfforts({ baseUrl: "https://api.openai.com/v1", model: "gpt-5.2" }), ["none", "low", "medium", "high", "xhigh"]);
+  assert.deepEqual(getSupportedReasoningEfforts({ model: "gemini-2.5-pro" }), []);
 
   assert.deepEqual(
     sanitizeToolValue({ apiKey: "sk-1234567890abcdef", header: "Bearer secret_abc123", total_tokens: 9240111 }),
@@ -403,7 +403,7 @@ test("Dual-window shared session, live streaming sync, tool confirmation, stop, 
   const initStudio = await studioClient.init();
   assert.equal(initStudio.state.selectedId, sharedSessionId, "Studio opens directly into Companion's active session");
   assert.equal(initStudio.state.generating, true);
-  assert.deepEqual(initStudio.state.model.supportedEfforts, ["minimal", "low", "medium", "high", "xhigh"]);
+  assert.deepEqual(initStudio.state.model.supportedEfforts, ["none", "low", "medium", "high", "xhigh"]);
 
   // 2. Stream deltas arrive in BOTH windows simultaneously; tool call executes ONCE after Studio confirms!
   await new Promise((r) => setTimeout(r, 15));

@@ -129,20 +129,7 @@
             </button>
           </div>
 
-          <div class="model-selector-group">
-            <button type="button" class="model-trigger" id="btn-model-trigger" aria-expanded="false" aria-haspopup="true">
-              <span class="char-label" id="topbar-char-name">Character OS</span>
-              <span class="topbar-sep" aria-hidden="true">/</span>
-              <span class="model-name" id="topbar-model-name">Model</span>
-              <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="m6 9 6 6 6-6"></path>
-              </svg>
-            </button>
-
-            <div class="effort-wrap" id="effort-wrap" hidden>
-              <select id="topbar-effort" class="effort-select" aria-label="Reasoning effort"></select>
-            </div>
-          </div>
+          <span class="char-label" id="topbar-char-name">Character OS</span>
         </div>
 
         <div class="topbar-center">
@@ -223,6 +210,17 @@
             ></textarea>
             <div class="composer-toolbar">
               <div class="composer-meta-left">
+                <div class="model-selector-group">
+                  <button type="button" class="model-trigger" id="btn-model-trigger" aria-expanded="false" aria-haspopup="true">
+                    <span class="model-name" id="topbar-model-name">Model</span>
+                    <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="m6 9 6 6 6-6"></path>
+                    </svg>
+                  </button>
+                  <div class="effort-wrap" id="effort-wrap" hidden>
+                    <select id="composer-effort" class="effort-select" aria-label="Reasoning effort"></select>
+                  </div>
+                </div>
                 <button type="button" class="composer-chip" id="btn-composer-memory" title="Toggle memory for this conversation">
                   <span class="chip-dot" id="composer-memory-dot"></span>
                   <span id="lbl-composer-memory">记忆开启</span>
@@ -365,12 +363,6 @@
               <span id="lbl-modal-effort">默认推理档位（可选）</span>
               <select id="modal-effort" class="compact-field">
                 <option value="">服务商默认</option>
-                <option value="none">None</option>
-                <option value="minimal">Minimal</option>
-                <option value="low">Low</option>
-                <option value="medium">Medium</option>
-                <option value="high">High</option>
-                <option value="xhigh">Extra High</option>
               </select>
             </label>
             <label class="field-label">
@@ -378,7 +370,18 @@
               <input type="password" id="modal-api-key" class="compact-field" maxlength="4096" autocomplete="off" spellcheck="false">
             </label>
           </div>
+          <details id="custom-capabilities" hidden>
+            <summary id="lbl-capabilities"></summary>
+            <select class="compact-field" id="custom-mapping">
+              <option value=""></option>
+              <option value="reasoning_effort">reasoning_effort</option>
+              <option value="deepseek">thinking + reasoning_effort (DeepSeek)</option>
+            </select>
+            <div class="custom-levels" id="custom-levels"></div>
+            <div class="form-grid" id="custom-features"></div>
+          </details>
           <p class="modal-hint" id="modal-key-hint"></p>
+          <p class="modal-hint" id="plan-status"></p>
           <label class="inline-check" id="modal-clear-key-wrap" hidden>
             <input type="checkbox" id="modal-clear-key">
             <span id="lbl-modal-clear-key">清除已保存密钥</span>

@@ -2185,3 +2185,20 @@ math {
 .computer-task-progress > summary { cursor: pointer; }
 .computer-task-progress ol { margin: 0; padding-inline-start: 18px; }
 .computer-task-progress p { margin: 6px 0 0; }
+
+.composer-toolbar .model-trigger {
+  min-width: 0;
+  max-width: 180px;
+  padding: 0 5px;
+  font-size: 12px;
+  height: 26px;
+}
+.composer-toolbar .model-name { min-width: 0; }
+.composer-toolbar .effort-select { max-width: 136px; }
+.composer-toolbar .effort-select:focus-visible { outline: 2px solid var(--text-2); }
+.composer-meta-left { flex-wrap: wrap; }
+.composer-actions-right { flex-shrink: 0; }
+#custom-capabilities { font-size: 12px; color: var(--text-2); }
+#custom-capabilities summary { cursor: pointer; padding: 6px 0; }
+.custom-levels { display: flex; flex-wrap: wrap; gap: 10px; padding: 8px 0; }
+#custom-features { grid-template-columns: repeat(3, minmax(0, 1fr)); }

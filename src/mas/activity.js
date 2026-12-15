@@ -41,7 +41,7 @@ function timeline(run, events, after, until) {
       attemptId: e.attemptId, messageId: e.messageId, replyTo: e.replyTo, from: e.from, to: e.to, recipients: e.recipients,
       parentId: e.parentId, dependencies: e.dependsOn, replacementId: e.replacementId, previous: e.previous,
       tool: e.tool, outcome: e.outcome, elapsedMs: e.elapsedMs, reserve: e.reserve, usage: e.tokens,
-      phase: e.phase, graphVersion: e.graphVersion, topologyVersion: e.topologyVersion, messageType: e.messageType,
+      apiRun: e.apiRun, phase: e.phase, graphVersion: e.graphVersion, topologyVersion: e.topologyVersion, messageType: e.messageType,
       verification: e.verification, refs: e.refs, resultRef: e.resultRef, model: e.reportedModel ?? e.receipt?.observed?.model, cost: e.kind === "model" ? e.cost : undefined,
       stage: replyOnly ? "reply-verified" : e.receipt?.stage ?? e.state, failure: e.failure, entryId: e.entryId, artifactId: e.artifactId,
       nativeTurn: e.receipt?.turnId, nativeSession: e.receipt?.sessionId, bindingId: e.bindingId,

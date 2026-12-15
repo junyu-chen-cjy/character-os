@@ -284,7 +284,7 @@ function createChatWindow({
             (error) => ({ error: error instanceof ChatError ? error.message : "The chat action failed." }),
           );
         }
-        return { state: snapshot() };
+        return channel === "preview-model" ? { data: maybePromise } : { state: snapshot() };
       } catch (error) {
         return { error: error instanceof ChatError ? error.message : "The chat action failed." };
       }
@@ -311,6 +311,7 @@ function createChatWindow({
   handle("default-model", (id) => chatService.setDefaultModel(id));
   handle("test-model", (input) => chatService.testModel(input));
   handle("delete-model", (payload) => chatService.deleteModel(payload));
+  handle("preview-model", input => chatService.previewModel(input));
   handle("list-models", (input) => chatService.listModels(input));
   handle("open-link", (url) => chatService.openLink(url));
   handle("confirm-tool", (payload) => chatService.confirmTool(payload, { surface: "companion", sessionId: chatService.getSelectedId() }));

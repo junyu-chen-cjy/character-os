@@ -82,6 +82,7 @@
       saveModelProfile: (profile) => call("save-model", profile),
       deleteModelProfile: (id) => call("delete-model", { id, confirmed: true }),
       setDefaultModel: (id) => call("default-model", id),
+      previewModel: input => adapter.request("preview-model", input),
       discoverModels: (input) => call("list-models", input),
       testModelConnection: (input) => call("test-model", input),
 

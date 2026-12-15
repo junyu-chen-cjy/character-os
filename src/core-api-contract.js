@@ -39,7 +39,7 @@ get("/chats", "listChats", "read", { ...paging, archived: bool });
 write("POST", "/chats", "createChat", "chat", { title: str(100), memoryDisabled: bool }, [], 201);
 get("/chats/{chatId}", "getChat");
 get("/chats/{chatId}/messages", "history", "read", paging);
-write("POST", "/chats/{chatId}/messages", "send", "chat", { text: str(32000) }, ["text"], 202);
+write("POST", "/chats/{chatId}/messages", "send", "chat", { text: str(32000), effort: str(24, 0) }, ["text"], 202);
 write("PATCH", "/chats/{chatId}/messages/{messageId}", "editMessage", "chat", { text: str(32000) }, ["text"], 202);
 write("POST", "/chats/{chatId}/messages/{messageId}/regenerate", "regenerateMessage", "chat", {}, [], 202);
 write("POST", "/chats/{chatId}/stop", "stop", "chat", { userMessageId: id }, ["userMessageId"]);

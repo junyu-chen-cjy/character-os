@@ -677,6 +677,9 @@
     el("lbl-modal-model").textContent = t("modalModelId");
     el("btn-modal-test").textContent = t("modalTest");
     el("btn-modal-discover").textContent = t("modalDiscover");
+    el("plan-status").textContent = isZh()
+      ? "ChatGPT 订阅推理尚未接入。此处的 API Key 使用服务商 API 计费。"
+      : "ChatGPT plan usage is not connected. API keys use the provider’s API billing.";
     el("lbl-modal-effort").textContent = t("modalEffort");
     el("modal-effort").options[0].textContent = t("modalProviderDefault");
     el("lbl-modal-key").textContent = t("modalApiKey");
@@ -1595,7 +1598,16 @@
     if (msg.model) {
       const stamp = document.createElement("span");
       stamp.className = "msg-model-stamp";
-      stamp.textContent = msg.effort ? `${msg.model} (${msg.effort})` : msg.model;
+      const run = msg.apiRuns?.at(-1);
+      stamp.textContent = run?.reportedModel || msg.model;
+      if (run) {
+        const unknown = isZh() ? "未回显" : "unreported";
+        const info = isZh() ? ["请求模型", "回报模型", "请求档位", "发送档位", "确认档位", "Token"]
+          : ["Requested model", "Reported model", "Requested effort", "Sent effort", "Confirmed effort", "Tokens"];
+        stamp.title = msg.apiRuns.map(row => [row.requestedModel, row.reportedModel, row.requestedEffort,
+          row.sentEffort, row.confirmedEffort, row.usage?.total].map((v,i) => info[i] + " · " + (v ?? unknown)).join("\n")
+          + (row.error ? "\n" + row.error : "")).join("\n\n");
+      }
       actions.append(stamp);
     }
     turn.append(actions);
@@ -1871,15 +1883,19 @@
     // Honest Reasoning Effort Selector — ONLY displayed if supported by the active model
     const supportedEfforts = Array.isArray(state.model?.supportedEfforts) ? state.model.supportedEfforts : [];
     const effortWrap = el("effort-wrap");
-    const effortSelect = el("topbar-effort");
+    const effortSelect = el("composer-effort");
     if (configured && supportedEfforts.length > 0) {
       effortWrap.hidden = false;
-      const opts = [new Option(t("effortDefault"), "")];
+      const base = state.model.profileEffort || state.model.capabilities?.defaultLevel;
+      const opts = [new Option((isZh() ? "默认" : "Default") + (base ? " · " + base : ""), "")];
+      effortSelect.setAttribute("aria-label", isZh() ? "当前会话推理档位" : "Conversation reasoning effort");
+      effortSelect.title = effortSelect.getAttribute("aria-label");
+      effortSelect.disabled = !!state.generating;
       for (const eff of supportedEfforts) {
         opts.push(new Option(t("effortLabel").replace("{v}", eff), eff));
       }
       effortSelect.replaceChildren(...opts);
-      effortSelect.value = state.model.effort || "";
+      effortSelect.value = state.model.sessionEffort || "";
     } else {
       effortWrap.hidden = true;
     }
@@ -2168,7 +2184,11 @@
 
     frag.append(addBtn, manageBtn, idBtn);
     pop.replaceChildren(frag);
-    positionPopover(pop, el("btn-model-trigger").getBoundingClientRect(), false);
+    const anchor = el("btn-model-trigger").getBoundingClientRect();
+    positionPopover(pop, anchor, false);
+    pop.style.top = "auto";
+    pop.style.bottom = (window.innerHeight - anchor.top + 6) + "px";
+    pop.style.maxHeight = Math.max(80, anchor.top - 16) + "px";
     pop.hidden = false;
     el("btn-model-trigger").setAttribute("aria-expanded", "true");
   }
@@ -2381,9 +2401,14 @@
     openSessionPopover();
   });
 
-  el("topbar-effort").addEventListener("change", (e) => {
+  el("composer-effort").addEventListener("change", (e) => {
     if (!state?.model?.id) return;
-    void runAction(() => client.setReasoningEffort(state.model.id, e.target.value, state.selectedId));
+    const select = e.target;
+    select.disabled = true;
+    void runAction(() => client.setReasoningEffort(state.model.id, select.value, state.selectedId)).finally(() => {
+      select.value = state.model?.sessionEffort || "";
+      select.disabled = !!state.generating;
+    });
   });
 
   el("btn-setup-configure").addEventListener("click", () => {
@@ -2852,6 +2877,80 @@
     er.textContent = error;
   }
 
+  // A manual mapping belongs to one exact endpoint and model. Only the
+  // main process interprets provider metadata and validates the wire format.
+  let previewGeneration = 0;
+  const featureLabels = { tools: ["工具", "Tools"], structuredOutput: ["JSON 输出", "JSON output"], streaming: ["流式", "Streaming"] };
+  function resetOverrides(value) {
+    const mapping = el("custom-mapping");
+    mapping.options[0].textContent = isZh() ? "自动识别" : "Automatic";
+    mapping.value = value?.mapping || "";
+    el("lbl-capabilities").textContent = isZh() ? "自定义接口能力" : "Custom endpoint capabilities";
+    mapping.setAttribute("aria-label", el("lbl-capabilities").textContent);
+    el("custom-capabilities").open = !!value;
+    el("custom-levels").replaceChildren(...["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"].map(level => {
+      const label = document.createElement("label");
+      const field = document.createElement("input");
+      field.type = "checkbox";
+      field.value = level;
+      field.checked = value?.levels.includes(level) || false;
+      label.append(field, level);
+      return label;
+    }));
+    el("custom-features").replaceChildren(...Object.entries(featureLabels).map(([key, labels]) => {
+      const label = document.createElement("label");
+      label.className = "field-label";
+      const menu = document.createElement("select");
+      menu.className = "compact-field";
+      menu.dataset.key = key;
+      menu.replaceChildren(new Option(isZh() ? "未知" : "Unknown", ""), new Option(isZh() ? "支持" : "Yes", "true"),
+        new Option(isZh() ? "不支持" : "No", "false"));
+      menu.value = String(value?.[key] ?? "");
+      label.append(labels[isZh() ? 0 : 1], menu);
+      return label;
+    }));
+  }
+
+  function readOverrides() {
+    const mapping = el("custom-mapping").value;
+    if (!mapping) return null;
+    const levels = Array.from(el("custom-levels").querySelectorAll("input:checked"), input => input.value);
+    const settings = { mapping, levels };
+    for (const menu of el("custom-features").querySelectorAll("select")) {
+      if (menu.value) settings[menu.dataset.key] = menu.value === "true";
+    }
+    return settings;
+  }
+
+  async function updateModelFields(preferred = el("modal-effort").value) {
+    const revision = ++previewGeneration;
+    const mapping = el("custom-mapping").value;
+    el("custom-levels").hidden = el("custom-features").hidden = !mapping;
+    for (const input of el("custom-levels").querySelectorAll("input")) {
+      input.parentElement.hidden = mapping === "deepseek" && !["none", "low", "high", "max"].includes(input.value);
+      if (input.parentElement.hidden) input.checked = false;
+    }
+    const select = el("modal-effort");
+    select.disabled = true;
+    const res = await client.previewModel({ id: modalProfileId, baseUrl: el("modal-base-url").value,
+      model: el("modal-model-id").value, capabilityOverride: readOverrides() });
+    if (revision !== previewGeneration) return;
+    const cap = res?.data;
+    const levels = cap?.levels || [];
+    el("custom-capabilities").hidden = cap?.provider !== "compatible";
+    select.replaceChildren(new Option(t("modalProviderDefault") + (cap?.defaultLevel ? " · " + cap.defaultLevel : ""), ""),
+      ...levels.map(level => new Option(level, level)));
+    select.disabled = !levels.length;
+    select.value = levels.includes(preferred) ? preferred : "";
+    el("modal-image-input").disabled = cap?.vision === false;
+    if (cap?.vision === false) el("modal-image-input").checked = false;
+  }
+
+  for (const id of ["modal-base-url", "modal-model-id"]) {
+    el(id).addEventListener("input", () => { resetOverrides(null); void updateModelFields(""); });
+  }
+  el("custom-capabilities").addEventListener("change", () => void updateModelFields());
+
   function populateModalProfile(profileId) {
     const profiles = state?.models || [];
     const select = el("modal-profile-select");
@@ -2872,7 +2971,8 @@
     el("modal-profile-name").value = target?.name || "";
     el("modal-base-url").value = target?.baseUrl || "";
     el("modal-model-id").value = target?.model || "";
-    el("modal-effort").value = target?.effort || "";
+    resetOverrides(target?.capabilityOverride);
+    void updateModelFields(target?.effort || "");
     el("modal-api-key").value = "";
     el("modal-api-key").placeholder = target?.hasKey ? t("modalKeySavedPlaceholder") : t("modalKeyEmptyPlaceholder");
     el("modal-key-hint").textContent = target?.hasKey ? t("modalKeySavedHint") : t("modalKeyHint");
@@ -2908,6 +3008,7 @@
       baseUrl: el("modal-base-url").value,
       model: el("modal-model-id").value,
       effort: el("modal-effort").value,
+      capabilityOverride: readOverrides(),
       apiKey: el("modal-api-key").value,
       clearKey: el("modal-clear-key").checked,
       systemPrompt: el("modal-sys-prompt").value,
@@ -2963,10 +3064,15 @@
     const sel = el("modal-discovered-select");
     sel.replaceChildren(new Option(t("modalModelId"), ""), ...list.map((m) => new Option(m, m)));
     sel.hidden = false;
+    void updateModelFields();
   });
 
   el("modal-discovered-select").addEventListener("change", (e) => {
-    if (e.target.value) el("modal-model-id").value = e.target.value;
+    if (e.target.value) {
+      el("modal-model-id").value = e.target.value;
+      resetOverrides(null);
+      void updateModelFields("");
+    }
   });
 
   el("studio-model-form").addEventListener("submit", async (e) => {

@@ -17,6 +17,7 @@ contextBridge.exposeInMainWorld("chat", {
   selectModel: (id, sessionId) => ipcRenderer.invoke("chat:select-model", { id, sessionId }),
   setReasoningEffort: (id, effort, sessionId) => ipcRenderer.invoke("chat:set-effort", { id, effort, sessionId }),
   deleteModel: value => ipcRenderer.invoke("chat:delete-model", value),
+  previewModel: value => ipcRenderer.invoke("chat:preview-model", value),
   listModels: value => ipcRenderer.invoke("chat:list-models", value),
   saveModel: model => ipcRenderer.invoke("chat:save-model", model),
   openLink: url => ipcRenderer.invoke("chat:open-link", url),

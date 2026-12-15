@@ -363,7 +363,7 @@ function createChatStudioWindow({
             (error) => ({ error: error instanceof ChatError ? error.message : (error?.message || "Studio action failed.") }),
           );
         }
-        return { state: snapshot(), data: maybePromise };
+        return channel === "preview-model" ? { data: maybePromise } : { state: snapshot(), data: maybePromise };
       } catch (error) {
         return { error: error instanceof ChatError ? error.message : (error?.message || "Studio action failed.") };
       }
@@ -423,6 +423,7 @@ function createChatStudioWindow({
     const session = chatService.send(text, {
       sessionId: selectedSessionId || chatService.getSelectedId(),
       temporary: Boolean(current?.temporary || payload?.temporary),
+      effort: payload?.effort,
       surface: "studio",
     });
     selectedSessionId = session.id;
@@ -472,6 +473,7 @@ function createChatStudioWindow({
   handle("save-model", (model) => chatService.saveModel(model));
   handle("delete-model", (payload) => chatService.deleteModel(payload));
   handle("default-model", (id) => chatService.setDefaultModel(id));
+  handle("preview-model", (input) => chatService.previewModel(input));
   handle("list-models", (input) => chatService.listModels(input));
   handle("test-model", (input) => chatService.testModel(input));
   handle("confirm-tool", (payload) => chatService.confirmTool(payload, { surface: "studio", sessionId: selectedSessionId }));

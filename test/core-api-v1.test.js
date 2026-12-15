@@ -60,12 +60,14 @@ test("Core API and Studio services share chat and confirmation state over the lo
     safeStorage: { isEncryptionAvailable: () => true, encryptString: () => Buffer.from("credential"), decryptString: () => "model-secret" },
   });
   chat.saveModel({ name: "Fixture", baseUrl: "https://fixture.test", model: "fixture", systemPrompt: "hidden system prompt",
-    apiKey: "credential", clearKey: false });
+    apiKey: "credential", clearKey: false, effort: "low",
+    capabilityOverride: { mapping: "reasoning_effort", levels: ["low", "high", "max"] } });
   const realFetch = globalThis.fetch;
   let modelCalls = 0;
   t.mock.method(globalThis, "fetch", async (url, options) => {
     if (!String(url).startsWith("https://fixture.test/")) return realFetch(url, options);
     modelCalls++;
+    if (modelCalls === 1) assert.equal(JSON.parse(options.body).reasoning_effort, "max");
     assert.equal(options.headers.Authorization, "Bearer model-secret");
     const line = text => "data: " + JSON.stringify({ choices: [{ delta: { content: text } }] }) + "\n\n";
     return new Response(new ReadableStream({
@@ -106,7 +108,13 @@ test("Core API and Studio services share chat and confirmation state over the lo
   const chatId = (await client.request("POST", "/chats", { body: { title: "Transport test" } })).data.chatId;
   assert.equal(chat.findSession(chatId).title, "Transport test");
   const messageRoute = "/chats/" + chatId + "/messages";
-  const body = { text: "Say something short." };
+  assert.deepEqual(model.supportedEfforts, ["low", "high", "max"]);
+  const chatRoute = "/chats/" + chatId;
+  await client.request("PATCH", chatRoute + "/model", { body: { profileId: model.id, effort: "high" } });
+  assert.deepEqual((await client.request("GET", chatRoute)).data.model.supportedEfforts, model.supportedEfforts);
+  await assert.rejects(client.request("POST", messageRoute, { body: { text: "invalid", effort: "xhigh" } }),
+    { code: "UNSUPPORTED_EFFORT" });
+  const body = { text: "Say something short.", effort: "max" };
   const key = "stream-acceptance-01";
   const cursor = (await client.request("GET", "/chats/" + chatId)).cursor;
   const [sent, retry] = await Promise.all([client.request("POST", messageRoute, { body, key }), client.request("POST", messageRoute, { body, key })]);
@@ -120,6 +128,8 @@ test("Core API and Studio services share chat and confirmation state over the lo
   assert.match(text, /^first/);
   assert.equal(modelCalls, 1);
   assert.equal((await client.request("GET", messageRoute)).data.items[0].text, "first reply");
+  assert.equal((await client.request("GET", chatRoute)).data.model.sessionEffort, "high");
+  assert.equal((await client.request("GET", "/models")).data.profiles[0].effort, "low");
 
   const project = { chatId, goal: "Read just the fixture", project: root, success: "Report one line", client: "codex",
     session_key: "codex:fixture", verify_paths: ["README.md"] };
