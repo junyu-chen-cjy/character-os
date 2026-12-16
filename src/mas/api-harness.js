@@ -1,4 +1,5 @@
 "use strict";
+const durable = require("./durable-execution");
 
 const { randomUUID } = require("node:crypto");
 const { digest } = require("../agent-integration/dispatch-authorization");
@@ -802,7 +803,7 @@ function createApiHarnessController({
       const claimed = mutate(runId, (run, emit, at) => {
         const task = find(run.graph.tasks, taskId);
         const target = task.harness.toolExecutions.find((e) => e.executionId === record.executionId);
-        if (run.state !== 'running' || at >= run.deadline || !target || !["planned", "retryable"].includes(target.status)) return false;
+        if (durable.held(task) || run.state !== 'running' || at >= run.deadline || !target || !["planned", "retryable"].includes(target.status)) return false;
         target.status = "dispatched";
         target.startedAt = at;
         emit("tool.dispatched", {
@@ -857,6 +858,16 @@ function createApiHarnessController({
         // Policy / scope / budget errors raised by built-in MAS commands fail the task closed
         if (record.toolId.startsWith(HARNESS_TOOL_PREFIX) && err?.code) {
           throw err;
+        }
+        if (store.get(runId).durable && !isParallelSafe(record.sideEffect) &&
+            (err?.name === "TimeoutError" || ["ETIMEDOUT","ECONNRESET","NETWORK_ERROR"].includes(err?.code))) {
+          // A timeout is not a negative receipt. Keep the durable dispatch fence.
+          mutate(runId, (run, emit) => {
+            const t = find(run.graph.tasks,taskId);
+            t.waitReason = "TOOL_OUTCOME_UNCERTAIN";
+            emit("tool.uncertain",{taskId,executionId:record.executionId,tool:record.toolId});
+          });
+          return;
         }
         outcomeStatus = "failed";
         outcomeError = err?.name === "TimeoutError" ? "TOOL_TIMEOUT" : (err?.code || "TOOL_EXECUTION_ERROR");
@@ -924,6 +935,7 @@ function createApiHarnessController({
     return mutate(runId, (run, emit, at) => {
       const task = find(run.graph.tasks, taskId);
       const harness = task.harness;
+      if (durable.park(task, emit)) return { status: "parked" };
       const doneRound = harness.pendingRound;
       if (!doneRound) return { status: "ready" };
       const roundExecs = doneRound.toolCalls.map((call) =>
@@ -1127,6 +1139,10 @@ function createApiHarnessController({
       if (snap.state !== "running") return;
       const snapTask = find(snap.graph.tasks, taskId);
       if (snapTask.state !== "running") return;
+      if (durable.held(snapTask)) {
+        mutate(runId, (run, emit) => durable.park(find(run.graph.tasks, taskId), emit));
+        return;
+      }
       const snapAgent = find(snap.agents, snapTask.agentId);
       const snapSpec = assignment.role(snap, snapAgent);
       const snapDef = find(snap.definitions, snapAgent.definitionId);
@@ -1471,6 +1487,16 @@ function createApiHarnessController({
             apiRun: errApiRun,
             reportedModel: errApiRun?.reportedModel ?? null,
           });
+          // First-turn rejections without progress remain under the original
+          // admission policy. Later rounds stay on this exact Harness instance.
+          const quotaWait = durable.quota.has(failureCode) && modelErr.rejectedBeforeStream &&
+            (t.harness.round > 0 || run.graph.tasks.length > 1) && !t.quotaRetry;
+          if (run.durable && (quotaWait || durable.network.has(failureCode) || durable.held(t))) {
+            if (quotaWait) t.quotaRetry = true;
+            t.waitReason = failureCode;
+            durable.park(t, emit);
+            return;
+          }
           onSettled(run, t, { apiRun: errApiRun, usage: tokens }, failureCode, emit, at, { alreadySettledAttempt: true });
         });
         return;
@@ -1506,6 +1532,7 @@ function createApiHarnessController({
           budgetFailure = "PROVIDER_BUDGET_OVERRUN";
         }
 
+        delete t.quotaRetry;
         t.harness.round = nextRound;
         t.harness.inFlightAttemptId = null;
         t.harness.inFlightRound = null;
@@ -1811,6 +1838,12 @@ function createApiHarnessController({
     };
 
     for (const ht of harnessTasks) {
+      if (snap.durable && (ht.stop || ht.holds?.length || ht.waitReason)) continue;
+      if (ht.state === "pending" && ht.harness.toolExecutions.some(e => e.status === "dispatched")) {
+        const rec = await recoverTaskIfNeeded(runId,ht.id);
+        if (rec.blocked) report.blockedTasks.push({taskId:ht.id,reason:rec.reason});
+        continue;
+      }
       if (["running", "failed"].includes(ht.state) && (
         ht.state === "running"
         || ["NETWORK_ERROR", "STREAM_INTERRUPTED", "MODEL_PROVIDER_FAULT", "CALL_TIMEOUT", "UNCERTAIN_ATTEMPT"].includes(ht.failure)

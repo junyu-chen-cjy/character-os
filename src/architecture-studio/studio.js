@@ -344,10 +344,21 @@
       if (!api && r.driver==="programmable" && r.provider==="codex" && !program) actions+=note(t("scopeHint"));
     } else if (actor) {
       actions=note(t("instance")+" · "+actor.id)+note(task?.nativeReason || task?.failure || task?.state);
+      const execution = data.execution;
+      if (!readOnly() && execution && !execution.paused && !execution.cancelled && !session && task?.harness) {
+        const scope = (key,id) => {
+          const paused = execution.scopes.some(s => s.holds.includes(id));
+          const action = paused ? "resume" : "pause";
+          return row(note(t(key)),b(key,t(action),action+"|"+id,"btn sm","",paused && data.busy ? "disabled" : ""),
+            b(key,t("cancel"),"cancel|"+id,"btn sm"));
+        };
+        const open = execution.scopes.filter(s=>s.agentId===actor.id && !s.stop);
+        if (open.length) actions+=scope("roleScope",actor.id)+open.map(s=>note(s.taskId.slice(0,8))+scope("branchScope",s.taskId)).join("");
+      }
       if (session?.sessionId) {
         actions+=note(t("session")+" · "+session.sessionId);
         const canSend = data.waiting?.agentId===actor.id || (task.nativeStage==="started" && !task.program.providerTerminal);
-        if (canSend && !readOnly() && data.busy) actions+=`<textarea id="guide" data-target="${r.id}" rows="3" maxlength="600" placeholder="${t("waiting")}"></textarea>`+
+        if (canSend && !readOnly() && data.busy && !execution?.stopping && !execution?.cancelled) actions+=`<textarea id="guide" data-target="${r.id}" rows="3" maxlength="600" placeholder="${t("waiting")}"></textarea>`+
           row(b("send",t("send"),"","btn primary"),b("interrupt",t("interrupt")));
         actions+=details(t("receipt"),session);
       }
@@ -377,11 +388,24 @@
       for (const result of run.results) body+=`<div class="live-msg">${esc(result.verification)} · ${esc(result.body)}</div>`;
       if (state.dock==="dock.replay") body=note(t("history"))+run.events.map(e=>details(date(e.at)+" · "+e.type,e)).join("");
       else body+=details(t("details"),{usage:run.usage,budget:run.budget,resources:run.resourceLedger,tasks:run.tasks});
-      if (!readOnly() && !run.nativeSessions.length && ["running","paused"].includes(run.state)) {
+      const e = data.execution;
+      if (e) {
+        const display = resourceDisplay.format(data.scheduling,CO.lang);
+        const auto = data.scheduling.jobs.find(j => j.runId===run.runId)?.execution?.auto;
+        body=display.lifecycle({...e,auto}).map(note).join("")+body;
+        controls=help("hResume");
+        if (!readOnly() && (!["cancelled","completed","timed-out","failed","budget-exhausted"].includes(run.state) || e.retryable)) {
+          if (e.pending && !data.busy) controls+=b("recover",t("reconcile"));
+          const manual = e.paused || e.retryable || e.exit || e.uncertain || ["network-interrupted","external-stopped"].includes(e.state);
+          if (!e.cancelled && !e.pending && manual && !data.busy) controls+=b("control",t("resume"),"resume");
+          else if (!manual && !e.stopping && !e.cancelled && !data.waiting) controls+=b("control",t("pause"),"pause");
+          if (!e.cancelled && !e.retryable) controls+=b("control",t("cancel"),"cancel");
+        }
+      } else if (!readOnly() && !run.nativeSessions.length && ["running","paused"].includes(run.state)) {
         const action = run.state==="paused"?"resume":"pause";
         controls=b("control",t(action),action)+b("control",t("cancel"),"cancel");
       }
-      if (!readOnly() && !data.busy && ["running","queued"].includes(run.state) &&
+      if (!e && !readOnly() && !data.busy && ["running","queued"].includes(run.state) &&
         !run.tasks.some(task=>task.state==="awaiting-approval")) controls+=b("recover",t("recover"));
     }
     return `<div class="dock" data-open="${state.open}"><div class="dock-bar">${segment("dock",["dock.comms","dock.replay"],state.dock)}
@@ -394,7 +418,7 @@
       case "close": return sheet.close();
       case "tutorial": return call("tutorial",{lang:CO.lang});
       case "chat": return call("chat");
-      case "help": return modal(t("help"),[...new Set([arg,"hLayer","hMode","hDriver","hRole","hTools","hGraph"].filter(Boolean))].map(k=>note(t(k))).join(""));
+      case "help": return modal(t("help"),[...new Set([arg,"hResume","hLayer","hMode","hDriver","hRole","hTools","hGraph"].filter(Boolean))].map(k=>note(t(k))).join(""));
       case "theme": {
         const nextTheme = document.documentElement.dataset.theme==="dark"?"light":"dark";
         localStorage.setItem("as-theme", nextTheme);
@@ -464,10 +488,17 @@
         state.view="nav.canvas";
         return preview({action:"pull",source:arg||r.id,target:name==="update"?r.id:undefined});
       case "start":return startDialog(arg);
-      case "control":await call("control",{runId:run.runId,action:arg});return refresh();
-      case "recover":return modal(t("recover"),note(t("recovery")),async()=>{
+      case "control":case "roleScope":case "branchScope": {
+        const [action,id]=arg.split("|");
+        const target=name==="roleScope"?{agentId:id}:name==="branchScope"?{taskId:id}:{};
+        const apply=async()=>{
+          await call("control",{runId:run.runId,action,...target});sheet.close();await refresh();
+        };
+        return action==="resume"?modal(t("resume"),note(t("continueHelp")),apply,"resume"):apply();
+      }
+      case "recover":return modal(t(data.execution?.pending?"reconcile":"recover"),note(t(data.execution?.pending?"hResume":"recovery")),async()=>{
         await call("recover",{runId:run.runId,confirm:true});sheet.close();await refresh();
-      },"recover");
+      },data.execution?.pending?"reconcile":"recover");
       case "approve":case "reject":
         await call("approve",{...scope(),taskId:run.tasks.find(x=>x.recipient===scope().agentId).taskId,executionId:arg,approved:name==="approve"});
         return refresh();

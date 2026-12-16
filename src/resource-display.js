@@ -3,6 +3,16 @@
 // Text-only projection shared by the two sandboxed renderers.
 (() => {
   const strings = {
+    "stop-requested":["Stop requested · awaiting confirmation","已请求停止，等待确认"],
+    "external-running":["External agent running","外部执行中"], "external-stopped":["External execution stopped","外部执行已停止"],
+    "external-unknown":["External state unknown · no resend","外部状态未知，禁止重发"],
+    "partial-pause":["Role or branch paused","角色或分支已暂停"], "network-interrupted":["Connection interrupted","网络中断"],
+    "process-crash":["Unclean exit · checkpoint available","异常退出，已保留检查点"], "app-exit":["App closed · checkpoint available","应用退出，已保留检查点"],
+    "tool-unknown":["Tool receipt unresolved","工具回执待核对"], recovering:["Recovering","恢复中"],
+    PROVIDER_INTERRUPTED:["Provider confirmed interruption","服务商已确认中断"],
+    NO_TERMINAL_RECEIPT:["No final receipt","尚无终态回执"], USER_PAUSE:["User pause","用户暂停"],
+    saved:["Last checkpoint","最近保存"], restored:["Recovery result","恢复结果"],
+    autoResume:["Automatic wake enabled","可自动唤醒"], manualResume:["Manual resume only","需手动恢复"],
     title: ["Resource schedule","资源调度"], provider: ["Provider slots","服务并发占用"],
     observed: ["Observed","实测"], unknown: ["Unknown","未知"], estimate: ["Estimated","估算"],
     error: ["Provider error","服务错误"], reset: ["Expected reset","预计恢复"],
@@ -39,6 +49,17 @@
       const name = models.length ? "API · " + models.join(", ") : t(r.pool);
       return [name, t(r.source), r.remaining == null ? "" : Number(r.remaining.toFixed(2))+"%", t(r.reason)].filter(Boolean).join(" · ") + eta(r.resetAt);
     });
+    const lifecycle = e => {
+      if (!e) return [];
+      const date = at => new Date(at).toLocaleString(zh ? "zh-CN" : "en");
+      return [[...new Set([t(e.state),t(e.external),t(e.exit),t(e.reason)])].filter(Boolean).join(" · "),
+        t("saved")+" "+date(e.savedAt)+" · "+e.completed+"/"+e.total,
+        e.sessionId && [e.sessionId,e.turnId].filter(Boolean).join(" / "),
+        e.auto ? t("autoResume") : !e.cancelled && !e.pending && (e.paused || e.exit || e.retryable ||
+          ["external-stopped","network-interrupted","partial-pause"].includes(e.state)) && t("manualResume"),
+        e.recovery && t("restored")+" · "+date(e.recovery.at)+" · "+t(e.recovery.reason || e.recovery.state),
+      ].filter(Boolean);
+    };
     const jobs = data.jobs.map(j => {
       const d = j.decision || {}, policy = j.policy;
       const list = d.candidates || [];
@@ -48,7 +69,7 @@
       const original = list.find(r => r.id === j.role);
       const proposal = list.find(r => r.id === d.recommendation);
       return [j.name+" · "+(j.runId || j.id).slice(0,8)+" · "+t(j.state)+" · "+t(j.reason)+eta(d.resetAt),
-        original && binding(original),
+        ...lifecycle(j.execution), original && binding(original),
         selected.length && t("selected")+" · "+selected.map(binding).join(", "),
         j.interruption && t(j.interruption.reason)+eta(j.interruption.resetAt),
         t("alternatives")+" · "+(other.map(binding).join(", ") || t("none")),
@@ -59,7 +80,7 @@
     });
     const providers = [...new Set(["codex", "antigravity", ...Object.keys(data.occupancy), ...data.profiles.map(r => r.provider).filter(Boolean)])];
     const slots = providers.map(k => k+" "+(data.occupancy[k] || 0)+"/"+(data.limits[k] ?? data.limits.api));
-    return { title: t("title"), pools, jobs, slots: slots.length ? t("provider")+" · "+slots.join(" · ") : "", binding, t };
+    return { title: t("title"), pools, jobs, lifecycle, slots: slots.length ? t("provider")+" · "+slots.join(" · ") : "", binding, t };
   }
   globalThis.resourceDisplay = { format };
 })();

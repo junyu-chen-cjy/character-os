@@ -1,5 +1,14 @@
 # Character OS · 开发交接
 
+## Phase 9.3 · 持久执行与原会话接续
+
+2026-12-16，从 `c5d00740` 接续，分支 `feature/character-mas-runtime-v1`。详见 [原任务暂停与接续](docs/project/mas-runtime-phase-9-3.md)。
+
+- Architecture 运行底栏管理项目暂停、继续、取消与回执核对，检查器支持 API 角色和任务分支控制。Workspace → 额度 → 资源调度查看最近检查点、会话、外部真实状态和唤醒条件。
+- 复用 MAS SQLite、API Harness 和 Phase 9.2 调度器。停止请求不释放未确认的外部占用。用户暂停压过自动唤醒，取消后不自启。仅明确额度等待可自动恢复原任务，网络及崩溃后的 API 继续需确认。无副作用回执时先核对，禁止盲重发。
+- 真实 Codex 订阅在独立项目完成原线程中断、重开数据库、预检失败后安全重试及增量接续。新回合正确返回 `BIRCH 87`。含初次调试共三次低档订阅派发。68 项定向测试与隔离 Electron 验收通过。额度耗尽、未知回执及外部活跃重连使用受控注入。未新增付费 API 调用。
+- 正式 Mac App 已沿用原签名部署。主程序及四个 Helper 校验通过，12 个运行文件与工作区一致，模型配置摘要未变，历史文件存在，服务 HTTP 200。未开启 Phase 9.4。
+
 ## Phase 9.2 · 额度感知与资源调度
 
 2026-12-16，从 `a3782004` 接续，分支 `feature/character-mas-runtime-v1`。详见 [调度架构与验收](docs/project/mas-runtime-phase-9-2.md)。

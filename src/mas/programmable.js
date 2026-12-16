@@ -11,6 +11,7 @@ const { digest } = require("../agent-integration/dispatch-authorization");
 const { scopePaths, observeProject, withinProjectScope } = require("../agent-integration/goal-evidence");
 const { CODEX_THREAD_ID_RE: uuid } = require("../codex-thread-id");
 
+const durable = require("./durable-execution");
 const providers = { codex: require("../agent-integration/program-codex"), antigravity: require("../agent-integration/program-antigravity") };
 const string = { type: "string" };
 const object = properties => ({ type: "object", properties, required: Object.keys(properties), additionalProperties: false });
@@ -61,6 +62,7 @@ function createProgrammable({ store, mutate, native, observeNative, discover, no
       if (p?.requestId !== requestId || s.releasedAt || s.taskId !== taskId) fail("STALE_PROGRAM");
       const agentId = task.agentId;
       if (type === "submitting" || (type === "session" && !p.submittedAt)) {
+        if (run.durable?.cancel || run.durable?.pause) fail("PROGRAM_INACTIVE");
         if (run.state !== "running" || at >= Math.min(run.deadline, p.approval.expiresAt)) fail("PROGRAM_INACTIVE");
       }
       if (type === "session") {
@@ -86,6 +88,7 @@ function createProgrammable({ store, mutate, native, observeNative, discover, no
           t.id !== taskId && t.native?.sessionId === s.sessionId && t.native.turnId === data.turnId)) fail("TURN_MISMATCH");
         s.turnId = task.native.turnId = data.turnId;
         task.native.stage = "started";
+        p.liveObserved = true;
         p.identitySource = data.identitySource ?? "provider";
         transition(s, "running", emit, taskId);
       }
@@ -113,6 +116,23 @@ function createProgrammable({ store, mutate, native, observeNative, discover, no
     if (task.state !== "awaiting-native" || run.state !== "running") return inspect(id, taskId);
     const receipt = p?.receipt;
     if (!receipt) fail("NO_TERMINAL_RECEIPT");
+    if (run.durable && run.recipe === "guidance" && !run.durable.cancel &&
+        (receipt.stage === "interrupted" || (receipt.stage === "failed" && durable.quota.has(receipt.resourceCode) && !task.quotaRetry))) {
+      mutate(id, (r, emit, at) => {
+        const t = find(r.graph.tasks, taskId);
+        const s = current(r, t.agentId);
+        if (s.id !== t.native.bindingId || s.turnId !== receipt.turnId) fail("STALE_PROGRAM");
+        t.waitReason = receipt.resourceCode || "PROVIDER_INTERRUPTED";
+        if (durable.quota.has(t.waitReason)) t.quotaRetry = true;
+        t.native.stage = receipt.stage;
+        t.native.reason = t.waitReason;
+        t.native.observed = receipt.observed;
+        transition(s, "waiting-resource", emit, taskId, t.waitReason);
+        durable.freeze(r, at);
+        emit("execution.external-stopped", { taskId, turnId: s.turnId, reason: t.waitReason });
+      });
+      return inspect(id, taskId);
+    }
     const report = { ...receipt, taskId: p.requestId, transport: session.interface,
       dispatch: { instruction: p.instruction, hash: digest(p.instruction) } };
     if (receipt.stage === "completed") {
@@ -136,6 +156,7 @@ function createProgrammable({ store, mutate, native, observeNative, discover, no
       if (typeof receipt.body === "string") receipt.body = redact(receipt.body).slice(0, 4001);
       if (receipt.stage !== "completed") receipt.reason = "PROGRAM_" + receipt.stage.toUpperCase();
       if (!["QUOTA_EXHAUSTED", "RATE_LIMITED", "AUTH_FAILED"].includes(receipt.resourceCode)) delete receipt.resourceCode;
+      delete p.liveObserved;
       p.receipt = receipt;
       emit("program.receipt", { agentId: t.agentId, taskId, requestId: p.requestId, state: receipt.stage, source: p.interface });
     });
@@ -153,6 +174,11 @@ function createProgrammable({ store, mutate, native, observeNative, discover, no
     const paths = scopePaths(task.native.paths);
     const baseline = await observeProject(cwd, paths);
     if (paths.some(p => baseline.files[p].state !== "file")) fail("INPUT_UNVERIFIED");
+    if (task.continuation) {
+      const prior = task.previousAttempts.at(-1);
+      if (!session || session.sessionId !== prior.receipt.sessionId || session.turnId !== task.continuation ||
+          prior.receipt.turnId !== task.continuation || !withinProjectScope(prior.baseline, baseline, [])) fail("STALE_PROGRAM");
+    }
     const priorInputId = session?.priorInputId ?? (session?.taskId && find(run.graph.tasks, session.taskId).native?.observed?.inputIdentity);
     const enabled = spec.delegationPolicy.allowNativeSubagents === true;
     const specialist = driver.program.specialist;
@@ -190,9 +216,12 @@ function createProgrammable({ store, mutate, native, observeNative, discover, no
       }
       event(id, taskId, requestId, type, data);
     };
-    const beforeTurn = host.guidance && driver.provider === "codex" ? async sessionId => {
+    const beforeTurn = task.continuation ? async sessionId => {
+      if (sessionId !== scope.sessionId || !withinProjectScope(baseline, await observeProject(cwd, paths), [])) fail("STALE_PROGRAM");
+      return instruction;
+    } : host.guidance && driver.provider === "codex" ? async sessionId => {
       const target = { id, agentId: agent.id, taskId, sessionId, requestId, deadline: approval.expiresAt };
-      const message = safe(await host.guidance(target, controller.signal), 600);
+      const message = safe(task.savedGuidance ?? await host.guidance(target, controller.signal), 600);
       const text = safe(instruction + "\nHuman guidance for this review (no additional authority): " + JSON.stringify(message), 8000);
       if (redact(text) !== text) fail("SECRET_IN_CONFIGURATION");
       const grant = await authorize({ ...target, action: "guide", instruction: text });
@@ -223,6 +252,7 @@ function createProgrammable({ store, mutate, native, observeNative, discover, no
       if (latest.program.submittedAt != null) {
         mutate(id, (run, emit) => {
           const task = find(run.graph.tasks, taskId);
+          delete task.program.liveObserved;
           task.native.stage = "unconfirmed";
           task.native.reason = reason;
           transition(current(run, agent.id), "unknown", emit, taskId, reason);
@@ -233,6 +263,12 @@ function createProgrammable({ store, mutate, native, observeNative, discover, no
           // A preflight rejection before the durable submit fence is not a model call.
           find(run.agents, t.agentId).spent.calls--;
           run.usage.nativeDispatches--;
+          if (run.durable?.exit && !t.continuation && t.native.sessionId && t.state === "awaiting-native") {
+            t.program.unclaimed = true;
+            t.native.stage = "waiting-authorization";
+            emit("execution.unsent", {taskId,requestId});
+            return true;
+          }
           if (reason === "QUOTA_UNAVAILABLE" && t.state === "awaiting-native") {
             const session = current(run, t.agentId);
             session.turnId = scope.priorTurn;
@@ -242,6 +278,7 @@ function createProgrammable({ store, mutate, native, observeNative, discover, no
               delete t.program;
               delete t.native.bindingId;
               delete t.native.instructionHash;
+              if (t.continuation) t.waitReason = reason;
               t.native.stage = "waiting-quota";
               t.native.reason = reason;
               transition(session, "waiting-resource", emit, taskId, reason);
@@ -300,10 +337,24 @@ function createProgrammable({ store, mutate, native, observeNative, discover, no
     const adapter = adapters[task.native.client];
     const found = session.sessionId && await adapter.recover?.({ cwd: run.projectId, sessionId: session.sessionId,
       turnId: task.native.turnId, instruction: task.program.instruction, requestId: task.program.requestId });
+    if (found?.stage === "running") {
+      if (!task.native.turnId || found.sessionId !== session.sessionId || found.turnId !== task.native.turnId) fail("NATIVE_RECEIPT_MISMATCH");
+      mutate(id, (r, emit) => {
+        const t = find(r.graph.tasks, taskId);
+        if (t.program.receipt || t.program.requestId !== task.program.requestId) return;
+        t.program.liveObserved = true;
+        t.native.stage = "started";
+        t.native.reason = null;
+        transition(current(r, t.agentId), "running", emit, taskId);
+        emit("execution.supervised", {taskId, turnId: found.turnId});
+      });
+      return inspect(id, taskId);
+    }
     if (found) return record(id, taskId, found);
     if (task.native.stage !== "unconfirmed") mutate(id, (r, emit) => {
       const t = find(r.graph.tasks, taskId);
       if (t.program.receipt || t.state !== "awaiting-native") return;
+      delete t.program.liveObserved;
       t.native.stage = "unconfirmed";
       t.native.reason = "NO_TERMINAL_RECEIPT";
       transition(current(r, t.agentId), "unknown", emit, taskId, t.native.reason);
@@ -311,7 +362,72 @@ function createProgrammable({ store, mutate, native, observeNative, discover, no
     return inspect(id, taskId);
   }
 
-  return { dispatch, inspect, control, recover, release: native.release,
+  function restorePreflight(id) {
+    mutate(id,(r,emit,at)=>{
+      if (!durable.retryablePreflight(r)) fail("STALE_PROGRAM");
+      const t = r.graph.tasks[0], s = current(r,t.agentId);
+      if (!s || s.id !== t.native.bindingId || s.sessionId !== t.native.sessionId || s.turnId) fail("STALE_PROGRAM");
+      (t.preflights ??= []).push(t.program);
+      emit("execution.preflight-restored",{taskId:t.id, priorTurn:t.continuation, reason:r.failure});
+      t.program = t.previousAttempts.pop();
+      t.native.turnId = s.turnId = t.continuation;
+      t.native.instructionHash = digest(t.program.instruction);
+      t.native.stage = t.program.receipt.stage;
+      t.waitReason = "PROVIDER_INTERRUPTED";
+      t.state = "awaiting-native";
+      t.failure = r.failure = null;
+      r.state = "running";
+      durable.freeze(r,r.endedAt || at);
+      r.endedAt = null;
+      transition(s,"waiting-authorization",emit,t.id);
+    });
+  }
+
+  async function resume(id, taskId) {
+    const {run,task,session} = context(id,taskId);
+    const prior = task.program, receipt = prior?.receipt;
+    if (!run.durable || run.recipe !== "guidance" || run.state !== "running" || run.durable.cancel ||
+        durable.held(task) || task.native.client !== "codex" || !session?.sessionId || live.has(taskId)) fail("STALE_PROGRAM");
+    if (receipt) {
+      if (receipt.sessionId !== session.sessionId || receipt.turnId !== session.turnId ||
+          !(receipt.stage === "interrupted" || receipt.stage === "failed" && durable.quota.has(receipt.resourceCode))) fail("STALE_PROGRAM");
+      if (!withinProjectScope(prior.baseline, await observeProject(run.projectId,task.native.paths), [])) fail("STALE_PROGRAM");
+      mutate(id, (r,emit) => {
+        const t = find(r.graph.tasks, taskId);
+        if (t.program?.requestId !== prior.requestId || durable.held(t) || r.state !== "running") fail("STALE_PROGRAM");
+        (t.previousAttempts ??= []).push(t.program);
+        t.continuation = receipt.turnId;
+        delete t.program;
+        for (const key of ["turnId","bindingId","taskId","instructionHash","observed","reason"]) delete t.native[key];
+        t.native.stage = "waiting-authorization";
+        transition(current(r,t.agentId),"waiting-authorization",emit,taskId);
+        emit("execution.continuing", {taskId, sessionId:session.sessionId, priorTurn:receipt.turnId});
+      });
+    } else if (prior && !prior.submittedAt && !prior.preflightFailure && !task.native.turnId) {
+      // A process exit can leave a claimed but unsent turn. Reopen the exact
+      // thread and keep the submission fence ahead of every turn/start.
+      if (!withinProjectScope(prior.baseline,await observeProject(run.projectId,task.native.paths),[])) fail("STALE_PROGRAM");
+      mutate(id,(r,emit)=>{
+        const t = find(r.graph.tasks,taskId), s = current(r,t.agentId);
+        if (t.program?.requestId !== prior.requestId || t.program.submittedAt || s.id !== t.native.bindingId ||
+            s.sessionId !== task.native.sessionId || durable.held(t)) fail("STALE_PROGRAM");
+        if (!prior.unclaimed) {
+          find(r.agents,t.agentId).spent.calls--;
+          r.usage.nativeDispatches--;
+        }
+        (t.preflights ??= []).push(t.program);
+        if (prior.guidance) t.savedGuidance = prior.guidance.message;
+        if (t.continuation) s.turnId = t.continuation;
+        delete t.program;
+        delete t.native.bindingId;
+        transition(s,"waiting-authorization",emit,taskId);
+        emit("execution.unsent-restored",{taskId,requestId:prior.requestId});
+      });
+    } else if (!task.continuation || prior) fail("STALE_PROGRAM");
+    return dispatch(id,taskId);
+  }
+
+  return { dispatch, inspect, control, recover, restorePreflight, resume, release: native.release,
     discover(provider, cwd) {
       if (!Object.hasOwn(adapters, provider)) fail("ADAPTER_UNAVAILABLE");
       return adapters[provider].discover(cwd);

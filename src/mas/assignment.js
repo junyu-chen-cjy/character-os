@@ -242,6 +242,10 @@ function context(run, task, agent, definition, input, registry) {
 }
 
 function nativeInstruction(run, task) {
+  if (task.continuation && run.durable && run.recipe === "guidance") {
+    return JSON.stringify({ protocol: "mas.v1", taskId: task.id, priorTurn: task.continuation,
+      resume: "Continue the unfinished review in this thread. Use the earlier goal and human guidance. No tools, edits or new authority. Return only the remaining judgment with this taskId, empty messages and null request." });
+  }
   const agent = find(run.agents, task.agentId);
   const spec = role(run, agent);
   if (!spec) return task.input;

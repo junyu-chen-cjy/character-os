@@ -16,6 +16,7 @@ const {
 } = require("./domain");
 
 const TIMEOUT = "CALL_TIMEOUT";
+const durable = require("./durable-execution");
 const WAITING_TASKS = new Set(["pending", "running", "awaiting-native", "awaiting-subtasks", "awaiting-approval"]);
 const GRAPH_CHANGES = new Set(["task.created", "task.replanned", "task.replaced", "task.reassigned"]);
 const TOPOLOGY_CHANGES = new Set(["agent.created", "topology.link", "topology.unlink", "agent.reclaimed"]);
@@ -427,6 +428,7 @@ function createMasRuntime({
 
   function reconcile(run, emit, at) {
     if (TERMINAL.has(run.state)) return;
+    if (run.durable?.frozenAt != null) return;
     if (at >= run.deadline) {
       finishRun(run, "timed-out", "RUN_TIMEOUT", emit, at);
       return;
@@ -487,6 +489,7 @@ function createMasRuntime({
       }
     }
     if (run.state !== "paused" && !tasks.some(task => WAITING_TASKS.has(task.state))) {
+      if (run.durable?.cancel) return finishRun(run, "cancelled", "CANCELLED", emit, at);
       const required = tasks.filter(task => task.required !== false && !task.supersededBy);
       const reason = required.find(task => task.state === "failed")?.failure
         ?? required.find(task => task.state === "blocked")?.failure
@@ -572,12 +575,12 @@ function createMasRuntime({
   function claimNext(id) {
     return mutate(id, (run, emit, at) => {
       reconcile(run, emit, at);
-      if (run.state !== "running") return null;
+      if (run.state !== "running" || run.durable?.frozenAt != null) return null;
       const tasks = run.graph.tasks;
       const concurrent = tasks.filter(assignment.occupying).length;
       if (concurrent >= run.budget.concurrency) return null;
       const eligible = tasks.filter(task => {
-        if (task.state !== "pending" || tasks.some(other => other.agentId === task.agentId && ["running", "awaiting-native"].includes(other.state))) return false;
+        if (task.state !== "pending" || durable.held(task) || tasks.some(other => other.agentId === task.agentId && ["running", "awaiting-native"].includes(other.state))) return false;
         return task.dependsOn.every(dep => {
           const predecessor = find(tasks, dep);
           return task.waitForSettlement ? !WAITING_TASKS.has(predecessor.state) : predecessor.state === "completed";
@@ -923,6 +926,38 @@ function createMasRuntime({
     if (action === "pause" || action === "cancel") abortWork(id);
   }
 
+  function checkpointControl(id, action, scope) {
+    mutate(id, (run, emit, at) => {
+      durable.control(run, emit, at, action, scope);
+      if (run.durable.cancel && !run.graph.tasks.some(t => durable.unresolved(t) || t.state === "running")) {
+        finishRun(run, "cancelled", "CANCELLED", emit, at);
+      } else if (action === "resume") emit("execution.recovering", { scope });
+    });
+  }
+
+  function checkpointBoundary(id) {
+    mutate(id, (run, emit, at) => {
+      const d = run.durable;
+      if (!d) return;
+      const open = run.graph.tasks.filter(durable.unfinished);
+      if (d.recovering) {
+        delete d.recovering;
+        d.recovery = { at, state: run.state, reason: d.error || run.failure || open.find(t => t.waitReason)?.waitReason };
+        emit("execution.reconciled", d.recovery);
+      }
+      if (TERMINAL.has(run.state) || open.some(durable.unresolved)) return;
+      if (d.cancel) return finishRun(run, "cancelled", "CANCELLED", emit, at);
+      if (!open.length && !d.pause) {
+        durable.thaw(run,at);
+        reconcile(run,emit,at);
+      } else if (open.length && open.every(durable.held)) {
+        durable.freeze(run, at);
+        if (d.pause) run.state = "paused";
+        emit("execution.parked", { reason: d.pause ? "USER_PAUSE" : open[0].waitReason || "SCOPE_PAUSE" });
+      }
+    });
+  }
+
   function reclaim(id, agentId) {
     mutate(id, (run, emit) => {
       const agent = find(run.agents, agentId);
@@ -1164,7 +1199,7 @@ function createMasRuntime({
   });
   return {
     architecture: architectureSvc,
-    registerDefinition, create, drive, control, reclaim, prepareExecutionApproval, exportTrace, close,
+    registerDefinition, create, drive, control, checkpointControl, checkpointBoundary, reclaim, prepareExecutionApproval, exportTrace, close,
     approveToolCall: harnessController.approveToolCall,
     recoverHarness: harnessController.recoverRun,
     native: { ...native, reserve: (id, agentId, op) => native.reserve(id, agentId, op),

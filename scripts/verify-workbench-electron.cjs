@@ -26,15 +26,25 @@ async function check() {
   const deps = { app, BrowserWindow, nativeTheme, screen, ipcMain, getLang, isAppQuitting: () => false };
   const chatService = require("../src/chat-service").createChatService({ app, getLang });
   const chat = require("../src/chat-studio-window").createChatStudioWindow({ ...deps, chatService });
+  let available=false, fixtureCalls=0;
+  const hold=Promise.withResolvers();
   const profileFixture = { profileId: "local", name: "Fixture", model: "controlled", identity:"controlled",
     provider:"fixture", endpointOrigin:"https://fixture.invalid", supportedEfforts:[], capabilities:{tools:true} };
   const architecture = require("../src/architecture-window").createArchitectureWindow({
     ...deps, dialog, catalog: () => ({
       listProfiles: () => [profileFixture], resolveRoleBinding: () => profileFixture,
-      model: () => errors.push("Unexpected model call"),
+      defaultSelection:profileFixture, capabilitiesFor:()=>profileFixture.capabilities,
+      model: async () => {
+        if(!available) errors.push("Unexpected model call");
+        if (++fixtureCalls===1) {
+          await hold.promise;
+          return {content:"",toolCalls:[{id:"once",name:"text_digest",arguments:'{"text":"checkpoint"}'}]};
+        }
+        return {content:"Durable UI result"};
+      },
     }),
     scheduling: { interval: 0, observations: () => [
-      { pool: require("../src/mas/resource-scheduler").apiPool(profileFixture), minutes: 300, at: Date.now(), remaining: 0 },
+      { pool: require("../src/mas/resource-scheduler").apiPool(profileFixture), minutes: 300, at: Date.now(), remaining: available?90:0 },
       { pool: "antigravity-gemini", minutes: 300, at: Date.now(), remaining: 0, resetAt: Date.now() + 60000 },
     ] },
   });
@@ -178,6 +188,26 @@ async function check() {
         await delay(160);
       }
       assert.equal(architecture.resourceReport().jobs[0].state,"cancelled");
+      available=true;
+      await js(wc, `{
+        document.querySelector("[data-action=start][data-arg=api]").click();
+        const form = document.querySelector("dialog form");
+        form.elements.goal.value="Controlled checkpoint";
+        form.requestSubmit();
+      }`);
+      await delay(340);
+      assert.equal(fixtureCalls,1);
+      await js(wc,'document.querySelector("[data-action=control][data-arg=pause]").click()');
+      await delay(180);
+      hold.resolve();
+      await delay(1300);
+      assert.equal(architecture.resourceReport().jobs[0].execution.state,"user-paused");
+      assert.ok(await js(wc,'document.body.innerText.includes("最近保存")'));
+      await js(wc,'document.querySelector("[data-action=control][data-arg=resume]").click();document.querySelector("dialog form").requestSubmit()');
+      await delay(1300);
+      assert.equal(architecture.resourceReport().jobs[0].execution.state,"completed");
+      assert.equal(fixtureCalls,2);
+      assert.ok(await js(wc,'document.body.innerText.includes("Durable UI result")'));
     }
     if (id === "chat") assert.equal(await js(wc, 'getComputedStyle(document.querySelector(".sidebar-footer")).display'), "none");
     if (id === "chat") await js(wc, `{

@@ -158,7 +158,7 @@ async function execute(ctx) {
     const res = await client.call(method, params);
     if (res.cwd !== cwd || res.thread.cwd !== cwd || res.model !== driver.model || res.modelProvider !== "openai"
         || res.reasoningEffort !== driver.effort || res.approvalPolicy !== "never" || res.sandbox?.type !== "readOnly"
-        || res.sandbox.networkAccess || (sessionId && (res.thread.id !== sessionId || res.thread.turns?.at(-1)?.id !== ctx.priorTurn))) {
+        || res.sandbox.networkAccess || (sessionId && (res.thread.id !== sessionId || !Array.isArray(res.thread.turns) || (res.thread.turns.at(-1)?.id ?? null) !== ctx.priorTurn))) {
       throw error("EFFECTIVE_CONFIG_MISMATCH");
     }
     threadId = res.thread.id;
@@ -227,10 +227,13 @@ async function recover({ cwd, sessionId, turnId, instruction }) {
   if (result?.thread?.id !== sessionId || result.thread.cwd !== cwd) return null;
   const turns = await readCodexTurns(sessionId, 8, { observeExecution: true });
   const turn = turns.find(t => t.turnId === turnId && t.prompt === instruction);
-  if (!turn || !["completed", "failed", "interrupted"].includes(turn.status) || !turn.completedAt) return null;
+  if (turn && ["inProgress","running"].includes(turn.status) && !turn.completedAt) return { sessionId, turnId, stage:"running" };
+  if (!turn || !["completed", "failed", "interrupted","quota_exhausted"].includes(turn.status) || !turn.completedAt) return null;
+  const stage = turn.status === "quota_exhausted" ? "failed" : turn.status;
   const activity = await observeCodexActivity(sessionId, turnId).catch(() => null);
-  return { sessionId, turnId, stage: turn.status, body: turn.answer, children: activity?.children ?? [],
-    observed: { completion: turn.status, model: turn.model, effort: turn.effort, usage: turn.usage,
+  return { sessionId, turnId, stage, body: turn.answer, children: activity?.children ?? [],
+    ...(turn.status === "quota_exhausted" ? {resourceCode:"QUOTA_EXHAUSTED"} : {}),
+    observed: { completion: stage, model: turn.model, effort: turn.effort, usage: turn.usage,
       tools: activity?.tools ?? [], startedAt: turn.startedAt, endedAt: turn.completedAt } };
 }
 

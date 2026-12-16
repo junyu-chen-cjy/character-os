@@ -7,6 +7,7 @@ const { resourceFault } = require("../resource-fault");
 const { flag, integer, list, key } = require("./agent-spec");
 const { fail, find, TERMINAL } = require("./domain");
 
+const durable = require("./durable-execution");
 const defaults = Object.freeze({ preferred: "", alternatives: [], auto: false, waitFirst: true,
   paidFallback: false, apiCalls: 6, totalCalls: null, concurrency: 3 });
 const active = new Set(["reserved", "running", "unknown"]);
@@ -115,7 +116,7 @@ function decide({ resources, request, policy = defaults, pools, usage, limits, s
 }
 
 function createResourceScheduler({ store, project, catalog, tools, dispatch, observations = () => [],
-  occupancy = () => ({}), now = Date.now, providerLimits = {}, interval = 60000 }) {
+  continueRun, supervise, running = () => false, occupancy = () => ({}), now = Date.now, providerLimits = {}, interval = 60000 }) {
   const db = store.scheduling;
   const limits = { codex: 1, antigravity: 1, api: 3, ...providerLimits };
   const resources = p => inventory(p, catalog, role => tools(p, role));
@@ -194,6 +195,22 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
     if (row.state !== "waiting" || closed) return row;
     const p = project(row.project);
     if (p.version !== row.version) return update(row, { state: "review", reason: "VERSION_CONFLICT", request: null });
+    if (row.resumeRun) {
+      const run = store.get(row.runId);
+      if (running(row.runId) || run.durable.pause || run.durable.cancel || TERMINAL.has(run.state)
+          || !run.graph.tasks.some(t => durable.quota.has(t.waitReason) && !t.holds?.length)) return row;
+      try {
+        resume(p, row.runId);
+        continueRun(p, row.runId, {automatic:true});
+      } catch (error) {
+        const latest = current(p.id);
+        const reason = error.code || "REVIEW_REQUIRED";
+        if (latest.reason !== reason || latest.state !== "waiting") {
+          update(latest, { state: latest.state === "running" ? "review" : "waiting", reason });
+        }
+      }
+      return current(p.id);
+    }
     const decision = assess(p, row, supply);
     if (row.retried && row.request.type === "api") {
       decision.calls = Math.min(decision.calls, (p.resources || defaults).apiCalls - 1);
@@ -231,7 +248,9 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
 
   function tick() {
     if (closed) return;
-    const waiting = db.all().filter(row => row.state === "waiting");
+    const rows = db.all();
+    for (const row of rows) if (row.state === "unknown" && row.runId && !running(row.runId)) supervise?.(row);
+    const waiting = rows.filter(row => row.state === "waiting");
     if (!waiting.length) return;
     const supply = pools();
     for (const row of waiting.sort((a,b) => a.createdAt - b.createdAt)) {
@@ -302,14 +321,21 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
     const preflight = task.native?.stage === "waiting-quota" && !task.program && !task.native.turnId;
     const reason = receipt?.resourceCode || (preflight ? "QUOTA_UNAVAILABLE" : resourceFault({ code: task.program?.preflightFailure }));
     const notice = reason ? { reason, pool: row.decision.pool, at: now() } : row.interruption;
-    if (reason) fault(row.decision.pool, reason);
+    if (reason && !row.interruption) fault(row.decision.pool, reason);
     const unknown = task.program?.submittedAt != null && !receipt;
     const rejected = notice?.rejected && run.state === "failed" && run.graph.tasks.length === 1 &&
       run.usage.modelCalls === 1 && !run.usage.knownTokens && !run.toolCount &&
       ["QUOTA_EXHAUSTED","RATE_LIMITED"].includes(notice.reason);
-    const next = unknown ? "unknown" : (preflight || rejected) && !row.retried ? "waiting"
-      : TERMINAL.has(run.state) ? run.state : run.state === "paused" ? "user-paused" : "intervention";
-    const waiting = next === "waiting";
+    const resumeRun = !TERMINAL.has(run.state) && run.durable && !run.durable.cancel &&
+      run.graph.tasks.some(t => durable.quota.has(t.waitReason));
+    const uncertain = run.graph.tasks.some(durable.uncertainTool);
+    let next = TERMINAL.has(run.state) ? run.state : run.state === "paused" ? "user-paused" : "intervention";
+    if (unknown || uncertain || (run.durable?.exit && !TERMINAL.has(run.state) && !resumeRun)) next = "unknown";
+    else if (resumeRun) {
+      const eligible = run.graph.tasks.some(t => durable.quota.has(t.waitReason) && !t.holds?.length && !t.stop);
+      next = run.durable.pause || !eligible ? "paused" : "waiting";
+    } else if ((preflight || rejected) && !row.retried && !run.durable?.cancel && !run.durable?.pause) next = "waiting";
+    const waiting = !resumeRun && next === "waiting";
     let decision = row.decision;
     if ((unknown || notice) && row.request) {
       const p = project(row.project);
@@ -318,10 +344,10 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
         decision = { ...decision, candidates: proposal.candidates, recommendation: proposal.recommendation };
       }
     }
-    update(row, { state: next, decision, interruption: notice, request: waiting ? row.request : null,
-      reason: unknown ? "OUTCOME_UNKNOWN" : notice?.reason || (run.state === "budget-exhausted" ? "PROJECT_BUDGET" : run.failure || row.reason),
+    update(row, { state: next, resumeRun: !!resumeRun, decision, interruption: notice, request: waiting ? row.request : null,
+      reason: uncertain ? "TOOL_OUTCOME_UNCERTAIN" : unknown ? "OUTCOME_UNKNOWN" : notice?.reason || (run.state === "budget-exhausted" ? "PROJECT_BUDGET" : run.failure || row.reason),
       ...(waiting ? { previousRun: runId, runId: null, retried: true } : {}) });
-    queueMicrotask(tick);
+    if (!unknown && !uncertain) queueMicrotask(tick);
   }
 
   function resume(p, runId) {
@@ -329,11 +355,16 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
     if (!row) return; // legacy runs retain the original explicit recovery path
     if (row.runId !== runId) fail("STALE_TICKET");
     const run = store.get(runId);
-    if (run.recipe !== "api-harness") return;
+    const list = resources(p);
+    if (run.recipe === "guidance" && p.version !== row.version) fail("REVIEW_REQUIRED");
+    for (const item of row.decision.selected) {
+      const r = list.find(r => r.id === item.id);
+      if (!r?.pin || row.pins[item.id] !== r.pin || r.issue) fail("PROFILE_CHANGED");
+    }
     const pinned = project(p.id, row.version);
     if (digest(pinned.resources || defaults) !== digest(p.resources || defaults)) fail("REVIEW_REQUIRED");
     const policy = p.resources || defaults;
-    if (policy.totalCalls != null && db.spent(run.projectId) >= policy.totalCalls) fail("PROJECT_BUDGET");
+    if (run.recipe === "api-harness" && policy.totalCalls != null && db.spent(run.projectId) >= policy.totalCalls) fail("PROJECT_BUDGET");
     const supply = pools(), used = usage(row.id);
     for (const item of row.decision.selected) {
       const denial = supply.get(item.pool)?.reason;
@@ -341,7 +372,7 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
       if ((used.get(item.provider) || 0) + row.decision.reservations[item.provider] >
           (limits[item.provider] || limits.api)) fail("PROVIDER_BUSY");
     }
-    update(row, { state: "running", interruption: null });
+    update(row, { state: "running", interruption: null, resumeRun:false, reason:row.decision.reason });
   }
 
   // For a prepaid service with no reset signal, an explicit operator confirmation
@@ -380,16 +411,40 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
           pool: affected.pool, reason: affected.reason, resetAt: affected.resetAt,
         };
       }
-      return { ...visible, policy };
+      const execution = row.runId && durable.summary(store.get(row.runId), running(row.runId));
+      if (execution) execution.auto = !!row.resumeRun && row.state === "waiting" && !execution.paused &&
+        !["PROFILE_CHANGED","REVIEW_REQUIRED","PROJECT_BUDGET","VERSION_CONFLICT"].includes(row.reason);
+      return { ...visible, execution, policy };
     });
     return { pools: poolsView, profiles: profiles.map(r => ({ provider: r.provider, model: r.model, pool: apiPool(r) })),
       jobs, occupancy: Object.fromEntries(counts), limits };
   }
 
-  // Only unclaimed tickets may wake after restart. A missing receipt is never a free slot.
-  for (const row of db.all()) if (["reserved","running"].includes(row.state)) {
+  // Crash exits retain the last committed budget and the original submission fence.
+  for (let row of db.all()) if (["reserved","running"].includes(row.state)) {
+    if (!row.runId && row.state === "reserved") {
+      const p = project(row.project);
+      const latest = store.history(p.root || p.id)[0];
+      if (latest && !TERMINAL.has(latest.state) && store.get(latest.id).durable?.ticket === row.id) {
+        row = update(row,{runId: latest.id});
+      }
+    }
     const run = row.runId && store.get(row.runId);
-    const state = run && TERMINAL.has(run.state) && !run.graph.tasks.some(t => t.program?.submittedAt && !t.program.receipt)
+    if (run && !TERMINAL.has(run.state) && ["guidance","api-harness"].includes(run.recipe)) {
+      store.transact(row.runId, (r, emit) => {
+        const d = r.durable ??= {version:1, ticket:row.id, savedAt:row.updatedAt};
+        if (!d.exit && !d.pause && !d.frozenAt) d.exit = "process-crash";
+        durable.freeze(r, d.savedAt || now());
+        for (const t of r.graph.tasks) if (t.program) delete t.program.liveObserved;
+        emit("execution.restored", now(), { reason:d.exit || "CHECKPOINT" });
+      });
+    }
+    if (run?.durable && !TERMINAL.has(run.state) && !run.graph.tasks.some(durable.unresolved) &&
+        (run.durable.pause || run.graph.tasks.some(t => durable.quota.has(t.waitReason)))) {
+      settled(row.runId);
+      continue;
+    }
+    const state = run && TERMINAL.has(run.state) && !run.graph.tasks.some(t => durable.unresolved(t) || durable.uncertainTool(t))
       ? run.state : "unknown";
     update(row, { state, request: null, reason: state === "unknown" ? "OUTCOME_UNKNOWN" : run.failure || row.reason });
   }

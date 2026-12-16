@@ -118,6 +118,7 @@ function openMasStore(filename) {
       const run = initial || get(id);
       const events = [];
       const emit = (type, at, details = {}) => {
+        if (run.durable) Object.assign(run.durable, { savedAt: at, lastEvent: type });
         events.push({ sequence: ++run.sequence, type, at, ...details });
       };
       const result = change(run, emit);

@@ -12,6 +12,7 @@ const { fail, find, TERMINAL } = require("./domain");
 
 const { createResourceScheduler } = require("./resource-scheduler");
 
+const durable = require("./durable-execution");
 const space = "studio:v1";
 const limits = { agents: 16, depth: 5, calls: 6, cost: 300000, concurrency: 3, tasks: 32,
   messages: 32, durationMs: 300000, outputTokens: 1024, callMs: 90000 };
@@ -97,6 +98,9 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
           (approval.sessionId && (approval.sessionId !== target.sessionId || approval.requestId !== target.requestId))
           || (approval.turnId && approval.turnId !== target.turnId)) return null;
         approvals.delete(target.id);
+        if (approval.restoreGuidance && target.action === "dispatch") {
+          approvals.set(target.id,{...target,action:"guide"});
+        }
         return { id: randomUUID(), scopeHash: digest(target), expiresAt: target.deadline };
       },
       guidance(target, signal) {
@@ -113,7 +117,11 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
         });
       },
     } });
+  const lastProbe = new Map();
   const scheduler = createResourceScheduler({ ...scheduling, store, project, catalog, dispatch,
+    running: id => busy.has(id), continueRun, supervise(row) {
+      if (Date.now() - (lastProbe.get(row.runId) || 0) >= 30000) supervise(row);
+    },
     tools: (p, r) => toolAccess(p, r).tools });
 
   function normalize(input, id) {
@@ -265,13 +273,24 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       blueprints: p ? store.list(p.id, "blueprint") : [], library: library(), profiles: profiles(), capabilities: capabilities(), project: visibleProject(p),
       effective: p ? Object.fromEntries(p.roles.map(r => [r.id, toolAccess(p, r).tools])) : {},
       scheduling: p ? scheduler.describe(p) : null,
+      execution: active ? durable.summary(store.get(active),busy.has(active)) : null,
       history, run, revision: rev ? visibleProject(project(p.id, Number(rev))) : null, error: errors.get(active),
       waiting: pending.get(active)?.target, busy: busy.has(active) };
   }
   function launch(id, job) {
     if (busy.has(id)) fail("RUN_BUSY");
-    busy.set(id, Promise.resolve().then(job).catch(err => errors.set(id, err.code || "RUN_ERROR")).finally(() => {
+    errors.delete(id);
+    busy.set(id, Promise.resolve().then(job).catch(err => {
+      const code = /^[A-Z][A-Z0-9_-]{1,64}$/.test(err.code) ? err.code : "RUN_ERROR";
+      errors.set(id,code);
+      store.transact(id,(r,emit)=>{
+        if (!r.durable) return;
+        r.durable.error = code;
+        emit("execution.error",Date.now(),{reason:code});
+      });
+    }).finally(() => {
       busy.delete(id); approvals.delete(id); pending.delete(id);
+      runtime.checkpointBoundary(id);
       scheduler.settled(id);
     }));
   }
@@ -283,6 +302,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     const latest = store.history(scope(p))[0];
     if (latest && !TERMINAL.has(latest.state)) {
       const previous = store.get(latest.id);
+      if (previous.durable || previous.graph.tasks.some(durable.unresolved)) fail("RUN_BUSY");
       if (busy.has(latest.id) || Date.now() < previous.deadline) fail("RUN_BUSY");
       runtime.control(latest.id, "cancel"); // reconcile records the actual timeout first
     }
@@ -331,8 +351,11 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     const id = runtime.create({ projectId: scope(p), caseId: p.id + ":" + p.version, permissions,
       model: program || direct ? local : catalog().defaultSelection, plan: { id: tpl.id, version: 1, mode: p.mode },
       limits: decision ? { ...limits, concurrency: decision.concurrency, calls: program ? limits.calls : decision.calls } : limits, objective: goal, mode: roles.length === 1 ? "single-agent" : "independent-ensemble", recipe, input: args });
-    if (decision) store.transact(id, (_run, emit) => emit("resource.selected", Date.now(), {
-      role: selected.id, selected: decision.selected, reason: decision.reason, concurrency: decision.concurrency }));
+    if (decision) store.transact(id, (run, emit) => {
+      run.durable = { version:1, ticket:scheduler.current(p.id).id };
+      emit("resource.selected", Date.now(), {
+        role: selected.id, selected: decision.selected, reason: decision.reason, concurrency: decision.concurrency });
+    });
     launch(id, async () => {
       await runtime.drive(id);
       if (program) {
@@ -346,6 +369,112 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     });
     return id;
   }
+  function continueRun(p, id, target = {}) {
+    const original = store.get(id);
+    if (busy.has(id) || original.durable.cancel || TERMINAL.has(original.state)) fail("RUN_INACTIVE");
+    if (p.root && fs.realpathSync(p.root) !== p.root) fail("PROJECT_ROOT_CHANGED");
+    const native = original.graph.tasks.find(t => t.native);
+    if (native && (durable.unresolved(native) || (!native.continuation && !native.program))) fail("NO_TERMINAL_RECEIPT");
+    runtime.checkpointControl(id,"resume",target);
+    launch(id, async () => {
+      if (native) {
+        approvals.set(id,{action:"dispatch",taskId:native.id,restoreGuidance:!!native.program?.guidance && !native.program.submittedAt});
+        await runtime.programmable.resume(id,native.id);
+      } else {
+        await runtime.recoverHarness(id);
+      }
+      await runtime.drive(id);
+    });
+  }
+
+  // A read-only probe may reattach supervision or commit an exact receipt.
+  // It never issues a new turn, even after an ambiguous process exit.
+  function supervise(row) {
+    const id = row.runId;
+    const run = store.get(id);
+    const task = run.graph.tasks.find(t => t.state === "awaiting-native" && t.program?.submittedAt != null);
+    if (!run.durable || busy.has(id) || TERMINAL.has(run.state)) return;
+    if (!task && run.graph.tasks.some(durable.unfinished)) return;
+    lastProbe.set(id,Date.now());
+    launch(id, async () => {
+      store.transact(id,(r,emit)=>{
+        durable.thaw(r,Date.now());
+        delete r.durable.error;
+        r.durable.recovering = true;
+        emit("execution.probe",Date.now(),{taskId:task?.id,turnId:task?.native.turnId});
+      });
+      if (!task) return runtime.drive(id);
+      try { await runtime.programmable.recover(id,task.id); }
+      catch (err) {
+        store.transact(id,(r,emit)=>{
+          const t = find(r.graph.tasks,task.id);
+          if (!t.program.receipt) {
+            delete t.program.liveObserved;
+            t.native.stage = "unconfirmed";
+            t.native.reason = "NO_TERMINAL_RECEIPT";
+            emit("execution.unconfirmed",Date.now(),{taskId:t.id});
+          }
+        });
+        throw err;
+      }
+      if (store.get(id).graph.tasks.some(durable.unresolved)) {
+        store.transact(id,(r,emit)=>{
+          durable.freeze(r,Date.now());
+          emit("execution.monitoring",Date.now(),{taskId:task.id});
+        });
+        return;
+      }
+      await runtime.drive(id);
+    });
+  }
+
+  async function durableControl(p, id, q) {
+    const run = store.get(id), target = {agentId:q.agentId,taskId:q.taskId};
+    const native = run.graph.tasks.find(t => t.native);
+    if (native) {
+      durable.scopeTasks(run,target);
+      delete target.agentId; delete target.taskId; // Studio guidance owns exactly one task
+    }
+    if (q.action === "resume") {
+      if (busy.has(id)) fail("RUN_BUSY");
+      if (run.graph.tasks.some(durable.unresolved)) fail("NO_TERMINAL_RECEIPT");
+      if (p.version !== Number(run.caseId.split(":")[1])) fail("REVIEW_REQUIRED");
+      const admission = scheduler.current(p.id);
+      if (admission?.resumeRun && run.durable.pause && !target.agentId && !target.taskId) {
+        // Release the human hold without bypassing a remaining resource hold.
+        runtime.checkpointControl(id,"resume",{rearm:true});
+        runtime.checkpointBoundary(id);
+        scheduler.settled(id);
+        scheduler.tick();
+        return;
+      }
+      scheduler.resume(p,id);
+      try {
+        if (durable.retryablePreflight(run)) runtime.programmable.restorePreflight(id);
+        continueRun(p,id,target);
+      }
+      catch (error) { scheduler.settled(id); throw error; }
+      return;
+    }
+    if (native && !native.program?.submittedAt && busy.has(id) && q.action === "pause") fail("CONTROL_UNAVAILABLE");
+    runtime.checkpointControl(id,q.action,target);
+    if (native && durable.unresolved(native)) {
+      const session = run.nativeSessions.find(s => s.id === native.native.bindingId);
+      if (busy.has(id) && native.native.stage === "started" && native.native.turnId &&
+          !native.program.interventions?.some(i => i.action === "interrupt" && !i.rejected)) {
+        return command("interrupt",{id:p.id,version:p.version,runId:id,agentId:native.agentId,
+          sessionId:session.sessionId,turnId:native.native.turnId});
+      }
+      if (!busy.has(id)) supervise({runId:id});
+      return;
+    }
+    if (q.action === "cancel") pending.get(id)?.cancel();
+    if (!busy.has(id)) {
+      runtime.checkpointBoundary(id);
+      scheduler.settled(id);
+    }
+  }
+
   async function command(op, q = {}) {
     if (op === "snapshot") return snapshot(q.id, q.runId);
     if (op === "create") return create(q.name, q.root);
@@ -371,12 +500,27 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     if (op === "publish") return publish(p, q.role, q.expected);
     if (op === "start") return start(p, q);
     if (op === "confirm-recharge" && q.confirm === true) return scheduler.acknowledge(p, q.pool, q.at);
-    if (op === "schedule") return scheduler.control(p, q.ticket, q.action);
+    if (op === "schedule") {
+      const row = scheduler.current(p.id);
+      if (row?.resumeRun && row.id === q.ticket && ["waiting","paused"].includes(row.state)) {
+        return durableControl(p,row.runId,{action:q.action});
+      }
+      return scheduler.control(p, q.ticket, q.action);
+    }
     const id = q.runId;
     if (!id || store.history(scope(p))[0]?.id !== id) fail("READ_ONLY_HISTORY");
     const run = view(p, id);
-    if (TERMINAL.has(run.state)) fail("RUN_INACTIVE");
+    const checkpoint = store.get(id);
+    if (TERMINAL.has(run.state) && !(op === "control" && q.action === "resume" && durable.retryablePreflight(checkpoint))) fail("RUN_INACTIVE");
+    if (checkpoint.durable && op === "control") return durableControl(p,id,q);
+    if (checkpoint.durable && op === "recover") {
+      if (busy.has(id)) fail("RUN_BUSY");
+      if (checkpoint.graph.tasks.some(durable.unresolved)) return supervise({runId:id});
+      if (q.confirm !== true) fail("CONFIRM_REQUIRED");
+      return durableControl(p,id,{action:"resume"});
+    }
     if (op === "send" || op === "interrupt") {
+      if (op === "send" && (checkpoint.durable?.pause || checkpoint.durable?.cancel)) fail("CONTROL_UNAVAILABLE");
       const instance = find(run.instances, q.agentId);
       const session = run.nativeSessions.find(s => s.agentId === instance.id && s.sessionId && !s.releasedAt);
       if (!session || session.provider !== "codex" || session.sessionId !== q.sessionId || run.state !== "running") fail("NATIVE_BINDING_MISMATCH");
@@ -417,6 +561,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     }
     if (run.tasks.some(t => t.kind === "native")) fail("PROVIDER_CONTROL_REQUIRED");
     if (op === "approve") {
+      if (checkpoint.durable && (checkpoint.durable.pause || durable.held(find(checkpoint.graph.tasks,q.taskId)))) fail("USER_PAUSED");
       if (busy.has(id)) fail("RUN_BUSY");
       scheduler.resume(p, id);
       try { runtime.approveToolCall(id, q.taskId, q.executionId, { approved: flag(q.approved) }); }
@@ -449,6 +594,12 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
   return { command, query, shared: () => projects().filter(p => p.share).map(({id,name}) => ({id,name})),
     scheduler, settled: id => busy.get(id), async close() {
       scheduler.close();
+      for (const id of busy.keys()) store.transact(id,(run,emit)=>{
+        if (!run.durable || TERMINAL.has(run.state)) return;
+        run.durable.exit = "app-exit";
+        durable.freeze(run,Date.now());
+        emit("execution.exit",Date.now());
+      });
       for (const gate of pending.values()) gate.cancel();
       await Promise.allSettled([...busy.values()]);
       runtime.close();
