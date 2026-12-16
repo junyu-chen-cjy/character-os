@@ -133,7 +133,7 @@ async function check() {
   const shell = host.getShellWebContents();
   const js = (wc, expr) => wc.executeJavaScript(expr);
   const click = selector => js(shell, `document.querySelector('${selector}').click()`);
-  const modules = ["chat", "workspace", "architecture", "memory", "settings"];
+  const modules = ["chat", "architecture", "workspace", "memory", "settings"];
   const pages = {};
   await delay(700);
   for (const id of modules) {
@@ -193,6 +193,7 @@ async function check() {
         document.querySelector("[data-action=add]").click();
         const form = document.querySelector("dialog form");
         form.elements.namedItem("name").value="Review";
+        form.elements.profile.value="local";
         form.requestSubmit();
       }`);
       await delay(180);
@@ -264,6 +265,22 @@ async function check() {
         return !form.elements.sourceWrite.checked && form.innerText.includes("隔离的模块副本") && form.elements.proposePatch.checked===false && form.innerText.includes("允许宿主核验后写入 SQL 提案");
       })()`));
       await js(wc,'document.querySelector("dialog[open]").close()');
+      await js(wc,`{
+        document.querySelector("[data-action=node]").click();
+        document.querySelector("[data-action=start][data-arg=hybrid]").click();
+        const form=document.querySelector("dialog form");
+        form.elements.goal.value="Controlled hybrid";
+        form.elements.criterion.value="Return one result each";
+        form.elements.after1.checked=true;
+        form.requestSubmit();
+      }`);
+      await delay(1200);
+      const organization=architecture.resourceReport().jobs.find(job=>job.name==="Workbench-91");
+      assert.equal(organization.hybrid?.branches.length,2,await js(wc,"document.body.innerText.slice(-400)"));
+      assert.equal(organization.state,"completed");
+      assert.equal(fixtureCalls,4);
+      assert.match(await js(wc,"document.body.innerText"),/组织与任务分支[\s\S]*依赖 Review/);
+      console.log("PASS: hybrid organization, dependent execution and live projection");
       if (proof) {
         await js(wc,'[...document.querySelectorAll("[data-action=project]")].find(n=>n.innerText.includes("Inventory reconciliation")).click()');
         await delay(240);
@@ -286,6 +303,7 @@ async function check() {
       await js(wc, 'document.querySelector("[data-ws-view=quotas]").click();document.querySelector("#wsResources summary").click()');
       await delay(250);
       assert.match(await js(wc, 'document.querySelector("#wsResourceRows").innerText'), /Antigravity · Gemini.*共享额度池耗尽/);
+      assert.match(await js(wc, 'document.querySelector("#wsResourceRows").innerText'), /Receiver.*依赖 Review/);
       if (proof) {
         const report=await js(wc,'document.querySelector("#wsResourceRows").innerText');
         for (const part of ["src/totals.mjs","交接包 SHA-256","构建通过 · 测试通过 7"]) assert.ok(report.includes(part),part);

@@ -1,4 +1,5 @@
 "use strict";
+const hybrid = require("./hybrid-organization");
 
 const { randomUUID } = require("node:crypto");
 const path = require("node:path");
@@ -107,7 +108,7 @@ function createMasRuntime({
   toolDefinitions = [],
   verifiers = {},
   memoryCore = null,
-  programmableHost,
+  hybridHost, programmableHost,
   discover: discoverHost = () => ({}),
   recipes = {},
   now = Date.now,
@@ -168,6 +169,14 @@ function createMasRuntime({
           && find(run.agents, target.agentId).parentId !== agent.id) fail("PERMISSION_SCOPE");
     }
     return {
+      branchParent(id) {
+        if (task || run.recipe!==hybrid.name || run.hybrid) fail("ORGANIZATION_SCOPE");
+        return commands(run,emit,at,find(run.graph.tasks,id));
+      },
+      sealBranches(config) {
+        if (task || run.recipe!==hybrid.name || run.hybrid || !hybridHost) fail("ORGANIZATION_SCOPE");
+        hybrid.seal(run,config,emit);
+      },
       organization(spec) {
         if (task || run.organization || run.agents.length) fail("ORGANIZATION_SCOPE");
         run.organization = structuredClone(spec);
@@ -315,6 +324,14 @@ function createMasRuntime({
         return publish(run, task, spec, emit, at, task.kind === "tool");
       },
       send(spec) {
+        if (run.hybrid && spec.to!=="group") {
+          const relay=run.hybrid.transfers.find(h=>h.source.agent===spec.to);
+          if (relay) {
+            assignment.communication(run,agent,spec.to,spec.type);
+            spec={...spec,to:relay.target.agent};
+          }
+        }
+        if (run.hybrid && spec.refs?.some(id=>!task.assignment.inputs.includes(id) && !task.outputRefs.includes(id))) fail("PERMISSION_SCOPE");
         assignment.communication(run, agent, spec.to, spec.type);
         return send(run, task, spec, emit, at);
       },
@@ -407,6 +424,11 @@ function createMasRuntime({
         emit("task.blocked", taskMeta(task));
       }
     }
+    if (run.hybrid) for (const task of run.graph.tasks) {
+      if (state==="cancelled") task.stop ||= task.state==="blocked";
+      hybrid.complete(run,task,emit,at);
+      find(run.agents,task.agentId).state=task.state;
+    }
     run.state = state;
     run.failure = reason;
     run.endedAt = at;
@@ -414,7 +436,7 @@ function createMasRuntime({
       if (agent.binding?.ownerId && assignment.role(run, find(run.agents, agent.binding.ownerId)).delegationPolicy.reclaim === "run-end") {
         clearAgentWorkingMemory(agent);
       }
-      if (agent.state !== "reclaimed") agent.state = state === "completed" ? "completed" : state;
+      if (!run.hybrid && agent.state !== "reclaimed") agent.state = state === "completed" ? "completed" : state;
     }
     for (const session of run.discussions ?? []) {
       if (session.outcome) continue;
@@ -470,12 +492,13 @@ function createMasRuntime({
       }
     } while (changed);
     for (const agent of run.agents) {
-      if (agent.state === "reclaimed") continue;
+      if (agent.state === "reclaimed" || run.hybrid && agent.state==="transferred") continue;
       const owned = tasks.filter(task => task.agentId === agent.id);
       agent.state = run.state === "paused" ? "paused" : owned.some(task => task.state === "running") ? "running"
         : owned.some(task => WAITING_TASKS.has(task.state)) || !owned.length ? "waiting"
           : owned.some(task => task.state !== "completed") ? "failed" : "completed";
     }
+    if (run.hybrid) for (const t of tasks) if (!durable.unfinished(t)) hybrid.complete(run,t,emit,at);
     for (const member of [...run.agents].reverse()) {
       if (!member.binding?.ownerId || !["completed", "failed"].includes(member.state)) continue;
       const owner = find(run.agents, member.binding.ownerId);
@@ -496,11 +519,12 @@ function createMasRuntime({
         emit("workspace.awaiting-handoff",{taskId:owner.id});
         return;
       }
+      if (run.hybrid) hybrid.finish(run,emit,at);
       const required = tasks.filter(task => task.required !== false && !task.supersededBy);
       const reason = required.find(task => task.state === "failed")?.failure
         ?? required.find(task => task.state === "blocked")?.failure
         ?? (run.architecture?.bindings.some(b => !run.agents.some(a => a.binding.key === b.key)) ? "INCOMPLETE_PLAN" : null)
-        ?? (run.organization && !run.resultRef ? "ORGANIZATION_UNVERIFIED" : null);
+        ?? (run.organization && !run.resultRef && !run.hybrid?.receipt ? "ORGANIZATION_UNVERIFIED" : null);
       finishRun(run, reason ? "failed" : "completed", reason ?? null, emit, at);
     }
   }
@@ -568,7 +592,7 @@ function createMasRuntime({
   }
 
   function availableInbox(run, task) {
-    const messages = inbox(run, task.agentId, true).filter(message => task.inboxFrom.includes(message.sender)
+    const messages = inbox(run, task.agentId, true).filter(message => (run.hybrid || task.inboxFrom.includes(message.sender))
       && (!task.context?.messageIds || task.context.messageIds.includes(message.id)));
     const selected = new Set(task.inboxFrom.map(sender => messages.find(message => message.sender === sender)).filter(Boolean));
     for (const message of messages) {
@@ -581,12 +605,12 @@ function createMasRuntime({
   function claimNext(id) {
     return mutate(id, (run, emit, at) => {
       reconcile(run, emit, at);
-      if (run.state !== "running" || run.durable?.frozenAt != null) return null;
+      if (run.state !== "running" || run.durable?.frozenAt != null || run.hybrid && (run.durable.pause || run.durable.cancel)) return null;
       const tasks = run.graph.tasks;
-      const concurrent = tasks.filter(assignment.occupying).length;
+      const concurrent = tasks.filter(run.hybrid ? hybrid.lease : assignment.occupying).length;
       if (concurrent >= run.budget.concurrency) return null;
       const eligible = tasks.filter(task => {
-        if (task.state !== "pending" || durable.held(task) || tasks.some(other => other.agentId === task.agentId && ["running", "awaiting-native"].includes(other.state))) return false;
+        if (task.state !== "pending" || durable.held(task) && !(run.hybrid && durable.quota.has(task.waitReason) && !task.stop && !task.holds?.length) || tasks.some(other => other.agentId === task.agentId && ["running", "awaiting-native"].includes(other.state))) return false;
         return task.dependsOn.every(dep => {
           const predecessor = find(tasks, dep);
           return task.waitForSettlement ? !WAITING_TASKS.has(predecessor.state) : predecessor.state === "completed";
@@ -594,13 +618,20 @@ function createMasRuntime({
           && task.inboxFrom.every(sender => availableInbox(run, task).some(message => message.sender === sender));
       });
       // Local validation and bookkeeping can finish after the last admitted model call.
-      const ordered = eligible.sort((left, right) => Number(left.kind === "model") - Number(right.kind === "model")
+      const ordered = run.hybrid ? eligible.sort((a,b)=>(a.branch.since ?? at)-(b.branch.since ?? at)) : eligible.sort((left, right) => Number(left.kind === "model") - Number(right.kind === "model")
         || (right.priority ?? 0) - (left.priority ?? 0));
       let next;
       for (const task of ordered) {
+        if (run.hybrid && !hybridHost.admit(run,task,emit,at)) continue;
         const agent = find(run.agents, task.agentId);
         const issue = assignment.admissionIssue(run, agent, registry, discover);
         if (issue) {
+          if (run.hybrid) {
+            task.failure=issue;
+            task.state="failed";
+            emit("task.settled",taskMeta(task));
+            continue;
+          }
           finishRun(run, "failed", issue, emit, at);
           return null;
         }
@@ -623,8 +654,14 @@ function createMasRuntime({
           next = { task, agent, input, prompts, reserve, resumedHarness };
           break;
         }
+        if (run.hybrid && !concurrent) {
+          task.failure="MODEL_BUDGET";
+          task.state="failed";
+          emit("task.settled",taskMeta(task));
+        }
       }
       if (!next) {
+        if (run.hybrid) { reconcile(run,emit,at); return null; }
         if (eligible.length && !concurrent) finishRun(run, "budget-exhausted", "MODEL_BUDGET", emit, at);
         return null;
       }
@@ -641,6 +678,11 @@ function createMasRuntime({
           role: input.role, system: architecture.redact(prompts[0].content), requestDigest: digest(prompts),
           profileId: agentSelection.profileId, model: agentSelection.model, effort: agentSelection.effort, tools: input.tools.map(t => t.id),
         });
+      }
+      if (task.branch) {
+        task.branch.claimVersion=task.assignment.version;
+        task.branch.startedAt ??= at;
+        task.branch.turn++;
       }
       task.claim = attempt;
       task.state = "running";
@@ -770,7 +812,7 @@ function createMasRuntime({
     task.failure = failure;
     if (run.organization && !failure) task.completedAttempt = { startedAt, endedAt: at };
     emit("task.settled", taskMeta(task));
-    if (["MODEL_BUDGET", "MESSAGE_BUDGET", "AGENT_BUDGET", "TASK_BUDGET", "DEPTH_BUDGET", "EVIDENCE_BUDGET",
+    if ((!run.hybrid || failure==="PROVIDER_BUDGET_OVERRUN") && ["MODEL_BUDGET", "MESSAGE_BUDGET", "AGENT_BUDGET", "TASK_BUDGET", "DEPTH_BUDGET", "EVIDENCE_BUDGET",
       "PROVIDER_BUDGET_OVERRUN"].includes(failure)) finishRun(run, "budget-exhausted", failure, emit, at);
     else reconcile(run, emit, at);
   }
@@ -783,6 +825,7 @@ function createMasRuntime({
     registry,
     discover,
     commandsForTask: commands,
+    checkBranch: hybridHost?.check,
     availableInbox,
     memoryCore,
     verifiers,
@@ -875,7 +918,9 @@ function createMasRuntime({
       while (!closed) {
         const work = claimNext(id);
         if (work) {
-          const worker = execute(id, work).finally(() => workers.delete(worker));
+          const worker = execute(id, work).then(()=>
+            work.task.branch && work.task.native ? hybridHost.dispatch(id,work.task.id) : undefined
+          ).finally(() => workers.delete(worker));
           workers.add(worker);
         } else if (workers.size) {
           if (TERMINAL.has(store.get(id).state)) abortWork(id);
@@ -940,6 +985,10 @@ function createMasRuntime({
       const owner=run.durable?.delivery && durable.owner(run);
       if (owner?.edit?.stage===1 && owner.state==="completed" && action==="cancel") run.durable.cancel=true;
       else durable.control(run, emit, at, action, scope);
+      if (run.hybrid && action==="cancel" && !run.durable.cancel) {
+        durable.thaw(run,at);
+        reconcile(run,emit,at);
+      }
       if (run.durable.cancel && !run.graph.tasks.some(t => durable.unresolved(t) || t.state === "running")) {
         finishRun(run, "cancelled", "CANCELLED", emit, at);
       } else if (action === "resume") emit("execution.recovering", { scope });
@@ -961,7 +1010,7 @@ function createMasRuntime({
       if (!open.length && !d.pause) {
         durable.thaw(run,at);
         reconcile(run,emit,at);
-      } else if (open.length && open.every(durable.held)) {
+      } else if (open.length && (open.every(durable.held) || run.hybrid && !open.some(t=>t.state==="running"))) {
         durable.freeze(run, at);
         if (d.pause) run.state = "paused";
         emit("execution.parked", { reason: d.pause ? "USER_PAUSE" : open[0].waitReason || "SCOPE_PAUSE" });
@@ -1184,8 +1233,12 @@ function createMasRuntime({
         task.state = "failed";
         task.failure = reason ?? "NATIVE_FAILED";
       } else return;
+      if (task.branch && task.stop) {
+        task.state="blocked";
+        task.failure="CANCELLED";
+      }
       emit("task.settled", taskMeta(task));
-      if (task.failure === "NATIVE_BUDGET") finishRun(run, "budget-exhausted", task.failure, emit, at);
+      if (!run.hybrid && task.failure === "NATIVE_BUDGET") finishRun(run, "budget-exhausted", task.failure, emit, at);
       else reconcile(run, emit, at);
     });
   }

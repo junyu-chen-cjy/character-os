@@ -8,6 +8,7 @@ const { resourceFault } = require("../resource-fault");
 const { flag, integer, list, key, one } = require("./agent-spec");
 const { fail, find, TERMINAL } = require("./domain");
 
+const hybrid = require("./hybrid-organization");
 const durable = require("./durable-execution");
 const defaults = Object.freeze({ preferred: "", alternatives: [], auto: false, waitFirst: true,
   takeover: "off", successors: [], auditAfter: false, paidFallback: false, apiCalls: 6, totalCalls: null, concurrency: 3 });
@@ -121,7 +122,7 @@ function decide({ resources, request, policy = defaults, pools, usage, limits, s
 }
 
 function createResourceScheduler({ store, project, catalog, tools, dispatch, observations = () => [],
-  continueRun, supervise, takeover, running = () => false, workspaces = () => [], occupancy = () => ({}), now = Date.now, providerLimits = {}, interval = 60000 }) {
+  wakeHybrid, continueRun, supervise, takeover, running = () => false, workspaces = () => [], occupancy = () => ({}), now = Date.now, providerLimits = {}, interval = 60000 }) {
   const db = store.scheduling;
   const limits = { codex: 1, antigravity: 1, api: 3, ...providerLimits };
   const resources = p => inventory(p, catalog, role => tools(p, role));
@@ -179,6 +180,13 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
     const total = new Map(Object.entries(occupancy()));
     for (const row of db.all()) {
       if (row.id === exclude || !active.has(row.state)) continue;
+      if (row.scope?.type==="hybrid" && row.runId) {
+        for (const t of store.get(row.runId).graph.tasks.filter(hybrid.lease)) {
+          const key=t.branch.provider;
+          total.set(key,(total.get(key)||0)+1);
+        }
+        continue;
+      }
       for (const [provider, n] of Object.entries(row.decision.reservations)) {
         total.set(provider, ["codex","antigravity"].includes(provider) ? Math.max(total.get(provider) || 0, n) : (total.get(provider) || 0) + n);
       }
@@ -197,6 +205,7 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
       if (row.project===p.id || !row.runId || !["running","unknown","paused","user-paused","intervention","waiting"].includes(row.state)) return false;
       const other=project(row.project,row.version);
       if (!overlaps(other.root)) return false;
+      if (row.scope?.type==="hybrid") return store.get(row.runId).graph.tasks.some(t=>hybrid.lease(t) && (writing || t.branch.exclusive));
       const role=other.roles.find(r=>r.id===row.role);
       return writing || row.scope?.type==="implement" || !role || (role.driver==="api" && !role.readOnly);
     });
@@ -266,6 +275,20 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
     if (previous && blocked.has(previous.state)) fail("RUN_BUSY");
     const primary = resources(p);
     const pins = Object.fromEntries(primary.map(r => [r.id, r.pin || "unavailable"]));
+    if (request.type==="hybrid") {
+      const decision={selected:primary.filter(r=>request.jobs.some(j=>j.id===r.id)).map(publicResource),
+        reservations:{},reason:"HYBRID",concurrency:(p.resources || defaults).concurrency};
+      const row=db.update({id:randomUUID(),project:p.id,name:p.name,version:p.version,scope:{type:"hybrid"},
+        pins,role:request.jobs[0].id,state:"reserved",createdAt:now(),updatedAt:now(),decision},previous);
+      try {
+        const runId=dispatch(p,{...request,ticket:row.id},decision);
+        update(row,{state:"running",runId});
+        return runId;
+      } catch (e) {
+        update(row,{state:"review",reason:"ADMISSION_FAILED"});
+        throw e;
+      }
+    }
     const row = db.update({ id: randomUUID(), project: p.id, name: p.name, version: p.version,
       request, role: request.role, scope: { role: request.role, type: request.type, ensemble: request.ensemble, file: request.file }, pins, state: "waiting", createdAt: now(), updatedAt: now() }, previous);
     const next = evaluate(row);
@@ -275,6 +298,10 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
   function tick() {
     if (closed) return;
     const rows = db.all().filter(row => {
+      if (row.scope?.type==="hybrid") {
+        if (row.runId && row.state==="running" && !running(row.runId)) wakeHybrid(row);
+        return false;
+      }
       try { return !row.runId || !takeover?.(row); }
       catch { return false; } // a stale concurrent admission cannot authorize a wake
     });
@@ -316,8 +343,19 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
   async function callModel(request) {
     const row = db.all().find(item => item.state === "running" && (project(item.project).root || item.project) === request.projectId);
     if (!row) {
-      if (db.all().some(r=>r.handoff && (project(r.project).root || r.project)===request.projectId)) fail("STALE_TICKET");
+      if (db.all().some(r=>(r.handoff || r.scope?.type==="hybrid") && (project(r.project).root || r.project)===request.projectId)) fail("STALE_TICKET");
       return catalog().model(request);
+    }
+    let executor;
+    if (row.scope?.type==="hybrid") {
+      const p=project(row.project),run=store.get(row.runId),policy=p.resources || defaults;
+      const task=run.graph.tasks.find(t=>t.agentId===request.agentId && t.state==="running");
+      if (!task || task.assignment.version!==task.branch.claimVersion || row.id!==run.durable.ticket ||
+          !hybrid.authorized(run,p,project(row.project,row.version)) || durable.held(task) || run.durable.pause || run.durable.cancel) fail("REVIEW_REQUIRED");
+      if (run.usage.modelCalls>policy.apiCalls || policy.totalCalls!=null && db.spent(run.projectId)>policy.totalCalls ||
+          task.branch.history.length && !policy.paidFallback) fail("PROJECT_BUDGET");
+      if (task.snapshot) require("./handoff").excerpts(run.projectId,task.snapshot);
+      executor=task.branch.executor;
     }
     if (row.handoff) {
       const p = project(row.project), run = store.get(row.runId);
@@ -327,7 +365,7 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
       if (!p.resources?.paidFallback || run.usage.modelCalls > p.resources.apiCalls ||
           p.resources.totalCalls!=null && db.spent(run.projectId)>p.resources.totalCalls) fail("PROJECT_BUDGET");
     }
-    const selected = row.decision.selected.find(s => s.profileId === request.selection.profileId &&
+    const selected = row.decision.selected.find(s => (!executor || s.id===executor) && s.profileId === request.selection.profileId &&
       s.model === request.selection.model && (s.effort || "") === (request.selection.effort || ""));
     if (!selected) fail("PROFILE_CHANGED");
     const service = catalog();
@@ -356,6 +394,13 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
     const row = db.all().find(item => item.runId === runId);
     if (!row) return;
     const run = store.get(runId);
+    if (run.hybrid) {
+      const pending=run.graph.tasks.some(t=>durable.unresolved(t) || durable.uncertainTool(t));
+      const state=TERMINAL.has(run.state) ? (pending?"unknown":run.state) : "running";
+      update(row,{state,reason:run.durable.pause?"USER_PAUSE":run.failure || null});
+      if (state!=="running") queueMicrotask(tick);
+      return;
+    }
     const task = durable.owner(run);
     const receipt = durable.attempt(task)?.receipt;
     const preflight = task.native?.stage === "waiting-quota" && !task.program && !task.native.turnId;
@@ -444,7 +489,7 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
       const { request, pins, scope, ...visible } = row;
       const p = project(row.project);
       const { pins: _pins, ...policy } = p.resources || defaults;
-      if (active.has(row.state) && row.version === p.version && scope) {
+      if (active.has(row.state) && row.version === p.version && scope && scope.type!=="hybrid") {
         // Re-evaluate availability without exposing the goal or changing the actual reservation.
         const proposal = assess(p, { ...row, request: scope }, supply);
         const affected = proposal.candidates.find(c => c.reason && row.decision.selected.some(r => r.id === c.id));
@@ -464,6 +509,12 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
       }
       if (execution) execution.auto = !!row.resumeRun && row.state === "waiting" && !execution.paused &&
         !["PROFILE_CHANGED","REVIEW_REQUIRED","PROJECT_BUDGET","VERSION_CONFLICT"].includes(row.reason);
+      if (run?.hybrid) {
+        const {branches}=hybrid.view(run);
+        if (execution) execution.auto=execution.state==="waiting" && !execution.paused && !execution.cancelled &&
+          branches.some(b=>durable.quota.has(b.reason) || ["POOL_EMPTY","PROVIDER_BUSY","WORKSPACE_BUSY"].includes(b.reason));
+        visible.hybrid={branches:branches.map(({history,...b})=>({...b,transfers:history.length}))};
+      }
       return { ...visible, execution, policy };
     });
     return { pools: poolsView, profiles: profiles.map(r => ({ provider: r.provider, model: r.model, pool: apiPool(r) })),
@@ -480,8 +531,12 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
         row = update(row,{runId: latest.id});
       }
     }
+    if (!row.runId && row.scope?.type==="hybrid") {
+      update(row,{state:"review",reason:"ADMISSION_FAILED"});
+      continue;
+    }
     const run = row.runId && store.get(row.runId);
-    if (run && !TERMINAL.has(run.state) && ["guidance","api-harness"].includes(run.recipe)) {
+    if (run && !TERMINAL.has(run.state) && ["guidance","api-harness",hybrid.name].includes(run.recipe)) {
       store.transact(row.runId, (r, emit) => {
         const d = r.durable ??= {version:1, ticket:row.id, savedAt:row.updatedAt};
         if (d.delivery?.kind==="source" && d.ticket===row.id) {
@@ -496,9 +551,13 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
         }
         if (!d.exit && !d.pause && !d.frozenAt) d.exit = "process-crash";
         durable.freeze(r, d.savedAt || now());
-        for (const t of r.graph.tasks) if (t.program) delete t.program.liveObserved;
+        for (const t of r.graph.tasks) if (durable.attempt(t)) delete durable.attempt(t).liveObserved;
         emit("execution.restored", now(), { reason:d.exit || "CHECKPOINT" });
       });
+    }
+    if (run?.hybrid) {
+      settled(row.runId);
+      continue;
     }
     if (run?.durable && !TERMINAL.has(run.state) && !run.graph.tasks.some(durable.unresolved) &&
         (run.durable.pause || run.graph.tasks.some(t => durable.quota.has(t.waitReason)))) {

@@ -51,15 +51,15 @@ function excerpts(root, snapshot) {
   });
 }
 
-function pack(run, h, files, resources) {
-  const t = durable.owner(run);
+function pack(run, h, files, resources, t = durable.owner(run)) {
+  const related = run.hybrid ? run.graph.tasks.filter(x=>x.id===t.id || t.dependsOn.includes(x.id)) : run.graph.tasks;
   const entries = run.blackboard.filter(e => t.outputRefs.includes(e.id) && e.current !== false);
   if (t.failure==="NATIVE_REPLY_INVALID" && t.program?.receipt?.stage==="completed" && t.native?.stage==="completed") {
     const reply = require("./native-provider").parseReply(t.program.receipt.body,t);
     if (reply.request || reply.messages.length) fail("REVIEW_REQUIRED");
     entries.push({id:t.program.requestId,authorId:t.agentId,claim:"inference",verification:"unverified",body:reply.judgment});
   }
-  const tools = run.graph.tasks.flatMap(task => (task.harness?.toolExecutions || []).map(e => ({
+  const tools = related.flatMap(task => (task.harness?.toolExecutions || []).map(e => ({
     task:task.id,id:e.executionId,tool:e.toolId,effect:e.sideEffect,status:e.status,receipt:e.receiptCommitted,
     resultHash:e.resultDigest
   })));
@@ -67,14 +67,14 @@ function pack(run, h, files, resources) {
     schema, id:h.id, project:run.caseId, run:run.id, source:identity(run,t), previous:t.handoffId,
     objective:run.objective, criteria:t.assignment.criteria, constraints:t.assignment.constraints,
     state:t.state, reason:h.reason, interruption:t.waitReason || t.failure || run.failure,
-    completed:run.graph.tasks.filter(x => x.state === "completed").map(x => ({task:x.id,refs:x.outputRefs})),
+    completed:related.filter(x => x.state === "completed").map(x => ({task:x.id,refs:x.outputRefs})),
     remaining:h.remaining, action:h.audit ? "independent-review" : "continue",
     facts:{files,tools,...(t.write ? {write:t.write,anchor:run.durable.delivery.anchor}:{}),attempts:[...(t.previousAttempts || []),durable.attempt(t)].filter(Boolean).map(p =>
       ({id:p.requestId,stage:p.receipt?.stage,reason:p.preflightFailure || p.receipt?.reason,turn:p.receipt?.turnId})),
       verifiedRefs:entries.filter(e => e.verification === "verified").map(e => e.id)},
     reports:entries.map(e => ({id:e.id,origin:e.authorId,claim:e.claim,verification:e.verification,
       body:clean(e.body).slice(0,600),hash:digest(e.body)})),
-    issues:run.graph.tasks.filter(x => x.failure || x.waitReason).map(x => ({task:x.id,reason:x.failure || x.waitReason})),
+    issues:related.filter(x => x.failure || x.waitReason).map(x => ({task:x.id,reason:x.failure || x.waitReason})),
     decisions:(run.handoffs || []).filter(x=>x.target).map(x => ({id:x.id,role:x.target.role,basis:x.basis})),
     dependencies:t.dependsOn, dependents:run.graph.tasks.filter(x=>x.dependsOn.includes(t.id)).map(x=>x.id),
     messages:run.messages.filter(x=>x.sender===t.agentId || x.recipients.includes(t.agentId)).map(x=>x.id),

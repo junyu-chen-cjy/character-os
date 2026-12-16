@@ -1,6 +1,14 @@
 "use strict";
 // Additional strings for the connected window. The prototype owns the shared vocabulary.
 for (const [id, [en, zh]] of Object.entries({
+  hybrid:["Run organization","运行混合组织"], hybridTree:["Organization and branches","组织与任务分支"],
+  hybridHelp:["Choose at least two executors. Parents authorize only the children listed here. Dependencies share published evidence. External agents review one approved file. API roles use their configured profiles and may incur charges.","选择至少两个执行角色。上级仅授权这里列出的子角色，依赖任务共享已发布证据。外部执行者复核单个授权文件。API 角色使用已配置的模型，可能产生费用。"],
+  hybridParent:["Parent role","上级角色"],hybridAfter:["Wait for","等待以下任务"],hybridMode:["Assignment","参与方式"],
+  hybridActive:["Execute","执行"],hybridReserve:["Standby","候补"],hybridSkip:["Skip","不参与"],
+  hybridExclusive:["Reserve workspace exclusively","独占工作区"],hybridPanel:["Compare judgments without certifying correctness","比较各方判断，保留未验证状态"],
+  hybridBlock:["Require provider-enforced subagent disabling. Exclude unsupported drivers.","要求厂商强制禁用原生子代理，无法保证时拒绝启动"],
+  hybridRestricted:["Allow restricted Gemini CLI review without a guaranteed read-only sandbox","允许 Gemini CLI 受限复核，厂商不保证强制只读"],
+  hybridStandby:["Available to take over","候补待命"], hybridMoved:["Transferred","已交接"],
   sourceWrite:["Allow coding tools in an isolated module workspace","允许使用编程工具编辑隔离的模块副本"],
   source:["Develop modules with handoff","多文件工程接续"],
   sourceHelp:["Use a trusted Git project. List every current and future src/*.mjs path (up to 8), including src/main.mjs. Commit acceptance.json with staged JSON cases for solve(input). Both agents receive copies of the approved modules. Codex uses a workspace sandbox. Gemini CLI restricts terminal tools without guaranteeing complete isolation.","请使用可信 Git 项目。列出 src/ 下全部现有及计划使用的 .mjs 文件，含 src/main.mjs，最多 8 个。先提交含 solve(input) 分阶段用例的 acceptance.json。两位执行者都会取得授权源码副本。Codex 使用工作区沙箱，Gemini CLI 限制终端工具，无法保证完全隔离。"],

@@ -14,6 +14,13 @@ function scopeTasks(run, { agentId, taskId }) {
     const first = find(run.graph.tasks, taskId);
     if (agentId && first.agentId !== agentId) fail("PERMISSION_SCOPE");
     const ids = new Set([taskId]);
+    if (run.hybrid) {
+      // An upstream hold may reach an aggregator; do not fan back out to its other children.
+      for (let n=0; n!==ids.size;) {
+        n=ids.size;
+        for (const t of run.graph.tasks) if (ids.has(t.parentId)) ids.add(t.id);
+      }
+    }
     // Include dependents and child work, never unrelated peers.
     for (let size = 0; size !== ids.size;) {
       size = ids.size;
@@ -81,12 +88,12 @@ function control(run, emit, at, action, target = {}) {
     if (action === "resume") {
       if (task.stop) continue;
       task.holds = (task.holds || []).filter(id => id !== key);
-      if (!task.holds.length && !target.rearm) delete task.waitReason;
+      if (!task.holds.length && !target.rearm && (!run.hybrid || network.has(task.waitReason))) delete task.waitReason;
     } else if (action === "pause") {
       task.holds = [...new Set([...(task.holds || []), key])];
     } else {
       task.stop = true;
-      if (task.harness && task.state !== "running" && !uncertainTool(task)) park(task, emit);
+      if ((task.harness || run.hybrid && !unresolved(task)) && task.state !== "running" && !uncertainTool(task)) park(task, emit);
     }
   }
   emit("execution." + action, { scope: key, tasks: tasks.map(t => t.id) });
@@ -109,7 +116,7 @@ function retryablePreflight(run) {
 
 function summary(run, busy = false) {
   if (!run?.durable) return null;
-  const d = run.durable, tasks = run.graph.tasks, native = run.durable.ownerTask ? (attempt(owner(run)) ? owner(run) : null) : tasks.find(attempt);
+  const d = run.durable, tasks = run.graph.tasks, native = run.durable.ownerTask ? (attempt(owner(run)) ? owner(run) : null) : tasks.find(unresolved) || tasks.find(attempt);
   const open = tasks.filter(unfinished);
   const pending = tasks.some(unresolved);
   const external = pending ? attempt(native)?.liveObserved ? "external-running" : "external-unknown"
@@ -123,6 +130,9 @@ function summary(run, busy = false) {
     : d.exit ? d.exit : d.recovering && busy ? "recovering"
     : waiting && quota.has(waiting.waitReason) ? "waiting"
     : waiting && network.has(waiting.waitReason) ? "network-interrupted"
+    : run.hybrid && !waiting ? open.some(t=>t.holds?.length) ? "partial-pause"
+      : open.some(t=>t.state==="running") ? "running" : open.some(t=>t.state==="awaiting-approval") ? "intervention"
+      : open.some(t=>t.branch.reason) ? "waiting" : run.state
     : waiting || attempt(native)?.receipt ? "external-stopped" : open.some(t => t.holds?.length) ? "partial-pause"
     : !busy && open.some(t => t.state === "awaiting-approval") ? "intervention" : run.state;
   return { state, retryable: retryablePreflight(run), savedAt: d.savedAt, lastEvent: d.lastEvent, recovery: d.recovery, external, exit:d.exit,

@@ -1,5 +1,15 @@
 # Character OS · 开发交接
 
+## Phase 9.5.1 · 混合组织运行与治理
+
+2026-12-17，基于 `9c3c289a`，分支 `feature/character-mas-runtime-v1`。见[架构和操作说明](docs/project/mas-runtime-phase-9-5-1.md)、[受控 Trace](docs/project/mas-phase-9-5-1.trace.json)和[定向用例](test/mas-hybrid.test.js)。
+
+- 在 Architecture 手动或模板项目中选择角色 → 运行混合组织。上级和依赖单独配置。Studio 通过原 MAS Runtime 调度三种 Driver，维护任务图、消息、实际所有者、共享额度、工作区占用和累计预算。Workspace 额度面板同步显示分支。配置变更不得把新权限带入旧任务。
+- 候补必须在项目接替策略和本次计划中明确指定。权限兼容的叶任务可在安全派发前或流式输出前明确拒绝后换人一次，保留已确认只读结果。外部执行未知及未确认副作用继续隔离。用户暂停优先于资源唤醒。
+- 140 项定向测试通过，含 17 项新增组织测试。隔离 Electron 通过正式界面运行两个有依赖的受控角色并核对 Workspace。真实 SQLite 快照、Git 临时项目、回环 HTTP 和正式渲染器参与验证，模型及厂商执行结果均为受控输入。本轮无付费 API、真实订阅回合或额外 AI Credits。
+- 正式 Mac App 已按原本地身份签名部署，签名要求未变，4 个 Helper 验签通过，部署时 12 个变更源码逐字节核对通过，提交前仅清理了 hybrid-organization.js 文件末尾的一个空行，服务 HTTP 200，模型配置摘要未变。
+- Phase 9.4 在 `9c3c289a` 封版。普通源码工程、解除固定文件数量限制、通用构建测试合同、桌面 Native 工程接管列入后续清单。混合组织当前使用用户确认的计划，外部角色做受限文件复核。任务回执不代表交付物客观通过。尚未启动 9.5.2 或 10。
+
 ## Phase 9.4 · 多文件源码工程接续
 
 2026-12-16，基于 `213554c6`，分支 `feature/character-mas-runtime-v1`。见[架构、使用和边界](docs/project/mas-runtime-phase-9-4.md#多文件源码接续)、[真实 Trace](docs/project/mas-phase-9-4-source/trace.json)、[交付工程](docs/project/mas-phase-9-4-source/final/src/main.mjs)。

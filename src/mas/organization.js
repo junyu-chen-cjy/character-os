@@ -246,4 +246,4 @@ function organizationTool(verifiers) {
   };
 }
 
-module.exports = { createDeliberation, createOrganization, organizationRecipe, organizationTool };
+module.exports = { normalizeScope, createDeliberation, createOrganization, organizationRecipe, organizationTool };

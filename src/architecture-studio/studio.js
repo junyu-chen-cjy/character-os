@@ -190,7 +190,37 @@
     form.driver.onchange = bindings;
     bindings();
   }
+  function organizationDialog() {
+    let body=note(t("hybridHelp"))+field("goal","task","","required maxlength=600")+field("criterion","criteriaH","","required maxlength=240");
+    for (const [i,r] of p.roles.entries()) {
+      const modes=[["run",t("hybridActive")],["skip",t("hybridSkip")]];
+      const standby=p.resources?.successors.includes(r.id);
+      if (standby) modes.push(["standby",t("hybridReserve")]);
+      const parents=p.roles.filter(x=>x.layer<r.layer && x.driver==="api");
+      body+=note([r.layer,r.name,r.provider,r.model || r.profileId].filter(Boolean).join(" · "))+
+        row(select("mode"+i,"hybridMode",modes,standby?"standby":"run"),
+          parents.length?select("parent"+i,"hybridParent",[["","—"],...parents.map(x=>[x.id,x.name])]):"")+
+        field("work"+i,"task",r.responsibility,"maxlength=600")+
+        (r.files.length?select("file"+i,"file",[...(r.driver==="api"?[["","—"]]:[]),...r.files.map(k=>[k,k])]):"")+
+        check("exclusive"+i,t("hybridExclusive"),!r.readOnly)+
+        note(t("hybridAfter"))+p.roles.filter(x=>x!==r).map(x=>check("after"+i,x.name,false,x.id)).join("");
+    }
+    body+=check("panel",t("hybridPanel"),false);
+    if (p.roles.some(r=>r.driver!=="api")) body+=check("vendorBlock",t("hybridBlock"),false);
+    if (p.roles.some(r=>r.provider==="antigravity")) body+=check("restricted",t("hybridRestricted"),false);
+    modal(t("hybrid"),body,async f=>{
+      const jobs=p.roles.flatMap((r,i)=>f.get("mode"+i)==="skip"?[]:[{role:r.id,work:f.get("work"+i),
+        standby:f.get("mode"+i)==="standby",file:f.get("file"+i),parent:f.get("parent"+i),
+        after:f.getAll("after"+i),exclusive:f.has("exclusive"+i)}]);
+      await call("start",{type:"hybrid",jobs,confirm:true,requireVendorBlock:f.has("vendorBlock"),restricted:f.has("restricted"),panel:f.has("panel"),
+        goal:f.get("goal"),criteria:[f.get("criterion")]});
+      sheet.close();
+      Object.assign(state,{tab:"live",runId:null,dock:"dock.comms",open:true});
+      await refresh();
+    },"run");
+  }
   function startDialog(kind) {
+    if (kind==="hybrid") return organizationDialog();
     const r = chosen(), direct = kind === "integrity";
     const files = r.files.map(k => [k,k]);
     let body = note(r.name+" · v"+p.version+" · "+(p.root || p.name));
@@ -307,14 +337,20 @@
         {x:36+i%3*250,y:40+Math.floor(i/3)*140+35*(i%2)});
       pts.set(r.id,{x,y});
       w=Math.max(w,x+255);h=Math.max(h,y+120);
+      const branch=a && data.hybrid?.branches.find(x=>x.owner===a.id);
+      const status=a && data.hybrid && (branch ? resourceDisplay.format(data.scheduling,CO.lang).t(branch.reason || branch.state) :
+        t(data.hybrid.branches.some(x=>x.role===r.id)?"hybridMoved":"hybridStandby"));
       const model = a?.pinnedModel?.model || r.model || (r.driver==="api"?t("default"):r.provider);
       return `<button class="node ${r.id===state.selected?"selected":""} ${state.linking===r.id?"connect-src":""}" data-action="node" data-arg="${r.id}" style="left:${x}px;top:${y}px">
         <div class="nb"><div class="n-top"><span class="av">${esc(r.name.slice(0,2))}</span><div class="tx">
-        <div class="n-name truncate">${esc(r.name)}</div><div class="n-sub"><span class="ltag">${r.layer}</span>${esc((a && data.handoffs?.at(-1)?.target?.agent===a.id ? t("currentH")+" · " : "")+(a?.state || r.responsibility || t("driver."+r.driver)))}</div></div></div>
+        <div class="n-name truncate">${esc(r.name)}</div><div class="n-sub"><span class="ltag">${r.layer}</span>${esc((a && data.handoffs?.at(-1)?.target?.agent===a.id ? t("currentH")+" · " : "")+(status || a?.state || r.responsibility || t("driver."+r.driver)))}</div></div></div>
         <div class="n-foot"><span class="app-tag">${esc(t("driver."+r.driver))}</span><span class="mdl truncate">${esc(model)}</span>
         <span class="tools">${I("tools",12)}${a ? a.binding.tools.effective.length : data.effective[r.id].length}</span></div></div></button>`;
     });
-    const edges = plan().edges.filter(e=>pts.has(e.from)&&pts.has(e.to)).map(e=>{
+    const live=isLive() && data.hybrid?.topology;
+    const role=id=>run.instances.find(a=>a.id===id)?.binding.key;
+    const links=live?[...live.ownership,...live.communication].map(e=>({from:role(e.from),to:role(e.to)})):plan().edges;
+    const edges = links.filter(e=>pts.has(e.from)&&pts.has(e.to)).map(e=>{
       const a=pts.get(e.from),d=pts.get(e.to),down=Math.abs(d.y-a.y)>80;
       const x=a.x+106,y=a.y+40,dx=d.x+106,dy=d.y+40;
       const sign=Math.sign(down?dy-y:dx-x);
@@ -355,6 +391,7 @@
           b("start",program?(r.driver==="programmable" && r.provider==="codex"?"Codex":t("verifyH")):api?"API":t("unavailable"),api?"api":r.driver==="programmable" && r.provider==="codex"?"guidance":"review","btn primary","play",
             ready && (program || (api && data.profiles.length)) ? "" : "disabled"))+
         note(p.mode==="automatic"?t("auto"):api?t("hTools"):t("constraints"));
+      if (p.roles.length>=2) actions+=row(b("start",t("hybrid"),"hybrid","btn","branch",ready?"":"disabled"));
       if (program && r.sourceWrite) {
         const configured=p.resources?.takeover && p.resources.takeover!=="off" && p.resources.successors.some(id=>id!==r.id);
         actions+=row(b("start",t("source"),"source","btn","play",ready && configured?"":"disabled"),
@@ -370,22 +407,32 @@
     } else if (actor) {
       actions=note(t("instance")+" · "+actor.id)+note(task?.nativeReason || task?.failure || task?.state);
       const execution = data.execution;
-      if (!readOnly() && execution && !execution.paused && !execution.cancelled && !session && task?.harness) {
+      if (!readOnly() && execution && !execution.paused && !execution.cancelled && (data.hybrid || !session && task?.harness)) {
         const scope = (key,id) => {
           const paused = execution.scopes.some(s => s.holds.includes(id));
           const action = paused ? "resume" : "pause";
-          return row(note(t(key)),b(key,t(action),action+"|"+id,"btn sm","",paused && data.busy ? "disabled" : ""),
+          return row(note(t(key)),b(key,t(action),action+"|"+id,"btn sm","",paused && data.busy && !data.hybrid ? "disabled" : ""),
             b(key,t("cancel"),"cancel|"+id,"btn sm"));
         };
         const open = execution.scopes.filter(s=>s.agentId===actor.id && !s.stop);
         if (open.length) actions+=scope("roleScope",actor.id)+open.map(s=>note(s.taskId.slice(0,8))+scope("branchScope",s.taskId)).join("");
+      }
+      if (data.hybrid && task) {
+        const br=data.hybrid.branches.find(x=>x.id===task.taskId);
+        actions+=details(t("hybridTree"),br);
+        if (br?.portable && !readOnly() && !execution.paused && !execution.cancelled) {
+          for (const target of run.instances.filter(i=>!data.hybrid.branches.some(x=>x.role===i.binding.key || x.owner===i.id))) {
+            const id=target.binding.key;
+            actions+=b("branchH",t("transfer")+" → "+plan().roles.find(x=>x.id===id).name,[br.id,br.version,id].join("|"));
+          }
+        }
       }
       if (p.root && !readOnly()) actions+=b("location",t("folderH"));
       if (session?.sessionId) {
         if (session.provider==="codex" && !readOnly()) actions+=b("location",t("sessionH"),session.sessionId);
         actions+=note(t("session")+" · "+session.sessionId);
         const canSend = data.waiting?.agentId===actor.id || (task.nativeStage==="started" && task.program && !task.program.providerTerminal);
-        if (!data.writes?.length && canSend && !readOnly() && data.busy && !execution?.stopping && !execution?.cancelled) actions+=`<textarea id="guide" data-target="${r.id}" rows="3" maxlength="600" placeholder="${t("waiting")}"></textarea>`+
+        if (!data.hybrid && !data.writes?.length && canSend && !readOnly() && data.busy && !execution?.stopping && !execution?.cancelled) actions+=`<textarea id="guide" data-target="${r.id}" rows="3" maxlength="600" placeholder="${t("waiting")}"></textarea>`+
           row(b("send",t("send"),"","btn primary"),b("interrupt",t("interrupt")));
         actions+=details(t("receipt"),session);
       }
@@ -440,6 +487,8 @@
           body=note(date(h.at)+" · "+name(h.source.role)+" → "+name(h.target?.role || h.requested)+" · "+t("h."+h.state)+" · "+(h.error || h.reason))+
             note(t("remainingH")+" · "+h.remaining)+(h.basis?.reasons || []).filter(x=>x.reason).map(x=>note(name(x.role)+" · "+x.reason)).join("")+details(t("packetH"),h)+body;
         }
+        if (data.hybrid) body=note(t("hybridTree"))+display.branches(data.hybrid,data.revision.roles).map(note).join("")+
+          details(t("details"),data.hybrid)+body;
         const writing=!!data.writes?.length;
         const between=writing && data.writes.length===1 && data.writes[0].receipt?.state==="verified" && run.state==="running";
         for (const w of data.writes || []) {
@@ -453,13 +502,13 @@
         controls=help("hResume");
         if (!readOnly() && moving && !last.target) {
           controls+=b("cancelH",t("cancelH"),last.id)+(writing?"":b("waitH",t("waitH"),last.id));
-        } else if ((!writing || between) && !readOnly() && !moving && !e.paused && !e.cancelled && data.revision.version===p.version &&
+        } else if (!data.hybrid && (!writing || between) && !readOnly() && !moving && !e.paused && !e.cancelled && data.revision.version===p.version &&
           run.instances.length<4 && run.tasks.length===(data.handoffs || []).filter(h=>h.target).length+1 &&
           data.scheduling.resources.some(r=>!r.issue && !instance(r.id))) controls+=b("handoff",t("transfer"));
         if (!readOnly() && (!["cancelled","completed","timed-out","failed","budget-exhausted"].includes(run.state) || e.retryable)) {
           if (e.pending && !data.busy) controls+=b("recover",t("reconcile"));
-          const manual = e.paused || e.retryable || e.exit || e.uncertain || ["network-interrupted","external-stopped"].includes(e.state);
-          if (!between && !e.cancelled && !e.pending && manual && !data.busy) controls+=b("control",t("resume"),"resume");
+          const manual = data.hybrid ? e.paused || e.state==="network-interrupted" : e.paused || e.retryable || e.exit || e.uncertain || ["network-interrupted","external-stopped"].includes(e.state);
+          if (!between && !e.cancelled && (!e.pending || data.hybrid) && manual && !data.busy) controls+=b("control",t("resume"),"resume");
           else if (!between && !manual && !e.stopping && !e.cancelled && !data.waiting) controls+=b("control",t("pause"),"pause");
           if (!e.cancelled && !e.retryable) controls+=b("control",t("cancel"),"cancel");
         }
@@ -553,6 +602,13 @@
       case "pull":case "update":
         state.view="nav.canvas";
         return preview({action:"pull",source:arg||r.id,target:name==="update"?r.id:undefined});
+      case "branchH": {
+        const [taskId,version,role]=arg.split("|");
+        return modal(t("transfer"),note(t("hybridHelp"))+note(plan().roles.find(r=>r.id===role).name),async()=>{
+          await call("branch-handoff",{runId:run.runId,taskId,role,revision:Number(version),confirm:true});
+          sheet.close();await refresh();
+        },"transfer");
+      }
       case "start":return startDialog(arg);
       case "control":case "roleScope":case "branchScope": {
         const [action,id]=arg.split("|");

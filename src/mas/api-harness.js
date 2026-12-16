@@ -376,6 +376,7 @@ function createApiHarnessController({
   discover,
   commandsForTask,
   availableInbox,
+  checkBranch,
   memoryCore = null,
   verifiers = {},
   onSettled,
@@ -389,6 +390,10 @@ function createApiHarnessController({
   }
 
   async function executeBuiltInAction({ toolId, args, runId, taskId, round }) {
+    if (checkBranch) {
+      const r=store.get(runId);
+      if (r.hybrid) checkBranch(r,find(r.graph.tasks,taskId));
+    }
     if (toolId === "mas_working_memory") {
       if (args.action === "search") {
         const snap = store.get(runId);
@@ -1838,6 +1843,7 @@ function createApiHarnessController({
     };
 
     for (const ht of harnessTasks) {
+      if (snap.hybrid && ht.state==="failed") continue;
       if (snap.durable && (ht.stop || ht.holds?.length || ht.waitReason)) continue;
       if (ht.state === "pending" && ht.harness.toolExecutions.some(e => e.status === "dispatched")) {
         const rec = await recoverTaskIfNeeded(runId,ht.id);

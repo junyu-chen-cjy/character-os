@@ -174,6 +174,7 @@ async function retrieveWorkingMemory({
 
   // 3. Project shared knowledge (authorized current Blackboard entries & artifacts)
   const explicitIds = new Set([
+    ...(run.hybrid ? task.assignment.inputs : []),
     ...task.dependsOn.flatMap((id) => run.graph.tasks.find((t) => t.id === id)?.outputRefs ?? []),
     ...(harness?.awaitedTaskIds ?? []).flatMap((id) => run.graph.tasks.find((t) => t.id === id)?.outputRefs ?? []),
     ...(harness?.pinnedEvidenceRefs ?? []),
@@ -183,6 +184,7 @@ async function retrieveWorkingMemory({
   if (allowBlackboard) {
     const activeEntries = run.blackboard.filter((e) => e.current !== false);
     for (const entry of activeEntries) {
+      if (run.hybrid && entry.taskId!==task.id && !explicitIds.has(entry.id)) continue;
       const isOrgDecision = entry.type === "decision" || entry.type === "finding" || entry.verification === "verified";
       const pinnedBoost = explicitIds.has(entry.id) ? 10 : 0;
       const verifiedBoost = entry.verification === "verified" ? 4 : 0;

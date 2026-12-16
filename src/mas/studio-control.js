@@ -12,6 +12,7 @@ const { fail, find, TERMINAL } = require("./domain");
 
 const { createResourceScheduler } = require("./resource-scheduler");
 
+const hybrid = require("./hybrid-organization");
 const protocol = require("./handoff");
 const sources = require("./source-workspace");
 const edits = require("./workspace-edit");
@@ -68,6 +69,11 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
         || !agent.binding.tools.effective.includes(item.id) || !task.permissions.includes("tool:" + item.id)) fail("PERMISSION_SCOPE");
     const [id, rev] = run.caseId.split(":");
     const pinned = project(id, Number(rev)), current = project(id);
+    if (run.hybrid) {
+      governor.check(run,task);
+      if (task.branch.toolCeiling!=null &&
+          task.branch.priorToolCount+(agent.toolCount || 0)>=task.branch.toolCeiling) fail("TOOL_BUDGET");
+    }
     if (task.handoffId) takeover.check(run,task);
     if (item.sideEffect!=="read-only" && scheduler.workspaceBusy(current,true)) fail("WORKSPACE_BUSY");
     const policies = [], owners = [];
@@ -95,17 +101,20 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     return { policies: [...policies, ...scopes], grants: task.permissions, root: current.root, driver: "api",
       approved: task.harness?.approvals[ctx.executionId]?.approved === true };
   }));
-  const runtime = createMasRuntime({ storage: store, model, ...bound, recipes: { guidance: guidanceRecipe, integrity: digestRecipe },
+  const check=(r,t)=>r.hybrid ? governor.check(r,find(r.graph.tasks,t.id)) : takeover.check(r,t);
+  const runtime = createMasRuntime({ storage: store, model, ...bound, recipes: { [hybrid.name]:hybrid.recipe, guidance: guidanceRecipe, integrity: digestRecipe },
+    hybridHost: {check,admit:(...args)=>governor.admit(...args),dispatch:(...args)=>governor.dispatch(...args)},
     programmableHost: {
       adapters,
-      check:(r,t)=>takeover.check(r,t),
+      check,
       commitEdit:(id,taskId)=> (find(store.get(id).graph.tasks,taskId).edit.source?sourceWriter:writer).commit(id,taskId),
       authorize(target) {
-        const approval = approvals.get(target.id);
+        const key=approvals.has(target.id+"/"+target.taskId)?target.id+"/"+target.taskId:target.id;
+        const approval = approvals.get(key);
         if (!approval || approval.action !== target.action || approval.taskId !== target.taskId ||
           (approval.sessionId && (approval.sessionId !== target.sessionId || approval.requestId !== target.requestId))
           || (approval.turnId && approval.turnId !== target.turnId)) return null;
-        approvals.delete(target.id);
+        approvals.delete(key);
         if (approval.restoreGuidance && target.action === "dispatch") {
           approvals.set(target.id,{...target,action:"guide"});
         }
@@ -127,7 +136,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     } });
   const lastProbe = new Map();
   const scheduler = createResourceScheduler({ ...scheduling, store, project, catalog, dispatch,
-    takeover:row=>takeover?.resolve(row), running: id => busy.has(id), continueRun, supervise(row) {
+    wakeHybrid:row=>wake(row.runId), takeover:row=>takeover?.resolve(row), running: id => busy.has(id), continueRun, supervise(row) {
       if (Date.now() - (lastProbe.get(row.runId) || 0) >= 30000) supervise(row);
     },
     tools: (p, r) => toolAccess(p, r).tools });
@@ -136,7 +145,8 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     writePolicies:[policy,providerPolicy],decisionContext:scheduling.decisionContext,checkpoint:scheduling.handoffCheckpoint});
   const sourceWriter = sources.createWriter({store,check:takeover.check,checkpoint:scheduling.writeCheckpoint});
   const writer = edits.createWriter({store,check:takeover.check,checkpoint:scheduling.writeCheckpoint});
-  const nativeReview = require("./native-review").createNativeReview({runtime,store,check:takeover.check,adapter:adapters?.codex});
+  const nativeReview = require("./native-review").createNativeReview({runtime,store,check,adapter:adapters?.codex});
+  const governor=hybrid.createGovernor({store,project,scheduler,runtime,nativeReview,approvals,decisionContext:scheduling.decisionContext});
   queueMicrotask(scheduler.tick);
 
   function normalize(input, id) {
@@ -294,7 +304,8 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       scheduling: p ? scheduler.describe(p) : null,
       writes: active ? store.get(active).graph.tasks.filter(t=>t.edit).map(t=>({taskId:t.id,stage:t.edit.stage,
         provider:t.native.client,role:t.assignment.specId,failure:t.failure,receipt:t.write,session:t.native.sessionId,turn:t.native.turnId})) : [],
-      handoffs: active ? store.get(active).handoffs || [] : [],
+      hybrid: active ? hybrid.view(store.get(active)) : null,
+      handoffs: active ? store.get(active).hybrid?.transfers || store.get(active).handoffs || [] : [],
       execution: active ? durable.summary(store.get(active),busy.has(active)) : null,
       history, run, revision: rev ? visibleProject(project(p.id, Number(rev))) : null, error: errors.get(active),
       waiting: pending.get(active)?.target, busy: busy.has(active) };
@@ -316,6 +327,44 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       scheduler.settled(id);
     }));
   }
+  function wake(id, explicit=false) {
+    if (busy.has(id)) return;
+    const r=store.get(id);
+    if (TERMINAL.has(r.state)) return;
+    const outstanding=r.graph.tasks.filter(t=>durable.unresolved(t) || t.state==="awaiting-native" && t.program?.receipt);
+    const probe=outstanding.length && (explicit || Date.now()-(lastProbe.get(id)||0)>=30000);
+    if (!explicit && !probe && !r.durable.exit && (r.durable.pause || !governor.ready(r))) return;
+    launch(id,async()=>{
+      if (r.durable.exit) store.transact(id,(run,emit)=>{
+        durable.thaw(run,Date.now());
+        emit("organization.restored",Date.now(),{version:run.hybrid.version});
+      });
+      if (probe) {
+        lastProbe.set(id,Date.now());
+        await Promise.allSettled(outstanding.map(t=>t.program ? runtime.programmable.recover(id,t.id) : nativeReview.recover(id,t)));
+      }
+      if (store.get(id).durable.pause) return;
+      store.transact(id,(run,emit)=>{
+        const at=Date.now();
+        durable.thaw(run,at);
+        emit("organization.recheck",at,{explicit});
+        for (const t of run.graph.tasks) {
+          if (t.state==="running" && !t.harness?.pendingRound) {
+            t.state="blocked";
+            t.failure="UNCERTAIN_ATTEMPT";
+            t.claim=null;
+            emit("branch.interrupted",at,{taskId:t.id,reason:t.failure});
+          } else if (t.state==="awaiting-native" && !durable.attempt(t)?.submittedAt) {
+            if (durable.attempt(t) || t.native.bindingId) {
+              t.state="blocked"; t.failure="REVIEW_REQUIRED";
+            } else t.state="pending";
+          }
+        }
+      });
+      if (store.get(id).graph.tasks.some(t=>t.state==="running" && t.harness?.pendingRound)) await runtime.recoverHarness(id);
+      await runtime.drive(id);
+    });
+  }
   function start(p, input) {
     if (input.confirm !== true) fail("CONFIRM_REQUIRED");
     if (p.root && fs.realpathSync(p.root) !== p.root) fail("PROJECT_ROOT_CHANGED");
@@ -329,6 +378,10 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       if (busy.has(latest.id) || Date.now() < previous.deadline) fail("RUN_BUSY");
       runtime.control(latest.id, "cancel"); // reconcile records the actual timeout first
     }
+    if (input.type==="hybrid") return hybrid.plan(p,input,compile,scheduler.resources(p)).then(plan=>{
+      if (project(p.id).version!==p.version) fail("VERSION_CONFLICT");
+      return scheduler.submit(p,{type:"hybrid",...plan});
+    });
     const selected = find(p.roles, input.role);
     const direct = input.type === "integrity";
     const program = ["guidance","review","implement","source"].includes(input.type);
@@ -354,6 +407,22 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
   }
   function dispatch(p, input, decision) {
     if (p.root && fs.realpathSync(p.root) !== p.root) fail("PROJECT_ROOT_CHANGED");
+    if (input.type==="hybrid") {
+      const service=runtime.architecture(scope(p));
+      const bindings=input.specs.map(s=>{
+        const row=service.save("role",s,service.read("role",s.id)?.version || 0);
+        return {key:s.id,specId:s.id,version:row.version};
+      });
+      const tpl=service.save("template",{id:randomUUID(),bindings,edges:input.edges});
+      const id=runtime.create({projectId:scope(p),caseId:p.id+":"+p.version,model:local,mode:"hybrid",
+        permissions:[...new Set(input.specs.flatMap(s=>s.permissionPolicy.grants))],
+        limits:{...limits,calls:48,cost:900000,concurrency:decision.concurrency},
+        policy:{allowNativeSubagents:!input.requireVendorBlock},
+        plan:{id:tpl.id,version:1,mode:p.mode},recipe:hybrid.name,input,
+        objective:input.scope.objective,criteria:input.scope.criteria});
+      launch(id,()=>runtime.drive(id));
+      return id;
+    }
     const selected = find(p.roles, input.role);
     const program = ["guidance","review","implement"].includes(input.type), direct = input.type === "integrity";
     // Borrow only a model binding. Keep the original actor, instructions, grants,
@@ -608,6 +677,19 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       const session = checkpoint.nativeSessions?.find(s=>s.sessionId===q.session && s.provider==="codex");
       if (!session || !require("../codex-thread-id").CODEX_THREAD_ID_RE.test(q.session)) fail("NATIVE_BINDING_MISMATCH");
       return openLocation({thread:session.sessionId});
+    }
+    if (checkpoint.hybrid) {
+      if (op==="control") {
+        if (q.action==="resume") governor.context(checkpoint);
+        runtime.checkpointControl(id,q.action,{agentId:q.agentId,taskId:q.taskId});
+      } else if (op==="branch-handoff") governor.manual(id,q);
+      else if (op==="approve" && !checkpoint.durable.pause && !durable.held(find(checkpoint.graph.tasks,q.taskId))) {
+        governor.context(checkpoint);
+        runtime.approveToolCall(id,q.taskId,q.executionId,{approved:flag(q.approved)});
+      } else if (op!=="recover") fail("INVALID_CONTROL");
+      if (TERMINAL.has(store.get(id).state)) scheduler.settled(id);
+      else wake(id,true);
+      return;
     }
     if (op==="handoff" && q.confirm===true) return takeover.request(p,id,q);
     if (op==="cancel-handoff") return takeover.cancel(id,q);

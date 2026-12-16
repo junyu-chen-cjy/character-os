@@ -3,6 +3,13 @@
 // Text-only projection shared by the two sandboxed renderers.
 (() => {
   const strings = {
+    pending:["Pending","待运行"], blocked:["Blocked","已阻塞"], "awaiting-native":["Waiting for provider","等待外部执行"],
+    "awaiting-approval":["Approval required","等待审批"], DEPENDENCY_WAIT:["Waiting for inputs","等待上游任务"],
+    DEPENDENCY_FAILED:["Upstream task failed","上游未完成"], WORKSPACE_BUSY:["Workspace conflict","工作区冲突"],
+    AUTHORIZATION_CHANGED:["Authorization changed","授权版本已变更"], EVIDENCE_CHANGED:["Evidence changed","文件证据已变更"],
+    slot:["Slot held","占用槽位"], parentTask:["Parent","上级任务"], prerequisites:["After","依赖"],
+    transfers:["Transfers","交接次数"], HYBRID:["Organization","混合组织"], exclusive:["Exclusive","独占"],
+    sharedRead:["Shared read","共享读取"], UNCERTAIN_ATTEMPT:["Unknown outcome","回执未知"],
     "file.create":["Create","创建"],"file.modify":["Edit","修改"],"file.rename":["Rename","重命名"],"file.delete":["Delete","删除"],
     ownerSource:["Executor","执行者"],packetSource:["Handoff SHA-256","交接包 SHA-256"],linkedSource:["Build passed · tests passed","构建通过 · 测试通过"],
     "stop-requested":["Stop requested · awaiting confirmation","已请求停止，等待确认"],
@@ -62,6 +69,14 @@
         e.recovery && t("restored")+" · "+date(e.recovery.at)+" · "+t(e.recovery.reason || e.recovery.state),
       ].filter(Boolean);
     };
+    const branches = (organization,resources) => (organization?.branches || []).map(b=>{
+      const name=id=>organization.branches.find(x=>x.id===id)?.name || "—";
+      const owner=resources.find(r=>r.id===b.executor)?.name || b.executor;
+      return [b.name+" → "+owner,b.provider,t(b.state),t(b.reason),b.occupied && t("slot"),t(b.exclusive?"exclusive":"sharedRead"),
+        b.parent && t("parentTask")+" "+name(b.parent),
+        b.dependencies.length && t("prerequisites")+" "+b.dependencies.map(name).join(", "),
+        (b.transfers || b.history?.length) && t("transfers")+" "+(b.transfers || b.history.length)].filter(Boolean).join(" · ");
+    });
     const jobs = data.jobs.map(j => {
       const d = j.decision || {}, policy = j.policy;
       const list = d.candidates || [];
@@ -72,14 +87,15 @@
       const proposal = list.find(r => r.id === d.recommendation);
       return [j.name+" · "+(j.runId || j.id).slice(0,8)+" · "+t(j.state)+" · "+t(j.reason)+eta(d.resetAt),
         ...lifecycle(j.execution), original && binding(original),
+        ...branches(j.hybrid,selected),
         j.engineering && t("ownerSource")+" · "+j.engineering.owner,
         j.engineering?.packet && t("packetSource")+" · "+j.engineering.packet+" · "+t(j.engineering.state),
         ...(j.engineering?.stages || []).map(s=>[s.stage+" · "+s.provider,
           s.failure || (s.state==="verified" && s.build==="linked" ? t("linkedSource")+" "+s.passed:t(s.state)),
           ...(s.changes || []).map(c=>t("file."+c.kind)+" "+(c.from?c.from+" → ":"")+c.file)].filter(Boolean).join(" · ")),
-        selected.length && t("selected")+" · "+selected.map(binding).join(", "),
+        !j.hybrid && selected.length && t("selected")+" · "+selected.map(binding).join(", "),
         j.interruption && t(j.interruption.reason)+eta(j.interruption.resetAt),
-        t("alternatives")+" · "+(other.map(binding).join(", ") || t("none")),
+        !j.hybrid && t("alternatives")+" · "+(other.map(binding).join(", ") || t("none")),
         ["running","reserved","unknown","failed"].includes(j.state) && proposal && !selected.some(r => r.id === proposal.id) && t("proposal")+" · "+binding(proposal),
         excluded.length && t("rejected")+" · "+excluded.map(r => r.name+" ("+t(r.reason)+")").join(", "),
         t(!policy.auto ? "manual" : policy.waitFirst ? "waitFirst" : "automatic")+" · "+t("calls")+" "+policy.apiCalls,
@@ -87,7 +103,7 @@
     });
     const providers = [...new Set(["codex", "antigravity", ...Object.keys(data.occupancy), ...data.profiles.map(r => r.provider).filter(Boolean)])];
     const slots = providers.map(k => k+" "+(data.occupancy[k] || 0)+"/"+(data.limits[k] ?? data.limits.api));
-    return { title: t("title"), pools, jobs, lifecycle, slots: slots.length ? t("provider")+" · "+slots.join(" · ") : "", binding, t };
+    return { title: t("title"), pools, jobs, lifecycle, branches, slots: slots.length ? t("provider")+" · "+slots.join(" · ") : "", binding, t };
   }
   globalThis.resourceDisplay = { format };
 })();
