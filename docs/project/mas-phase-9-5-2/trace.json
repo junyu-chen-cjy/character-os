@@ -1,0 +1,2689 @@
+{
+  "schema": "character-os.phase-9-5-2.trace.v1",
+  "recordedAt": "2026-12-16T16:55:46.812Z",
+  "verificationBoundary": {
+    "realSubscriptions": [
+      {
+        "role": "Initial Developer (Antigravity)",
+        "provider": "antigravity",
+        "model": "gemini-4-neon-low",
+        "effort": "low",
+        "turns": 1
+      },
+      {
+        "role": "Successor Developer (Codex)",
+        "provider": "codex",
+        "model": "gpt-6.3-astra",
+        "effort": "low",
+        "turns": 2
+      }
+    ],
+    "controlledModelService": {
+      "kind": "controlled-local-http-model",
+      "endpoint": "127.0.0.1 (loopback)",
+      "paidApiCalls": 0,
+      "roles": [
+        "Overall Coordinator",
+        "Engineering Planner",
+        "Spec & Baseline Verifier",
+        "Independent Quality Auditor"
+      ],
+      "modelCalls": 6
+    },
+    "deterministicTools": [
+      "source_verify (node-esm.v1 isolated --permission verifier)",
+      "file_digest (read-only SHA-256 project file verifier)",
+      "app.mjs CLI + local HTTP UI verification"
+    ],
+    "documentedFaultInjections": [
+      {
+        "id": "POOL-INJ-1",
+        "description": "Injected controlled POOL_EMPTY on antigravity-gemini at safe turn boundary right after Stage 1 verified installation (zero real quota depleted)."
+      },
+      {
+        "id": "DEFECT-INJ-1",
+        "description": "Stage 2 prompt instructed alphabetical priority sorting in src/query.mjs to verify objective detection by Independent Quality Auditor and autonomous rework by Codex."
+      }
+    ]
+  },
+  "runHash": "1c89105abc100f0f",
+  "state": "completed",
+  "usage": {
+    "modelCalls": 6,
+    "cost": 30597,
+    "knownTokens": 0,
+    "unknownCalls": 6,
+    "peakConcurrency": 1,
+    "nativeDispatches": 3,
+    "toolCalls": 4
+  },
+  "roles": [
+    {
+      "idHash": "107fe6182baf79b9",
+      "name": "Overall Coordinator",
+      "layer": "L1",
+      "driver": "api",
+      "provider": "configured-api",
+      "model": null,
+      "effort": null,
+      "readOnly": false,
+      "sourceWrite": false,
+      "tools": [
+        "file_digest",
+        "source_verify"
+      ]
+    },
+    {
+      "idHash": "1e3a1c5d53b2ec70",
+      "name": "Engineering Planner",
+      "layer": "L2",
+      "driver": "api",
+      "provider": "configured-api",
+      "model": null,
+      "effort": null,
+      "readOnly": false,
+      "sourceWrite": false,
+      "tools": [
+        "source_verify"
+      ]
+    },
+    {
+      "idHash": "6fdf29872dff4610",
+      "name": "Spec & Baseline Verifier",
+      "layer": "L2",
+      "driver": "api",
+      "provider": "configured-api",
+      "model": null,
+      "effort": null,
+      "readOnly": true,
+      "sourceWrite": false,
+      "tools": [
+        "file_digest"
+      ]
+    },
+    {
+      "idHash": "0ddf878f20733767",
+      "name": "Independent Quality Auditor",
+      "layer": "L2",
+      "driver": "api",
+      "provider": "configured-api",
+      "model": null,
+      "effort": null,
+      "readOnly": true,
+      "sourceWrite": false,
+      "tools": [
+        "file_digest",
+        "source_verify"
+      ]
+    },
+    {
+      "idHash": "4a6acada451b4cdb",
+      "name": "Initial Developer (Antigravity)",
+      "layer": "L3",
+      "driver": "programmable",
+      "provider": "antigravity",
+      "model": "gemini-4-neon-low",
+      "effort": "low",
+      "readOnly": false,
+      "sourceWrite": true,
+      "tools": []
+    },
+    {
+      "idHash": "37c6ca1f49cb7fd9",
+      "name": "Successor Developer (Codex)",
+      "layer": "L3",
+      "driver": "programmable",
+      "provider": "codex",
+      "model": "gpt-6.3-astra",
+      "effort": "low",
+      "readOnly": true,
+      "sourceWrite": true,
+      "tools": []
+    },
+    {
+      "idHash": "8bca8f04a61e695d",
+      "name": "Independent Test Verifier",
+      "layer": "L3",
+      "driver": "api",
+      "provider": "configured-api",
+      "model": null,
+      "effort": null,
+      "readOnly": true,
+      "sourceWrite": false,
+      "tools": [
+        "source_verify"
+      ]
+    }
+  ],
+  "branches": [
+    {
+      "idHash": "d8dd2e2041ab7611",
+      "name": "Overall Coordinator",
+      "role": "Overall Coordinator",
+      "executor": "Overall Coordinator",
+      "provider": "controlled-local-http",
+      "pool": "api:20f8b95700d35410",
+      "state": "completed",
+      "exclusive": true,
+      "transfers": 0,
+      "startedAt": 1797440146021,
+      "endedAt": 1797440146050
+    },
+    {
+      "idHash": "86b2b2d7098e723e",
+      "name": "Engineering Planner",
+      "role": "Engineering Planner",
+      "executor": "Engineering Planner",
+      "provider": "controlled-local-http",
+      "pool": "api:20f8b95700d35410",
+      "state": "completed",
+      "exclusive": true,
+      "transfers": 0,
+      "startedAt": 1797439988102,
+      "endedAt": 1797439988171
+    },
+    {
+      "idHash": "b330485f0e04518f",
+      "name": "Initial Developer (Antigravity)",
+      "role": "Initial Developer (Antigravity)",
+      "executor": "Initial Developer (Antigravity)",
+      "provider": "antigravity",
+      "pool": "antigravity-gemini",
+      "state": "completed",
+      "exclusive": true,
+      "transfers": 0,
+      "startedAt": 1797439988175,
+      "endedAt": 1797440062564
+    },
+    {
+      "idHash": "2cbec80dbef1d48d",
+      "name": "TaskDesk Stage 2 · Query & UI",
+      "role": "Initial Developer (Antigravity)",
+      "executor": "Successor Developer (Codex)",
+      "provider": "codex",
+      "pool": "codex",
+      "state": "completed",
+      "exclusive": true,
+      "transfers": 1,
+      "startedAt": 1797440062750,
+      "endedAt": 1797440119425
+    },
+    {
+      "idHash": "fa5e1fcf7bacf8de",
+      "name": "Spec & Baseline Verifier",
+      "role": "Spec & Baseline Verifier",
+      "executor": "Spec & Baseline Verifier",
+      "provider": "controlled-local-http",
+      "pool": "api:20f8b95700d35410",
+      "state": "completed",
+      "exclusive": false,
+      "transfers": 0,
+      "startedAt": 1797440062569,
+      "endedAt": 1797440062747
+    },
+    {
+      "idHash": "e0b50c4eb74053d5",
+      "name": "Independent Quality Auditor",
+      "role": "Independent Quality Auditor",
+      "executor": "Independent Quality Auditor",
+      "provider": "controlled-local-http",
+      "pool": "api:20f8b95700d35410",
+      "state": "completed",
+      "exclusive": false,
+      "transfers": 0,
+      "startedAt": 1797440119431,
+      "endedAt": 1797440119689
+    },
+    {
+      "idHash": "1fc1858ae7eb8b9b",
+      "name": "TaskDesk Stage 2 · Query & UI · Rework #1",
+      "role": "Initial Developer (Antigravity)",
+      "executor": "Successor Developer (Codex)",
+      "provider": "codex",
+      "pool": "codex",
+      "state": "completed",
+      "exclusive": true,
+      "transfers": 0,
+      "startedAt": 1797440119693,
+      "endedAt": 1797440145822
+    },
+    {
+      "idHash": "478a3eb831eb29a2",
+      "name": "Independent Test Verifier · Re-Verify #1",
+      "role": "Independent Test Verifier",
+      "executor": "Independent Test Verifier",
+      "provider": "character",
+      "pool": "local-tool",
+      "state": "completed",
+      "exclusive": false,
+      "transfers": 0,
+      "startedAt": 1797440145829,
+      "endedAt": 1797440146017
+    }
+  ],
+  "handoffs": [
+    {
+      "idHash": "db318017f08dfadc",
+      "state": "succeeded",
+      "auto": true,
+      "reason": "POOL_EMPTY",
+      "source": {
+        "role": "Initial Developer (Antigravity)",
+        "provider": "antigravity",
+        "model": "gemini-4-neon-low"
+      },
+      "target": {
+        "role": "Successor Developer (Codex)",
+        "provider": "codex",
+        "driver": "programmable"
+      },
+      "packetSha256": "a52ddd981a7ef6145bbce5e91f4544ed38c702d7ec2580cd2eb8e816741666db",
+      "basis": {
+        "strategy": "order",
+        "eligible": [
+          "Successor Developer (Codex)"
+        ],
+        "confidence": "limited"
+      }
+    }
+  ],
+  "writes": [
+    {
+      "stage": 1,
+      "provider": "antigravity",
+      "role": "Initial Developer (Antigravity)",
+      "sessionHash": "261ba63aeff43532",
+      "turnHash": "9e91c3f27cc57ccf",
+      "state": "verified",
+      "changes": [
+        {
+          "kind": "modify",
+          "file": "src/main.mjs"
+        },
+        {
+          "kind": "modify",
+          "file": "src/model.mjs"
+        },
+        {
+          "kind": "create",
+          "file": "src/store.mjs"
+        }
+      ],
+      "verification": {
+        "verifier": "node-esm.v1",
+        "build": "linked",
+        "modules": 3,
+        "sourceHash": "52f58dd8b5aa3c94f1fdde544631718c788e984f877997ff6242f142a4773e08",
+        "passed": 4,
+        "cases": [
+          {
+            "case": 1,
+            "stage": 1,
+            "result": "e9cf4f009fe7c35cc2324fa3efd38a949fb7abd216de04dd7e147d3bdddffc01"
+          },
+          {
+            "case": 2,
+            "stage": 1,
+            "result": "b5dc36604f71daf6c052546f0663a46912e0b29eaded15a29a751ad539e66578"
+          },
+          {
+            "case": 3,
+            "stage": 1,
+            "result": "fa84da6d027e6f3a21ea6c6bae589172bf7cf6fe2e18768d339575102cdb56f1"
+          },
+          {
+            "case": 4,
+            "stage": 1,
+            "result": "1ae1851e78078e581bea4ded882331cac34d1868c3430d756b9f1b52742439f6"
+          }
+        ]
+      }
+    },
+    {
+      "stage": 2,
+      "provider": "codex",
+      "role": "Successor Developer (Codex)",
+      "sessionHash": "5c2a34a4941eefba",
+      "turnHash": "0c35ac7b9f1f3564",
+      "state": "verified",
+      "changes": [
+        {
+          "kind": "modify",
+          "file": "src/main.mjs"
+        },
+        {
+          "kind": "create",
+          "file": "src/query.mjs"
+        },
+        {
+          "kind": "create",
+          "file": "src/ui.mjs"
+        }
+      ],
+      "verification": {
+        "verifier": "node-esm.v1",
+        "build": "linked",
+        "modules": 5,
+        "sourceHash": "eb91da768847722022a85d82fe6fc44955c81ce9f4f3d7eaaab22b77f74e17fc",
+        "passed": 4,
+        "cases": [
+          {
+            "case": 1,
+            "stage": 1,
+            "result": "e9cf4f009fe7c35cc2324fa3efd38a949fb7abd216de04dd7e147d3bdddffc01"
+          },
+          {
+            "case": 2,
+            "stage": 1,
+            "result": "b5dc36604f71daf6c052546f0663a46912e0b29eaded15a29a751ad539e66578"
+          },
+          {
+            "case": 3,
+            "stage": 1,
+            "result": "fa84da6d027e6f3a21ea6c6bae589172bf7cf6fe2e18768d339575102cdb56f1"
+          },
+          {
+            "case": 4,
+            "stage": 1,
+            "result": "1ae1851e78078e581bea4ded882331cac34d1868c3430d756b9f1b52742439f6"
+          }
+        ]
+      }
+    },
+    {
+      "stage": 2,
+      "provider": "codex",
+      "role": "Successor Developer (Codex)",
+      "sessionHash": "1841c787caffe177",
+      "turnHash": "ca9f9ad8a4a373d7",
+      "state": "verified",
+      "changes": [
+        {
+          "kind": "modify",
+          "file": "src/query.mjs"
+        }
+      ],
+      "verification": {
+        "verifier": "node-esm.v1",
+        "build": "linked",
+        "modules": 5,
+        "sourceHash": "1ecb90325e3016e95c524edbd9135b9e144b6f521b0807e5c56d07fb1ce04901",
+        "passed": 9,
+        "cases": [
+          {
+            "case": 1,
+            "stage": 1,
+            "result": "e9cf4f009fe7c35cc2324fa3efd38a949fb7abd216de04dd7e147d3bdddffc01"
+          },
+          {
+            "case": 2,
+            "stage": 1,
+            "result": "b5dc36604f71daf6c052546f0663a46912e0b29eaded15a29a751ad539e66578"
+          },
+          {
+            "case": 3,
+            "stage": 1,
+            "result": "fa84da6d027e6f3a21ea6c6bae589172bf7cf6fe2e18768d339575102cdb56f1"
+          },
+          {
+            "case": 4,
+            "stage": 1,
+            "result": "1ae1851e78078e581bea4ded882331cac34d1868c3430d756b9f1b52742439f6"
+          },
+          {
+            "case": 5,
+            "stage": 2,
+            "result": "c70cbe7b96ca1cb62b0b03c75d79fc75caa5727914c93665add06a26801162a1"
+          },
+          {
+            "case": 6,
+            "stage": 2,
+            "result": "67759d760732fb2ceb04d904622618461191273e3166fe2d435028f6f970e6a1"
+          },
+          {
+            "case": 7,
+            "stage": 2,
+            "result": "c44bd220460631157f9ff25dd1896d3715741e29b95b039838969d6ae747a350"
+          },
+          {
+            "case": 8,
+            "stage": 2,
+            "result": "0061bfc8cafb500f14336ad96255694fb756653c729c92e3f37ec1fe61b466cd"
+          },
+          {
+            "case": 9,
+            "stage": 2,
+            "result": "8971d1b1550f058cf70d23d3563c70d51285e3cd94d38f62cc414b545e7f90a4"
+          }
+        ]
+      }
+    }
+  ],
+  "reworks": [
+    {
+      "rework": 1,
+      "auditTaskHash": "e0b50c4eb74053d5",
+      "reworkTaskHash": "1fc1858ae7eb8b9b",
+      "verifyTaskHash": "478a3eb831eb29a2",
+      "reworkRole": "Successor Developer (Codex)",
+      "verifyRole": "Independent Test Verifier",
+      "candidateSourceHash": "eb91da768847722022a85d82fe6fc44955c81ce9f4f3d7eaaab22b77f74e17fc",
+      "failedCases": [
+        {
+          "actualHash": "b3590816400e81068a55cd84a5ca8d0ae10a8c6fc880c6370590084731c25670",
+          "actualPreview": "[{\"id\":\"t2\",\"title\":\"High task\",\"notes\":\"\",\"status\":\"todo\",\"priority\":\"high\",\"tags\":[],\"due\":null},{\"id\":\"t4\",\"title\":\"Second high\",\"notes\":\"\",\"status\":\"todo\",\"priority\":\"high\",\"tags\":[],\"due\":null},{\"id\":\"t1\",\"title\":\"L",
+          "case": 6,
+          "expectedHash": "67759d760732fb2ceb04d904622618461191273e3166fe2d435028f6f970e6a1",
+          "expectedPreview": "[{\"id\":\"t2\",\"title\":\"High task\",\"notes\":\"\",\"status\":\"todo\",\"priority\":\"high\",\"tags\":[],\"due\":null},{\"id\":\"t4\",\"title\":\"Second high\",\"notes\":\"\",\"status\":\"todo\",\"priority\":\"high\",\"tags\":[],\"due\":null},{\"id\":\"t3\",\"title\":\"M",
+          "stage": 2
+        }
+      ]
+    }
+  ],
+  "messages": [
+    {
+      "type": "result",
+      "status": "consumed",
+      "refsCount": 1
+    },
+    {
+      "type": "result",
+      "status": "consumed",
+      "refsCount": 1
+    },
+    {
+      "type": "result",
+      "status": "consumed",
+      "refsCount": 1
+    },
+    {
+      "type": "result",
+      "status": "consumed",
+      "refsCount": 1
+    },
+    {
+      "type": "result",
+      "status": "consumed",
+      "refsCount": 1
+    },
+    {
+      "type": "result",
+      "status": "consumed",
+      "refsCount": 1
+    },
+    {
+      "type": "result",
+      "status": "consumed",
+      "refsCount": 1
+    },
+    {
+      "type": "task-request",
+      "status": "consumed",
+      "refsCount": 1
+    },
+    {
+      "type": "result",
+      "status": "consumed",
+      "refsCount": 1
+    },
+    {
+      "type": "result",
+      "status": "consumed",
+      "refsCount": 1
+    },
+    {
+      "type": "result",
+      "status": "consumed",
+      "refsCount": 1
+    }
+  ],
+  "nativeSessions": [
+    {
+      "provider": "antigravity",
+      "interface": "agy-stream-json",
+      "sessionHash": "261ba63aeff43532",
+      "turnHash": "9e91c3f27cc57ccf"
+    },
+    {
+      "provider": "codex",
+      "interface": "app-server-v2",
+      "sessionHash": "5c2a34a4941eefba",
+      "turnHash": "0c35ac7b9f1f3564"
+    },
+    {
+      "provider": "codex",
+      "interface": "app-server-v2",
+      "sessionHash": "1841c787caffe177",
+      "turnHash": "ca9f9ad8a4a373d7"
+    }
+  ],
+  "independentVerification": {
+    "stage1Initial": {
+      "verifier": "node-esm.v1",
+      "build": "linked",
+      "modules": 3,
+      "sourceHash": "52f58dd8b5aa3c94f1fdde544631718c788e984f877997ff6242f142a4773e08",
+      "passed": 4,
+      "cases": [
+        {
+          "case": 1,
+          "stage": 1,
+          "result": "e9cf4f009fe7c35cc2324fa3efd38a949fb7abd216de04dd7e147d3bdddffc01"
+        },
+        {
+          "case": 2,
+          "stage": 1,
+          "result": "b5dc36604f71daf6c052546f0663a46912e0b29eaded15a29a751ad539e66578"
+        },
+        {
+          "case": 3,
+          "stage": 1,
+          "result": "fa84da6d027e6f3a21ea6c6bae589172bf7cf6fe2e18768d339575102cdb56f1"
+        },
+        {
+          "case": 4,
+          "stage": 1,
+          "result": "1ae1851e78078e581bea4ded882331cac34d1868c3430d756b9f1b52742439f6"
+        }
+      ]
+    },
+    "stage2CandidateAudit": {
+      "verifier": "node-esm.v1",
+      "build": "linked",
+      "modules": 5,
+      "sourceHash": "eb91da768847722022a85d82fe6fc44955c81ce9f4f3d7eaaab22b77f74e17fc",
+      "stage": 2,
+      "totalCases": 9,
+      "passed": false,
+      "passedCount": 8,
+      "failedCases": [
+        {
+          "case": 6,
+          "stage": 2,
+          "expectedHash": "67759d760732fb2ceb04d904622618461191273e3166fe2d435028f6f970e6a1",
+          "actualHash": "b3590816400e81068a55cd84a5ca8d0ae10a8c6fc880c6370590084731c25670",
+          "expectedPreview": "[{\"id\":\"t2\",\"title\":\"High task\",\"notes\":\"\",\"status\":\"todo\",\"priority\":\"high\",\"tags\":[],\"due\":null},{\"id\":\"t4\",\"title\":\"Second high\",\"notes\":\"\",\"status\":\"todo\",\"priority\":\"high\",\"tags\":[],\"due\":null},{\"id\":\"t3\",\"title\":\"M",
+          "actualPreview": "[{\"id\":\"t2\",\"title\":\"High task\",\"notes\":\"\",\"status\":\"todo\",\"priority\":\"high\",\"tags\":[],\"due\":null},{\"id\":\"t4\",\"title\":\"Second high\",\"notes\":\"\",\"status\":\"todo\",\"priority\":\"high\",\"tags\":[],\"due\":null},{\"id\":\"t1\",\"title\":\"L"
+        }
+      ],
+      "cases": [
+        {
+          "case": 1,
+          "stage": 1,
+          "result": "e9cf4f009fe7c35cc2324fa3efd38a949fb7abd216de04dd7e147d3bdddffc01"
+        },
+        {
+          "case": 2,
+          "stage": 1,
+          "result": "b5dc36604f71daf6c052546f0663a46912e0b29eaded15a29a751ad539e66578"
+        },
+        {
+          "case": 3,
+          "stage": 1,
+          "result": "fa84da6d027e6f3a21ea6c6bae589172bf7cf6fe2e18768d339575102cdb56f1"
+        },
+        {
+          "case": 4,
+          "stage": 1,
+          "result": "1ae1851e78078e581bea4ded882331cac34d1868c3430d756b9f1b52742439f6"
+        },
+        {
+          "case": 5,
+          "stage": 2,
+          "result": "c70cbe7b96ca1cb62b0b03c75d79fc75caa5727914c93665add06a26801162a1"
+        },
+        {
+          "case": 7,
+          "stage": 2,
+          "result": "c44bd220460631157f9ff25dd1896d3715741e29b95b039838969d6ae747a350"
+        },
+        {
+          "case": 8,
+          "stage": 2,
+          "result": "0061bfc8cafb500f14336ad96255694fb756653c729c92e3f37ec1fe61b466cd"
+        },
+        {
+          "case": 9,
+          "stage": 2,
+          "result": "8971d1b1550f058cf70d23d3563c70d51285e3cd94d38f62cc414b545e7f90a4"
+        }
+      ]
+    },
+    "finalAcceptance": {
+      "verifier": "node-esm.v1",
+      "build": "linked",
+      "modules": 5,
+      "sourceHash": "1ecb90325e3016e95c524edbd9135b9e144b6f521b0807e5c56d07fb1ce04901",
+      "passed": 9,
+      "cases": [
+        {
+          "case": 1,
+          "stage": 1,
+          "result": "e9cf4f009fe7c35cc2324fa3efd38a949fb7abd216de04dd7e147d3bdddffc01"
+        },
+        {
+          "case": 2,
+          "stage": 1,
+          "result": "b5dc36604f71daf6c052546f0663a46912e0b29eaded15a29a751ad539e66578"
+        },
+        {
+          "case": 3,
+          "stage": 1,
+          "result": "fa84da6d027e6f3a21ea6c6bae589172bf7cf6fe2e18768d339575102cdb56f1"
+        },
+        {
+          "case": 4,
+          "stage": 1,
+          "result": "1ae1851e78078e581bea4ded882331cac34d1868c3430d756b9f1b52742439f6"
+        },
+        {
+          "case": 5,
+          "stage": 2,
+          "result": "c70cbe7b96ca1cb62b0b03c75d79fc75caa5727914c93665add06a26801162a1"
+        },
+        {
+          "case": 6,
+          "stage": 2,
+          "result": "67759d760732fb2ceb04d904622618461191273e3166fe2d435028f6f970e6a1"
+        },
+        {
+          "case": 7,
+          "stage": 2,
+          "result": "c44bd220460631157f9ff25dd1896d3715741e29b95b039838969d6ae747a350"
+        },
+        {
+          "case": 8,
+          "stage": 2,
+          "result": "0061bfc8cafb500f14336ad96255694fb756653c729c92e3f37ec1fe61b466cd"
+        },
+        {
+          "case": 9,
+          "stage": 2,
+          "result": "8971d1b1550f058cf70d23d3563c70d51285e3cd94d38f62cc414b545e7f90a4"
+        }
+      ]
+    },
+    "heldOut": {
+      "verifier": "node-esm.v1",
+      "build": "linked",
+      "modules": 5,
+      "sourceHash": "1ecb90325e3016e95c524edbd9135b9e144b6f521b0807e5c56d07fb1ce04901",
+      "passed": 16,
+      "cases": [
+        {
+          "case": 1,
+          "stage": 2,
+          "result": "caac831dfbccfaa8ce02e07e587a1cd7bd32d4152c1a6a062a7fb9a3f37ac7ce"
+        },
+        {
+          "case": 2,
+          "stage": 2,
+          "result": "1e8beb8e713f954652434dd333ff27693feba729da526ba145f0c0f3c0758058"
+        },
+        {
+          "case": 3,
+          "stage": 2,
+          "result": "6c5849cff633b68c12b82e9a0ddcbf608668ca2c7beed9ad52c85705c2333d10"
+        },
+        {
+          "case": 4,
+          "stage": 2,
+          "result": "3b93a34d54abfc7e69a623201ea0de57954c4c15660e312392ff290f323cb5c3"
+        },
+        {
+          "case": 5,
+          "stage": 2,
+          "result": "5ae00af71875bbc7ba3717ce8d1aa0556c1a541ce8fc775c28194f7cfa536c66"
+        },
+        {
+          "case": 6,
+          "stage": 2,
+          "result": "539835ab03027a8e569fc4a94205cb814ad6abdfdbafac2b78a836d3e8665be3"
+        },
+        {
+          "case": 7,
+          "stage": 2,
+          "result": "6ae5a095c5577fc57d9177da1a833de507e884476c62cfc6c3f134fdfad92b8f"
+        },
+        {
+          "case": 8,
+          "stage": 2,
+          "result": "ea83c02274fabca15c0be1fd41a3705a4711b045d2b3d1dca7e59efbadd7e8a7"
+        },
+        {
+          "case": 9,
+          "stage": 2,
+          "result": "ae5a0f6d38d6cb555720a040e2e0eb716c2592c12187cc3eac16dc06f13ae49a"
+        },
+        {
+          "case": 10,
+          "stage": 2,
+          "result": "ed87af9c34ee5d9c73d8936aaffe834311a69789426a04c5febf7236773ff43e"
+        },
+        {
+          "case": 11,
+          "stage": 2,
+          "result": "9ef9395107483b11cff641e39aeade8357be005359a7a85a708ff369733b586b"
+        },
+        {
+          "case": 12,
+          "stage": 2,
+          "result": "e3a8e1c99603b7ccfbd4bc505a1e603c47743009485ded8c423a8f3e887a6ed8"
+        },
+        {
+          "case": 13,
+          "stage": 2,
+          "result": "7ac1f93d35df5cb4552d3a28e350e052165a8e0f130b1c9baddcc19e97ef1224"
+        },
+        {
+          "case": 14,
+          "stage": 2,
+          "result": "1e8beb8e713f954652434dd333ff27693feba729da526ba145f0c0f3c0758058"
+        },
+        {
+          "case": 15,
+          "stage": 2,
+          "result": "b3b575587be759533077819431878ca5e907f09a1245d658cf8934ba75d3b1cf"
+        },
+        {
+          "case": 16,
+          "stage": 2,
+          "result": "467db86d3d49904029533e9f4dee1b9d4285e13a9f73e790fb41333b5d9faf3e"
+        }
+      ]
+    },
+    "runnableApp": {
+      "cliVerified": true,
+      "httpUiVerified": true,
+      "persistedTasks": 3
+    },
+    "gitStatusAfter": " M src/main.mjs\n M src/model.mjs\n?? src/query.mjs\n?? src/store.mjs\n?? src/ui.mjs\n?? user-note.txt\n"
+  },
+  "events": [
+    {
+      "sequence": 1,
+      "type": "run.created",
+      "at": 1797439988094
+    },
+    {
+      "sequence": 2,
+      "type": "organization.created",
+      "at": 1797439988094
+    },
+    {
+      "sequence": 5,
+      "type": "task.created",
+      "at": 1797439988094
+    },
+    {
+      "sequence": 8,
+      "type": "task.created",
+      "at": 1797439988094
+    },
+    {
+      "sequence": 11,
+      "type": "task.created",
+      "at": 1797439988094
+    },
+    {
+      "sequence": 12,
+      "type": "task.created",
+      "at": 1797439988094
+    },
+    {
+      "sequence": 19,
+      "type": "task.created",
+      "at": 1797439988094
+    },
+    {
+      "sequence": 22,
+      "type": "task.created",
+      "at": 1797439988094
+    },
+    {
+      "sequence": 34,
+      "type": "task.replanned",
+      "at": 1797439988094
+    },
+    {
+      "sequence": 35,
+      "type": "task.replanned",
+      "at": 1797439988094
+    },
+    {
+      "sequence": 36,
+      "type": "task.replanned",
+      "at": 1797439988094
+    },
+    {
+      "sequence": 37,
+      "type": "task.replanned",
+      "at": 1797439988094
+    },
+    {
+      "sequence": 38,
+      "type": "organization.sealed",
+      "at": 1797439988094
+    },
+    {
+      "sequence": 39,
+      "type": "run.started",
+      "at": 1797439988101
+    },
+    {
+      "sequence": 40,
+      "type": "branch.ready",
+      "at": 1797439988102
+    },
+    {
+      "sequence": 45,
+      "type": "task.settled",
+      "at": 1797439988171
+    },
+    {
+      "sequence": 46,
+      "type": "message.sent",
+      "at": 1797439988171
+    },
+    {
+      "sequence": 47,
+      "type": "message.sent",
+      "at": 1797439988171
+    },
+    {
+      "sequence": 48,
+      "type": "message.sent",
+      "at": 1797439988171
+    },
+    {
+      "sequence": 49,
+      "type": "message.sent",
+      "at": 1797439988171
+    },
+    {
+      "sequence": 50,
+      "type": "branch.ready",
+      "at": 1797439988175
+    },
+    {
+      "sequence": 54,
+      "type": "task.settled",
+      "at": 1797439988302
+    },
+    {
+      "sequence": 55,
+      "type": "branch.wait",
+      "at": 1797439988305
+    },
+    {
+      "sequence": 56,
+      "type": "branch.authorized",
+      "at": 1797439988666
+    },
+    {
+      "sequence": 58,
+      "type": "program.claimed",
+      "at": 1797439989008
+    },
+    {
+      "sequence": 60,
+      "type": "program.submitting",
+      "at": 1797440004584
+    },
+    {
+      "sequence": 61,
+      "type": "program.session",
+      "at": 1797440010552
+    },
+    {
+      "sequence": 63,
+      "type": "program.started",
+      "at": 1797440010558
+    },
+    {
+      "sequence": 64,
+      "type": "program.tool-call",
+      "at": 1797440015950
+    },
+    {
+      "sequence": 65,
+      "type": "program.tool-result",
+      "at": 1797440016132
+    },
+    {
+      "sequence": 66,
+      "type": "program.tool-call",
+      "at": 1797440016134
+    },
+    {
+      "sequence": 67,
+      "type": "program.tool-result",
+      "at": 1797440016287
+    },
+    {
+      "sequence": 68,
+      "type": "program.tool-call",
+      "at": 1797440044486
+    },
+    {
+      "sequence": 69,
+      "type": "program.tool-result",
+      "at": 1797440044667
+    },
+    {
+      "sequence": 70,
+      "type": "program.tool-call",
+      "at": 1797440044668
+    },
+    {
+      "sequence": 71,
+      "type": "program.tool-result",
+      "at": 1797440044848
+    },
+    {
+      "sequence": 72,
+      "type": "program.tool-call",
+      "at": 1797440044849
+    },
+    {
+      "sequence": 73,
+      "type": "program.tool-result",
+      "at": 1797440045004
+    },
+    {
+      "sequence": 74,
+      "type": "program.output",
+      "at": 1797440054113
+    },
+    {
+      "sequence": 75,
+      "type": "program.output",
+      "at": 1797440054139
+    },
+    {
+      "sequence": 76,
+      "type": "program.output",
+      "at": 1797440054164
+    },
+    {
+      "sequence": 77,
+      "type": "program.output",
+      "at": 1797440054217
+    },
+    {
+      "sequence": 78,
+      "type": "program.output",
+      "at": 1797440054241
+    },
+    {
+      "sequence": 79,
+      "type": "program.output",
+      "at": 1797440054268
+    },
+    {
+      "sequence": 80,
+      "type": "program.output",
+      "at": 1797440054396
+    },
+    {
+      "sequence": 81,
+      "type": "program.output",
+      "at": 1797440054421
+    },
+    {
+      "sequence": 82,
+      "type": "program.output",
+      "at": 1797440054447
+    },
+    {
+      "sequence": 83,
+      "type": "program.output",
+      "at": 1797440054473
+    },
+    {
+      "sequence": 84,
+      "type": "program.output",
+      "at": 1797440054603
+    },
+    {
+      "sequence": 85,
+      "type": "program.output",
+      "at": 1797440054629
+    },
+    {
+      "sequence": 86,
+      "type": "program.output",
+      "at": 1797440054653
+    },
+    {
+      "sequence": 87,
+      "type": "program.output",
+      "at": 1797440054680
+    },
+    {
+      "sequence": 88,
+      "type": "program.output",
+      "at": 1797440054705
+    },
+    {
+      "sequence": 89,
+      "type": "program.output",
+      "at": 1797440054731
+    },
+    {
+      "sequence": 90,
+      "type": "program.output",
+      "at": 1797440054756
+    },
+    {
+      "sequence": 91,
+      "type": "program.output",
+      "at": 1797440055143
+    },
+    {
+      "sequence": 92,
+      "type": "program.output",
+      "at": 1797440060450
+    },
+    {
+      "sequence": 93,
+      "type": "program.terminal",
+      "at": 1797440060993
+    },
+    {
+      "sequence": 94,
+      "type": "program.process-exit",
+      "at": 1797440061608
+    },
+    {
+      "sequence": 95,
+      "type": "program.receipt",
+      "at": 1797440061614
+    },
+    {
+      "sequence": 96,
+      "type": "workspace.prepared",
+      "at": 1797440061987
+    },
+    {
+      "sequence": 97,
+      "type": "workspace.verified",
+      "at": 1797440062463
+    },
+    {
+      "sequence": 104,
+      "type": "message.consumed",
+      "at": 1797440062564
+    },
+    {
+      "sequence": 105,
+      "type": "task.settled",
+      "at": 1797440062564
+    },
+    {
+      "sequence": 106,
+      "type": "message.sent",
+      "at": 1797440062564
+    },
+    {
+      "sequence": 107,
+      "type": "branch.ready",
+      "at": 1797440062569
+    },
+    {
+      "sequence": 109,
+      "type": "branch.wait",
+      "at": 1797440062577
+    },
+    {
+      "sequence": 112,
+      "type": "message.consumed",
+      "at": 1797440062695
+    },
+    {
+      "sequence": 115,
+      "type": "tool.dispatched",
+      "at": 1797440062704
+    },
+    {
+      "sequence": 116,
+      "type": "tool.reserved",
+      "at": 1797440062712
+    },
+    {
+      "sequence": 117,
+      "type": "tool.dispatched",
+      "at": 1797440062716
+    },
+    {
+      "sequence": 118,
+      "type": "tool.reserved",
+      "at": 1797440062724
+    },
+    {
+      "sequence": 119,
+      "type": "tool.completed",
+      "at": 1797440062727
+    },
+    {
+      "sequence": 120,
+      "type": "tool.completed",
+      "at": 1797440062729
+    },
+    {
+      "sequence": 126,
+      "type": "task.settled",
+      "at": 1797440062747
+    },
+    {
+      "sequence": 127,
+      "type": "message.sent",
+      "at": 1797440062747
+    },
+    {
+      "sequence": 128,
+      "type": "task.reassigned",
+      "at": 1797440062750
+    },
+    {
+      "sequence": 129,
+      "type": "handoff.accepted",
+      "at": 1797440062750
+    },
+    {
+      "sequence": 130,
+      "type": "branch.ready",
+      "at": 1797440062750
+    },
+    {
+      "sequence": 134,
+      "type": "task.settled",
+      "at": 1797440062961
+    },
+    {
+      "sequence": 135,
+      "type": "branch.authorized",
+      "at": 1797440063257
+    },
+    {
+      "sequence": 137,
+      "type": "program.claimed",
+      "at": 1797440063513
+    },
+    {
+      "sequence": 139,
+      "type": "program.session",
+      "at": 1797440073475
+    },
+    {
+      "sequence": 140,
+      "type": "program.submitting",
+      "at": 1797440073481
+    },
+    {
+      "sequence": 142,
+      "type": "program.started",
+      "at": 1797440073607
+    },
+    {
+      "sequence": 143,
+      "type": "program.output",
+      "at": 1797440077690
+    },
+    {
+      "sequence": 144,
+      "type": "program.output",
+      "at": 1797440077695
+    },
+    {
+      "sequence": 145,
+      "type": "program.output",
+      "at": 1797440077697
+    },
+    {
+      "sequence": 146,
+      "type": "program.output",
+      "at": 1797440077699
+    },
+    {
+      "sequence": 147,
+      "type": "program.output",
+      "at": 1797440077702
+    },
+    {
+      "sequence": 148,
+      "type": "program.output",
+      "at": 1797440077704
+    },
+    {
+      "sequence": 149,
+      "type": "program.output",
+      "at": 1797440077707
+    },
+    {
+      "sequence": 150,
+      "type": "program.output",
+      "at": 1797440077710
+    },
+    {
+      "sequence": 151,
+      "type": "program.output",
+      "at": 1797440077713
+    },
+    {
+      "sequence": 152,
+      "type": "program.output",
+      "at": 1797440077715
+    },
+    {
+      "sequence": 153,
+      "type": "program.output",
+      "at": 1797440077894
+    },
+    {
+      "sequence": 154,
+      "type": "program.output",
+      "at": 1797440077896
+    },
+    {
+      "sequence": 155,
+      "type": "program.output",
+      "at": 1797440077899
+    },
+    {
+      "sequence": 156,
+      "type": "program.output",
+      "at": 1797440077902
+    },
+    {
+      "sequence": 157,
+      "type": "program.output",
+      "at": 1797440077904
+    },
+    {
+      "sequence": 158,
+      "type": "program.output",
+      "at": 1797440077907
+    },
+    {
+      "sequence": 159,
+      "type": "program.output",
+      "at": 1797440077910
+    },
+    {
+      "sequence": 160,
+      "type": "program.output",
+      "at": 1797440078588
+    },
+    {
+      "sequence": 161,
+      "type": "program.output",
+      "at": 1797440078593
+    },
+    {
+      "sequence": 162,
+      "type": "program.output",
+      "at": 1797440078597
+    },
+    {
+      "sequence": 163,
+      "type": "program.output",
+      "at": 1797440078600
+    },
+    {
+      "sequence": 164,
+      "type": "program.output",
+      "at": 1797440078603
+    },
+    {
+      "sequence": 165,
+      "type": "program.output",
+      "at": 1797440078606
+    },
+    {
+      "sequence": 166,
+      "type": "program.output",
+      "at": 1797440078609
+    },
+    {
+      "sequence": 167,
+      "type": "program.output",
+      "at": 1797440078612
+    },
+    {
+      "sequence": 168,
+      "type": "program.output",
+      "at": 1797440078615
+    },
+    {
+      "sequence": 169,
+      "type": "program.output",
+      "at": 1797440078617
+    },
+    {
+      "sequence": 170,
+      "type": "program.output",
+      "at": 1797440078620
+    },
+    {
+      "sequence": 171,
+      "type": "program.output",
+      "at": 1797440078622
+    },
+    {
+      "sequence": 172,
+      "type": "program.tool-call",
+      "at": 1797440079236
+    },
+    {
+      "sequence": 173,
+      "type": "program.tool-result",
+      "at": 1797440079240
+    },
+    {
+      "sequence": 174,
+      "type": "program.tool-call",
+      "at": 1797440082072
+    },
+    {
+      "sequence": 175,
+      "type": "program.tool-result",
+      "at": 1797440082076
+    },
+    {
+      "sequence": 176,
+      "type": "program.tool-call",
+      "at": 1797440085038
+    },
+    {
+      "sequence": 177,
+      "type": "program.tool-result",
+      "at": 1797440085043
+    },
+    {
+      "sequence": 178,
+      "type": "program.output",
+      "at": 1797440087979
+    },
+    {
+      "sequence": 179,
+      "type": "program.output",
+      "at": 1797440087985
+    },
+    {
+      "sequence": 180,
+      "type": "program.output",
+      "at": 1797440088229
+    },
+    {
+      "sequence": 181,
+      "type": "program.output",
+      "at": 1797440088233
+    },
+    {
+      "sequence": 182,
+      "type": "program.output",
+      "at": 1797440088237
+    },
+    {
+      "sequence": 183,
+      "type": "program.output",
+      "at": 1797440088240
+    },
+    {
+      "sequence": 184,
+      "type": "program.output",
+      "at": 1797440088243
+    },
+    {
+      "sequence": 185,
+      "type": "program.output",
+      "at": 1797440088245
+    },
+    {
+      "sequence": 186,
+      "type": "program.output",
+      "at": 1797440088248
+    },
+    {
+      "sequence": 187,
+      "type": "program.output",
+      "at": 1797440088251
+    },
+    {
+      "sequence": 188,
+      "type": "program.output",
+      "at": 1797440088254
+    },
+    {
+      "sequence": 189,
+      "type": "program.output",
+      "at": 1797440088257
+    },
+    {
+      "sequence": 190,
+      "type": "program.output",
+      "at": 1797440088259
+    },
+    {
+      "sequence": 191,
+      "type": "program.output",
+      "at": 1797440088262
+    },
+    {
+      "sequence": 192,
+      "type": "program.output",
+      "at": 1797440088358
+    },
+    {
+      "sequence": 193,
+      "type": "program.output",
+      "at": 1797440088363
+    },
+    {
+      "sequence": 194,
+      "type": "program.output",
+      "at": 1797440088367
+    },
+    {
+      "sequence": 195,
+      "type": "program.output",
+      "at": 1797440088534
+    },
+    {
+      "sequence": 196,
+      "type": "program.output",
+      "at": 1797440088537
+    },
+    {
+      "sequence": 197,
+      "type": "program.output",
+      "at": 1797440088541
+    },
+    {
+      "sequence": 198,
+      "type": "program.output",
+      "at": 1797440088544
+    },
+    {
+      "sequence": 199,
+      "type": "program.output",
+      "at": 1797440088548
+    },
+    {
+      "sequence": 200,
+      "type": "program.output",
+      "at": 1797440088552
+    },
+    {
+      "sequence": 201,
+      "type": "program.output",
+      "at": 1797440088556
+    },
+    {
+      "sequence": 202,
+      "type": "program.output",
+      "at": 1797440088562
+    },
+    {
+      "sequence": 203,
+      "type": "program.output",
+      "at": 1797440088600
+    },
+    {
+      "sequence": 204,
+      "type": "program.output",
+      "at": 1797440088605
+    },
+    {
+      "sequence": 205,
+      "type": "program.output",
+      "at": 1797440088608
+    },
+    {
+      "sequence": 206,
+      "type": "program.output",
+      "at": 1797440088646
+    },
+    {
+      "sequence": 207,
+      "type": "program.output",
+      "at": 1797440088804
+    },
+    {
+      "sequence": 208,
+      "type": "program.output",
+      "at": 1797440088811
+    },
+    {
+      "sequence": 209,
+      "type": "program.output",
+      "at": 1797440088817
+    },
+    {
+      "sequence": 210,
+      "type": "program.output",
+      "at": 1797440088823
+    },
+    {
+      "sequence": 211,
+      "type": "program.output",
+      "at": 1797440088863
+    },
+    {
+      "sequence": 212,
+      "type": "program.output",
+      "at": 1797440088977
+    },
+    {
+      "sequence": 213,
+      "type": "program.output",
+      "at": 1797440088983
+    },
+    {
+      "sequence": 214,
+      "type": "program.output",
+      "at": 1797440088986
+    },
+    {
+      "sequence": 215,
+      "type": "program.output",
+      "at": 1797440088989
+    },
+    {
+      "sequence": 216,
+      "type": "program.output",
+      "at": 1797440088993
+    },
+    {
+      "sequence": 217,
+      "type": "program.output",
+      "at": 1797440088996
+    },
+    {
+      "sequence": 218,
+      "type": "program.output",
+      "at": 1797440088998
+    },
+    {
+      "sequence": 219,
+      "type": "program.output",
+      "at": 1797440089001
+    },
+    {
+      "sequence": 220,
+      "type": "program.output",
+      "at": 1797440089132
+    },
+    {
+      "sequence": 221,
+      "type": "program.output",
+      "at": 1797440089138
+    },
+    {
+      "sequence": 222,
+      "type": "program.output",
+      "at": 1797440089142
+    },
+    {
+      "sequence": 223,
+      "type": "program.output",
+      "at": 1797440089144
+    },
+    {
+      "sequence": 224,
+      "type": "program.output",
+      "at": 1797440089147
+    },
+    {
+      "sequence": 225,
+      "type": "program.output",
+      "at": 1797440089149
+    },
+    {
+      "sequence": 226,
+      "type": "program.output",
+      "at": 1797440089201
+    },
+    {
+      "sequence": 227,
+      "type": "program.output",
+      "at": 1797440089204
+    },
+    {
+      "sequence": 228,
+      "type": "program.output",
+      "at": 1797440089252
+    },
+    {
+      "sequence": 229,
+      "type": "program.output",
+      "at": 1797440089255
+    },
+    {
+      "sequence": 230,
+      "type": "program.output",
+      "at": 1797440089257
+    },
+    {
+      "sequence": 231,
+      "type": "program.output",
+      "at": 1797440089260
+    },
+    {
+      "sequence": 232,
+      "type": "program.tool-call",
+      "at": 1797440109902
+    },
+    {
+      "sequence": 233,
+      "type": "program.tool-result",
+      "at": 1797440109995
+    },
+    {
+      "sequence": 234,
+      "type": "program.tool-call",
+      "at": 1797440115080
+    },
+    {
+      "sequence": 235,
+      "type": "program.tool-result",
+      "at": 1797440115084
+    },
+    {
+      "sequence": 236,
+      "type": "program.output",
+      "at": 1797440116918
+    },
+    {
+      "sequence": 237,
+      "type": "program.output",
+      "at": 1797440116923
+    },
+    {
+      "sequence": 238,
+      "type": "program.output",
+      "at": 1797440116926
+    },
+    {
+      "sequence": 239,
+      "type": "program.output",
+      "at": 1797440116929
+    },
+    {
+      "sequence": 240,
+      "type": "program.output",
+      "at": 1797440116932
+    },
+    {
+      "sequence": 241,
+      "type": "program.output",
+      "at": 1797440117136
+    },
+    {
+      "sequence": 242,
+      "type": "program.output",
+      "at": 1797440117140
+    },
+    {
+      "sequence": 243,
+      "type": "program.output",
+      "at": 1797440117284
+    },
+    {
+      "sequence": 244,
+      "type": "program.output",
+      "at": 1797440117290
+    },
+    {
+      "sequence": 245,
+      "type": "program.output",
+      "at": 1797440117293
+    },
+    {
+      "sequence": 246,
+      "type": "program.output",
+      "at": 1797440117295
+    },
+    {
+      "sequence": 247,
+      "type": "program.output",
+      "at": 1797440117298
+    },
+    {
+      "sequence": 248,
+      "type": "program.output",
+      "at": 1797440117300
+    },
+    {
+      "sequence": 249,
+      "type": "program.output",
+      "at": 1797440117304
+    },
+    {
+      "sequence": 250,
+      "type": "program.output",
+      "at": 1797440118096
+    },
+    {
+      "sequence": 251,
+      "type": "program.output",
+      "at": 1797440118100
+    },
+    {
+      "sequence": 252,
+      "type": "program.output",
+      "at": 1797440118103
+    },
+    {
+      "sequence": 253,
+      "type": "program.output",
+      "at": 1797440118106
+    },
+    {
+      "sequence": 254,
+      "type": "program.output",
+      "at": 1797440118109
+    },
+    {
+      "sequence": 255,
+      "type": "program.output",
+      "at": 1797440118112
+    },
+    {
+      "sequence": 256,
+      "type": "program.output",
+      "at": 1797440118115
+    },
+    {
+      "sequence": 257,
+      "type": "program.output",
+      "at": 1797440118118
+    },
+    {
+      "sequence": 258,
+      "type": "program.output",
+      "at": 1797440118121
+    },
+    {
+      "sequence": 259,
+      "type": "program.output",
+      "at": 1797440118123
+    },
+    {
+      "sequence": 260,
+      "type": "program.output",
+      "at": 1797440118126
+    },
+    {
+      "sequence": 261,
+      "type": "program.output",
+      "at": 1797440118128
+    },
+    {
+      "sequence": 262,
+      "type": "program.output",
+      "at": 1797440118130
+    },
+    {
+      "sequence": 263,
+      "type": "program.output",
+      "at": 1797440118132
+    },
+    {
+      "sequence": 264,
+      "type": "program.output",
+      "at": 1797440118134
+    },
+    {
+      "sequence": 265,
+      "type": "program.output",
+      "at": 1797440118136
+    },
+    {
+      "sequence": 266,
+      "type": "program.output",
+      "at": 1797440118139
+    },
+    {
+      "sequence": 267,
+      "type": "program.output",
+      "at": 1797440118142
+    },
+    {
+      "sequence": 268,
+      "type": "program.output",
+      "at": 1797440118144
+    },
+    {
+      "sequence": 269,
+      "type": "program.output",
+      "at": 1797440118146
+    },
+    {
+      "sequence": 270,
+      "type": "program.output",
+      "at": 1797440118149
+    },
+    {
+      "sequence": 271,
+      "type": "program.output",
+      "at": 1797440118151
+    },
+    {
+      "sequence": 272,
+      "type": "program.output",
+      "at": 1797440118153
+    },
+    {
+      "sequence": 273,
+      "type": "program.output",
+      "at": 1797440118155
+    },
+    {
+      "sequence": 274,
+      "type": "program.output",
+      "at": 1797440118158
+    },
+    {
+      "sequence": 275,
+      "type": "program.output",
+      "at": 1797440118160
+    },
+    {
+      "sequence": 276,
+      "type": "program.output",
+      "at": 1797440118163
+    },
+    {
+      "sequence": 277,
+      "type": "program.output",
+      "at": 1797440118165
+    },
+    {
+      "sequence": 278,
+      "type": "program.output",
+      "at": 1797440118167
+    },
+    {
+      "sequence": 279,
+      "type": "program.output",
+      "at": 1797440118169
+    },
+    {
+      "sequence": 280,
+      "type": "program.output",
+      "at": 1797440118171
+    },
+    {
+      "sequence": 281,
+      "type": "program.output",
+      "at": 1797440118174
+    },
+    {
+      "sequence": 282,
+      "type": "program.output",
+      "at": 1797440118176
+    },
+    {
+      "sequence": 283,
+      "type": "program.output",
+      "at": 1797440118178
+    },
+    {
+      "sequence": 284,
+      "type": "program.output",
+      "at": 1797440118180
+    },
+    {
+      "sequence": 285,
+      "type": "program.output",
+      "at": 1797440118183
+    },
+    {
+      "sequence": 286,
+      "type": "program.output",
+      "at": 1797440118185
+    },
+    {
+      "sequence": 287,
+      "type": "program.output",
+      "at": 1797440118187
+    },
+    {
+      "sequence": 288,
+      "type": "program.output",
+      "at": 1797440118189
+    },
+    {
+      "sequence": 289,
+      "type": "program.output",
+      "at": 1797440118191
+    },
+    {
+      "sequence": 290,
+      "type": "program.output",
+      "at": 1797440118194
+    },
+    {
+      "sequence": 291,
+      "type": "program.output",
+      "at": 1797440118196
+    },
+    {
+      "sequence": 292,
+      "type": "program.output",
+      "at": 1797440118198
+    },
+    {
+      "sequence": 293,
+      "type": "program.output",
+      "at": 1797440118200
+    },
+    {
+      "sequence": 294,
+      "type": "program.output",
+      "at": 1797440118202
+    },
+    {
+      "sequence": 295,
+      "type": "program.output",
+      "at": 1797440118204
+    },
+    {
+      "sequence": 296,
+      "type": "program.output",
+      "at": 1797440118206
+    },
+    {
+      "sequence": 297,
+      "type": "program.output",
+      "at": 1797440118209
+    },
+    {
+      "sequence": 298,
+      "type": "program.output",
+      "at": 1797440118211
+    },
+    {
+      "sequence": 299,
+      "type": "program.output",
+      "at": 1797440118213
+    },
+    {
+      "sequence": 300,
+      "type": "program.output",
+      "at": 1797440118215
+    },
+    {
+      "sequence": 301,
+      "type": "program.terminal",
+      "at": 1797440118429
+    },
+    {
+      "sequence": 302,
+      "type": "program.process-exit",
+      "at": 1797440118447
+    },
+    {
+      "sequence": 303,
+      "type": "program.receipt",
+      "at": 1797440118450
+    },
+    {
+      "sequence": 304,
+      "type": "workspace.prepared",
+      "at": 1797440118827
+    },
+    {
+      "sequence": 305,
+      "type": "workspace.verified",
+      "at": 1797440119291
+    },
+    {
+      "sequence": 312,
+      "type": "task.settled",
+      "at": 1797440119425
+    },
+    {
+      "sequence": 313,
+      "type": "handoff.succeeded",
+      "at": 1797440119425
+    },
+    {
+      "sequence": 314,
+      "type": "message.sent",
+      "at": 1797440119425
+    },
+    {
+      "sequence": 315,
+      "type": "branch.ready",
+      "at": 1797440119431
+    },
+    {
+      "sequence": 319,
+      "type": "message.consumed",
+      "at": 1797440119453
+    },
+    {
+      "sequence": 320,
+      "type": "message.consumed",
+      "at": 1797440119453
+    },
+    {
+      "sequence": 321,
+      "type": "message.consumed",
+      "at": 1797440119453
+    },
+    {
+      "sequence": 324,
+      "type": "tool.dispatched",
+      "at": 1797440119463
+    },
+    {
+      "sequence": 325,
+      "type": "tool.reserved",
+      "at": 1797440119471
+    },
+    {
+      "sequence": 326,
+      "type": "tool.dispatched",
+      "at": 1797440119475
+    },
+    {
+      "sequence": 327,
+      "type": "tool.reserved",
+      "at": 1797440119483
+    },
+    {
+      "sequence": 328,
+      "type": "tool.completed",
+      "at": 1797440119666
+    },
+    {
+      "sequence": 329,
+      "type": "tool.completed",
+      "at": 1797440119669
+    },
+    {
+      "sequence": 335,
+      "type": "task.settled",
+      "at": 1797440119689
+    },
+    {
+      "sequence": 336,
+      "type": "message.sent",
+      "at": 1797440119689
+    },
+    {
+      "sequence": 337,
+      "type": "task.created",
+      "at": 1797440119689
+    },
+    {
+      "sequence": 338,
+      "type": "task.created",
+      "at": 1797440119689
+    },
+    {
+      "sequence": 339,
+      "type": "organization.rework-planned",
+      "at": 1797440119689
+    },
+    {
+      "sequence": 340,
+      "type": "message.sent",
+      "at": 1797440119689
+    },
+    {
+      "sequence": 341,
+      "type": "message.sent",
+      "at": 1797440119689
+    },
+    {
+      "sequence": 342,
+      "type": "branch.ready",
+      "at": 1797440119693
+    },
+    {
+      "sequence": 346,
+      "type": "task.settled",
+      "at": 1797440119800
+    },
+    {
+      "sequence": 347,
+      "type": "branch.authorized",
+      "at": 1797440120118
+    },
+    {
+      "sequence": 349,
+      "type": "program.claimed",
+      "at": 1797440120390
+    },
+    {
+      "sequence": 351,
+      "type": "program.session",
+      "at": 1797440126396
+    },
+    {
+      "sequence": 352,
+      "type": "program.submitting",
+      "at": 1797440126400
+    },
+    {
+      "sequence": 354,
+      "type": "program.started",
+      "at": 1797440126503
+    },
+    {
+      "sequence": 355,
+      "type": "program.output",
+      "at": 1797440131542
+    },
+    {
+      "sequence": 356,
+      "type": "program.output",
+      "at": 1797440131550
+    },
+    {
+      "sequence": 357,
+      "type": "program.output",
+      "at": 1797440131554
+    },
+    {
+      "sequence": 358,
+      "type": "program.output",
+      "at": 1797440131560
+    },
+    {
+      "sequence": 359,
+      "type": "program.output",
+      "at": 1797440131564
+    },
+    {
+      "sequence": 360,
+      "type": "program.output",
+      "at": 1797440131570
+    },
+    {
+      "sequence": 361,
+      "type": "program.output",
+      "at": 1797440131573
+    },
+    {
+      "sequence": 362,
+      "type": "program.output",
+      "at": 1797440131577
+    },
+    {
+      "sequence": 363,
+      "type": "program.output",
+      "at": 1797440131580
+    },
+    {
+      "sequence": 364,
+      "type": "program.output",
+      "at": 1797440131583
+    },
+    {
+      "sequence": 365,
+      "type": "program.output",
+      "at": 1797440131586
+    },
+    {
+      "sequence": 366,
+      "type": "program.output",
+      "at": 1797440131589
+    },
+    {
+      "sequence": 367,
+      "type": "program.output",
+      "at": 1797440131810
+    },
+    {
+      "sequence": 368,
+      "type": "program.output",
+      "at": 1797440131813
+    },
+    {
+      "sequence": 369,
+      "type": "program.output",
+      "at": 1797440131817
+    },
+    {
+      "sequence": 370,
+      "type": "program.output",
+      "at": 1797440131820
+    },
+    {
+      "sequence": 371,
+      "type": "program.output",
+      "at": 1797440131825
+    },
+    {
+      "sequence": 372,
+      "type": "program.output",
+      "at": 1797440131828
+    },
+    {
+      "sequence": 373,
+      "type": "program.output",
+      "at": 1797440131831
+    },
+    {
+      "sequence": 374,
+      "type": "program.output",
+      "at": 1797440131834
+    },
+    {
+      "sequence": 375,
+      "type": "program.output",
+      "at": 1797440131837
+    },
+    {
+      "sequence": 376,
+      "type": "program.output",
+      "at": 1797440131841
+    },
+    {
+      "sequence": 377,
+      "type": "program.output",
+      "at": 1797440132009
+    },
+    {
+      "sequence": 378,
+      "type": "program.output",
+      "at": 1797440132013
+    },
+    {
+      "sequence": 379,
+      "type": "program.output",
+      "at": 1797440132016
+    },
+    {
+      "sequence": 380,
+      "type": "program.output",
+      "at": 1797440132019
+    },
+    {
+      "sequence": 381,
+      "type": "program.tool-call",
+      "at": 1797440132770
+    },
+    {
+      "sequence": 382,
+      "type": "program.tool-result",
+      "at": 1797440132774
+    },
+    {
+      "sequence": 383,
+      "type": "program.tool-call",
+      "at": 1797440135949
+    },
+    {
+      "sequence": 384,
+      "type": "program.tool-result",
+      "at": 1797440135953
+    },
+    {
+      "sequence": 385,
+      "type": "program.tool-call",
+      "at": 1797440141696
+    },
+    {
+      "sequence": 386,
+      "type": "program.tool-result",
+      "at": 1797440141729
+    },
+    {
+      "sequence": 387,
+      "type": "program.tool-call",
+      "at": 1797440141754
+    },
+    {
+      "sequence": 388,
+      "type": "program.tool-result",
+      "at": 1797440141758
+    },
+    {
+      "sequence": 389,
+      "type": "program.output",
+      "at": 1797440143874
+    },
+    {
+      "sequence": 390,
+      "type": "program.output",
+      "at": 1797440143879
+    },
+    {
+      "sequence": 391,
+      "type": "program.output",
+      "at": 1797440143883
+    },
+    {
+      "sequence": 392,
+      "type": "program.output",
+      "at": 1797440143887
+    },
+    {
+      "sequence": 393,
+      "type": "program.output",
+      "at": 1797440143890
+    },
+    {
+      "sequence": 394,
+      "type": "program.output",
+      "at": 1797440143892
+    },
+    {
+      "sequence": 395,
+      "type": "program.output",
+      "at": 1797440143895
+    },
+    {
+      "sequence": 396,
+      "type": "program.output",
+      "at": 1797440143898
+    },
+    {
+      "sequence": 397,
+      "type": "program.output",
+      "at": 1797440143901
+    },
+    {
+      "sequence": 398,
+      "type": "program.output",
+      "at": 1797440143903
+    },
+    {
+      "sequence": 399,
+      "type": "program.output",
+      "at": 1797440144116
+    },
+    {
+      "sequence": 400,
+      "type": "program.output",
+      "at": 1797440144119
+    },
+    {
+      "sequence": 401,
+      "type": "program.output",
+      "at": 1797440144122
+    },
+    {
+      "sequence": 402,
+      "type": "program.output",
+      "at": 1797440144125
+    },
+    {
+      "sequence": 403,
+      "type": "program.output",
+      "at": 1797440144128
+    },
+    {
+      "sequence": 404,
+      "type": "program.output",
+      "at": 1797440144159
+    },
+    {
+      "sequence": 405,
+      "type": "program.output",
+      "at": 1797440144162
+    },
+    {
+      "sequence": 406,
+      "type": "program.output",
+      "at": 1797440144165
+    },
+    {
+      "sequence": 407,
+      "type": "program.output",
+      "at": 1797440144404
+    },
+    {
+      "sequence": 408,
+      "type": "program.output",
+      "at": 1797440144407
+    },
+    {
+      "sequence": 409,
+      "type": "program.output",
+      "at": 1797440144410
+    },
+    {
+      "sequence": 410,
+      "type": "program.output",
+      "at": 1797440144413
+    },
+    {
+      "sequence": 411,
+      "type": "program.output",
+      "at": 1797440144416
+    },
+    {
+      "sequence": 412,
+      "type": "program.output",
+      "at": 1797440144419
+    },
+    {
+      "sequence": 413,
+      "type": "program.output",
+      "at": 1797440144421
+    },
+    {
+      "sequence": 414,
+      "type": "program.output",
+      "at": 1797440144424
+    },
+    {
+      "sequence": 415,
+      "type": "program.output",
+      "at": 1797440144427
+    },
+    {
+      "sequence": 416,
+      "type": "program.output",
+      "at": 1797440144430
+    },
+    {
+      "sequence": 417,
+      "type": "program.output",
+      "at": 1797440144433
+    },
+    {
+      "sequence": 418,
+      "type": "program.output",
+      "at": 1797440144435
+    },
+    {
+      "sequence": 419,
+      "type": "program.output",
+      "at": 1797440144438
+    },
+    {
+      "sequence": 420,
+      "type": "program.output",
+      "at": 1797440144481
+    },
+    {
+      "sequence": 421,
+      "type": "program.output",
+      "at": 1797440144484
+    },
+    {
+      "sequence": 422,
+      "type": "program.output",
+      "at": 1797440144691
+    },
+    {
+      "sequence": 423,
+      "type": "program.output",
+      "at": 1797440144694
+    },
+    {
+      "sequence": 424,
+      "type": "program.output",
+      "at": 1797440144697
+    },
+    {
+      "sequence": 425,
+      "type": "program.output",
+      "at": 1797440144700
+    },
+    {
+      "sequence": 426,
+      "type": "program.output",
+      "at": 1797440144703
+    },
+    {
+      "sequence": 427,
+      "type": "program.output",
+      "at": 1797440144705
+    },
+    {
+      "sequence": 428,
+      "type": "program.output",
+      "at": 1797440144708
+    },
+    {
+      "sequence": 429,
+      "type": "program.output",
+      "at": 1797440144711
+    },
+    {
+      "sequence": 430,
+      "type": "program.output",
+      "at": 1797440144713
+    },
+    {
+      "sequence": 431,
+      "type": "program.output",
+      "at": 1797440144716
+    },
+    {
+      "sequence": 432,
+      "type": "program.output",
+      "at": 1797440144718
+    },
+    {
+      "sequence": 433,
+      "type": "program.output",
+      "at": 1797440144721
+    },
+    {
+      "sequence": 434,
+      "type": "program.output",
+      "at": 1797440144724
+    },
+    {
+      "sequence": 435,
+      "type": "program.output",
+      "at": 1797440144727
+    },
+    {
+      "sequence": 436,
+      "type": "program.terminal",
+      "at": 1797440144775
+    },
+    {
+      "sequence": 437,
+      "type": "program.process-exit",
+      "at": 1797440144788
+    },
+    {
+      "sequence": 438,
+      "type": "program.receipt",
+      "at": 1797440144792
+    },
+    {
+      "sequence": 439,
+      "type": "workspace.prepared",
+      "at": 1797440145187
+    },
+    {
+      "sequence": 440,
+      "type": "workspace.verified",
+      "at": 1797440145716
+    },
+    {
+      "sequence": 447,
+      "type": "message.consumed",
+      "at": 1797440145822
+    },
+    {
+      "sequence": 448,
+      "type": "message.consumed",
+      "at": 1797440145822
+    },
+    {
+      "sequence": 449,
+      "type": "task.settled",
+      "at": 1797440145822
+    },
+    {
+      "sequence": 450,
+      "type": "branch.ready",
+      "at": 1797440145829
+    },
+    {
+      "sequence": 452,
+      "type": "tool.reserved",
+      "at": 1797440145842
+    },
+    {
+      "sequence": 455,
+      "type": "run.verified",
+      "at": 1797440146017
+    },
+    {
+      "sequence": 456,
+      "type": "task.settled",
+      "at": 1797440146017
+    },
+    {
+      "sequence": 457,
+      "type": "message.sent",
+      "at": 1797440146017
+    },
+    {
+      "sequence": 458,
+      "type": "branch.ready",
+      "at": 1797440146021
+    },
+    {
+      "sequence": 462,
+      "type": "message.consumed",
+      "at": 1797440146044
+    },
+    {
+      "sequence": 463,
+      "type": "message.consumed",
+      "at": 1797440146044
+    },
+    {
+      "sequence": 464,
+      "type": "message.consumed",
+      "at": 1797440146044
+    },
+    {
+      "sequence": 465,
+      "type": "message.consumed",
+      "at": 1797440146044
+    },
+    {
+      "sequence": 467,
+      "type": "task.settled",
+      "at": 1797440146050
+    },
+    {
+      "sequence": 468,
+      "type": "organization.receipted",
+      "at": 1797440146050
+    },
+    {
+      "sequence": 469,
+      "type": "run.finished",
+      "at": 1797440146050
+    }
+  ]
+}

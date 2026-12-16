@@ -106,7 +106,7 @@ function createRegistry() {
           if (url.protocol !== "https:" || url.username || url.password || !policies.every(p => p.origins?.includes(url.origin))) fail("NETWORK_SCOPE");
           scope.url = url.href;
         }
-        const result = await entry.implementation(args, { ...ctx, ...scope });
+        const result = await entry.implementation(args, { ...ctx, ...scope, root, policies });
         if (item.output && (!result || typeof result !== "object" || Array.isArray(result))) fail("TOOL_OUTPUT_INVALID");
         return item.output ? check(result, item.output) : result;
       };
@@ -135,6 +135,79 @@ function builtinRegistry() {
     resources: param === "file" ? { fileParam: param } : {},
     input: { type: "object", properties: { [param]: { type: "string", maxLength: 12000 } }, required: [param], additionalProperties: false },
     output: { type: "object", properties, required: Object.keys(properties), additionalProperties: false } }, run);
+  registry.register({
+    id: "source_verify",
+    type: "character",
+    version: 1,
+    source: "character-os",
+    provider: "character",
+    description: "Deterministic build and staged verification of authorized ES modules in src/ against acceptance.json",
+    verification: "local",
+    drivers: ["api"],
+    sideEffect: "read-only",
+    groups: ["verification"],
+    input: {
+      type: "object",
+      properties: { stage: { type: "integer", minimum: 1, maximum: 2 } },
+      required: ["stage"],
+      additionalProperties: false,
+    },
+    output: {
+      type: "object",
+      properties: {
+        passed: { type: "boolean" },
+        verifier: { type: "string" },
+        build: { type: "string" },
+        modules: { type: "integer" },
+        sourceHash: { type: "string" },
+        stage: { type: "integer" },
+        totalCases: { type: "integer" },
+        passedCount: { type: "integer" },
+        error: { type: "string" },
+        failedCases: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              case: { type: "integer" },
+              stage: { type: "integer" },
+              error: { type: "string" },
+              expectedHash: { type: "string" },
+              actualHash: { type: "string" },
+              expectedPreview: { type: "string" },
+              actualPreview: { type: "string" },
+            },
+          },
+        },
+        files: { type: "array", items: { type: "string" } },
+      },
+      required: ["passed", "verifier", "build", "modules", "sourceHash", "stage", "totalCases", "passedCount", "failedCases", "files"],
+      additionalProperties: false,
+    },
+  }, (args, { root, policies }) => {
+    if (!root || fs.realpathSync(root) !== root) fail("FILE_SCOPE");
+    const sources = require("./source-workspace");
+    const verifier = require("./source-acceptance");
+    const allowed = (policies?.[0]?.files || []).filter(f =>
+      /^src\/[a-z][a-z0-9_-]{0,47}\.mjs$/.test(f) && policies.every(p => p.files?.includes(f)));
+    if (!allowed.includes(sources.entry)) fail("FILE_SCOPE");
+    const inspected = sources.inspect(root, { paths: allowed });
+    const report = verifier.check(inspected.bodies, inspected.suite, args.stage);
+    const out = {
+      passed: report.passed,
+      verifier: report.verifier,
+      build: report.build,
+      modules: report.modules,
+      sourceHash: report.sourceHash,
+      stage: report.stage,
+      totalCases: report.totalCases,
+      passedCount: report.passedCount,
+      failedCases: report.failedCases,
+      files: inspected.snapshot.files.map(f => f.file),
+    };
+    if (report.error) out.error = report.error;
+    return out;
+  });
   registry.register({ id: "integrity_review", type: "skill", version: 1, source: "character-os", provider: "character",
     description: "Check text integrity", drivers: ["api"], dependencies: ["text_digest"], execution: "guidance",
     content: "Use text_digest for exact UTF-8 lengths and hashes. Report the byte length and digest together." });

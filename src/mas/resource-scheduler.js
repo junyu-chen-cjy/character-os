@@ -502,9 +502,11 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
       const run = row.runId && store.get(row.runId);
       const execution = run && durable.summary(run, running(row.runId));
       if (run?.durable?.delivery?.kind==="source") {
-        const h=run.handoffs?.at(-1);
-        visible.engineering={owner:durable.owner(run).native.client,packet:h?.packet?.sha256,state:h?.state,
-          stages:run.graph.tasks.filter(t=>t.edit).map(t=>({provider:t.native.client,stage:t.edit.stage,state:t.write?.state,
+        const h=(run.hybrid ? run.hybrid.transfers : run.handoffs)?.at(-1);
+        const editTasks=run.graph.tasks.filter(t=>t.edit);
+        const ownerTask=run.hybrid ? editTasks.at(-1) : durable.owner(run);
+        visible.engineering={owner:ownerTask?.native?.client || null,packet:h?.packet?.sha256,state:h?.state,
+          stages:editTasks.map(t=>({provider:t.native?.client,stage:t.edit.rework?"rework-"+t.edit.rework:t.edit.stage,state:t.write?.state,
             changes:t.write?.changes,build:t.write?.verification?.build,passed:t.write?.verification?.passed,failure:t.failure}))};
       }
       if (execution) execution.auto = !!row.resumeRun && row.state === "waiting" && !execution.paused &&
@@ -540,13 +542,15 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
       store.transact(row.runId, (r, emit) => {
         const d = r.durable ??= {version:1, ticket:row.id, savedAt:row.updatedAt};
         if (d.delivery?.kind==="source" && d.ticket===row.id) {
-          const owner=durable.owner(r);
-          try {
-            if (require("./source-workspace").restoreOriginal(r,owner))
-              emit("workspace.restored",now(),{taskId:owner.id,op:owner.write.op});
-          } catch {
-            d.error="WRITE_RECOVERY_CONFLICT";
-            emit("workspace.conflict",now(),{taskId:owner.id});
+          const targets=r.hybrid ? r.graph.tasks.filter(t=>t.edit?.source && t.write?.state==="prepared") : [durable.owner(r)];
+          for (const owner of targets) {
+            try {
+              if (require("./source-workspace").restoreOriginal(r,owner))
+                emit("workspace.restored",now(),{taskId:owner.id,op:owner.write.op});
+            } catch {
+              d.error="WRITE_RECOVERY_CONFLICT";
+              emit("workspace.conflict",now(),{taskId:owner.id});
+            }
           }
         }
         if (!d.exit && !d.pause && !d.frozenAt) d.exit = "process-crash";

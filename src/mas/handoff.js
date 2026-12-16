@@ -63,13 +63,16 @@ function pack(run, h, files, resources, t = durable.owner(run)) {
     task:task.id,id:e.executionId,tool:e.toolId,effect:e.sideEffect,status:e.status,receipt:e.receiptCommitted,
     resultHash:e.resultDigest
   })));
+  const priorWrite = t.write || (run.hybrid
+    ? related.filter(x => x !== t && x.write?.state === "verified").at(-1)?.write
+    : null);
   const payload = {
     schema, id:h.id, project:run.caseId, run:run.id, source:identity(run,t), previous:t.handoffId,
     objective:run.objective, criteria:t.assignment.criteria, constraints:t.assignment.constraints,
     state:t.state, reason:h.reason, interruption:t.waitReason || t.failure || run.failure,
     completed:related.filter(x => x.state === "completed").map(x => ({task:x.id,refs:x.outputRefs})),
     remaining:h.remaining, action:h.audit ? "independent-review" : "continue",
-    facts:{files,tools,...(t.write ? {write:t.write,anchor:run.durable.delivery.anchor}:{}),attempts:[...(t.previousAttempts || []),durable.attempt(t)].filter(Boolean).map(p =>
+    facts:{files,tools,...(priorWrite ? {write:priorWrite,anchor:run.durable.delivery?.anchor}:{}),attempts:[...(t.previousAttempts || []),durable.attempt(t)].filter(Boolean).map(p =>
       ({id:p.requestId,stage:p.receipt?.stage,reason:p.preflightFailure || p.receipt?.reason,turn:p.receipt?.turnId})),
       verifiedRefs:entries.filter(e => e.verification === "verified").map(e => e.id)},
     reports:entries.map(e => ({id:e.id,origin:e.authorId,claim:e.claim,verification:e.verification,

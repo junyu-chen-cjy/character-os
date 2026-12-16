@@ -498,7 +498,7 @@ function createMasRuntime({
         : owned.some(task => WAITING_TASKS.has(task.state)) || !owned.length ? "waiting"
           : owned.some(task => task.state !== "completed") ? "failed" : "completed";
     }
-    if (run.hybrid) for (const t of tasks) if (!durable.unfinished(t)) hybrid.complete(run,t,emit,at);
+    if (run.hybrid) for (const t of [...tasks]) if (!durable.unfinished(t)) hybrid.complete(run,t,emit,at);
     for (const member of [...run.agents].reverse()) {
       if (!member.binding?.ownerId || !["completed", "failed"].includes(member.state)) continue;
       const owner = find(run.agents, member.binding.ownerId);
@@ -513,7 +513,7 @@ function createMasRuntime({
     }
     if (run.state !== "paused" && !tasks.some(task => WAITING_TASKS.has(task.state))) {
       if (run.durable?.cancel) return finishRun(run, "cancelled", "CANCELLED", emit, at);
-      const owner = run.durable?.delivery && durable.owner(run);
+      const owner = !run.hybrid && run.durable?.delivery && durable.owner(run);
       if (owner?.edit?.stage===1 && owner.state==="completed") {
         durable.freeze(run,at);
         emit("workspace.awaiting-handoff",{taskId:owner.id});

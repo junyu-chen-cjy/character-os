@@ -1,0 +1,426 @@
+{
+  "version": 1,
+  "tests": [
+    {
+      "stage": 1,
+      "input": [],
+      "expected": {
+        "nextId": 1,
+        "tasks": []
+      }
+    },
+    {
+      "stage": 1,
+      "input": [
+        {
+          "op": "add",
+          "title": "  Ship Auth  ",
+          "notes": "JWT check",
+          "priority": "high",
+          "tags": [
+            "Backend",
+            "auth",
+            "AUTH"
+          ],
+          "due": "2026-12-20"
+        },
+        {
+          "op": "add",
+          "title": "Write Docs",
+          "status": "in_progress",
+          "tags": [
+            "docs"
+          ]
+        },
+        {
+          "op": "snapshot"
+        }
+      ],
+      "expected": {
+        "nextId": 3,
+        "tasks": [
+          {
+            "id": "t1",
+            "title": "Ship Auth",
+            "notes": "JWT check",
+            "status": "todo",
+            "priority": "high",
+            "tags": [
+              "auth",
+              "backend"
+            ],
+            "due": "2026-12-20"
+          },
+          {
+            "id": "t2",
+            "title": "Write Docs",
+            "notes": "",
+            "status": "in_progress",
+            "priority": "medium",
+            "tags": [
+              "docs"
+            ],
+            "due": null
+          }
+        ]
+      }
+    },
+    {
+      "stage": 1,
+      "input": [
+        {
+          "op": "add",
+          "title": "Draft API",
+          "priority": "low",
+          "tags": [
+            "api"
+          ]
+        },
+        {
+          "op": "add",
+          "title": "Fix DB",
+          "priority": "high",
+          "tags": [
+            "db"
+          ]
+        },
+        {
+          "op": "update",
+          "id": "t1",
+          "patch": {
+            "title": "Finalize API",
+            "priority": "medium",
+            "status": "in_progress",
+            "due": "2026-12-18"
+          }
+        },
+        {
+          "op": "toggle",
+          "id": "t2"
+        },
+        {
+          "op": "delete",
+          "id": "t1"
+        },
+        {
+          "op": "snapshot"
+        }
+      ],
+      "expected": {
+        "nextId": 3,
+        "tasks": [
+          {
+            "id": "t2",
+            "title": "Fix DB",
+            "notes": "",
+            "status": "done",
+            "priority": "high",
+            "tags": [
+              "db"
+            ],
+            "due": null
+          }
+        ]
+      }
+    },
+    {
+      "stage": 1,
+      "input": [
+        {
+          "op": "add",
+          "title": "Backup SQLite",
+          "notes": "Nightly",
+          "priority": "high",
+          "tags": [
+            "Ops",
+            "db"
+          ],
+          "due": "2026-12-25"
+        },
+        {
+          "op": "toggle",
+          "id": "t1"
+        },
+        {
+          "op": "roundtrip"
+        },
+        {
+          "op": "snapshot"
+        }
+      ],
+      "expected": {
+        "nextId": 2,
+        "tasks": [
+          {
+            "id": "t1",
+            "title": "Backup SQLite",
+            "notes": "Nightly",
+            "status": "done",
+            "priority": "high",
+            "tags": [
+              "db",
+              "ops"
+            ],
+            "due": "2026-12-25"
+          }
+        ]
+      }
+    },
+    {
+      "stage": 2,
+      "input": [
+        {
+          "op": "add",
+          "title": "Audit Ledger",
+          "notes": "SQLite lock review",
+          "priority": "high",
+          "tags": [
+            "security",
+            "db"
+          ],
+          "due": "2026-12-19"
+        },
+        {
+          "op": "add",
+          "title": "Polish CSS",
+          "notes": "Monochrome rail",
+          "priority": "low",
+          "tags": [
+            "ui"
+          ]
+        },
+        {
+          "op": "add",
+          "title": "Lock Tests",
+          "notes": "Check concurrency",
+          "priority": "medium",
+          "status": "in_progress",
+          "tags": [
+            "db"
+          ]
+        },
+        {
+          "op": "query",
+          "filter": {
+            "tag": "DB",
+            "q": "lock"
+          }
+        }
+      ],
+      "expected": [
+        {
+          "id": "t1",
+          "title": "Audit Ledger",
+          "notes": "SQLite lock review",
+          "status": "todo",
+          "priority": "high",
+          "tags": [
+            "db",
+            "security"
+          ],
+          "due": "2026-12-19"
+        },
+        {
+          "id": "t3",
+          "title": "Lock Tests",
+          "notes": "Check concurrency",
+          "status": "in_progress",
+          "priority": "medium",
+          "tags": [
+            "db"
+          ],
+          "due": null
+        }
+      ]
+    },
+    {
+      "stage": 2,
+      "input": [
+        {
+          "op": "add",
+          "title": "Low task",
+          "priority": "low"
+        },
+        {
+          "op": "add",
+          "title": "High task",
+          "priority": "high"
+        },
+        {
+          "op": "add",
+          "title": "Medium task",
+          "priority": "medium"
+        },
+        {
+          "op": "add",
+          "title": "Second high",
+          "priority": "high"
+        },
+        {
+          "op": "query",
+          "filter": {
+            "sort": "priority"
+          }
+        }
+      ],
+      "expected": [
+        {
+          "id": "t2",
+          "title": "High task",
+          "notes": "",
+          "status": "todo",
+          "priority": "high",
+          "tags": [],
+          "due": null
+        },
+        {
+          "id": "t4",
+          "title": "Second high",
+          "notes": "",
+          "status": "todo",
+          "priority": "high",
+          "tags": [],
+          "due": null
+        },
+        {
+          "id": "t3",
+          "title": "Medium task",
+          "notes": "",
+          "status": "todo",
+          "priority": "medium",
+          "tags": [],
+          "due": null
+        },
+        {
+          "id": "t1",
+          "title": "Low task",
+          "notes": "",
+          "status": "todo",
+          "priority": "low",
+          "tags": [],
+          "due": null
+        }
+      ]
+    },
+    {
+      "stage": 2,
+      "input": [
+        {
+          "op": "add",
+          "title": "No due",
+          "priority": "high"
+        },
+        {
+          "op": "add",
+          "title": "Later due",
+          "due": "2026-12-30"
+        },
+        {
+          "op": "add",
+          "title": "Earlier due",
+          "due": "2026-12-18"
+        },
+        {
+          "op": "query",
+          "filter": {
+            "sort": "due"
+          }
+        }
+      ],
+      "expected": [
+        {
+          "id": "t3",
+          "title": "Earlier due",
+          "notes": "",
+          "status": "todo",
+          "priority": "medium",
+          "tags": [],
+          "due": "2026-12-18"
+        },
+        {
+          "id": "t2",
+          "title": "Later due",
+          "notes": "",
+          "status": "todo",
+          "priority": "medium",
+          "tags": [],
+          "due": "2026-12-30"
+        },
+        {
+          "id": "t1",
+          "title": "No due",
+          "notes": "",
+          "status": "todo",
+          "priority": "high",
+          "tags": [],
+          "due": null
+        }
+      ]
+    },
+    {
+      "stage": 2,
+      "input": [
+        {
+          "op": "add",
+          "title": "A",
+          "priority": "high",
+          "status": "todo"
+        },
+        {
+          "op": "add",
+          "title": "B",
+          "priority": "medium",
+          "status": "in_progress"
+        },
+        {
+          "op": "add",
+          "title": "C",
+          "priority": "low",
+          "status": "done"
+        },
+        {
+          "op": "add",
+          "title": "D",
+          "priority": "high",
+          "status": "done"
+        },
+        {
+          "op": "summary"
+        }
+      ],
+      "expected": {
+        "total": 4,
+        "todo": 1,
+        "in_progress": 1,
+        "done": 2,
+        "high": 2,
+        "medium": 1,
+        "low": 1
+      }
+    },
+    {
+      "stage": 2,
+      "input": [
+        {
+          "op": "add",
+          "title": "<script>alert('x')</script> & Notes",
+          "priority": "high",
+          "status": "in_progress"
+        },
+        {
+          "op": "add",
+          "title": "Done item",
+          "priority": "low",
+          "status": "done"
+        },
+        {
+          "op": "render_html",
+          "filter": {
+            "status": "in_progress"
+          }
+        }
+      ],
+      "expected": "<section class=\"taskdesk\" data-total=\"2\" data-shown=\"1\"><header>Total:2 Todo:0 Active:1 Done:1</header><ul><li data-id=\"t1\" data-status=\"in_progress\" data-priority=\"high\">&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt; &amp; Notes</li></ul></section>"
+    }
+  ]
+}

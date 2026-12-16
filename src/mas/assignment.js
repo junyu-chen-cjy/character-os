@@ -155,7 +155,7 @@ function assign(run, input, parent, emit, continuation = false) {
     task.native.protocol = "mas.v1";
     if (spec.driver.kind === "programmable") {
       const scopedWrite=["accept-edits","workspace-write"].includes(spec.driver.program?.sandbox);
-      if (task.native.purpose !== (scopedWrite ? "source" : "review") || scopedWrite && run.organization
+      if (task.native.purpose !== (scopedWrite ? "source" : "review") || scopedWrite && run.organization && run.mode !== "hybrid"
           || !Array.isArray(task.native.paths) || !task.native.paths.length
           || (run.organization && (!run.organization.nativeClients.includes(spec.driver.provider)
             || task.native.paths.some(p => !run.organization.verifyPaths.includes(p))))) fail("PERMISSION_SCOPE");

@@ -20,6 +20,7 @@ app.on("web-contents-created", (_event, wc) => {
 });
 async function check() {
   const proof=process.env.CHARACTER_SOURCE_PROOF;
+  const hybridProof=process.env.CHARACTER_HYBRID_PROOF;
   if (proof) {
     assert.match(proof,/^\/private\/tmp\/character-source\.[a-zA-Z0-9_-]+$/);
     const {DatabaseSync,backup}=require("node:sqlite");
@@ -37,6 +38,23 @@ async function check() {
     } finally { db.close(); }
     const {contents,tests}=require("./verify-source-handoff.cjs");
     assert.equal(require("../src/mas/source-acceptance").verify(contents(path.join(proof,"project")),tests,2).passed,7);
+  }
+  if (hybridProof) {
+    assert.match(hybridProof,/^\/private\/tmp\/character-hybrid-prod\.[a-zA-Z0-9._-]+$/);
+    const {DatabaseSync,backup}=require("node:sqlite");
+    const db=new DatabaseSync(path.join(hybridProof,"studio.sqlite"),{readOnly:true});
+    try {
+      const rows=db.prepare("select snapshot from mas_runs").all();
+      assert.equal(rows.length,1);
+      const r=JSON.parse(rows[0].snapshot);
+      assert.equal(r.state,"completed");
+      assert.equal(r.durable.delivery.kind,"source");
+      assert.equal(r.hybrid.reworks.length,1);
+      assert.equal(r.hybrid.transfers.length,1);
+      const root=path.join(profile,"mas");
+      fs.mkdirSync(root,{recursive:true});
+      await backup(db,path.join(root,"studio.sqlite"));
+    } finally { db.close(); }
   }
   let lang = "zh";
   const getLang = () => lang;
@@ -293,6 +311,19 @@ async function check() {
         for (const part of ["重命名","src/totals.mjs","模块构建通过","本地测试通过 7"]) assert.ok(view.includes(part),part);
         console.log("PASS: source scopes, verified changes and receipt history");
       }
+      if (hybridProof) {
+        await js(wc,'[...document.querySelectorAll("[data-action=project]")].find(n=>n.innerText.includes("TaskDesk")).click()');
+        await delay(260);
+        await js(wc,'document.querySelector("[data-action=tab][data-arg=live]").click()');
+        await delay(260);
+        if (!proof) await js(wc,'document.querySelector("[data-action=dock]")?.click()');
+        await delay(180);
+        const view=await js(wc,'document.body.innerText');
+        for (const part of ["Overall Coordinator","Engineering Planner","Independent Quality Auditor","Successor Developer (Codex)","Rework #1","Re-Verify #1","模块构建通过","本地测试通过 9","src/query.mjs","src/ui.mjs"]) {
+          assert.ok(view.includes(part), "Architecture Live missing: " + part);
+        }
+        console.log("PASS: Architecture Live matches real Phase 9.5.2 hybrid production record");
+      }
     }
     if (id === "chat") assert.equal(await js(wc, 'getComputedStyle(document.querySelector(".sidebar-footer")).display'), "none");
     if (id === "chat") await js(wc, `{
@@ -308,6 +339,13 @@ async function check() {
         const report=await js(wc,'document.querySelector("#wsResourceRows").innerText');
         for (const part of ["src/totals.mjs","交接包 SHA-256","构建通过 · 测试通过 7"]) assert.ok(report.includes(part),part);
         console.log("PASS: Workspace relay and verification evidence");
+      }
+      if (hybridProof) {
+        const report=await js(wc,'document.querySelector("#wsResourceRows").innerText');
+        for (const part of ["TaskDesk","Overall Coordinator","Successor Developer (Codex)","Rework #1","Re-Verify #1","交接包 SHA-256","构建通过 · 测试通过 9","src/query.mjs"]) {
+          assert.ok(report.includes(part), "Workspace resource panel missing: " + part);
+        }
+        console.log("PASS: Workspace resource panel matches real Phase 9.5.2 hybrid production record");
       }
       await js(wc, 'document.querySelector("[data-ws-view=projects]").click()');
     }
@@ -350,7 +388,7 @@ async function check() {
     assert.equal(win.contentView.children[1].webContents, pages[id]);
   }
   assert.ok(await js(pages.settings, 'document.getElementById("content").innerText.includes("Models")'));
-  assert.ok((await js(pages.architecture, 'document.querySelector("#toolbar").innerText')).includes(proof ? "Inventory reconciliation":"Workbench-91"));
+  assert.ok((await js(pages.architecture, 'document.querySelector("#toolbar").innerText')).includes(hybridProof ? "TaskDesk" : proof ? "Inventory reconciliation" : "Workbench-91"));
   assert.equal(await js(pages.chat, 'document.querySelector(".composer-textarea").value'), "draft-91");
   assert.equal(await js(pages.workspace, 'document.getElementById("wsBody").dataset.view'), "projects");
   assert.equal(await js(pages.memory, 'document.querySelector("#wsMemoryPanel input").value'), "filter-91");

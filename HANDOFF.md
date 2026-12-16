@@ -1,5 +1,16 @@
 # Character OS · 开发交接
 
+## Phase 9.5.2 · 真实混合组织软件生产验收与 Phase 9 封版
+
+2026-12-17，基于 `5401dcca`，分支 `feature/character-mas-runtime-v1`。见[架构与 Phase 9 封版总结](docs/project/mas-runtime-phase-9-5-2.md)、[脱敏真实运行 Trace](docs/project/mas-phase-9-5-2/trace.json)、[交付软件 TaskDesk](docs/project/mas-phase-9-5-2/final/app.mjs)、[离线验收脚本](scripts/verify-hybrid-production.cjs)、[定向用例](test/mas-hybrid-production.test.js)及更新后的[源码学习地图](docs/learning/README.md)。
+
+- 最小运行时桥接：在 `src/mas/hybrid-organization.js`、`source-workspace.js`、`source-acceptance.js`、`capability-registry.js`、`assignment.js`、`handoff.js`、`runtime.js`、`studio-control.js` 与 `resource-scheduler.js` 补齐混合组织多文件工程写入（`kind: "source"`）、只读确定性验证工具 `source_verify`、零模型调用纯工具分支（`kind: "tool"`）、跨 Provider 源码交接（完成后释放旧会话以便返工申请全新隔离会话）以及仅凭 SQLite 已提交 `source_verify(passed=false)` 客观回执触发的有界自主返工与复验，未重开 Phase 9.4。
+- 真实软件生产闭环（单次正式 Runtime 运行 `runHash: 1c89105abc100f0f`，总耗时 ~2 分 40 秒）：三层七角色在独立 Git 项目生产本地任务管理器 **TaskDesk**。**真实 Antigravity 低档订阅（`gemini-4-neon-low`，1 回合）**完成 Stage 1（3 模块，4/4 通过）；在安全回合边界注入 `POOL-INJ-1`（`POOL_EMPTY`，零真实额度耗尽），无依赖同级 `Spec & Baseline Verifier` 独立完成基线校验不阻塞；Runtime 自动打包 `character-os.handoff.v1`（`packetSha256: a52ddd98...`）交接给**真实 Codex 低档订阅（`gpt-6.3-astra`，第 1 回合）**完成 Stage 2（5 模块，含明确记录的故障注入 `DEFECT-INJ-1`）；只读 `Independent Quality Auditor`（受控本地回环 HTTP 模型服务 + `source_verify`）客观捕获 Case 6 失败并自主派发 `Rework #1` 与 `Re-Verify #1`；**真实 Codex（第 2 回合，全新隔离会话）**仅修 `src/query.mjs` 通过全部 9/9；确定性 `Independent Test Verifier`（零 LLM）复验 9/9 后由 L1 `Overall Coordinator` 收口交付。零付费外部 API 调用、零额外 AI Credits。
+- 确定性验收、UI 一致性与离线复验：16 组未见独立输入全部通过；可运行软件 `app.mjs` 通过 CLI 持久化（3 条任务）及本地 HTTP UI + XSS 转义检查；`node scripts/verify-hybrid-production.cjs --replay` 离线复验通过；全量 `node --test test/mas-*.test.js` **224/224** 全部通过（含新增 3 项）；隔离 Electron（`CHARACTER_HYBRID_PROOF=... ./node_modules/.bin/electron scripts/verify-workbench-electron.cjs`）加载真实运行完成的 `studio.sqlite`，验证正式 Architecture Live 与 Workspace 资源面板展示一致且零报错。
+- Learning 教材维护：更新 [docs/learning/README.md](docs/learning/README.md) 源码阅读地图至 14 项，新增 [第二章（资源调度、SQLite 持久执行与副作用治理）](docs/learning/02-resource-scheduler-and-durable-execution.md)、[第三章（跨执行者交接包与工程工作区保护）](docs/learning/03-handoff-and-workspace-protection.md) 与 [第四章（混合组织调度、任务依赖与权限治理）](docs/learning/04-hybrid-organization-governance.md)，核对第一章无漂移。
+- 正式 Mac App 部署：`npm run deploy:mac` 沿用原有 `Character OS Local Development` 证书部署至 `/Applications/Character OS.app`，designated requirement 不变，CDHash `304e9d313b6c8a30b83ab955f2f3b308104fefd3`，4 个 Helper 验签通过，安装包内 9 个变更源码文件逐字节一致，运行 PID `67242`，`http://127.0.0.1:23333/state` 返回 HTTP 200，`model.json`（`a50db0b4...`）与 `history.json`（`a5c5747e...`）摘要部署前后完全不变。
+- **Phase 9 正式封版**。通用多语言工程合同、桌面 Native Driver 工程写接管、强制外部进程工作区锁、自适应组织生成（Phase 10）、全真实付费模型闭环与 ChatGPT 官方 OAuth 订阅推理维持未上线边界，列入后续清单。尚未启动 Phase 10，未合并 `main`，未触碰 VPS / DNS / 移动端部署。
+
 ## Phase 9.5.1 · 混合组织运行与治理
 
 2026-12-17，基于 `9c3c289a`，分支 `feature/character-mas-runtime-v1`。见[架构和操作说明](docs/project/mas-runtime-phase-9-5-1.md)、[受控 Trace](docs/project/mas-phase-9-5-1.trace.json)和[定向用例](test/mas-hybrid.test.js)。

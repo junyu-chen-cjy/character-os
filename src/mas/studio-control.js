@@ -101,7 +101,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     return { policies: [...policies, ...scopes], grants: task.permissions, root: current.root, driver: "api",
       approved: task.harness?.approvals[ctx.executionId]?.approved === true };
   }));
-  const check=(r,t)=>r.hybrid ? governor.check(r,find(r.graph.tasks,t.id)) : takeover.check(r,t);
+  const check=(r,t,opts)=>r.hybrid ? governor.check(r,find(r.graph.tasks,t.id),opts) : takeover.check(r,t,opts);
   const runtime = createMasRuntime({ storage: store, model, ...bound, recipes: { [hybrid.name]:hybrid.recipe, guidance: guidanceRecipe, integrity: digestRecipe },
     hybridHost: {check,admit:(...args)=>governor.admit(...args),dispatch:(...args)=>governor.dispatch(...args)},
     programmableHost: {
@@ -143,7 +143,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
 
   const takeover = createTakeover({store,project,runtime,scheduler,busy,compile,execute,
     writePolicies:[policy,providerPolicy],decisionContext:scheduling.decisionContext,checkpoint:scheduling.handoffCheckpoint});
-  const sourceWriter = sources.createWriter({store,check:takeover.check,checkpoint:scheduling.writeCheckpoint});
+  const sourceWriter = sources.createWriter({store,check,checkpoint:scheduling.writeCheckpoint});
   const writer = edits.createWriter({store,check:takeover.check,checkpoint:scheduling.writeCheckpoint});
   const nativeReview = require("./native-review").createNativeReview({runtime,store,check,adapter:adapters?.codex});
   const governor=hybrid.createGovernor({store,project,scheduler,runtime,nativeReview,approvals,decisionContext:scheduling.decisionContext});
@@ -378,7 +378,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       if (busy.has(latest.id) || Date.now() < previous.deadline) fail("RUN_BUSY");
       runtime.control(latest.id, "cancel"); // reconcile records the actual timeout first
     }
-    if (input.type==="hybrid") return hybrid.plan(p,input,compile,scheduler.resources(p)).then(plan=>{
+    if (input.type==="hybrid") return hybrid.plan(p,input,compile,scheduler.resources(p),[policy,providerPolicy]).then(plan=>{
       if (project(p.id).version!==p.version) fail("VERSION_CONFLICT");
       return scheduler.submit(p,{type:"hybrid",...plan});
     });
@@ -416,7 +416,8 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       const tpl=service.save("template",{id:randomUUID(),bindings,edges:input.edges});
       const id=runtime.create({projectId:scope(p),caseId:p.id+":"+p.version,model:local,mode:"hybrid",
         permissions:[...new Set(input.specs.flatMap(s=>s.permissionPolicy.grants))],
-        limits:{...limits,calls:48,cost:900000,concurrency:decision.concurrency},
+        limits:{...limits,calls:48,cost:900000,concurrency:decision.concurrency,
+          ...(input.delivery ? {durationMs:900000,callMs:120000} : {})},
         policy:{allowNativeSubagents:!input.requireVendorBlock},
         plan:{id:tpl.id,version:1,mode:p.mode},recipe:hybrid.name,input,
         objective:input.scope.objective,criteria:input.scope.criteria});

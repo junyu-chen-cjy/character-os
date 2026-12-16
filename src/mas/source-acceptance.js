@@ -45,7 +45,7 @@ async function worker() {
   }
   process.stdout.write(JSON.stringify(results));
 }
-function verify(sources,tests,stage) {
+function runSuite(sources,tests,stage) {
   const cases=tests.filter(t=>t.stage<=stage);
   if (![1,2].includes(stage) || !cases.length) fail("INVALID_STAGE");
   const args=["--permission","--no-addons","--disable-proto=throw","--experimental-vm-modules",
@@ -53,9 +53,28 @@ function verify(sources,tests,stage) {
   const result=spawnSync(process.execPath,args,{input:JSON.stringify({sources,inputs:cases.map(t=>t.input)}),
     cwd:require("node:os").tmpdir(),env:{ELECTRON_RUN_AS_NODE:"1",NODE_NO_WARNINGS:"1"},timeout:5000,
     killSignal:"SIGKILL",maxBuffer:1024*1024,encoding:"utf8",windowsHide:true});
-  if (!result.stdout?.startsWith("linked\n")) fail("BUILD_FAILED");
-  if (result.status!==0) fail("TEST_EXECUTION_FAILED");
-  const actual=JSON.parse(result.stdout.slice(7));
+  const linked=!!result.stdout?.startsWith("linked\n");
+  if (!linked) return {cases,linked:false,status:result.status,actual:null,error:"BUILD_FAILED"};
+  if (result.status!==0) return {cases,linked:true,status:result.status,actual:null,error:"TEST_EXECUTION_FAILED"};
+  return {cases,linked:true,status:0,actual:JSON.parse(result.stdout.slice(7)),error:null};
+}
+function check(sources,tests,stage) {
+  const {cases,linked,actual,error}=runSuite(sources,tests,stage);
+  const base={verifier:"node-esm.v1",build:linked?"linked":"failed",modules:Object.keys(sources).length,
+    sourceHash:digest(sources),stage,totalCases:cases.length};
+  if (error) return {...base,passed:false,passedCount:0,error,failedCases:[{case:0,stage,error}]};
+  const failedCases=[],evidence=[];
+  for (let i=0;i<cases.length;i++) {
+    const t=cases[i],got=actual[i],ok=digest(got)===digest(t.expected);
+    if (ok) evidence.push({case:i+1,stage:t.stage,result:digest(got)});
+    else failedCases.push({case:i+1,stage:t.stage,expectedHash:digest(t.expected),actualHash:digest(got),
+      expectedPreview:JSON.stringify(t.expected).slice(0,220),actualPreview:JSON.stringify(got).slice(0,220)});
+  }
+  return {...base,passed:failedCases.length===0,passedCount:evidence.length,failedCases,cases:evidence};
+}
+function verify(sources,tests,stage) {
+  const {cases,actual,error}=runSuite(sources,tests,stage);
+  if (error) fail(error);
   const evidence=cases.map((t,i)=>{
     if (digest(actual[i])!==digest(t.expected)) fail("CASE_"+(i+1)+"_FAILED");
     return {case:i+1,stage:t.stage,result:digest(actual[i])};
@@ -63,4 +82,4 @@ function verify(sources,tests,stage) {
   return {verifier:"node-esm.v1",build:"linked",modules:Object.keys(sources).length,sourceHash:digest(sources),
     passed:cases.length,cases:evidence};
 }
-module.exports={manifest,verify};
+module.exports={manifest,verify,check};
