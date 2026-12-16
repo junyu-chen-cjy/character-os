@@ -60,7 +60,7 @@ function programSpec(input, provider) {
   }
   return {
     version: one(input.version, [1]),
-    sandbox: one(input.sandbox, codex ? ["read-only"] : ["terminal-restricted"]),
+    sandbox: one(input.sandbox, codex ? ["read-only","workspace-write"] : ["terminal-restricted","accept-edits"]),
     shell: one(input.shell ?? (codex ? "sandboxed" : "deny"), codex ? ["sandboxed", "disabled"] : ["deny"]),
     maxConcurrent: input.maxConcurrent == null ? null : integer(input.maxConcurrent, 4, 1),
     agent: input.agent == null ? null : key(input.agent),
@@ -202,6 +202,8 @@ function driverIssues(spec, observation) {
     if (d.auth !== "subscription" || d.resource !== (codex ? "chatgpt" : "google-ai")
         || d.billing !== "subscription" || d.profileId) issues.push("UNVERIFIED_RESOURCE");
     if (!d.model || !/^[a-zA-Z0-9_.-]{1,100}$/.test(d.model) || !d.effort) issues.push("MODEL_REQUIRED");
+    if (["workspace-write","accept-edits"].includes(d.program.sandbox) &&
+        (spec.permissionPolicy.readOnly || d.program.agent || policy.allowNativeSubagents || d.program.specialist)) issues.push("WRITE_SCOPE");
     if (d.program.agent && codex) issues.push("UNSUPPORTED_AGENT");
     if (d.program.maxConcurrent && (!codex || policy.allowNativeSubagents !== true)) issues.push("SUBAGENT_CONCURRENCY");
     if (d.program.specialist && policy.allowNativeSubagents !== true) issues.push("SPECIALIST_UNAVAILABLE");

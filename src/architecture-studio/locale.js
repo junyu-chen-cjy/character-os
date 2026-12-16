@@ -1,6 +1,11 @@
 "use strict";
 // Additional strings for the connected window. The prototype owns the shared vocabulary.
 for (const [id, [en, zh]] of Object.entries({
+  sourceWrite:["Allow coding tools in an isolated module workspace","允许使用编程工具编辑隔离的模块副本"],
+  source:["Develop modules with handoff","多文件工程接续"],
+  sourceHelp:["Use a trusted Git project. List every current and future src/*.mjs path (up to 8), including src/main.mjs. Commit acceptance.json with staged JSON cases for solve(input). Both agents receive copies of the approved modules. Codex uses a workspace sandbox. Gemini CLI restricts terminal tools without guaranteeing complete isolation.","请使用可信 Git 项目。列出 src/ 下全部现有及计划使用的 .mjs 文件，含 src/main.mjs，最多 8 个。先提交含 solve(input) 分阶段用例的 acceptance.json。两位执行者都会取得授权源码副本。Codex 使用工作区沙箱，Gemini CLI 限制终端工具，无法保证完全隔离。"],
+  grantSource:["Allow two subscription turns, native file edits in copies and verified publication including deletes and renames","授权两个订阅回合、在副本中使用原生文件工具、构建测试及发布核验后的变更，含删除与重命名"],
+  buildOK:["ES modules linked","模块构建通过"], sourceReceipt:["Agent workspace","执行者工作副本"],
   proposePatch:["Allow reviewed SQL replacements via the host","允许宿主核验后写入 SQL 提案"],
   implement:["Build SQL in two stages","两阶段制作 SQL"], initialEdit:["First implementation","首轮制作要求"],
   continueEdit:["Successor changes","接替者修改要求"], editLog:["Write and verification receipt","写入与复验回执"],

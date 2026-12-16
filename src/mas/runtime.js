@@ -1246,7 +1246,7 @@ function createMasRuntime({
       }
       const taskId = api.task({agentId, name:spec.identity, input,
         ...(spec.driver.kind === "api" ? {harness:{maxRounds:6,autoPublishResult:true}} :
-          {kind:"native",native:{protocol:"mas.v1",purpose:"review",paths}})});
+          {kind:"native",native:{protocol:"mas.v1",purpose:prior.edit?.source?"source":"review",paths}})});
       const next = find(run.graph.tasks,taskId);
       next.assignment.causedBy = prior.id;
       next.assignment.criteria = [...new Set([...prior.assignment.criteria,...next.assignment.criteria])];
@@ -1254,8 +1254,13 @@ function createMasRuntime({
       next.snapshot = ticket.packet.data.facts.files;
       if (run.durable.delivery) {
         if (prior.edit?.stage!==1 || prior.write?.state!=="verified" || spec.driver.kind!=="programmable") fail("WRITE_SCOPE");
-        next.edit={stage:2,baseHash:next.snapshot.files[0].hash};
-        next.assignment.dispatchScope.hostWrite=run.durable.delivery.file;
+        if (prior.edit.source) {
+          next.edit={stage:2,source:true,baseHash:digest(next.snapshot)};
+          next.assignment.dispatchScope.workspaceWrite=paths;
+        } else {
+          next.edit={stage:2,baseHash:next.snapshot.files[0].hash};
+          next.assignment.dispatchScope.hostWrite=run.durable.delivery.file;
+        }
       }
       prior.supersededBy = taskId;
       if (durable.unfinished(prior)) prior.state = "blocked";

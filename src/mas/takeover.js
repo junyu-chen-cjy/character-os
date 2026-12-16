@@ -6,6 +6,7 @@ const {find,fail,TERMINAL} = require("./domain");
 const {key,safe} = require("./agent-spec");
 const durable = require("./durable-execution");
 const protocol = require("./handoff");
+const sources=require("./source-workspace");
 const done = new Set(["failed","succeeded","cancelled"]);
 const active = run => {
   const h = run.handoffs?.at(-1);
@@ -33,13 +34,19 @@ function createTakeover({store,runtime,project,scheduler,compile,busy,execute,wr
     if (task.edit) {
       const plan=run.durable.delivery;
       const role=find(p.roles,task.assignment.specId);
-      if (!plan || !role.proposePatch || !role.files.includes(plan.file) || role.driver!=="programmable" ||
+      const source=plan?.kind==="source" && task.edit.source;
+      if (!plan || !(source ? role.sourceWrite : role.proposePatch) || !role.files.includes(plan.file) || role.driver!=="programmable" ||
           !row.scope || row.scope.type!=="implement" || row.scope.file!==plan.file ||
-          task.native.paths.length!==1 || task.native.paths[0]!==plan.file || row.role!==role.id ||
+          digest(task.native.paths)!==digest(source ? plan.paths : [plan.file]) || row.role!==role.id ||
           (task.edit.stage===1 ? plan.source!==role.id : !plan.candidates.includes(role.id))) fail("WRITE_SCOPE");
-      require("./workspace-edit").checkPolicies(plan.file,writePolicies);
+      for (const file of source ? [...plan.paths,"acceptance.json"]:[plan.file]) require("./workspace-edit").checkPolicies(file,writePolicies);
       if (scheduler.workspaceBusy(p,true)) fail("WORKSPACE_BUSY");
       if (reconcile) return;
+      if (source) {
+        sources.guard(run,task,sources.inspect(p.root,plan));
+        if (!task.write && ((run.toolCount||0)>=p.toolBudget || (find(run.agents,task.agentId).toolCount||0)>=role.toolBudget)) fail("TOOL_BUDGET");
+        return;
+      }
       const edits=require("./workspace-edit");
       const inspected=edits.inspect(p.root,plan.file);
       if (digest(inspected.anchor)!==digest(plan.anchor)) fail("WORKSPACE_SCOPE_CHANGED");
@@ -148,6 +155,8 @@ function createTakeover({store,runtime,project,scheduler,compile,busy,execute,wr
     const p = project(r.caseId.split(":")[0]);
     check(r,t);
     const files = t.native?.paths || r.durable.files || [];
+    const source=r.durable.delivery?.kind==="source";
+    const evidence=()=>source ? sources.inspect(p.root,r.durable.delivery).snapshot : protocol.evidence(p.root,files);
     if (!h.target) {
       if (t.state === "awaiting-approval" || (!TERMINAL.has(r.state) && !t.waitReason && t.state!=="completed")) {
         transition(id,h,"waiting-stop");
@@ -158,7 +167,7 @@ function createTakeover({store,runtime,project,scheduler,compile,busy,execute,wr
         h = transition(id,h,"verifying",{audit:!t.edit && t.state==="completed"});
         await checkpoint?.(h.state,id);
         if (closing) return;
-        const data = await protocol.evidence(p.root,files);
+        const data = await evidence();
         if (t.snapshot && digest(t.snapshot)!==digest(data)) fail("EVIDENCE_CHANGED");
         if (closing) return;
         const row = scheduler.current(p.id);
@@ -168,11 +177,13 @@ function createTakeover({store,runtime,project,scheduler,compile,busy,execute,wr
       }
       if (closing) return;
       protocol.verify(h.packet,r,h);
-      const current = await protocol.evidence(p.root,files);
+      const current = await evidence();
       if (closing) return;
       if (digest(current)!==digest(h.packet.data.facts.files)) fail("EVIDENCE_CHANGED");
-      const docs=protocol.excerpts(p.root,current);
-      const input = t.edit ? JSON.stringify({handoff:h.packet.sha256,files:docs,
+      const docs=source ? null : protocol.excerpts(p.root,current);
+      const input = source ? JSON.stringify({handoff:h.packet.sha256,baseline:digest(current),
+        changes:t.write.changes,build:t.write.verification.build,passed:t.write.verification.passed,
+        results:digest(t.write.verification.cases),remaining:h.remaining}) : t.edit ? JSON.stringify({handoff:h.packet.sha256,files:docs,
         prior:h.packet.data.reports.filter(e=>e.claim==="inference").map(e=>e.body),passed:t.write.verification.passed})
         : protocol.brief(h.packet,docs);
       r = store.get(id);
@@ -192,7 +203,7 @@ function createTakeover({store,runtime,project,scheduler,compile,busy,execute,wr
       h = transition(id,h,"preflight",{basis,selected:selected.id});
       const service = runtime.architecture(r.projectId);
       const role = find(p.roles,selected.id);
-      const draft = compile(p,role.driver==="api" ? {...role,profileId:selected.profileId,model:selected.model,effort:selected.effort} : role);
+      const draft = compile(p,role.driver==="api" ? {...role,profileId:selected.profileId,model:selected.model,effort:selected.effort} : role,false,source);
       if (draft.driver.kind==="api" && !draft.driver.profileId) fail("PROFILE_REQUIRED");
       const spec = service.save("role",draft,service.read("role",draft.id)?.version || 0);
       runtime.acceptHandoff(id,(run)=>{
@@ -201,7 +212,7 @@ function createTakeover({store,runtime,project,scheduler,compile,busy,execute,wr
         check(run,durable.owner(run));
         protocol.verify(ticket.packet,run,ticket);
         const {pin,origins,files:paths,tools,...resource} = selected;
-        scheduler.update(row,{handoff:h.id,role:selected.id,scope:{role:selected.id,type:t.edit?"implement":selected.driver==="api"?"api":"review",file:files[0]},
+        scheduler.update(row,{handoff:h.id,role:selected.id,scope:{role:selected.id,type:t.edit?"implement":selected.driver==="api"?"api":"review",file:source?sources.entry:files[0]},
           state:"running",resumeRun:false,interruption:null,request:null,reason:"HANDOFF",
           decision:{selected:[resource],pool:selected.pool,reservations:{[selected.provider]:1},concurrency:1,reason:"HANDOFF"}});
         return {ticket,spec,input,edges:p.edges,paths:files};
@@ -211,7 +222,7 @@ function createTakeover({store,runtime,project,scheduler,compile,busy,execute,wr
     }
     if (!h || closing || busy.has(id) || durable.attempt(t) || t.harness?.round || !["pending","awaiting-native"].includes(t.state)) return;
     check(r,t);
-    if (digest(await protocol.evidence(p.root,files))!==digest(h.packet.data.facts.files)) fail("EVIDENCE_CHANGED");
+    if (digest(await evidence())!==digest(h.packet.data.facts.files)) fail("EVIDENCE_CHANGED");
     if (closing) return;
     r = store.get(id);
     check(r,durable.owner(r));

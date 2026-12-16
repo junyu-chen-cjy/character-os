@@ -1,5 +1,14 @@
 # Character OS · 开发交接
 
+## Phase 9.4 · 多文件源码工程接续
+
+2026-12-16，基于 `213554c6`，分支 `feature/character-mas-runtime-v1`。见[架构、使用和边界](docs/project/mas-runtime-phase-9-4.md#多文件源码接续)、[真实 Trace](docs/project/mas-phase-9-4-source/trace.json)、[交付工程](docs/project/mas-phase-9-4-source/final/src/main.mjs)。
+
+- Architecture 给两个可编程角色授权相同的模块路径，启用接替顺序并按运行授权。每棒新建会话和独立工作副本，使用供应商原生编程工具改文件。宿主执行固定模块构建、测试、受控发布和落盘复验。SQL 提案模式保留。Architecture 和 Workspace 展示执行者、交接摘要、文件变化及验证结果。
+- 正式 Runtime 在隔离 Git 库内自动接续。Antigravity 初版通过 3 例，Codex 在继承的版本上完成修改、新建、重命名和删除。最终通过含回归的 7 例和额外 20 组输入。预置未提交笔记与验收文件不变。各用一次低档订阅，付费 API 零调用，额外积分关闭。Codex 先有一条命令退出 127，随后成功。离线复验用 `node scripts/verify-source-handoff.cjs --replay`。
+- 146 项定向测试通过，随后新增中断叠加撤权用例，连同三处恢复测试共 4 项通过。隔离 Electron 加载已完成的真实记录副本，验证工作台、语言、授权和变更展示。正式 Mac App 原身份签名部署，4 个 Helper 验签通过，安装包 15 个变更源码文件一致，模型配置摘要不变，HTTP 200。
+- 限可信本地项目，最多 8 个 `src/` 直属 ES 模块，固定 Node 构建与测试合同。Gemini CLI 不保证完整隔离。不能约束任意外部写入者或运行任意仓库脚本。未开启 Phase 9.5。
+
 ## Phase 9.4 · 工程写入接续
 
 2026-12-16，基于 `93f32be8`，分支 `feature/character-mas-runtime-v1`。见[操作与限制](docs/project/mas-runtime-phase-9-4.md#两阶段工程写入)、[真实回执](docs/project/mas-phase-9-4-write/trace.json)和[交付 SQL](docs/project/mas-phase-9-4-write/revenue.sql)。

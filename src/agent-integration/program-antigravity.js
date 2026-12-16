@@ -10,6 +10,9 @@ const settings = JSON.stringify({ useG1Credits: false, permissions: {
   deny: ["command(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "download_url(*)", "mcp(*)"],
 } });
 
+const editSettings=JSON.stringify({useG1Credits:false,permissions:{
+  deny:JSON.parse(settings).permissions.deny.filter(v=>v!=="write_file(*)")
+}});
 async function discover(cwd, signal) {
   const run = args => command("antigravity", args, cwd, signal);
   const [version, models, help] = await Promise.all([run(["--version"]), run(["models"]), run(["--help"])]);
@@ -24,7 +27,7 @@ async function discover(cwd, signal) {
     }) };
 }
 
-function receiver({ cwd, driver, sessionId, emit, requestId }, args, meta, pools, pid) {
+function receiver({ cwd, driver, sessionId, emit, requestId, workspace }, args, meta, pools, pid) {
   let id, receipt;
   const tools = new Map();
   function receive(msg) {
@@ -33,7 +36,7 @@ function receiver({ cwd, driver, sessionId, emit, requestId }, args, meta, pools
       const init = msg.init;
       id = msg.conversation_id || init?.conversation_id;
       if (!id || (msg.conversation_id && init?.conversation_id && msg.conversation_id !== init.conversation_id)
-          || (sessionId && id !== sessionId) || init?.cwd !== cwd || init.permission_mode !== "request-review"
+          || (sessionId && id !== sessionId) || init?.cwd !== cwd || !(workspace ? ["accept-edits","request-review"] : ["request-review"]).includes(init.permission_mode)
           || init.model !== driver.model || (driver.program.agent && init.agent !== driver.program.agent)) throw error("EFFECTIVE_CONFIG_MISMATCH");
       emit("session", { sessionId: id, pid: pid(), effective: { args, model: init.model, agent: init.agent,
         version: meta.version, permission: init.permission_mode, resource: meta.resource, quota: pools,
@@ -67,6 +70,7 @@ function receiver({ cwd, driver, sessionId, emit, requestId }, args, meta, pools
 
 async function execute(ctx) {
   const { cwd, driver, emit, signal, sessionId, instruction, requestId, schema } = ctx;
+  if (ctx.workspace && (sessionId || driver.program.sandbox!=="accept-edits" || ctx.workspace.cwd!==cwd)) throw error("WRITE_SCOPE");
   const meta = await discover(cwd, signal);
   const pools = Object.values(meta.quota ?? {}).filter(q => /gemini/i.test(q.groupLabel));
   if (!pools.length || pools.some(q => q.disabled || q.usedPercent >= 100)) throw error("QUOTA_UNAVAILABLE");
@@ -77,8 +81,8 @@ async function execute(ctx) {
     const [last] = await readAntigravityCliTurns(sessionId, 1);
     if (!ctx.priorInputId || last?.inputIdentity !== ctx.priorInputId) throw error("SESSION_CHANGED");
   }
-  const args = ["--input-format", "stream-json", "--model", driver.model, "--effort", driver.effort, "--mode", "plan",
-    "--sandbox", "--settings", settings, "--disable-slash-commands", "--output-format", "stream-json",
+  const args = ["--input-format", "stream-json", "--model", driver.model, "--effort", driver.effort, "--mode", ctx.workspace ? "accept-edits" : "plan",
+    "--sandbox", "--settings", ctx.workspace ? editSettings : settings, "--disable-slash-commands", "--output-format", "stream-json",
     "--print-timeout", Math.ceil(driver.program.timeoutMs / 1000) + "s",
     ...(driver.program.agent ? ["--agent", driver.program.agent] : []),
     ...(sessionId ? ["--conversation", sessionId] : [])];

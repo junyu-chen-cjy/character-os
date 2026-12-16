@@ -86,6 +86,8 @@ function studioOptions(cwd, driver) {
 
 async function execute(ctx) {
   const { cwd, driver, emit, signal, instruction, requestId, schema, sessionId, specialist, enabled } = ctx;
+  const writing=!!ctx.workspace;
+  if (writing && (sessionId || enabled || specialist || ctx.workspace.cwd!==cwd || driver.program.sandbox!=="workspace-write")) throw error("WRITE_SCOPE");
   const probe = rpc(ctx.beforeTurn ? studioOptions(cwd, driver) : base, cwd, () => {});
   let names;
   try {
@@ -94,6 +96,8 @@ async function execute(ctx) {
   } finally { probe.close(); }
   signal.throwIfAborted();
   const args = options(driver, enabled, names);
+  if (writing) args.push(...["sandbox_workspace_write.exclude_tmpdir_env_var=true","sandbox_workspace_write.exclude_slash_tmp=true",
+    "sandbox_workspace_write.writable_roots=[]","sandbox_workspace_write.network_access=false"].flatMap(v=>["-c",v]));
   const file = specialistFile(cwd, specialist);
   let threadId, turnId, final, usage, finish, active = false;
   const done = new Promise(resolve => { finish = resolve; });
@@ -151,13 +155,14 @@ async function execute(ctx) {
       m.model === d.model && m.efforts.includes(d.effort)))) throw error("MODEL_UNAVAILABLE");
     if (!discovery.quota || !Object.keys(discovery.quota).length || Object.values(discovery.quota).some(q => q.usedPercent >= 100)) throw error("QUOTA_UNAVAILABLE");
     signal.throwIfAborted();
-    const params = { cwd, model: driver.model, modelProvider: "openai", approvalPolicy: "never", sandbox: "read-only",
+    const params = { cwd, model: driver.model, modelProvider: "openai", approvalPolicy: "never", sandbox: writing ? "workspace-write" : "read-only",
       config: { model_reasoning_effort: driver.effort }, developerInstructions: ctx.identity,
       ...(sessionId ? { threadId: sessionId } : { allowProviderModelFallback: false, ephemeral: false }) };
     const method = sessionId ? "thread/resume" : "thread/start";
     const res = await client.call(method, params);
     if (res.cwd !== cwd || res.thread.cwd !== cwd || res.model !== driver.model || res.modelProvider !== "openai"
-        || res.reasoningEffort !== driver.effort || res.approvalPolicy !== "never" || res.sandbox?.type !== "readOnly"
+        || res.reasoningEffort !== driver.effort || res.approvalPolicy !== "never" || res.sandbox?.type !== (writing ? "workspaceWrite" : "readOnly")
+        || (writing && (res.sandbox.writableRoots?.some(root=>root!==cwd) || !res.sandbox.excludeSlashTmp || !res.sandbox.excludeTmpdirEnvVar))
         || res.sandbox.networkAccess || (sessionId && (res.thread.id !== sessionId || !Array.isArray(res.thread.turns) || (res.thread.turns.at(-1)?.id ?? null) !== ctx.priorTurn))) {
       throw error("EFFECTIVE_CONFIG_MISMATCH");
     }

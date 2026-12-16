@@ -3,6 +3,8 @@
 // Text-only projection shared by the two sandboxed renderers.
 (() => {
   const strings = {
+    "file.create":["Create","创建"],"file.modify":["Edit","修改"],"file.rename":["Rename","重命名"],"file.delete":["Delete","删除"],
+    ownerSource:["Executor","执行者"],packetSource:["Handoff SHA-256","交接包 SHA-256"],linkedSource:["Build passed · tests passed","构建通过 · 测试通过"],
     "stop-requested":["Stop requested · awaiting confirmation","已请求停止，等待确认"],
     "external-running":["External agent running","外部执行中"], "external-stopped":["External execution stopped","外部执行已停止"],
     "external-unknown":["External state unknown · no resend","外部状态未知，禁止重发"],
@@ -70,6 +72,11 @@
       const proposal = list.find(r => r.id === d.recommendation);
       return [j.name+" · "+(j.runId || j.id).slice(0,8)+" · "+t(j.state)+" · "+t(j.reason)+eta(d.resetAt),
         ...lifecycle(j.execution), original && binding(original),
+        j.engineering && t("ownerSource")+" · "+j.engineering.owner,
+        j.engineering?.packet && t("packetSource")+" · "+j.engineering.packet+" · "+t(j.engineering.state),
+        ...(j.engineering?.stages || []).map(s=>[s.stage+" · "+s.provider,
+          s.failure || (s.state==="verified" && s.build==="linked" ? t("linkedSource")+" "+s.passed:t(s.state)),
+          ...(s.changes || []).map(c=>t("file."+c.kind)+" "+(c.from?c.from+" → ":"")+c.file)].filter(Boolean).join(" · ")),
         selected.length && t("selected")+" · "+selected.map(binding).join(", "),
         j.interruption && t(j.interruption.reason)+eta(j.interruption.resetAt),
         t("alternatives")+" · "+(other.map(binding).join(", ") || t("none")),

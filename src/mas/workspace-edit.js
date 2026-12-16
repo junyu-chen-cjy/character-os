@@ -225,4 +225,4 @@ function createWriter({store,check,checkpoint}) {
   }
   return {commit};
 }
-module.exports={checkPolicies,authorize,inspect,guard,instruction,schema,createWriter};
+module.exports={read,checkPolicies,authorize,inspect,guard,instruction,schema,createWriter};

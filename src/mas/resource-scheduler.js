@@ -454,7 +454,14 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
           pool: affected.pool, reason: affected.reason, resetAt: affected.resetAt,
         };
       }
-      const execution = row.runId && durable.summary(store.get(row.runId), running(row.runId));
+      const run = row.runId && store.get(row.runId);
+      const execution = run && durable.summary(run, running(row.runId));
+      if (run?.durable?.delivery?.kind==="source") {
+        const h=run.handoffs?.at(-1);
+        visible.engineering={owner:durable.owner(run).native.client,packet:h?.packet?.sha256,state:h?.state,
+          stages:run.graph.tasks.filter(t=>t.edit).map(t=>({provider:t.native.client,stage:t.edit.stage,state:t.write?.state,
+            changes:t.write?.changes,build:t.write?.verification?.build,passed:t.write?.verification?.passed,failure:t.failure}))};
+      }
       if (execution) execution.auto = !!row.resumeRun && row.state === "waiting" && !execution.paused &&
         !["PROFILE_CHANGED","REVIEW_REQUIRED","PROJECT_BUDGET","VERSION_CONFLICT"].includes(row.reason);
       return { ...visible, execution, policy };
@@ -464,7 +471,8 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
   }
 
   // Crash exits retain the last committed budget and the original submission fence.
-  for (let row of db.all()) if (["reserved","running"].includes(row.state)) {
+  for (let row of db.all()) if (["reserved","running"].includes(row.state) ||
+      row.state==="unknown" && row.scope?.type==="implement" && row.runId && store.get(row.runId).durable?.delivery?.kind==="source") {
     if (!row.runId && row.state === "reserved") {
       const p = project(row.project);
       const latest = store.history(p.root || p.id)[0];
@@ -476,6 +484,16 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
     if (run && !TERMINAL.has(run.state) && ["guidance","api-harness"].includes(run.recipe)) {
       store.transact(row.runId, (r, emit) => {
         const d = r.durable ??= {version:1, ticket:row.id, savedAt:row.updatedAt};
+        if (d.delivery?.kind==="source" && d.ticket===row.id) {
+          const owner=durable.owner(r);
+          try {
+            if (require("./source-workspace").restoreOriginal(r,owner))
+              emit("workspace.restored",now(),{taskId:owner.id,op:owner.write.op});
+          } catch {
+            d.error="WRITE_RECOVERY_CONFLICT";
+            emit("workspace.conflict",now(),{taskId:owner.id});
+          }
+        }
         if (!d.exit && !d.pause && !d.frozenAt) d.exit = "process-crash";
         durable.freeze(r, d.savedAt || now());
         for (const t of r.graph.tasks) if (t.program) delete t.program.liveObserved;

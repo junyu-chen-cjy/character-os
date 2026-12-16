@@ -1,0 +1,393 @@
+{
+  "schema": "character-os.source-relay.v1",
+  "source": "real subscription tools in separate workspaces; host verification and publication",
+  "state": "completed",
+  "runHash": "f20ddd66429067a3b13bdbd142295c03b95fe95a2f1d51af68d468c76dd283db",
+  "dispatches": 2,
+  "apiCalls": 0,
+  "head": "9536a033d357e59cc057029a87f7d1561d5ace7d",
+  "testsHash": "010d1cd0f9f6755d7f5c9817d4f9c87cb15f1f73e136912f2d4220f70cbd5d2e",
+  "stages": [
+    {
+      "stage": 1,
+      "provider": "antigravity",
+      "driver": "programmable",
+      "sessionHash": "784efbc51606bbec6d07ca219cb2d723efd9752662434fdd5ada008f2e682cb8",
+      "turnHash": "cf40116e7b98395852bed2450fe0ad0001d2073067e3899d563a8bb7c87c65fb",
+      "workspaceHash": "99ab539d6680450757b01738a3d805066e165cb4facaa87ab5ff8dab5255f501",
+      "requestedEffort": "low",
+      "access": {
+        "mode": "accept-edits",
+        "permission": "request-review",
+        "useG1Credits": false
+      },
+      "model": "gemini-4-neon-low",
+      "observedEffort": null,
+      "startedAt": 1797435522122,
+      "endedAt": 1797435562159,
+      "completion": "completed",
+      "usage": {
+        "scope": "invocation",
+        "source": "agy-result",
+        "tokens": {
+          "input_tokens": 18266,
+          "output_tokens": 1657,
+          "thinking_tokens": 902,
+          "cache_read_tokens": 28395,
+          "total_tokens": 19923
+        }
+      },
+      "tools": [
+        {
+          "type": "tool",
+          "status": "DONE"
+        },
+        {
+          "type": "tool",
+          "status": "DONE"
+        },
+        {
+          "type": "tool",
+          "status": "DONE"
+        },
+        {
+          "type": "tool",
+          "status": "DONE"
+        }
+      ],
+      "operation": "50d7c38ed89db64b3571ccae9eb5ea2ec18112aa461f67409de0a2300c87060a",
+      "baseHash": "c47c41791f9f8130869a46721b030f8c0b4f7d337d528a7794dc8950244892b4",
+      "changes": [
+        {
+          "kind": "create",
+          "file": "src/group.mjs"
+        },
+        {
+          "kind": "modify",
+          "file": "src/main.mjs"
+        }
+      ],
+      "files": [
+        {
+          "file": "src/group.mjs",
+          "hash": "a9a2ca6e183c734a25b718101378cfcf19c339dca4d7712550b2d26592c0bbad",
+          "size": 241,
+          "mode": 33188
+        },
+        {
+          "file": "src/legacy.mjs",
+          "hash": "261926e4e82297a4d6d6c75ecdff1106da180fb8502f4aadf50f3a3dbe2293db",
+          "size": 61,
+          "mode": 33188
+        },
+        {
+          "file": "src/main.mjs",
+          "hash": "973c494ab9a1cc044f6e151e441e6674551e4f27256deb21c36129173ebd0366",
+          "size": 127,
+          "mode": 33188
+        }
+      ],
+      "verification": {
+        "verifier": "node-esm.v1",
+        "build": "linked",
+        "modules": 3,
+        "sourceHash": "a7720c79eb3596c3a831d79fff11c137787bcb838c4e42d7316f59ae4a3b7201",
+        "passed": 3,
+        "cases": [
+          {
+            "case": 1,
+            "stage": 1,
+            "result": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          },
+          {
+            "case": 2,
+            "stage": 1,
+            "result": "ac850aa324dfeeaf6d31ee18548c215af82fe8016bf75a74b204cfb680407e45"
+          },
+          {
+            "case": 3,
+            "stage": 1,
+            "result": "ec9f10295b75b6b277a369a8904049fbe619b874c2f28ba62c1d43ce8f71c30d"
+          }
+        ]
+      }
+    },
+    {
+      "stage": 2,
+      "provider": "codex",
+      "driver": "programmable",
+      "sessionHash": "5c97d3094bf8389601e5eecb885be4aa8721536c1ab4a88f678232e3be3bac9f",
+      "turnHash": "d2cfee3bab284f901b0962a378ffb3a72365c9d7989b7624477b54d2071f59ab",
+      "workspaceHash": "6705179dcf18728ac9d1705794418c9bd6fa1eefccccbffe08996f21ef62c35a",
+      "requestedEffort": "low",
+      "access": {
+        "type": "workspaceWrite",
+        "writableRoots": [],
+        "networkAccess": false,
+        "excludeTmpdirEnvVar": true,
+        "excludeSlashTmp": true
+      },
+      "model": "gpt-6.3-astra",
+      "observedEffort": "low",
+      "startedAt": 1797435569000,
+      "endedAt": 1797435608000,
+      "completion": "completed",
+      "usage": {
+        "scope": "thread",
+        "source": "thread/tokenUsage/updated",
+        "tokens": {
+          "totalTokens": 46150,
+          "inputTokens": 45655,
+          "cachedInputTokens": 36004,
+          "cacheWriteInputTokens": 0,
+          "outputTokens": 495,
+          "reasoningOutputTokens": 0
+        }
+      },
+      "tools": [
+        {
+          "type": "commandExecution",
+          "status": "failed",
+          "exitCode": 127,
+          "commandHash": "0e8f19b10a23c4d48e7f52e14aec4e6b328ac9356e61b596571219071cef14f7",
+          "resultHash": "a7984d7a047e1b79de7b1ccc93950eaeb90407001540bd818e9d5f3bfb07b9b9",
+          "denied": false
+        },
+        {
+          "type": "commandExecution",
+          "status": "completed",
+          "exitCode": 0,
+          "commandHash": "fb7bae1c6d2941456e28b4fc340f3c61665308095de4c962ae70b5b4c2fb89fb",
+          "resultHash": "3744872d848bfaa403b6bf00a94faad40cf9faf9983f9a13c0abf82846131d0b",
+          "denied": false
+        },
+        {
+          "type": "fileChange",
+          "status": "completed",
+          "exitCode": null
+        },
+        {
+          "type": "commandExecution",
+          "status": "completed",
+          "exitCode": 0,
+          "commandHash": "a5b2d928e5c8b33a3ab508a3f27274ed12e541734bb6ee33049ba1e2c36e1b5e",
+          "resultHash": "bd055c9c5c1cb8bfaedb2e5ac5c757a6fbe24bd272b91aae4786e0355d969f6b",
+          "denied": false
+        }
+      ],
+      "operation": "b4350b36a3e71ee79e42040179576447599f150ffac62d670ae72253990087bd",
+      "baseHash": "3cfa501e2713d16083e77443accb9cd5d407bfd392655243fb5d71bf7a786e03",
+      "changes": [
+        {
+          "kind": "modify",
+          "file": "src/main.mjs"
+        },
+        {
+          "kind": "create",
+          "file": "src/movement.mjs"
+        },
+        {
+          "kind": "rename",
+          "file": "src/totals.mjs",
+          "from": "src/group.mjs"
+        },
+        {
+          "kind": "delete",
+          "file": "src/legacy.mjs"
+        }
+      ],
+      "files": [
+        {
+          "file": "src/main.mjs",
+          "hash": "783cb728f88b43507637069a6d760277f414cdf330996146cf82cab7c4ade00d",
+          "size": 149,
+          "mode": 33188
+        },
+        {
+          "file": "src/movement.mjs",
+          "hash": "28def816a0bfcc94b2f4971da28654df26dcc81316520189654015752b7bac5e",
+          "size": 163,
+          "mode": 33188
+        },
+        {
+          "file": "src/totals.mjs",
+          "hash": "a9a2ca6e183c734a25b718101378cfcf19c339dca4d7712550b2d26592c0bbad",
+          "size": 241,
+          "mode": 33188
+        }
+      ],
+      "verification": {
+        "verifier": "node-esm.v1",
+        "build": "linked",
+        "modules": 3,
+        "sourceHash": "4e7eb88cab758dac19972e7c58986671f2dc84f6cbc1be8aab0aa9037ac73f7d",
+        "passed": 7,
+        "cases": [
+          {
+            "case": 1,
+            "stage": 1,
+            "result": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          },
+          {
+            "case": 2,
+            "stage": 1,
+            "result": "ac850aa324dfeeaf6d31ee18548c215af82fe8016bf75a74b204cfb680407e45"
+          },
+          {
+            "case": 3,
+            "stage": 1,
+            "result": "ec9f10295b75b6b277a369a8904049fbe619b874c2f28ba62c1d43ce8f71c30d"
+          },
+          {
+            "case": 4,
+            "stage": 2,
+            "result": "282c848ca9c5178feb1f4cf1f75c0c182d668723cd4c3e7bde4fbbb172bd0005"
+          },
+          {
+            "case": 5,
+            "stage": 2,
+            "result": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          },
+          {
+            "case": 6,
+            "stage": 2,
+            "result": "db7360bc9109a6e2cfc640cbfcbbdee42c0e82a44aaf82b04e859a0062afc099"
+          },
+          {
+            "case": 7,
+            "stage": 2,
+            "result": "78297c07867924aa2bde237954d51848d4bf99535f5b6d189b29639f44a41477"
+          }
+        ]
+      }
+    }
+  ],
+  "handoff": {
+    "automatic": true,
+    "reason": "IMPLEMENTATION_CHECKPOINT",
+    "packet": "0d3d4b2d0c69856be90035c2a0811def1b2a2a2cda77161a4b9a6c55a55462a0",
+    "state": "succeeded",
+    "receiverBaseMatchesVerifiedTree": true
+  },
+  "gitStatus": [
+    " D src/legacy.mjs",
+    " M src/main.mjs",
+    "?? notes.txt",
+    "?? src/movement.mjs",
+    "?? src/totals.mjs"
+  ],
+  "untouched": [
+    "notes.txt",
+    "acceptance.json"
+  ],
+  "resultHash": "68a9316cd6db31c312ed542e7e2f728df64949fbb71828d960b45435e3ab98ad",
+  "independent": {
+    "verifier": "node-esm.v1",
+    "build": "linked",
+    "modules": 3,
+    "sourceHash": "4e7eb88cab758dac19972e7c58986671f2dc84f6cbc1be8aab0aa9037ac73f7d",
+    "passed": 20,
+    "cases": [
+      {
+        "case": 1,
+        "stage": 2,
+        "result": "38d8e023d06e961f835363c4dcad75b818c7e4ca3be9425664f707a69835e209"
+      },
+      {
+        "case": 2,
+        "stage": 2,
+        "result": "369064b71fa34ba23d0e221876306cd1a50a34e498df65cc82f40ef6fab1abbf"
+      },
+      {
+        "case": 3,
+        "stage": 2,
+        "result": "56f37f607d92958db15d01cad64b619cce75cd531f1368b4d714b5514be00150"
+      },
+      {
+        "case": 4,
+        "stage": 2,
+        "result": "07712874149e6da4c0b99e5c62ce268acac9252f3cfda24a501b89ab538dd4f0"
+      },
+      {
+        "case": 5,
+        "stage": 2,
+        "result": "b763a56690d48bc52b3a969ffd194b84a2a3d7d974cb68bc7dc46dd943fd2224"
+      },
+      {
+        "case": 6,
+        "stage": 2,
+        "result": "76160d9c2e349009fa46d2ec3992e9b8f13f55e08c14b52c77d1405535fcad21"
+      },
+      {
+        "case": 7,
+        "stage": 2,
+        "result": "95c97e703c44940e3d0a4ddf0d11bb9ea84f313193213c73cc2ba86ab9b9b309"
+      },
+      {
+        "case": 8,
+        "stage": 2,
+        "result": "4b929208eaeaa50f6eeef2402612f371da2344fc8be430f40e1fdf0a04f5c6d5"
+      },
+      {
+        "case": 9,
+        "stage": 2,
+        "result": "eed80306c18875cf93aaab7035165f714b3ee633c3a6d0460e090c647371ae6f"
+      },
+      {
+        "case": 10,
+        "stage": 2,
+        "result": "1b2a5eda744036df9f8179f4c099dd1df1d129cdf247e28fa3c7f180eabfc681"
+      },
+      {
+        "case": 11,
+        "stage": 2,
+        "result": "86aad79f9fa8182de82a12d32c0b128d16f3eb687db6c98455dd464d2b8ef229"
+      },
+      {
+        "case": 12,
+        "stage": 2,
+        "result": "cfff73a9046f8a774688db7d91579d83619ff4d9373087595e313c2479b9701a"
+      },
+      {
+        "case": 13,
+        "stage": 2,
+        "result": "a5490f6996addc618ae49e738131cb996ec26acedbed22303c8aa93183766c83"
+      },
+      {
+        "case": 14,
+        "stage": 2,
+        "result": "d6c3bfed6847943f45c09e8779e8f86aa94b6506a2135af9c0698230ea0a4619"
+      },
+      {
+        "case": 15,
+        "stage": 2,
+        "result": "062922e75da2af81209ceeb5f5b9a48242e112d069a2c5a04d7a91d8933b4796"
+      },
+      {
+        "case": 16,
+        "stage": 2,
+        "result": "dfca77ffeef02bf24690974238c82617845be63abb134667846110cb2f0af8fd"
+      },
+      {
+        "case": 17,
+        "stage": 2,
+        "result": "43be34c438d3f9f9d673a6843fe2443d8fdad8fd6469a1fcd007d6f74709fd9d"
+      },
+      {
+        "case": 18,
+        "stage": 2,
+        "result": "3f5cc12989409702b051dc7fc1d45c5b526b32a9dd296c2a6ce753a94c7f20ad"
+      },
+      {
+        "case": 19,
+        "stage": 2,
+        "result": "c0d31b46badb98c23c4aa158c8fd95d38899d5baeac2ef7d11b6fce495975833"
+      },
+      {
+        "case": 20,
+        "stage": 2,
+        "result": "6753cf4210ee48d569fe5996f4e520f759d33973f547601134bcc3cd0999b24f"
+      }
+    ]
+  }
+}

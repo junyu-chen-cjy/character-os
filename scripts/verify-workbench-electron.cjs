@@ -19,6 +19,25 @@ app.on("web-contents-created", (_event, wc) => {
   });
 });
 async function check() {
+  const proof=process.env.CHARACTER_SOURCE_PROOF;
+  if (proof) {
+    assert.match(proof,/^\/private\/tmp\/character-source\.[a-zA-Z0-9_-]+$/);
+    const {DatabaseSync,backup}=require("node:sqlite");
+    const db=new DatabaseSync(path.join(proof,"studio.sqlite"),{readOnly:true});
+    try {
+      const rows=db.prepare("select snapshot from mas_runs").all();
+      assert.equal(rows.length,1);
+      const r=JSON.parse(rows[0].snapshot);
+      assert.equal(r.state,"completed");
+      assert.equal(r.durable.delivery.kind,"source");
+      assert.equal(r.projectId,path.join(proof,"project"));
+      const root=path.join(profile,"mas");
+      fs.mkdirSync(root,{recursive:true});
+      await backup(db,path.join(root,"studio.sqlite"));
+    } finally { db.close(); }
+    const {contents,tests}=require("./verify-source-handoff.cjs");
+    assert.equal(require("../src/mas/source-acceptance").verify(contents(path.join(proof,"project")),tests,2).passed,7);
+  }
   let lang = "zh";
   const getLang = () => lang;
   const getI18n = () => ({ lang, translations: i18n[lang] });
@@ -129,7 +148,11 @@ async function check() {
     assert.equal(win.contentView.children[1].webContents, wc);
     assert.equal(win.contentView.children[1].getBounds().x, 76);
     assert.equal(BaseWindow.getAllWindows().filter(w => w.isVisible()).length, 1);
-    const image = await wc.capturePage();
+    const image = await wc.capturePage().catch(async err=>{
+      if (!err.message.includes("display surface")) throw err;
+      await delay(450);
+      return wc.capturePage();
+    });
     assert.ok(image.getSize().width > 0);
     if (process.env.WORKBENCH_SHOTS) {
       fs.writeFileSync(path.join(process.env.WORKBENCH_SHOTS, id + ".png"), image.resize({width:640}).toPNG());
@@ -188,7 +211,7 @@ async function check() {
         await js(wc, `document.querySelector("dialog [data-action=schedule][data-arg=${action}]").click()`);
         await delay(160);
       }
-      assert.equal(architecture.resourceReport().jobs[0].state,"cancelled");
+      assert.equal(architecture.resourceReport().jobs.find(job=>job.name==="Workbench-91").state,"cancelled");
       await js(wc, `{
         document.querySelector("[data-action=add]").click();
         const form = document.querySelector("dialog form");
@@ -213,11 +236,11 @@ async function check() {
       await delay(180);
       hold.resolve();
       await delay(1300);
-      assert.equal(architecture.resourceReport().jobs[0].execution.state,"user-paused");
+      assert.equal(architecture.resourceReport().jobs.find(job=>job.name==="Workbench-91").execution.state,"user-paused");
       assert.ok(await js(wc,'document.body.innerText.includes("最近保存")'));
       await js(wc,'document.querySelector("[data-action=control][data-arg=resume]").click();document.querySelector("dialog form").requestSubmit()');
       await delay(1300);
-      assert.equal(architecture.resourceReport().jobs[0].execution.state,"completed");
+      assert.equal(architecture.resourceReport().jobs.find(job=>job.name==="Workbench-91").execution.state,"completed");
       assert.equal(fixtureCalls,2);
       assert.ok(await js(wc,'document.body.innerText.includes("Durable UI result")'));
       await js(wc,`{
@@ -238,9 +261,21 @@ async function check() {
         const form=document.querySelector("dialog form");
         form.elements.driver.value="programmable";
         form.elements.driver.dispatchEvent(new Event("change"));
-        return form.elements.proposePatch.checked===false && form.innerText.includes("允许宿主核验后写入 SQL 提案");
+        return !form.elements.sourceWrite.checked && form.innerText.includes("隔离的模块副本") && form.elements.proposePatch.checked===false && form.innerText.includes("允许宿主核验后写入 SQL 提案");
       })()`));
       await js(wc,'document.querySelector("dialog[open]").close()');
+      if (proof) {
+        await js(wc,'[...document.querySelectorAll("[data-action=project]")].find(n=>n.innerText.includes("Inventory reconciliation")).click()');
+        await delay(240);
+        await js(wc,'document.querySelector("[data-action=node]").click();document.querySelector("[data-action=start][data-arg=source]").click()');
+        assert.ok(await js(wc,'!document.querySelector("dialog form").elements.allowWrite.checked && document.querySelector("dialog").innerText.includes("src/main.mjs")'));
+        await js(wc,'document.querySelector("dialog[open]").close();document.querySelector("[data-action=tab][data-arg=live]").click()');
+        await delay(260);
+        await js(wc,'document.querySelector("[data-action=dock]").click()');
+        const view=await js(wc,'document.body.innerText');
+        for (const part of ["重命名","src/totals.mjs","模块构建通过","本地测试通过 7"]) assert.ok(view.includes(part),part);
+        console.log("PASS: source scopes, verified changes and receipt history");
+      }
     }
     if (id === "chat") assert.equal(await js(wc, 'getComputedStyle(document.querySelector(".sidebar-footer")).display'), "none");
     if (id === "chat") await js(wc, `{
@@ -251,6 +286,11 @@ async function check() {
       await js(wc, 'document.querySelector("[data-ws-view=quotas]").click();document.querySelector("#wsResources summary").click()');
       await delay(250);
       assert.match(await js(wc, 'document.querySelector("#wsResourceRows").innerText'), /Antigravity · Gemini.*共享额度池耗尽/);
+      if (proof) {
+        const report=await js(wc,'document.querySelector("#wsResourceRows").innerText');
+        for (const part of ["src/totals.mjs","交接包 SHA-256","构建通过 · 测试通过 7"]) assert.ok(report.includes(part),part);
+        console.log("PASS: Workspace relay and verification evidence");
+      }
       await js(wc, 'document.querySelector("[data-ws-view=projects]").click()');
     }
     if (id === "memory") await js(wc, 'document.querySelector("#wsMemoryPanel input").value="filter-91"');
@@ -292,7 +332,7 @@ async function check() {
     assert.equal(win.contentView.children[1].webContents, pages[id]);
   }
   assert.ok(await js(pages.settings, 'document.getElementById("content").innerText.includes("Models")'));
-  assert.equal(await js(pages.architecture, 'document.querySelector("#toolbar").innerText.includes("Workbench-91")'), true);
+  assert.ok((await js(pages.architecture, 'document.querySelector("#toolbar").innerText')).includes(proof ? "Inventory reconciliation":"Workbench-91"));
   assert.equal(await js(pages.chat, 'document.querySelector(".composer-textarea").value'), "draft-91");
   assert.equal(await js(pages.workspace, 'document.getElementById("wsBody").dataset.view'), "projects");
   assert.equal(await js(pages.memory, 'document.querySelector("#wsMemoryPanel input").value'), "filter-91");

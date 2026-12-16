@@ -154,7 +154,8 @@ function assign(run, input, parent, emit, continuation = false) {
     if (input.native.protocol !== "mas.v1" || !task.permissions.includes("publish")) fail("NATIVE_PROTOCOL_REQUIRED");
     task.native.protocol = "mas.v1";
     if (spec.driver.kind === "programmable") {
-      if (task.native.purpose !== "review"
+      const scopedWrite=["accept-edits","workspace-write"].includes(spec.driver.program?.sandbox);
+      if (task.native.purpose !== (scopedWrite ? "source" : "review") || scopedWrite && run.organization
           || !Array.isArray(task.native.paths) || !task.native.paths.length
           || (run.organization && (!run.organization.nativeClients.includes(spec.driver.provider)
             || task.native.paths.some(p => !run.organization.verifyPaths.includes(p))))) fail("PERMISSION_SCOPE");
@@ -242,6 +243,7 @@ function context(run, task, agent, definition, input, registry) {
 }
 
 function nativeInstruction(run, task) {
+  if (task.edit?.source) return require("./source-workspace").instruction(run,task);
   if (task.edit) return require("./workspace-edit").instruction(run,task);
   if (task.continuation && run.durable && (run.recipe === "guidance" || task.handoffId)) {
     return JSON.stringify({ protocol: "mas.v1", taskId: task.id, priorTurn: task.continuation,
