@@ -4,7 +4,8 @@ const { find, fail, TERMINAL } = require("./domain");
 const quota = new Set(["QUOTA_EXHAUSTED", "RATE_LIMITED", "QUOTA_UNAVAILABLE"]);
 const network = new Set(["NETWORK_ERROR", "MODEL_PROVIDER_FAULT", "STREAM_INTERRUPTED", "CALL_TIMEOUT"]);
 const unfinished = t => !["completed","blocked","failed"].includes(t.state);
-const unresolved = t => t.program?.submittedAt != null && !t.program.receipt;
+const attempt = t => t?.program || t?.nativeTransport;
+const unresolved = t => attempt(t)?.submittedAt != null && !attempt(t).receipt;
 const uncertainTool = t => t.failure === "TOOL_OUTCOME_UNCERTAIN" ||
   t.harness?.toolExecutions.some(e => e.status === "dispatched" || e.status === "uncertain");
 
@@ -93,6 +94,10 @@ function control(run, emit, at, action, target = {}) {
 
 // A transient preflight failure on thread/resume is before the submission
 // fence. Restore only an independently receipted, unfinished previous turn.
+function owner(run) {
+  return run.durable?.ownerTask ? find(run.graph.tasks, run.durable.ownerTask) : run.graph.tasks[0];
+}
+
 function retryablePreflight(run) {
   const t = run.graph.tasks[0], p = t.program, prior = t.previousAttempts?.at(-1)?.receipt;
   return !!(run.durable && !run.durable.cancel && run.recipe === "guidance" && run.state === "failed" &&
@@ -104,11 +109,11 @@ function retryablePreflight(run) {
 
 function summary(run, busy = false) {
   if (!run?.durable) return null;
-  const d = run.durable, tasks = run.graph.tasks, native = tasks.find(t => t.program);
+  const d = run.durable, tasks = run.graph.tasks, native = run.durable.ownerTask ? (attempt(owner(run)) ? owner(run) : null) : tasks.find(attempt);
   const open = tasks.filter(unfinished);
   const pending = tasks.some(unresolved);
-  const external = pending ? native?.program.liveObserved ? "external-running" : "external-unknown"
-    : native?.program.receipt ? "external-stopped" : null;
+  const external = pending ? attempt(native)?.liveObserved ? "external-running" : "external-unknown"
+    : attempt(native)?.receipt ? "external-stopped" : null;
   const waiting = open.find(t => quota.has(t.waitReason)) || open.find(t => t.waitReason);
   const stopping = open.some(t => (t.stop || t.holds?.length) && (unresolved(t) || t.state === "running"));
   const uncertain = tasks.some(uncertainTool) && !busy;
@@ -118,7 +123,7 @@ function summary(run, busy = false) {
     : d.exit ? d.exit : d.recovering && busy ? "recovering"
     : waiting && quota.has(waiting.waitReason) ? "waiting"
     : waiting && network.has(waiting.waitReason) ? "network-interrupted"
-    : waiting || native?.program.receipt ? "external-stopped" : open.some(t => t.holds?.length) ? "partial-pause"
+    : waiting || attempt(native)?.receipt ? "external-stopped" : open.some(t => t.holds?.length) ? "partial-pause"
     : !busy && open.some(t => t.state === "awaiting-approval") ? "intervention" : run.state;
   return { state, retryable: retryablePreflight(run), savedAt: d.savedAt, lastEvent: d.lastEvent, recovery: d.recovery, external, exit:d.exit,
     reason: d.error || waiting?.waitReason || native?.native.reason || run.failure, stopping, uncertain,
@@ -127,4 +132,4 @@ function summary(run, busy = false) {
     scopes: open.map(t => ({taskId:t.id, agentId:t.agentId, holds:t.holds || [], stop:!!t.stop, round:t.harness?.round})) };
 }
 
-module.exports = { retryablePreflight, scopeTasks, quota, network, unfinished, uncertainTool, unresolved, freeze, thaw, held, park, control, summary };
+module.exports = { attempt, owner, retryablePreflight, scopeTasks, quota, network, unfinished, uncertainTool, unresolved, freeze, thaw, held, park, control, summary };

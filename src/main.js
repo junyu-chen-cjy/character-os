@@ -5003,6 +5003,9 @@ const architectureWindow = require("./architecture-window").createArchitectureWi
   onDockBack: () => workbench.dockModule("architecture"),
   app, BrowserWindow, ipcMain, dialog, catalog: () => chatService.architectureCatalog(),
   scheduling: {
+    decisionContext,
+    workspaces: () => _state.getLastSessionSnapshot().sessions.filter(s => !s.host &&
+      ["working","thinking","executing"].includes(s.state)).map(s=>s.cwd).filter(Boolean),
     observations: quotaIntelligence.currentPools,
     occupancy() {
       const count = { codex: 0, antigravity: 0 };

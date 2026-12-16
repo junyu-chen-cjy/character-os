@@ -158,12 +158,13 @@ async function check() {
         assert.ok(await js(wc, 'document.querySelector("dialog[open]").innerText.includes("共享额度池耗尽")'));
       };
       await resources();
-      await js(wc, '{const form=document.querySelector("dialog form");form.elements.calls.value="2";form.requestSubmit();}');
+      assert.equal(await js(wc,'document.querySelector("select[name=takeover]").selectedOptions[0].text'),"禁止自动交接");
+      await js(wc, '{const form=document.querySelector("dialog form");form.elements.calls.value="3";form.requestSubmit();}');
       await delay(180);
       await js(wc, 'document.querySelector("dialog form").requestSubmit()');
       await delay(240);
       await resources();
-      assert.equal(await js(wc, 'document.querySelector("dialog form").elements.calls.value'), "2");
+      assert.equal(await js(wc, 'document.querySelector("dialog form").elements.calls.value'), "3");
       await js(wc, 'document.querySelector("dialog [data-action=close]").click()');
       await js(wc, `{
         document.querySelector("[data-action=add]").click();
@@ -188,6 +189,17 @@ async function check() {
         await delay(160);
       }
       assert.equal(architecture.resourceReport().jobs[0].state,"cancelled");
+      await js(wc, `{
+        document.querySelector("[data-action=add]").click();
+        const form = document.querySelector("dialog form");
+        form.elements.namedItem("name").value="Receiver";
+        form.elements.profile.value="local";
+        form.requestSubmit();
+      }`);
+      await delay(180);
+      await js(wc, 'document.querySelector("dialog form").requestSubmit()');
+      await delay(240);
+      await js(wc,'document.querySelector("[data-action=node]").click()');
       available=true;
       await js(wc, `{
         document.querySelector("[data-action=start][data-arg=api]").click();
@@ -208,6 +220,17 @@ async function check() {
       assert.equal(architecture.resourceReport().jobs[0].execution.state,"completed");
       assert.equal(fixtureCalls,2);
       assert.ok(await js(wc,'document.body.innerText.includes("Durable UI result")'));
+      await js(wc,`{
+        document.querySelector("[data-action=handoff]").click();
+        const form=document.querySelector("dialog form");
+        form.elements.reason.value="Review request"; form.requestSubmit();
+      }`);
+      await delay(1400);
+      assert.match(await js(wc,'document.body.innerText'),/等待合适资源[\s\S]*交接包与证据/);
+      await js(wc,'document.querySelector("[data-action=cancelH]").click()');
+      await delay(250);
+      assert.ok(await js(wc,'document.body.innerText.includes("已取消")'));
+      assert.equal(fixtureCalls,2);
     }
     if (id === "chat") assert.equal(await js(wc, 'getComputedStyle(document.querySelector(".sidebar-footer")).display'), "none");
     if (id === "chat") await js(wc, `{

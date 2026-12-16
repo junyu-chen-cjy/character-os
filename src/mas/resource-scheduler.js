@@ -1,15 +1,16 @@
 "use strict";
 
+const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { digest } = require("../agent-integration/dispatch-authorization");
 const { codexPool, antigravityPool } = require("../telemetry/usage-dimensions");
 const { resourceFault } = require("../resource-fault");
-const { flag, integer, list, key } = require("./agent-spec");
+const { flag, integer, list, key, one } = require("./agent-spec");
 const { fail, find, TERMINAL } = require("./domain");
 
 const durable = require("./durable-execution");
 const defaults = Object.freeze({ preferred: "", alternatives: [], auto: false, waitFirst: true,
-  paidFallback: false, apiCalls: 6, totalCalls: null, concurrency: 3 });
+  takeover: "off", successors: [], auditAfter: false, paidFallback: false, apiCalls: 6, totalCalls: null, concurrency: 3 });
 const active = new Set(["reserved", "running", "unknown"]);
 const blocked = new Set([...active, "waiting", "paused"]);
 
@@ -28,7 +29,8 @@ function inventory(p, catalog, tools) {
     if (role.driver !== "api") {
       const pool = role.provider === "codex" ? codexPool(role.model) || "codex" : antigravityPool(role.model || "");
       return { ...base, pool, billing: "subscription", pin: digest([role.driver,role.provider,role.model,role.effort]),
-        issue: role.driver !== "programmable" || role.provider !== "codex" ? "ADAPTER_SCOPE" : null };
+        issue: role.driver === "native" && role.provider === "codex" && role.readOnly && role.model && role.effort
+          ? null : role.driver !== "programmable" || !pool || role.provider==="antigravity" && pool!=="antigravity-gemini" ? "ADAPTER_SCOPE" : null };
     }
     try {
       const selected = service.resolveRoleBinding({ kind: "api", profileId: role.profileId, model: role.model, effort: role.effort });
@@ -36,7 +38,7 @@ function inventory(p, catalog, tools) {
       const provider = profile.provider || "configured-api";
       const caps = selected.capabilities ?? profile.capabilities ?? service.capabilitiesFor?.({ kind: "api", profileId: profile.profileId });
       return { ...base, profileId: profile.profileId, model: selected.model, effort: selected.effort, provider,
-        billing: "api", pool: apiPool(profile), supportsTools: caps?.tools === true,
+        contextWindow: caps?.contextWindow, billing: "api", pool: apiPool(profile), supportsTools: caps?.tools === true,
         pin: digest([selected.identity, selected.profileId, selected.model, selected.effort, profile.credentialRevision || null]) };
     } catch {
       return { ...base, issue: "PROFILE_CHANGED", billing: "api", pool: null };
@@ -49,12 +51,14 @@ function policyFor(value, resources) {
   const preferred = value.preferred ? key(value.preferred) : "";
   if (preferred && !alternatives.includes(preferred)) alternatives.unshift(preferred);
   const pins = {};
-  for (const id of alternatives) {
+  const successors = list(value.successors || [], key, 16);
+  for (const id of new Set([...alternatives,...successors])) {
     const r = find(resources, id);
     if (r.issue || !r.pin) fail("RESOURCE_UNAVAILABLE");
     pins[id] = r.pin;
   }
-  return { alternatives, preferred, pins, auto: flag(value.auto), waitFirst: flag(value.waitFirst, true),
+  return { alternatives, preferred, pins, successors, auditAfter: flag(value.auditAfter),
+    takeover: one(value.takeover || "off", ["off","wait","available","cost","quality","order"]), auto: flag(value.auto), waitFirst: flag(value.waitFirst, true),
     paidFallback: flag(value.paidFallback), apiCalls: integer(value.apiCalls ?? 6, 6),
     totalCalls: value.totalCalls == null ? null : integer(value.totalCalls, 1000000),
     concurrency: integer(value.concurrency ?? 3, 3, 1) };
@@ -116,7 +120,7 @@ function decide({ resources, request, policy = defaults, pools, usage, limits, s
 }
 
 function createResourceScheduler({ store, project, catalog, tools, dispatch, observations = () => [],
-  continueRun, supervise, running = () => false, occupancy = () => ({}), now = Date.now, providerLimits = {}, interval = 60000 }) {
+  continueRun, supervise, takeover, running = () => false, workspaces = () => [], occupancy = () => ({}), now = Date.now, providerLimits = {}, interval = 60000 }) {
   const db = store.scheduling;
   const limits = { codex: 1, antigravity: 1, api: 3, ...providerLimits };
   const resources = p => inventory(p, catalog, role => tools(p, role));
@@ -181,6 +185,22 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
     return total;
   }
 
+  // The admission row is the durable Studio lease. Compare canonical directory
+  // boundaries as well as project IDs, including nested worktrees.
+  function workspaceBusy(p, writing) {
+    if (!p.root) return false;
+    const overlaps = root => root && path.isAbsolute(root) && (root === p.root ||
+      root.startsWith(p.root+path.sep) || p.root.startsWith(root+path.sep));
+    if (writing && workspaces().some(overlaps)) return true;
+    return db.all().some(row=>{
+      if (row.project===p.id || !row.runId || !["running","unknown","paused","user-paused","intervention","waiting"].includes(row.state)) return false;
+      const other=project(row.project,row.version);
+      if (!overlaps(other.root)) return false;
+      const role=other.roles.find(r=>r.id===row.role);
+      return writing || !role || (role.driver==="api" && !role.readOnly);
+    });
+  }
+
   function update(row, changes) {
     return db.update({ ...row, ...changes, updatedAt: now() }, row.revision ? row : null);
   }
@@ -212,6 +232,11 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
       return current(p.id);
     }
     const decision = assess(p, row, supply);
+    const writing = p.roles.some(r=>(r.id===row.role || row.request.ensemble) && r.driver==="api" && !r.readOnly);
+    if (workspaceBusy(p,writing)) {
+      if (row.reason==="WORKSPACE_BUSY") return row;
+      return update(row,{reason:"WORKSPACE_BUSY",decision:{...decision,reason:"WORKSPACE_BUSY",selected:[],reservations:{}}});
+    }
     if (row.retried && row.request.type === "api") {
       decision.calls = Math.min(decision.calls, (p.resources || defaults).apiCalls - 1);
       if (decision.calls < 1) {
@@ -248,7 +273,10 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
 
   function tick() {
     if (closed) return;
-    const rows = db.all();
+    const rows = db.all().filter(row => {
+      try { return !row.runId || !takeover?.(row); }
+      catch { return false; } // a stale concurrent admission cannot authorize a wake
+    });
     for (const row of rows) if (row.state === "unknown" && row.runId && !running(row.runId)) supervise?.(row);
     const waiting = rows.filter(row => row.state === "waiting");
     if (!waiting.length) return;
@@ -286,7 +314,18 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
 
   async function callModel(request) {
     const row = db.all().find(item => item.state === "running" && (project(item.project).root || item.project) === request.projectId);
-    if (!row) return catalog().model(request);
+    if (!row) {
+      if (db.all().some(r=>r.handoff && (project(r.project).root || r.project)===request.projectId)) fail("STALE_TICKET");
+      return catalog().model(request);
+    }
+    if (row.handoff) {
+      const p = project(row.project), run = store.get(row.runId);
+      if (p.version!==row.version || durable.owner(run).agentId!==request.agentId ||
+          run.durable.pause || run.durable.cancel) fail("REVIEW_REQUIRED");
+      // Runtime has already reserved the current round.
+      if (!p.resources?.paidFallback || run.usage.modelCalls > p.resources.apiCalls ||
+          p.resources.totalCalls!=null && db.spent(run.projectId)>p.resources.totalCalls) fail("PROJECT_BUDGET");
+    }
     const selected = row.decision.selected.find(s => s.profileId === request.selection.profileId &&
       s.model === request.selection.model && (s.effort || "") === (request.selection.effort || ""));
     if (!selected) fail("PROFILE_CHANGED");
@@ -316,18 +355,18 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
     const row = db.all().find(item => item.runId === runId);
     if (!row) return;
     const run = store.get(runId);
-    const task = run.graph.tasks[0];
-    const receipt = task.program?.receipt;
+    const task = durable.owner(run);
+    const receipt = durable.attempt(task)?.receipt;
     const preflight = task.native?.stage === "waiting-quota" && !task.program && !task.native.turnId;
     const reason = receipt?.resourceCode || (preflight ? "QUOTA_UNAVAILABLE" : resourceFault({ code: task.program?.preflightFailure }));
     const notice = reason ? { reason, pool: row.decision.pool, at: now() } : row.interruption;
     if (reason && !row.interruption) fault(row.decision.pool, reason);
-    const unknown = task.program?.submittedAt != null && !receipt;
+    const unknown = durable.unresolved(task);
     const rejected = notice?.rejected && run.state === "failed" && run.graph.tasks.length === 1 &&
       run.usage.modelCalls === 1 && !run.usage.knownTokens && !run.toolCount &&
       ["QUOTA_EXHAUSTED","RATE_LIMITED"].includes(notice.reason);
     const resumeRun = !TERMINAL.has(run.state) && run.durable && !run.durable.cancel &&
-      run.graph.tasks.some(t => durable.quota.has(t.waitReason));
+      run.graph.tasks.some(t => !t.supersededBy && durable.quota.has(t.waitReason));
     const uncertain = run.graph.tasks.some(durable.uncertainTool);
     let next = TERMINAL.has(run.state) ? run.state : run.state === "paused" ? "user-paused" : "intervention";
     if (unknown || uncertain || (run.durable?.exit && !TERMINAL.has(run.state) && !resumeRun)) next = "unknown";
@@ -335,6 +374,7 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
       const eligible = run.graph.tasks.some(t => durable.quota.has(t.waitReason) && !t.holds?.length && !t.stop);
       next = run.durable.pause || !eligible ? "paused" : "waiting";
     } else if ((preflight || rejected) && !row.retried && !run.durable?.cancel && !run.durable?.pause) next = "waiting";
+    if (!resumeRun && next === "waiting" && (row.handoff || run.handoffs?.length)) next = "review";
     const waiting = !resumeRun && next === "waiting";
     let decision = row.decision;
     if ((unknown || notice) && row.request) {
@@ -361,6 +401,7 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
       const r = list.find(r => r.id === item.id);
       if (!r?.pin || row.pins[item.id] !== r.pin || r.issue) fail("PROFILE_CHANGED");
     }
+    if (workspaceBusy(p,list.some(r=>(r.id===row.role || row.scope?.ensemble) && r.driver==="api" && !r.readOnly))) fail("WORKSPACE_BUSY");
     const pinned = project(p.id, row.version);
     if (digest(pinned.resources || defaults) !== digest(p.resources || defaults)) fail("REVIEW_REQUIRED");
     const policy = p.resources || defaults;
@@ -452,7 +493,7 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
     timer = setInterval(tick, Math.max(30000, interval));
     timer.unref?.();
   }
-  return { submit, control, acknowledge, tick, callModel, settled, report, current, fault, resume,
+  return { workspaceBusy, resources, pools, usage, limits, update, submit, control, acknowledge, tick, callModel, settled, report, current, fault, resume,
     policy: (p, value) => policyFor(value, resources(p)),
     describe(p) {
       const model = report(p.id);

@@ -137,6 +137,13 @@ function capabilities(input, observation = {}) {
     mark(["pause", "resume", "configureTools", "disableNativeSubagents", "limitNativeSubagents"],
       "unsupported", "unobservable", "bridge");
   }
+  const emptyThread = kind === "native" && provider === "codex" && driver.harness === provider && driver.access === "codex-empty-thread";
+  if (emptyThread) {
+    mark(["createSession","readOnly","selectModel","selectEffort","background","structuredOutput","usage","subscriptionQuota"],
+      "verified","provider","thread/start");
+    mark(["independentInstance","lifecycle","peerMessages","artifacts"],"verified","runtime","mas.v1");
+    mark(["bindSession","pause","resume","configureTools","cancel","steer"],"unsupported","unobservable","new-thread-only");
+  }
   const program = kind === "programmable" && driver.program?.version === 1 && driver.harness === provider
     && driver.access === (provider === "codex" ? "app-server-v2" : "agy-stream-json");
   if (program) {
@@ -160,7 +167,7 @@ function capabilities(input, observation = {}) {
     if (!observation[name]) mark([name], "unsupported", "unobservable", "discovery");
     else if (matrix[name].status === "unknown") mark([name], "declared", "unobservable", "discovery");
   }
-  return { schemaVersion: 1, provider, kind, adapter: Boolean(api || bridge || program), discovered, features: matrix,
+  return { schemaVersion: 1, provider, kind, adapter: Boolean(api || bridge || program || emptyThread), discovered, features: matrix,
     ...(api && observation.modelCapabilities ? { modelCapabilities: observation.modelCapabilities } : {}) };
 }
 
@@ -185,7 +192,10 @@ function driverIssues(spec, observation) {
   }
   if (d.kind === "native" && (!["create", "bind"].includes(d.session) || d.workspace !== "exact-root")) issues.push("SESSION_MODE_UNAVAILABLE");
   if (d.kind === "api" && (d.session !== "instance" || d.workspace !== "project")) issues.push("SESSION_MODE_UNAVAILABLE");
-  if (d.kind === "native" && (d.model || d.profileId || d.effort != null)) issues.push("UNVERIFIED_NATIVE_SELECTION");
+  if (d.kind === "native" && d.access === "codex-empty-thread") {
+    if (d.session !== "create" || !d.model || !/^[a-zA-Z0-9_.-]{1,100}$/.test(d.model) || !d.effort || d.profileId || !spec.permissionPolicy.readOnly ||
+        policy.allowNativeSubagents === true) issues.push("NATIVE_TARGET_UNVERIFIED");
+  } else if (d.kind === "native" && (d.model || d.profileId || d.effort != null)) issues.push("UNVERIFIED_NATIVE_SELECTION");
   if (d.kind === "programmable" && cap.adapter) {
     const codex = d.provider === "codex";
     if (d.session !== "create" || d.workspace !== "exact-root") issues.push("SESSION_MODE_UNAVAILABLE");

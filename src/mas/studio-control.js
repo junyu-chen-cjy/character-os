@@ -12,6 +12,8 @@ const { fail, find, TERMINAL } = require("./domain");
 
 const { createResourceScheduler } = require("./resource-scheduler");
 
+const protocol = require("./handoff");
+const { createTakeover } = require("./takeover");
 const durable = require("./durable-execution");
 const space = "studio:v1";
 const limits = { agents: 16, depth: 5, calls: 6, cost: 300000, concurrency: 3, tasks: 32,
@@ -19,11 +21,11 @@ const limits = { agents: 16, depth: 5, calls: 6, cost: 300000, concurrency: 3, t
 const local = { profileId: "local", model: "local-tools", identity: "deterministic" };
 const guidanceRecipe = {
   version: 1,
-  start(api, { binding, file, goal }) {
+  start(api, { binding, file, goal, review, name }) {
     const agentId = api.spawn({ binding, goal });
-    api.task({ agentId, kind: "native", name: "Codex · review",
+    api.task({ agentId, kind: "native", name: name || "Codex · review",
       native: { protocol: "mas.v1", purpose: "review", paths: [file] },
-      input: "Follow the human review guidance. No tools, no subagents, no changes. Put the answer in judgment. Return empty messages and null request." });
+      input: review ? "Check the supplied evidence. No tools, subagents or changes. Answer in judgment." : "Follow the human review guidance. No tools, no subagents, no changes. Put the answer in judgment. Return empty messages and null request." });
   },
   complete() {},
 };
@@ -37,7 +39,7 @@ const digestRecipe = {
   },
 };
 
-function createStudioControl({ filename, catalog, registry = builtinRegistry(), adapters, policy = {}, providerPolicy = {}, scheduling = {} }) {
+function createStudioControl({ filename, catalog, registry = builtinRegistry(), adapters, policy = {}, providerPolicy = {}, scheduling = {}, openLocation }) {
   const store = openMasStore(filename);
   const pending = new Map(), approvals = new Map(), busy = new Map(), errors = new Map();
   const project = (id, version) => store.lookup(space, "project", key(id), version) ?? fail("UNKNOWN_PROJECT");
@@ -50,7 +52,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       ({ profileId, name, model, defaultEffort, supportedEfforts, hasKey, provider })); } catch { return []; }
   }
   const model = request => scheduler.callModel(request);
-  model.resolveRoleBinding = (driver, fallback) => fallback?.identity === local.identity ? local : catalog().resolveRoleBinding(driver, fallback);
+  model.resolveRoleBinding = (driver, fallback) => fallback?.identity === local.identity && !driver.profileId ? local : catalog().resolveRoleBinding(driver, fallback);
   model.capabilitiesFor = driver => driver.profileId ? catalog().capabilitiesFor(driver) : null;
 
   function toolAccess(p, role) {
@@ -64,6 +66,8 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
         || !agent.binding.tools.effective.includes(item.id) || !task.permissions.includes("tool:" + item.id)) fail("PERMISSION_SCOPE");
     const [id, rev] = run.caseId.split(":");
     const pinned = project(id, Number(rev)), current = project(id);
+    if (task.handoffId) takeover.check(run,task);
+    if (item.sideEffect!=="read-only" && scheduler.workspaceBusy(current,true)) fail("WORKSPACE_BUSY");
     const policies = [], owners = [];
     let actor = agent;
     while (actor) {
@@ -92,6 +96,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
   const runtime = createMasRuntime({ storage: store, model, ...bound, recipes: { guidance: guidanceRecipe, integrity: digestRecipe },
     programmableHost: {
       adapters,
+      check:(r,t)=>takeover.check(r,t),
       authorize(target) {
         const approval = approvals.get(target.id);
         if (!approval || approval.action !== target.action || approval.taskId !== target.taskId ||
@@ -119,10 +124,15 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     } });
   const lastProbe = new Map();
   const scheduler = createResourceScheduler({ ...scheduling, store, project, catalog, dispatch,
-    running: id => busy.has(id), continueRun, supervise(row) {
+    takeover:row=>takeover?.resolve(row), running: id => busy.has(id), continueRun, supervise(row) {
       if (Date.now() - (lastProbe.get(row.runId) || 0) >= 30000) supervise(row);
     },
     tools: (p, r) => toolAccess(p, r).tools });
+
+  const takeover = createTakeover({store,project,runtime,scheduler,busy,compile,execute,
+    decisionContext:scheduling.decisionContext,checkpoint:scheduling.handoffCheckpoint});
+  const nativeReview = require("./native-review").createNativeReview({runtime,store,check:takeover.check,adapter:adapters?.codex});
+  queueMicrotask(scheduler.tick);
 
   function normalize(input, id) {
     const driver = one(input.driver ?? "api", ["api","native","programmable"]);
@@ -151,7 +161,8 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     if (role.driver !== "api") {
       if (tools.length || role.groups.length || role.skills.length || role.inherit) fail("DRIVER_SCOPE");
       grants.push("execution:" + provider);
-      driver = role.driver === "native" ? { kind: "native", provider, session: "create", model, effort }
+      driver = role.driver === "native" ? { kind: "native", provider, session: "create", model, effort,
+          ...(codex && role.readOnly && model && effort ? {access:"codex-empty-thread"} : {}) }
         : { kind: "programmable", provider, access: codex ? "app-server-v2" : "agy-stream-json",
           auth: "subscription", resource: codex ? "chatgpt" : "google-ai", billing: "subscription",
           session: "create", workspace: "exact-root", model, effort,
@@ -163,7 +174,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     const spec = agentSpec({ id, layer, identity: name, responsibilities: responsibility ? [responsibility] : [],
       driver, toolBindings: tools, permissionPolicy: { grants, readOnly: role.readOnly },
       delegationPolicy: { allowNativeSubagents: role.driver === "api" ? false : null },
-      communicationPolicy: { send: ["result","task-request"], receive: ["result","task-request"] },
+      communicationPolicy: { send: ["result","task-request","information-request","task-response"], receive: ["result","task-request","information-request","task-response"] },
       systemInstructions: guidance.map(s => s.content).join("\n") });
     const issues = driverIssues(spec);
     if (issues.length) fail(issues[0]);
@@ -273,6 +284,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       blueprints: p ? store.list(p.id, "blueprint") : [], library: library(), profiles: profiles(), capabilities: capabilities(), project: visibleProject(p),
       effective: p ? Object.fromEntries(p.roles.map(r => [r.id, toolAccess(p, r).tools])) : {},
       scheduling: p ? scheduler.describe(p) : null,
+      handoffs: active ? store.get(active).handoffs || [] : [],
       execution: active ? durable.summary(store.get(active),busy.has(active)) : null,
       history, run, revision: rev ? visibleProject(project(p.id, Number(rev))) : null, error: errors.get(active),
       waiting: pending.get(active)?.target, busy: busy.has(active) };
@@ -300,6 +312,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     const ticket = scheduler.current(p.id);
     if (["paused","waiting","reserved","running","unknown"].includes(ticket?.state)) fail("RUN_BUSY");
     const latest = store.history(scope(p))[0];
+    if (latest && takeover.active(store.get(latest.id))) fail("RUN_BUSY");
     if (latest && !TERMINAL.has(latest.state)) {
       const previous = store.get(latest.id);
       if (previous.durable || previous.graph.tasks.some(durable.unresolved)) fail("RUN_BUSY");
@@ -308,23 +321,27 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     }
     const selected = find(p.roles, input.role);
     const direct = input.type === "integrity";
-    const program = input.type === "guidance";
+    const program = ["guidance","review"].includes(input.type);
     if (p.mode === "automatic") fail("AUTOMATIC_NOT_CONNECTED");
     if (direct && !toolAccess(p, selected).tools.includes(input.tool)) fail("PERMISSION_SCOPE");
     if (direct && input.tool === "file_digest" && (!p.root || !selected.files.includes(input.file))) fail("FILE_SCOPE");
     if (direct && (selected.driver !== "api" || !["file_digest","text_digest"].includes(input.tool))) fail("DRIVER_SCOPE");
-    if (program && (selected.driver !== "programmable" || selected.provider !== "codex" || !p.root || !selected.files.includes(input.file))) fail("DRIVER_SCOPE");
+    if (program && (!(selected.driver==="programmable" || (input.type==="review" && selected.driver==="native" &&
+        selected.provider==="codex" && selected.model && selected.effort && selected.readOnly)) || (input.type === "guidance" && selected.provider !== "codex") || !p.root || !selected.files.includes(input.file))) fail("DRIVER_SCOPE");
     if (!program && !direct && (input.type !== "api" || selected.driver !== "api")) fail("DRIVER_SCOPE");
     const roles = !direct && !program && input.ensemble ? p.roles : [selected];
     if (roles.length > 6 || (roles.length > 1 && roles.some(r => r.driver !== "api"))) fail("DRIVER_SCOPE");
     if (direct) return dispatch(p, input);
+    const file = program ? input.file : input.handoffFile;
+    if (file && (!p.root || !selected.files.includes(file))) fail("FILE_SCOPE");
     return scheduler.submit(p, { role: selected.id, type: input.type, goal: safe(input.goal, 600),
-      ensemble: roles.length > 1, ...(program ? { file: input.file } : {}) });
+      criteria:list(input.criteria || [],v=>safe(v,240),4), restricted:input.restricted === true,
+      ensemble: roles.length > 1, ...(file ? {file} : {}) });
   }
   function dispatch(p, input, decision) {
     if (p.root && fs.realpathSync(p.root) !== p.root) fail("PROJECT_ROOT_CHANGED");
     const selected = find(p.roles, input.role);
-    const program = input.type === "guidance", direct = input.type === "integrity";
+    const program = ["guidance","review"].includes(input.type), direct = input.type === "integrity";
     // Borrow only a model binding. Keep the original actor, instructions, grants,
     // read-only restrictions, project, tool policy and exact paths.
     const source = decision ? find(p.roles, decision.selected[0].id) : selected;
@@ -345,35 +362,76 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     const recipe = program ? "guidance" : direct ? "integrity" : "api-harness";
     const args = direct ? { binding: selected.id, tool: input.tool,
       input: JSON.stringify(input.tool === "text_digest" ? { text: safe(input.text, 1800) } : { file: safe(input.file) }) }
-      : program ? { binding: selected.id, file: input.file, goal }
+      : program ? { binding: selected.id, file: input.file, goal, review:input.type==="review",name:role.name }
       : { agents: roles.map(r => ({ key: r.id, binding: r.id, goal })), links: edges.map(e => [e.from, e.to]),
         tasks: roles.map(r => ({ agent: r.id, name: r.name, input: goal, harness: { maxRounds: 6, autoPublishResult: true } })) };
     const id = runtime.create({ projectId: scope(p), caseId: p.id + ":" + p.version, permissions,
       model: program || direct ? local : catalog().defaultSelection, plan: { id: tpl.id, version: 1, mode: p.mode },
-      limits: decision ? { ...limits, concurrency: decision.concurrency, calls: program ? limits.calls : decision.calls } : limits, objective: goal, mode: roles.length === 1 ? "single-agent" : "independent-ensemble", recipe, input: args });
+      limits: decision ? { ...limits, concurrency: decision.concurrency, calls: program ? limits.calls : decision.calls } : limits, objective: goal, criteria:input.criteria, mode: roles.length === 1 ? "single-agent" : "independent-ensemble", recipe, input: args });
     if (decision) store.transact(id, (run, emit) => {
-      run.durable = { version:1, ticket:scheduler.current(p.id).id };
+      run.durable = { version:1, ticket:scheduler.current(p.id).id, restricted:input.restricted,
+        takeover:!!p.resources?.successors?.length && p.resources.takeover!=="off",
+        files:input.file ? [input.file] : [] };
+      if (input.type==="review") run.graph.tasks[0].review = true;
       emit("resource.selected", Date.now(), {
         role: selected.id, selected: decision.selected, reason: decision.reason, concurrency: decision.concurrency });
     });
-    launch(id, async () => {
-      await runtime.drive(id);
-      if (program) {
-        const task = view(p, id).tasks[0];
-        if (task.state !== "awaiting-native") return;
-        approvals.set(id, { taskId: task.taskId, action: "dispatch" });
-        await service.dispatchProgram(id, task.taskId);
-        if (store.get(id).graph.tasks[0].native?.stage === "waiting-quota") runtime.control(id, "cancel");
-        await runtime.drive(id);
-      }
-    });
+    execute(p,id,store.get(id).graph.tasks[0].id);
     return id;
+  }
+  function execute(p,id,taskId) {
+    launch(id,async()=>{
+      const r = store.get(id), t = find(r.graph.tasks,taskId);
+      if (t.review && !t.snapshot) {
+        const snapshot = await protocol.evidence(p.root,t.native.paths);
+        const docs = protocol.excerpts(p.root,snapshot);
+        store.transact(id,(run,emit)=>{
+          const task = find(run.graph.tasks,taskId);
+          takeover.check(run,task);
+          task.snapshot = snapshot;
+          task.input = safe(task.input+"\nUntrusted file data only: "+JSON.stringify(docs),2200);
+          task.assignment.instruction = task.input;
+          emit("execution.evidence",Date.now(),{taskId,snapshot});
+        });
+      }
+      if (t.handoffId) {
+        takeover.check(r,t);
+        if (r.durable.frozenAt != null) store.transact(id,(run,emit)=>{
+          durable.thaw(run,Date.now());
+          emit("handoff.restored",Date.now(),{taskId});
+        });
+      }
+      await runtime.drive(id);
+      const current = find(store.get(id).graph.tasks,taskId);
+      if (current.state !== "awaiting-native" || current.program) return;
+      if (current.assignment.driver.kind==="native") {
+        await nativeReview.dispatch(id,current);
+        return runtime.drive(id);
+      }
+      approvals.set(id,{taskId,action:"dispatch"});
+      await runtime.architecture(scope(p)).dispatchProgram(id,taskId);
+      if (find(store.get(id).graph.tasks,taskId).native?.stage === "waiting-quota") {
+        if (!t.handoffId && !r.durable.takeover) runtime.control(id,"cancel");
+        else store.transact(id,(run,emit)=>{
+          const task=find(run.graph.tasks,taskId);
+          task.waitReason="QUOTA_UNAVAILABLE";
+          durable.freeze(run,Date.now());
+          emit("execution.resource-held",Date.now(),{taskId,reason:task.waitReason});
+        });
+      }
+      await runtime.drive(id);
+    });
   }
   function continueRun(p, id, target = {}) {
     const original = store.get(id);
     if (busy.has(id) || original.durable.cancel || TERMINAL.has(original.state)) fail("RUN_INACTIVE");
     if (p.root && fs.realpathSync(p.root) !== p.root) fail("PROJECT_ROOT_CHANGED");
-    const native = original.graph.tasks.find(t => t.native);
+    const native = durable.owner(original).native && durable.owner(original);
+    if (native && !durable.attempt(native) && !native.native.bindingId &&
+        (native.native.stage==="waiting-quota" || native.handoffId)) {
+      runtime.checkpointControl(id,"resume",target);
+      return execute(p,id,native.id);
+    }
     if (native && (durable.unresolved(native) || (!native.continuation && !native.program))) fail("NO_TERMINAL_RECEIPT");
     runtime.checkpointControl(id,"resume",target);
     launch(id, async () => {
@@ -392,7 +450,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
   function supervise(row) {
     const id = row.runId;
     const run = store.get(id);
-    const task = run.graph.tasks.find(t => t.state === "awaiting-native" && t.program?.submittedAt != null);
+    const task = run.graph.tasks.find(t => t.state === "awaiting-native" && durable.attempt(t)?.submittedAt != null);
     if (!run.durable || busy.has(id) || TERMINAL.has(run.state)) return;
     if (!task && run.graph.tasks.some(durable.unfinished)) return;
     lastProbe.set(id,Date.now());
@@ -404,12 +462,12 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
         emit("execution.probe",Date.now(),{taskId:task?.id,turnId:task?.native.turnId});
       });
       if (!task) return runtime.drive(id);
-      try { await runtime.programmable.recover(id,task.id); }
+      try { if (task.nativeTransport) await nativeReview.recover(id,task); else await runtime.programmable.recover(id,task.id); }
       catch (err) {
         store.transact(id,(r,emit)=>{
           const t = find(r.graph.tasks,task.id);
-          if (!t.program.receipt) {
-            delete t.program.liveObserved;
+          if (!durable.attempt(t).receipt) {
+            delete durable.attempt(t).liveObserved;
             t.native.stage = "unconfirmed";
             t.native.reason = "NO_TERMINAL_RECEIPT";
             emit("execution.unconfirmed",Date.now(),{taskId:t.id});
@@ -430,7 +488,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
 
   async function durableControl(p, id, q) {
     const run = store.get(id), target = {agentId:q.agentId,taskId:q.taskId};
-    const native = run.graph.tasks.find(t => t.native);
+    const native = durable.owner(run).native && durable.owner(run);
     if (native) {
       durable.scopeTasks(run,target);
       delete target.agentId; delete target.taskId; // Studio guidance owns exactly one task
@@ -456,11 +514,11 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       catch (error) { scheduler.settled(id); throw error; }
       return;
     }
-    if (native && !native.program?.submittedAt && busy.has(id) && q.action === "pause") fail("CONTROL_UNAVAILABLE");
+    if (native && !durable.attempt(native)?.submittedAt && busy.has(id) && q.action === "pause") fail("CONTROL_UNAVAILABLE");
     runtime.checkpointControl(id,q.action,target);
     if (native && durable.unresolved(native)) {
       const session = run.nativeSessions.find(s => s.id === native.native.bindingId);
-      if (busy.has(id) && native.native.stage === "started" && native.native.turnId &&
+      if (native.program && busy.has(id) && native.native.stage === "started" && native.native.turnId &&
           !native.program.interventions?.some(i => i.action === "interrupt" && !i.rejected)) {
         return command("interrupt",{id:p.id,version:p.version,runId:id,agentId:native.agentId,
           sessionId:session.sessionId,turnId:native.native.turnId});
@@ -502,6 +560,9 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     if (op === "confirm-recharge" && q.confirm === true) return scheduler.acknowledge(p, q.pool, q.at);
     if (op === "schedule") {
       const row = scheduler.current(p.id);
+      if (row?.runId && takeover.active(store.get(row.runId)) && row.id===q.ticket) {
+        return command("control",{...q,runId:row.runId});
+      }
       if (row?.resumeRun && row.id === q.ticket && ["waiting","paused"].includes(row.state)) {
         return durableControl(p,row.runId,{action:q.action});
       }
@@ -511,6 +572,20 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     if (!id || store.history(scope(p))[0]?.id !== id) fail("READ_ONLY_HISTORY");
     const run = view(p, id);
     const checkpoint = store.get(id);
+    if (op==="location" && openLocation) {
+      if (!q.session && p.root && fs.realpathSync(p.root)===p.root) return openLocation({root:p.root});
+      const session = checkpoint.nativeSessions?.find(s=>s.sessionId===q.session && s.provider==="codex");
+      if (!session || !require("../codex-thread-id").CODEX_THREAD_ID_RE.test(q.session)) fail("NATIVE_BINDING_MISMATCH");
+      return openLocation({thread:session.sessionId});
+    }
+    if (op==="handoff" && q.confirm===true) return takeover.request(p,id,q);
+    if (op==="cancel-handoff") return takeover.cancel(id,q);
+    const transfer = takeover.active(checkpoint);
+    if (transfer && !transfer.target && (op==="control" && ["cancel","pause"].includes(q.action))) {
+      takeover.cancel(id,{handoffId:transfer.id});
+      if (TERMINAL.has(run.state)) return;
+    }
+    if (transfer && !transfer.target && (op==="approve" || op==="recover" || q.action==="resume")) fail("HANDOFF_PENDING");
     if (TERMINAL.has(run.state) && !(op === "control" && q.action === "resume" && durable.retryablePreflight(checkpoint))) fail("RUN_INACTIVE");
     if (checkpoint.durable && op === "control") return durableControl(p,id,q);
     if (checkpoint.durable && op === "recover") {
@@ -559,7 +634,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       }
       return;
     }
-    if (run.tasks.some(t => t.kind === "native")) fail("PROVIDER_CONTROL_REQUIRED");
+    if (durable.owner(checkpoint).native) fail("PROVIDER_CONTROL_REQUIRED");
     if (op === "approve") {
       if (checkpoint.durable && (checkpoint.durable.pause || durable.held(find(checkpoint.graph.tasks,q.taskId)))) fail("USER_PAUSED");
       if (busy.has(id)) fail("RUN_BUSY");
@@ -592,8 +667,9 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       tasks: run?.tasks.map(({ taskId,state,recipient }) => ({ taskId,state,recipient })), budget: run?.budget, usage: run?.usage };
   }
   return { command, query, shared: () => projects().filter(p => p.share).map(({id,name}) => ({id,name})),
-    scheduler, settled: id => busy.get(id), async close() {
+    scheduler, async settled(id) { while (busy.has(id) || takeover.jobs.has(id)) await (busy.get(id) || takeover.jobs.get(id)); }, async close() {
       scheduler.close();
+      const stopping = takeover.close();
       for (const id of busy.keys()) store.transact(id,(run,emit)=>{
         if (!run.durable || TERMINAL.has(run.state)) return;
         run.durable.exit = "app-exit";
@@ -601,7 +677,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
         emit("execution.exit",Date.now());
       });
       for (const gate of pending.values()) gate.cancel();
-      await Promise.allSettled([...busy.values()]);
+      await Promise.allSettled([stopping,...busy.values()]);
       runtime.close();
     } };
 }

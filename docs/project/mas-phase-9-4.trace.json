@@ -1,0 +1,106 @@
+{
+  "kind": "real-subscription-review",
+  "date": "2026-12-16",
+  "runHash": "f5a5a28edeba73e73086a854abf5be02845d00ab7b7d99c15c0af79fe03e3398",
+  "runState": "completed",
+  "apiCalls": 0,
+  "packetHash": "50c8c93f5f899701561420810f0fd94aa01be948069709e7b8b6bdfd6fdab825",
+  "sourceFile": {
+    "file": "invoices.csv",
+    "hash": "9aa50bd20e4248249ec07b088f412b7f2859d0bed8c217312c70190d0d55e37a",
+    "size": 52,
+    "change": null
+  },
+  "history": [
+    {
+      "state": "requested",
+      "at": 1797417802639
+    },
+    {
+      "state": "verifying",
+      "at": 1797417802641
+    },
+    {
+      "state": "packaged",
+      "at": 1797417802667
+    },
+    {
+      "state": "preflight",
+      "at": 1797417802693
+    },
+    {
+      "state": "accepted",
+      "at": 1797417802695
+    },
+    {
+      "state": "continuing",
+      "at": 1797417802724
+    },
+    {
+      "state": "succeeded",
+      "at": 1797417821129
+    }
+  ],
+  "delivery": "succeeded",
+  "receipts": [
+    {
+      "driver": "programmable",
+      "provider": "antigravity",
+      "model": "gemini-4-neon-low",
+      "requestedEffort": "low",
+      "observedEffort": null,
+      "sessionHash": "5cf5a5d06084c29dde880951693cc7e707c92b68bbc7b6d0a45499bb9fd53515",
+      "turnHash": "d18df3ed569b2bc83eeca0c942601218a302f68d06c23777542e5d300c06d0d2",
+      "stage": "completed",
+      "task": "failed",
+      "failure": "NATIVE_REPLY_INVALID",
+      "tools": 0,
+      "usage": {
+        "scope": "invocation",
+        "source": "agy-result",
+        "tokens": {
+          "input_tokens": 13444,
+          "output_tokens": 804,
+          "thinking_tokens": 574,
+          "cache_read_tokens": 8579,
+          "total_tokens": 14248
+        }
+      },
+      "judgment": "Total cents: 1745 (A: 2*155=310, B: 3*241=723, C: 4*178=712). Unique count: 3. Duplicated ID: A."
+    },
+    {
+      "driver": "programmable",
+      "provider": "codex",
+      "model": "gpt-6.3-astra",
+      "requestedEffort": "low",
+      "observedEffort": "low",
+      "sessionHash": "5d7d19d5ebe1cac688e8771559150ce82ee5dc63d8c48fbcf7e3cb94be834b19",
+      "turnHash": "7964b8d9d78b0ddf116eb3d81ab9297dbf908fbc6c8aa0d62f757189bc5ef8b3",
+      "stage": "completed",
+      "task": "completed",
+      "failure": null,
+      "tools": 0,
+      "usage": {
+        "scope": "thread",
+        "source": "thread/tokenUsage/updated",
+        "tokens": {
+          "totalTokens": 7981,
+          "inputTokens": 7885,
+          "cachedInputTokens": 0,
+          "cacheWriteInputTokens": 0,
+          "outputTokens": 96,
+          "reasoningOutputTokens": 12
+        }
+      },
+      "judgment": "Independent recomputation confirms Part A. Total cents 1745 (310 + 723 + 712), unique count 3, duplicated ID A. No conflicts found."
+    }
+  ],
+  "checker": {
+    "cents": 1745,
+    "unique": 3,
+    "duplicates": [
+      "A"
+    ],
+    "passed": true
+  }
+}

@@ -78,6 +78,7 @@ function createProgrammable({ store, mutate, native, observeNative, discover, no
         p.pid = data.pid;
       }
       if (type === "submitting") {
+        if (task.handoffId || task.review) host.check?.(run, task);
         if (p.submittedAt != null) fail("PROGRAM_ALREADY_SUBMITTED");
         p.submittedAt = at;
         p.requestHash = data.requestHash;
@@ -116,7 +117,7 @@ function createProgrammable({ store, mutate, native, observeNative, discover, no
     if (task.state !== "awaiting-native" || run.state !== "running") return inspect(id, taskId);
     const receipt = p?.receipt;
     if (!receipt) fail("NO_TERMINAL_RECEIPT");
-    if (run.durable && run.recipe === "guidance" && !run.durable.cancel &&
+    if (run.durable && (run.recipe === "guidance" || task.handoffId) && session.provider === "codex" && !run.durable.cancel &&
         (receipt.stage === "interrupted" || (receipt.stage === "failed" && durable.quota.has(receipt.resourceCode) && !task.quotaRetry))) {
       mutate(id, (r, emit, at) => {
         const t = find(r.graph.tasks, taskId);
@@ -219,7 +220,8 @@ function createProgrammable({ store, mutate, native, observeNative, discover, no
     const beforeTurn = task.continuation ? async sessionId => {
       if (sessionId !== scope.sessionId || !withinProjectScope(baseline, await observeProject(cwd, paths), [])) fail("STALE_PROGRAM");
       return instruction;
-    } : host.guidance && driver.provider === "codex" ? async sessionId => {
+    } : (task.handoffId || task.review) && driver.provider === "codex" ? async () => instruction
+      : host.guidance && driver.provider === "codex" ? async sessionId => {
       const target = { id, agentId: agent.id, taskId, sessionId, requestId, deadline: approval.expiresAt };
       const message = safe(task.savedGuidance ?? await host.guidance(target, controller.signal), 600);
       const text = safe(instruction + "\nHuman guidance for this review (no additional authority): " + JSON.stringify(message), 8000);
@@ -386,7 +388,7 @@ function createProgrammable({ store, mutate, native, observeNative, discover, no
   async function resume(id, taskId) {
     const {run,task,session} = context(id,taskId);
     const prior = task.program, receipt = prior?.receipt;
-    if (!run.durable || run.recipe !== "guidance" || run.state !== "running" || run.durable.cancel ||
+    if (!run.durable || (run.recipe !== "guidance" && !task.handoffId) || run.state !== "running" || run.durable.cancel ||
         durable.held(task) || task.native.client !== "codex" || !session?.sessionId || live.has(taskId)) fail("STALE_PROGRAM");
     if (receipt) {
       if (receipt.sessionId !== session.sessionId || receipt.turnId !== session.turnId ||

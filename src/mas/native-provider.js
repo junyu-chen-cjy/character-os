@@ -273,7 +273,14 @@ function parseReply(body, task) {
   let reply;
   try {
     if (typeof body !== "string" || redact(body) !== body) fail("INVALID_REPLY");
-    reply = JSON.parse(safe(body, 4000).trim().replace(/^\x60{3}(?:json)?\s*([\s\S]*?)\s*\x60{3}$/i, "$1"));
+    const json = safe(body, 4000).trim().replace(/^\x60{3}(?:json)?\s*([\s\S]*?)\s*\x60{3}$/i, "$1");
+    try { reply = JSON.parse(json); } catch {
+      // Some agy schema responses include both the answer and its re-serialization.
+      const rows = json.split(/\r?\n/);
+      if (task.native?.client !== "antigravity" || rows.length !== 2) fail("INVALID_REPLY");
+      reply = JSON.parse(rows[0]);
+      if (digest(reply) !== digest(JSON.parse(rows[1]))) fail("INVALID_REPLY");
+    }
     fields(reply, ["taskId", "judgment", "messages", "request"]);
     if (reply.taskId !== task.id || !Array.isArray(reply.messages) || reply.messages.length > 4) fail("INVALID_REPLY");
     safe(reply.judgment, 550);

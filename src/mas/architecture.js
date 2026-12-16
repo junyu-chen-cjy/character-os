@@ -208,7 +208,7 @@ function graph(kind, plan, run, events = []) {
   }
   return { schemaVersion: 1, kind, mode: plan.mode, templateId: plan.id ?? null, templateVersion: plan.version ?? null,
     version: live ? run.sequence : plan.version, nodes: [...nodes.values()], edges,
-    history: events.filter(e => /^(agent\.|topology\.|task\.(created|replanned|reassigned|replaced)|native\.(observed|lifecycle|metadata)|message\.sent|harness\.(waiting-subtasks|resumed|verified|recovered))/.test(e.type))
+    history: events.filter(e => /^(handoff\.|agent\.|topology\.|task\.(created|replanned|reassigned|replaced)|native\.(observed|lifecycle|metadata)|message\.sent|harness\.(waiting-subtasks|resumed|verified|recovered))/.test(e.type))
       .map(({ reason, receipt, native, name, ...event }) => ({ ...event, ...(name ? { name: redact(name) } : {}) })) };
 }
 

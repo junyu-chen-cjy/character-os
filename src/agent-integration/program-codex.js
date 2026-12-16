@@ -161,6 +161,7 @@ async function execute(ctx) {
         || res.sandbox.networkAccess || (sessionId && (res.thread.id !== sessionId || !Array.isArray(res.thread.turns) || (res.thread.turns.at(-1)?.id ?? null) !== ctx.priorTurn))) {
       throw error("EFFECTIVE_CONFIG_MISMATCH");
     }
+    ctx.onEmptyThread?.(res);
     threadId = res.thread.id;
     emit("session", { sessionId: threadId, projectId: res.thread.projectId, pid: client.pid,
       effective: { method, params, version: discovery.version, resource: discovery.resource, plan: discovery.plan,

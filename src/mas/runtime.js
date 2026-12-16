@@ -749,7 +749,10 @@ function createMasRuntime({
         const output = typeof task.harness.finalOutput === "string"
           ? task.harness.finalOutput
           : JSON.stringify(task.harness.finalOutput ?? {});
-        recipeFor(run).complete(api, { ...taskMeta(task), input: inputFor(run, task).input, output });
+        if (task.handoffId && /^\s*CONFLICT:/i.test(output)) {
+          failure = "HANDOFF_CONFLICT";
+          task.harness.status = "failed";
+        } else recipeFor(run).complete(api, { ...taskMeta(task), input: inputFor(run, task).input, output });
       } catch (recipeErr) {
         const hardRequirement = /^HARD_REQUIREMENT:[A-Za-z]+$/.test(recipeErr?.code);
         failure = RECIPE_FAILURES.has(recipeErr?.code) || hardRequirement ? recipeErr.code : "RESULT_REJECTED";
@@ -1126,6 +1129,9 @@ function createMasRuntime({
         Object.assign(task.dispatch, { reportedModel: observed.model ?? null, effort: observed.effort ?? null,
           usage: observed.usage ?? null, endedAt: observed.endedAt ?? at });
       }
+      if (task.nativeTransport && ["completed","failed","interrupted","cancelled"].includes(stage)) {
+        task.nativeTransport.receipt={stage,resourceCode:report.resourceCode,turnId,sessionId};
+      }
       if (stage === "completed" || replyOnly) {
         const base = { claim: "fact", verification: "verified" };
         for (const artifact of report.artifacts ?? []) {
@@ -1144,7 +1150,11 @@ function createMasRuntime({
           } else {
             try {
               const reply = nativeProvider.parseReply(report.body, task);
-              nativeProvider.applyReply(commands(run, emit, at, task), reply, task, recipeFor(run), emit);
+              if (task.handoffId && /^\s*CONFLICT:/i.test(reply.judgment)) {
+                task.failure = "HANDOFF_CONFLICT";
+                task.state = "failed";
+                publish(run,task,{type:"result",claim:"inference",body:reply.judgment},emit,at);
+              } else nativeProvider.applyReply(commands(run, emit, at, task), reply, task, recipeFor(run), emit);
               for (const messageId of task.assignment.messages) {
                 const message = find(run.messages, messageId);
                 message.consumed.push({ agentId: task.agentId, taskId, at });
@@ -1192,13 +1202,58 @@ function createMasRuntime({
     closed = true;
     store.close();
   }
+  // Only the trusted project host supplies the reservation callback. Store CAS,
+  // assignment, ownership and acknowledgement commit in the same transaction.
+  function acceptHandoff(id, reserve) {
+    return mutate(id, (run, emit, at) => {
+      const { ticket, spec, input, edges, paths } = reserve(run, at);
+      const prior = durable.owner(run);
+      if (prior.id !== ticket.source.task || prior.supersededBy || prior.stop || prior.holds?.length ||
+          run.durable.cancel || run.durable.pause || run.graph.tasks.some(t => durable.unresolved(t) ||
+            durable.uncertainTool(t) || t.state === "running" || t !== prior && durable.unfinished(t))) fail("STALE_HANDOFF");
+      if (run.endedAt != null) durable.freeze(run, run.endedAt);
+      durable.thaw(run, at);
+      if (at >= run.deadline) fail("RUN_TIMEOUT");
+      run.state = "running";
+      run.endedAt = run.failure = null;
+      delete run.durable.error;
+      run.architecture.bindings.push({key:spec.id, specId:spec.id, version:spec.version, spec});
+      const api = commands(run,emit,at);
+      // The new executor gets only the host-approved spec, never a union of grants.
+      const ceiling = run.permissions;
+      run.permissions = spec.permissionPolicy.grants;
+      const agentId = api.spawn({binding:spec.id,goal:run.objective});
+      run.permissions = ceiling;
+      for (const e of edges) {
+        if (![e.from,e.to].includes(spec.id) || ![e.from,e.to].every(k=>run.agents.some(a=>a.binding.key===k))) continue;
+        run.architecture.edges.push(e);
+        api.link(api.instance(e.from),api.instance(e.to));
+      }
+      const taskId = api.task({agentId, name:spec.identity, input,
+        ...(spec.driver.kind === "api" ? {harness:{maxRounds:6,autoPublishResult:true}} :
+          {kind:"native",native:{protocol:"mas.v1",purpose:"review",paths}})});
+      const next = find(run.graph.tasks,taskId);
+      next.assignment.causedBy = prior.id;
+      next.assignment.criteria = [...new Set([...prior.assignment.criteria,...next.assignment.criteria])];
+      next.handoffId = ticket.id;
+      next.snapshot = ticket.packet.data.facts.files;
+      prior.supersededBy = taskId;
+      if (durable.unfinished(prior)) prior.state = "blocked";
+      run.durable.ownerTask = taskId;
+      ticket.target = {role:spec.id,agent:agentId,task:taskId,driver:spec.driver.kind,provider:spec.driver.provider};
+      ticket.state = "accepted";
+      ticket.history.push({state:ticket.state,at});
+      emit("handoff.accepted",{handoffId:ticket.id,taskId,agentId,from:prior.id,sha256:ticket.packet.sha256});
+    });
+  }
+
   const architectureSvc = architecture.architectureService(store, registry, discover, control, native, programmable, {
     modelService: model,
     approveToolCall: harnessController.approveToolCall,
     recoverRun: harnessController.recoverRun,
   });
   return {
-    architecture: architectureSvc,
+    architecture: architectureSvc, acceptHandoff,
     registerDefinition, create, drive, control, checkpointControl, checkpointBoundary, reclaim, prepareExecutionApproval, exportTrace, close,
     approveToolCall: harnessController.approveToolCall,
     recoverHarness: harnessController.recoverRun,

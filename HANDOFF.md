@@ -1,5 +1,14 @@
 # Character OS · 开发交接
 
+## Phase 9.4 · 跨执行者交接
+
+2026-12-16，从 `838193f4` 接续，分支 `feature/character-mas-runtime-v1`。见[交接协议与验收](docs/project/mas-runtime-phase-9-4.md)、[真实回执](docs/project/mas-phase-9-4.trace.json)和[源码学习地图](docs/learning/README.md)。
+
+- Architecture → 资源调度配置接替顺序和独立复核，默认关闭自动交接。单角色运行可在底栏申请、撤回、等待原执行者及查看交接包。沿用原运行、授权、预算和验收条件，接收前重新核验文件，未知外部结果保持占用。
+- 两个全新可编程会话各一轮后台订阅。Gemini CLI 回执重复 JSON 导致初次解析失败，修复后从原证据自动交给 Codex 复核，无重复派发。确定性验算为 1,745 分。无付费 API 和额外积分。
+- 26 项新增受控测试，定向回归共 120 项，隔离 Electron 交接控件验收通过。正式 Mac App 已按原身份签名部署，4 个 Helper、18 个源码文件、配置摘要及 HTTP 200 已核实。
+- 跨驱动和额度故障属于受控验收。只读任务默认排除无法提供强制保证的 Gemini CLI。原生 Antigravity 前台接管、通用外部写任务和多分支迁移未开放。未开启 Phase 9.5。
+
 ## Phase 9.3 · 持久执行与原会话接续
 
 2026-12-16，从 `c5d00740` 接续，分支 `feature/character-mas-runtime-v1`。详见 [原任务暂停与接续](docs/project/mas-runtime-phase-9-3.md)。

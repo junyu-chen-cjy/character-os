@@ -1490,7 +1490,7 @@ function createApiHarnessController({
           // First-turn rejections without progress remain under the original
           // admission policy. Later rounds stay on this exact Harness instance.
           const quotaWait = durable.quota.has(failureCode) && modelErr.rejectedBeforeStream &&
-            (t.harness.round > 0 || run.graph.tasks.length > 1) && !t.quotaRetry;
+            (t.harness.round > 0 || run.graph.tasks.length > 1 || run.durable?.takeover) && !t.quotaRetry;
           if (run.durable && (quotaWait || durable.network.has(failureCode) || durable.held(t))) {
             if (quotaWait) t.quotaRetry = true;
             t.waitReason = failureCode;

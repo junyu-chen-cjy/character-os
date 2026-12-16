@@ -40,7 +40,9 @@ function createArchitectureWindow({
 
   const index = path.join(__dirname, "architecture-studio", "index.html");
   const indexUrl = pathToFileURL(index).href;
-  const get = () => control ??= createStudioControl({ filename: path.join(app.getPath("userData"), "mas", "studio.sqlite"), catalog, scheduling });
+  const get = () => control ??= createStudioControl({ filename: path.join(app.getPath("userData"), "mas", "studio.sqlite"), catalog, scheduling,
+    openLocation: ({root,thread}) => thread ? require("electron").shell.openExternal("codex://threads/"+thread)
+      : require("electron").shell.openPath(root) });
   const tool = architectureTool(get);
 
   function activeWebContents() {
