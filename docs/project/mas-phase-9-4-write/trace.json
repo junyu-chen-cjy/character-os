@@ -1,0 +1,261 @@
+{
+  "source": "real subscription / programmable / host writes",
+  "runSha256": "ee10cbabda743ce6dceec4afecb690c0a885cf786f572831f17ce5e30b1f66ca",
+  "state": "completed",
+  "dispatches": 2,
+  "apiCalls": 0,
+  "hostWrites": 2,
+  "head": "6a93719dd4188282159b89d4f2a55c548816cc20",
+  "casesHash": "7917a2d6d206ba8c1b03de2f454d8e5f020bb83a95f34f365c18ebac5df66292",
+  "changed": [
+    "revenue.sql"
+  ],
+  "stages": [
+    {
+      "stage": 1,
+      "provider": "antigravity",
+      "sessionSha256": "3633ca28af9969d53b0b80d464a73cee865f26d6634dd0f75a3f695e3dfc0ade",
+      "turnSha256": "f8fbac03c42929d0e62f24f27cd9ff8821095bdf9d5a814e042e5ed893ee321e",
+      "observed": {
+        "completion": "completed",
+        "inputIdentity": null,
+        "inputStep": null,
+        "providerStatus": "SUCCESS",
+        "model": "gemini-4-neon-low",
+        "effort": null,
+        "tools": [],
+        "startedAt": 1797420831689,
+        "endedAt": 1797420859462,
+        "usage": {
+          "scope": "invocation",
+          "source": "agy-result",
+          "tokens": {
+            "input_tokens": 13260,
+            "output_tokens": 805,
+            "thinking_tokens": 489,
+            "cache_read_tokens": 8441,
+            "total_tokens": 14065
+          }
+        }
+      },
+      "requestedEffort": "low",
+      "operation": "54a4cf0f902192d91787ff0a3a717ecbda0fc4c955822b0b14c43f2f9229cc8e",
+      "baseHash": "62f709200ce9c753334768b98a680607b857a08413897dbf9b8c0f7cdbe285c3",
+      "content": "SELECT customer, SUM(units * cents) AS net_cents FROM sales GROUP BY customer ORDER BY customer ASC;\n",
+      "outputHash": "8059d14f344705730fe38f4c77f1c254e972b05dc62e196d1ee79e461f734383",
+      "verification": {
+        "verifier": "sqlite-select.v1",
+        "passed": 3,
+        "cases": [
+          {
+            "case": 1,
+            "stage": 1,
+            "rows": 2,
+            "result": "d87e9e289917ec12495f9dcb463222a660b0a93eb9364b026815a3cacbe62553"
+          },
+          {
+            "case": 2,
+            "stage": 1,
+            "rows": 1,
+            "result": "0f8f5074a170beef3a01cfe3d92270a31916b708e1f46ea35070756473cebb60"
+          },
+          {
+            "case": 3,
+            "stage": 1,
+            "rows": 0,
+            "result": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          }
+        ]
+      }
+    },
+    {
+      "stage": 2,
+      "provider": "codex",
+      "sessionSha256": "83a131ec978dee62ae0f70f91cf2f5315713be71d231a121fb605bdd7d6b791f",
+      "turnSha256": "f51e11b8328f3b311347385a3067e3aae13848fa0f3fabeed2ad0210a382c012",
+      "observed": {
+        "completion": "completed",
+        "model": "gpt-6.3-astra",
+        "effort": "low",
+        "tools": [],
+        "startedAt": 1797420865000,
+        "endedAt": 1797420880000,
+        "usage": {
+          "scope": "thread",
+          "source": "thread/tokenUsage/updated",
+          "tokens": {
+            "totalTokens": 7685,
+            "inputTokens": 7533,
+            "cachedInputTokens": 0,
+            "cacheWriteInputTokens": 0,
+            "outputTokens": 152,
+            "reasoningOutputTokens": 0
+          }
+        }
+      },
+      "requestedEffort": "low",
+      "operation": "e972741ee5c704d76e68e54d5a1ca1863ef1799273c692e99f5164437631f083",
+      "baseHash": "8059d14f344705730fe38f4c77f1c254e972b05dc62e196d1ee79e461f734383",
+      "content": "SELECT customer, SUM(CASE WHEN kind = 'refund' THEN -(units * cents) ELSE units * cents END) AS net_cents FROM sales WHERE kind <> 'void' GROUP BY customer ORDER BY customer ASC;\n",
+      "outputHash": "7c53f100406fc22aea5a1d01cb6461e3d9802e3165561fbad809a20ed4c11cc1",
+      "verification": {
+        "verifier": "sqlite-select.v1",
+        "passed": 7,
+        "cases": [
+          {
+            "case": 1,
+            "stage": 1,
+            "rows": 2,
+            "result": "d87e9e289917ec12495f9dcb463222a660b0a93eb9364b026815a3cacbe62553"
+          },
+          {
+            "case": 2,
+            "stage": 1,
+            "rows": 1,
+            "result": "0f8f5074a170beef3a01cfe3d92270a31916b708e1f46ea35070756473cebb60"
+          },
+          {
+            "case": 3,
+            "stage": 1,
+            "rows": 0,
+            "result": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          },
+          {
+            "case": 4,
+            "stage": 2,
+            "rows": 2,
+            "result": "9ad4e26d404459820e1ca4aa7ff0bff6bcc745b2414292e0211ec5c6d1b06e6b"
+          },
+          {
+            "case": 5,
+            "stage": 2,
+            "rows": 2,
+            "result": "d3d93fd0afad5447bc8724156bb6276e329525a3b11007a2a3819d2e3372163d"
+          },
+          {
+            "case": 6,
+            "stage": 2,
+            "rows": 1,
+            "result": "fdedc658f730a45e79e9f6ac58d50f5b3d7d924c047b2a93cf8bb2ebb35cafb2"
+          },
+          {
+            "case": 7,
+            "stage": 2,
+            "rows": 0,
+            "result": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+          }
+        ]
+      }
+    }
+  ],
+  "handoff": {
+    "sha256": "b059d77f9fa67ea18cbbeadadd81275bc28985e4c362ea9e668ac0ab490c8c5b",
+    "state": "succeeded",
+    "automatic": true,
+    "reason": "IMPLEMENTATION_CHECKPOINT",
+    "receiverInputMatchesSource": true
+  },
+  "resultRefSha256": "b912d0915757cb471bc9d47fdf655ef2f505e8130ec721d0d5fcedae26bc7862",
+  "independent": {
+    "verifier": "sqlite-select.v1",
+    "passed": 16,
+    "cases": [
+      {
+        "case": 1,
+        "stage": 2,
+        "rows": 1,
+        "result": "6f5da5f0ac3daaeaf13012aea3318a24321013fcb83b780bab214758dbcc9b08"
+      },
+      {
+        "case": 2,
+        "stage": 2,
+        "rows": 2,
+        "result": "245291bc1e7484c216f25628ef6deb41b975839a4bc51855a8fde194ba2d8e65"
+      },
+      {
+        "case": 3,
+        "stage": 2,
+        "rows": 3,
+        "result": "1e45155ab487a8870b66ea97dbd3b8b9264de088d593a020c0bb35b59711edbc"
+      },
+      {
+        "case": 4,
+        "stage": 2,
+        "rows": 3,
+        "result": "ec0c981b49a3056fb7f426606991c718547da97e977b318706ba493918ead519"
+      },
+      {
+        "case": 5,
+        "stage": 2,
+        "rows": 3,
+        "result": "f9d214123054387fb7ffcc74227873d08090ce4feae2dc7c0672071444354fdb"
+      },
+      {
+        "case": 6,
+        "stage": 2,
+        "rows": 3,
+        "result": "0a498a51162a3a1c121e63655492ff37441c8a9347e0b0ecfebf8845dd77eb2e"
+      },
+      {
+        "case": 7,
+        "stage": 2,
+        "rows": 3,
+        "result": "1699d3dcbe69b70e28ae7a0e57228cf87170dc378767ff4197a41eb9cf4e71e7"
+      },
+      {
+        "case": 8,
+        "stage": 2,
+        "rows": 3,
+        "result": "b675e6bfdb6062d64ce3b7472a321ca4e19433e3d293e4f5fa7ac53603ee8a61"
+      },
+      {
+        "case": 9,
+        "stage": 2,
+        "rows": 3,
+        "result": "2c1b89d06eb06e12e98c431fa506a35f15cf72b7dca496b6257ab32a3d943962"
+      },
+      {
+        "case": 10,
+        "stage": 2,
+        "rows": 3,
+        "result": "b698fe0938af5c6469fe69d5bc16c3d1d789caaa9de8f4da36c59f18662170e4"
+      },
+      {
+        "case": 11,
+        "stage": 2,
+        "rows": 3,
+        "result": "50f13dcba92d731c9dcf6359c6a8b1e0ec69a87c4b9350d1cb25de091fb8f803"
+      },
+      {
+        "case": 12,
+        "stage": 2,
+        "rows": 3,
+        "result": "c8d9f2addac371af44eae364b975f805d5c6da2a9e785162da7da3d6923715c8"
+      },
+      {
+        "case": 13,
+        "stage": 2,
+        "rows": 3,
+        "result": "191595d2b8005644f3261f3757ff7e114789ea498abc296033acbe00a6cd0b34"
+      },
+      {
+        "case": 14,
+        "stage": 2,
+        "rows": 3,
+        "result": "da60de41538763f6580fa7019204e2424018e2de431c7edfae1d886019429f53"
+      },
+      {
+        "case": 15,
+        "stage": 2,
+        "rows": 3,
+        "result": "1d51d16e0b013f38f367909ccecce7ffa16cb2b7aaae31353afb14de7fb27ea7"
+      },
+      {
+        "case": 16,
+        "stage": 2,
+        "rows": 3,
+        "result": "48644e056e67f323fb2a4526924e2ef2485af37143502969f26ef4269e18085f"
+      }
+    ]
+  }
+}

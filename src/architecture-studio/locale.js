@@ -1,6 +1,12 @@
 "use strict";
 // Additional strings for the connected window. The prototype owns the shared vocabulary.
 for (const [id, [en, zh]] of Object.entries({
+  proposePatch:["Allow reviewed SQL replacements via the host","允许宿主核验后写入 SQL 提案"],
+  implement:["Build SQL in two stages","两阶段制作 SQL"], initialEdit:["First implementation","首轮制作要求"],
+  continueEdit:["Successor changes","接替者修改要求"], editLog:["Write and verification receipt","写入与复验回执"],
+  editHelp:["Use a clean Git project. Both programmable roles must allow proposals for this file. Commit a matching .sql.cases.json test file first. Only the SQL file can be replaced by the host. Its content goes to both models. Gemini CLI has no enforced read-only sandbox. The host runs both test stages locally.","使用干净的 Git 项目。两个可编程角色都要允许为此文件提交提案。先提交配套的 .sql.cases.json 验收文件。宿主只替换选定文件，向两个模型发送文件内容并在本地测试。Gemini CLI 无强制只读保证。"],
+  grantWrite:["Authorize two verified replacements and subscription turns for the listed roles","授权下列角色使用订阅回合，并允许宿主核验后分两次替换所选文件"],
+  testsPassed:["Local tests passed","本地测试通过"], handoffNeeded:["First version saved · waiting for successor","初版已落盘 · 等待接替者"],
   transfer: ["Handoff","任务交接"], successor:["Successor","接替者"], reasonH:["Reason","交接原因"], remainingH:["Remaining work","剩余工作"],
   policyH:["Handoff strategy","交接策略"], packetH:["Handoff package & evidence","交接包与证据"], cancelH:["Cancel handoff","取消交接"],
   waitH:["Wait for original","等待原执行者"], auditH:["Independently review a completed task","完成后交由其他角色独立复核"],

@@ -69,7 +69,7 @@ function pack(run, h, files, resources) {
     state:t.state, reason:h.reason, interruption:t.waitReason || t.failure || run.failure,
     completed:run.graph.tasks.filter(x => x.state === "completed").map(x => ({task:x.id,refs:x.outputRefs})),
     remaining:h.remaining, action:h.audit ? "independent-review" : "continue",
-    facts:{files,tools,attempts:[...(t.previousAttempts || []),durable.attempt(t)].filter(Boolean).map(p =>
+    facts:{files,tools,...(t.write ? {write:t.write,anchor:run.durable.delivery.anchor}:{}),attempts:[...(t.previousAttempts || []),durable.attempt(t)].filter(Boolean).map(p =>
       ({id:p.requestId,stage:p.receipt?.stage,reason:p.preflightFailure || p.receipt?.reason,turn:p.receipt?.turnId})),
       verifiedRefs:entries.filter(e => e.verification === "verified").map(e => e.id)},
     reports:entries.map(e => ({id:e.id,origin:e.authorId,claim:e.claim,verification:e.verification,
@@ -109,7 +109,7 @@ function choose({run,h,p,row,scheduler,decisionContext,spent}) {
   const source = find(inventory,h.source.role), task = durable.owner(run);
   const sequence = h.requested ? [h.requested] : policy.successors || [];
   const requiredFiles = task.native?.paths || run.durable.files || [];
-  const writing = !h.audit && !task.native && !source.readOnly;
+  const writing = !!task.edit || !h.audit && !task.native && !source.readOnly;
   const reasons = [];
   function exclude(r) {
     if (r.issue) return r.issue;
@@ -117,6 +117,7 @@ function choose({run,h,p,row,scheduler,decisionContext,spent}) {
     if (r.driver !== "api" && !r.model) return "MODEL_REQUIRED";
     if (run.agents.some(a => a.binding.key === r.id)) return "ALREADY_ASSIGNED";
     if (!r.pin || r.pin !== row.pins[r.id] || (!h.requested && policy.pins?.[r.id] !== r.pin)) return "PROFILE_CHANGED";
+    if (task.edit && (r.driver!=="programmable" || !run.durable.delivery.candidates.includes(r.id))) return "WRITE_SCOPE";
     if (r.billing === "api") {
       if (!policy.paidFallback || policy.pins?.[r.id] !== r.pin) return "PAID_NOT_AUTHORIZED";
       if (run.usage.modelCalls >= policy.apiCalls || policy.totalCalls != null && spent >= policy.totalCalls) return "PROJECT_BUDGET";
@@ -126,7 +127,7 @@ function choose({run,h,p,row,scheduler,decisionContext,spent}) {
       if (r.contextWindow && r.contextWindow < 4096) return "CONTEXT_LIMIT";
     }
     if (requiredFiles.some(file=>!r.files.includes(file)) || (r.driver !== "api" && !requiredFiles.length)) return "FILE_SCOPE";
-    if (writing && (r.driver !== "api" || r.readOnly || source.tools.some(x=>!r.tools.includes(x)))) return "WRITE_SCOPE";
+    if (writing && !task.edit && (r.driver !== "api" || r.readOnly || source.tools.some(x=>!r.tools.includes(x)))) return "WRITE_SCOPE";
     if (!writing && !r.readOnly && !(r.provider==="antigravity" && (!source.readOnly || run.durable.restricted) && task.native)) return "READ_ONLY_REQUIRED";
     if (writing && run.graph.tasks.some(t=>t.harness?.toolExecutions.some(e=>e.receiptCommitted && !["read-only","idempotent"].includes(e.sideEffect)))) return "SIDE_EFFECT_REVIEW";
     if (pools.get(r.pool)?.reason) return pools.get(r.pool).reason;

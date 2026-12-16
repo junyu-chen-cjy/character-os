@@ -13,6 +13,7 @@ const { fail, find, TERMINAL } = require("./domain");
 const { createResourceScheduler } = require("./resource-scheduler");
 
 const protocol = require("./handoff");
+const edits = require("./workspace-edit");
 const { createTakeover } = require("./takeover");
 const durable = require("./durable-execution");
 const space = "studio:v1";
@@ -97,6 +98,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     programmableHost: {
       adapters,
       check:(r,t)=>takeover.check(r,t),
+      commitEdit:(id,taskId)=>writer.commit(id,taskId),
       authorize(target) {
         const approval = approvals.get(target.id);
         if (!approval || approval.action !== target.action || approval.taskId !== target.taskId ||
@@ -130,7 +132,8 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     tools: (p, r) => toolAccess(p, r).tools });
 
   const takeover = createTakeover({store,project,runtime,scheduler,busy,compile,execute,
-    decisionContext:scheduling.decisionContext,checkpoint:scheduling.handoffCheckpoint});
+    writePolicies:[policy,providerPolicy],decisionContext:scheduling.decisionContext,checkpoint:scheduling.handoffCheckpoint});
+  const writer = edits.createWriter({store,check:takeover.check,checkpoint:scheduling.writeCheckpoint});
   const nativeReview = require("./native-review").createNativeReview({runtime,store,check:takeover.check,adapter:adapters?.codex});
   queueMicrotask(scheduler.tick);
 
@@ -138,6 +141,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     const driver = one(input.driver ?? "api", ["api","native","programmable"]);
     return { id: key(id), name: safe(input.name.trim(), 90), layer: one(input.layer ?? "L2", ["L1","L2","L3"]),
       driver, provider: driver === "api" ? "configured-api" : one(input.provider ?? "codex", ["codex","antigravity"]),
+      ...(driver==="programmable" && input.proposePatch===true ? {proposePatch:true} : {}),
       responsibility: input.responsibility ? safe(input.responsibility, 300) : "",
       profileId: driver === "api" && input.profileId ? safe(input.profileId) : null,
       model: input.model ? safe(input.model) : null, effort: input.effort ? key(input.effort) : null,
@@ -261,7 +265,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       p.roles.some(old => old.id === r.id) ? r : { ...r, id: "new" }) }), next };
   }
   function publish(p, id, expected) {
-    const { files, origins, ...role } = find(p.roles, id);
+    const { files, origins, proposePatch, ...role } = find(p.roles, id);
     // Reconstruct exclusively from the configuration schema. Never serialize an instance or project.
     const value = normalize(role, id);
     return store.save(space, "library", id, integer(expected, 1e9), { ...value, version: expected + 1 });
@@ -284,6 +288,8 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       blueprints: p ? store.list(p.id, "blueprint") : [], library: library(), profiles: profiles(), capabilities: capabilities(), project: visibleProject(p),
       effective: p ? Object.fromEntries(p.roles.map(r => [r.id, toolAccess(p, r).tools])) : {},
       scheduling: p ? scheduler.describe(p) : null,
+      writes: active ? store.get(active).graph.tasks.filter(t=>t.edit).map(t=>({taskId:t.id,stage:t.edit.stage,
+        failure:t.failure,receipt:t.write,session:t.native.sessionId,turn:t.native.turnId})) : [],
       handoffs: active ? store.get(active).handoffs || [] : [],
       execution: active ? durable.summary(store.get(active),busy.has(active)) : null,
       history, run, revision: rev ? visibleProject(project(p.id, Number(rev))) : null, error: errors.get(active),
@@ -321,7 +327,9 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     }
     const selected = find(p.roles, input.role);
     const direct = input.type === "integrity";
-    const program = ["guidance","review"].includes(input.type);
+    const program = ["guidance","review","implement"].includes(input.type);
+    if (input.type==="implement") edits.checkPolicies(input.file,[policy,providerPolicy]);
+    const delivery = input.type==="implement" ? edits.authorize(p,input) : null;
     if (p.mode === "automatic") fail("AUTOMATIC_NOT_CONNECTED");
     if (direct && !toolAccess(p, selected).tools.includes(input.tool)) fail("PERMISSION_SCOPE");
     if (direct && input.tool === "file_digest" && (!p.root || !selected.files.includes(input.file))) fail("FILE_SCOPE");
@@ -334,14 +342,14 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     if (direct) return dispatch(p, input);
     const file = program ? input.file : input.handoffFile;
     if (file && (!p.root || !selected.files.includes(file))) fail("FILE_SCOPE");
-    return scheduler.submit(p, { role: selected.id, type: input.type, goal: safe(input.goal, 600),
+    return scheduler.submit(p, { ...(delivery?{delivery}:{}),role: selected.id, type: input.type, goal: safe(input.goal, 600),
       criteria:list(input.criteria || [],v=>safe(v,240),4), restricted:input.restricted === true,
       ensemble: roles.length > 1, ...(file ? {file} : {}) });
   }
   function dispatch(p, input, decision) {
     if (p.root && fs.realpathSync(p.root) !== p.root) fail("PROJECT_ROOT_CHANGED");
     const selected = find(p.roles, input.role);
-    const program = ["guidance","review"].includes(input.type), direct = input.type === "integrity";
+    const program = ["guidance","review","implement"].includes(input.type), direct = input.type === "integrity";
     // Borrow only a model binding. Keep the original actor, instructions, grants,
     // read-only restrictions, project, tool policy and exact paths.
     const source = decision ? find(p.roles, decision.selected[0].id) : selected;
@@ -372,6 +380,16 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       run.durable = { version:1, ticket:scheduler.current(p.id).id, restricted:input.restricted,
         takeover:!!p.resources?.successors?.length && p.resources.takeover!=="off",
         files:input.file ? [input.file] : [] };
+      if (input.delivery) {
+        const t=run.graph.tasks[0];
+        run.durable.delivery=input.delivery;
+        t.snapshot=input.delivery.snapshot;
+        t.edit={stage:1,baseHash:t.snapshot.files[0].hash};
+        t.input=JSON.stringify(protocol.excerpts(p.root,t.snapshot));
+        t.assignment.instruction=t.input;
+        t.assignment.dispatchScope.hostWrite=input.file;
+        emit("workspace.authorized",Date.now(),{taskId:t.id,file:input.file,baseHash:t.edit.baseHash,anchor:input.delivery.anchor});
+      }
       if (input.type==="review") run.graph.tasks[0].review = true;
       emit("resource.selected", Date.now(), {
         role: selected.id, selected: decision.selected, reason: decision.reason, concurrency: decision.concurrency });
@@ -394,7 +412,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
           emit("execution.evidence",Date.now(),{taskId,snapshot});
         });
       }
-      if (t.handoffId) {
+      if (t.handoffId || t.edit) {
         takeover.check(r,t);
         if (r.durable.frozenAt != null) store.transact(id,(run,emit)=>{
           durable.thaw(run,Date.now());
@@ -437,7 +455,8 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     launch(id, async () => {
       if (native) {
         approvals.set(id,{action:"dispatch",taskId:native.id,restoreGuidance:!!native.program?.guidance && !native.program.submittedAt});
-        await runtime.programmable.resume(id,native.id);
+        if (native.edit && native.program?.receipt?.stage==="completed") await runtime.programmable.recover(id,native.id);
+        else await runtime.programmable.resume(id,native.id);
       } else {
         await runtime.recoverHarness(id);
       }
@@ -518,7 +537,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     runtime.checkpointControl(id,q.action,target);
     if (native && durable.unresolved(native)) {
       const session = run.nativeSessions.find(s => s.id === native.native.bindingId);
-      if (native.program && busy.has(id) && native.native.stage === "started" && native.native.turnId &&
+      if (native.program && native.native.client==="codex" && busy.has(id) && native.native.stage === "started" && native.native.turnId &&
           !native.program.interventions?.some(i => i.action === "interrupt" && !i.rejected)) {
         return command("interrupt",{id:p.id,version:p.version,runId:id,agentId:native.agentId,
           sessionId:session.sessionId,turnId:native.native.turnId});
@@ -595,6 +614,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       return durableControl(p,id,{action:"resume"});
     }
     if (op === "send" || op === "interrupt") {
+      if (op==="send" && checkpoint.durable?.delivery) fail("WRITE_SCOPE");
       if (op === "send" && (checkpoint.durable?.pause || checkpoint.durable?.cancel)) fail("CONTROL_UNAVAILABLE");
       const instance = find(run.instances, q.agentId);
       const session = run.nativeSessions.find(s => s.agentId === instance.id && s.sessionId && !s.releasedAt);

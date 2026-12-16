@@ -161,7 +161,7 @@
         const profile = data.profiles.find(item => item.profileId === profileId);
         return preview({ action:"role",value:{ id:r.id, name:f.get("name"), responsibility:f.get("responsibility"),
           layer:f.get("layer"),driver,provider,profileId,model:profile?.model || f.get("model"), effort:f.get("effort"),
-          inherit:f.has("inherit"), readOnly:driver==="api" ? f.has("strict") : provider==="codex" && !!f.get("model"),
+          proposePatch:f.has("proposePatch"),inherit:f.has("inherit"), readOnly:driver==="api" ? f.has("strict") : provider==="codex" && !!f.get("model"),
           allow:f.getAll("allow"), deny:f.getAll("deny"), skills:f.has("skill") ? ["integrity_review"] : [],
           groups:f.has("group") ? ["integrity"] : [],toolBudget:Number(f.get("budget") || 0),
           files:f.get("files").trim().split(/\r?\n/).filter(Boolean) } });
@@ -176,7 +176,8 @@
       $("policy").innerHTML = api ? row(controls("allow",r.allow),controls("deny",r.deny)) +
         check("inherit",t("inherit"),r.inherit ?? true)+check("strict",t("strict"),r.readOnly ?? true)+check("group",t("group"),r.groups?.length)+check("skill",t("skill"),r.skills?.length)+
         field("budget","budget",r.toolBudget ?? 6,'type="number" min="0" max="100" required')+note(t("noNetwork"))
-        : note(t("advisory"))+note(t("constraints"));
+        : note(t("advisory"))+note(t("constraints"))+(kind==="programmable" ?
+          check("proposePatch",t("proposePatch"),r.proposePatch)+field("budget","budget",r.toolBudget ?? 1,'type="number" min="0" max="100" required'):"");
       if (!api) return;
       const effort = () => {
         const item = data.profiles.find(m => m.profileId === form.profile.value);
@@ -193,7 +194,14 @@
     const r = chosen(), direct = kind === "integrity";
     const files = r.files.map(k => [k,k]);
     let body = note(r.name+" · v"+p.version+" · "+(p.root || p.name));
-    if (direct) {
+    if (kind==="implement") {
+      const targets=(p.resources?.successors || []).map(id=>p.roles.find(v=>v.id===id)).filter(v=>v && v.id!==r.id);
+      body+=note(t("editHelp"))+select("file","file",files.filter(([f])=>f.endsWith(".sql")))+
+        field("goal","task","","required maxlength=600")+field("initial","initialEdit","","required maxlength=300")+
+        field("remaining","continueEdit","","required maxlength=300")+field("criterion","criteriaH","","required maxlength=240")+
+        note([r,...targets].map(v=>v.name+" · "+v.provider+" / "+v.model).join(" → "))+
+        check("allowWrite",t("grantWrite"),false);
+    } else if (direct) {
       body += select("tool","tb.tools",data.effective[r.id].filter(k => ["text_digest","file_digest"].includes(k)).map(k => [k,k])) +
         field("text","text","","maxlength=1800") + (files.length ? select("file","file",files) : "");
     } else {
@@ -206,7 +214,7 @@
       else body += (files.length && p.root ? select("handoffFile","file",[["","—"],...files])+note(t("fileH")):"") + note(t("api")) + (p.roles.length>1 ? check("ensemble",t("ensemble"),false) : "");
     }
     modal(t("run"),body,async f => {
-      const started = await call("start",{type:kind,role:r.id,confirm:true,...Object.fromEntries(f),criteria:[f.get("criterion")].filter(Boolean),restricted:f.has("restricted"),ensemble:f.has("ensemble")});
+      const started = await call("start",{type:kind,role:r.id,confirm:true,...Object.fromEntries(f),allowWrite:f.has("allowWrite"),criteria:[f.get("criterion")].filter(Boolean),restricted:f.has("restricted"),ensemble:f.has("ensemble")});
       sheet.close();
       Object.assign(state,{tab:"live",runId:null,dock:"dock.comms",open:true});
       await refresh();
@@ -347,6 +355,11 @@
           b("start",program?(r.driver==="programmable" && r.provider==="codex"?"Codex":t("verifyH")):api?"API":t("unavailable"),api?"api":r.driver==="programmable" && r.provider==="codex"?"guidance":"review","btn primary","play",
             ready && (program || (api && data.profiles.length)) ? "" : "disabled"))+
         note(p.mode==="automatic"?t("auto"):api?t("hTools"):t("constraints"));
+      if (program && r.proposePatch && r.files.some(file=>file.endsWith(".sql"))) {
+        const configured=p.resources?.takeover && p.resources.takeover!=="off" && p.resources.successors.some(id=>id!==r.id);
+        actions+=row(b("start",t("implement"),"implement","btn","play",ready && configured?"":"disabled"),
+          configured?"":b("resources",t("resources")));
+      }
       if (!api) actions+=note(t("advisory"));
       if (!api && r.driver==="programmable" && r.provider==="codex" && !program) actions+=note(t("scopeHint"));
     } else if (actor) {
@@ -367,7 +380,7 @@
         if (session.provider==="codex" && !readOnly()) actions+=b("location",t("sessionH"),session.sessionId);
         actions+=note(t("session")+" · "+session.sessionId);
         const canSend = data.waiting?.agentId===actor.id || (task.nativeStage==="started" && task.program && !task.program.providerTerminal);
-        if (canSend && !readOnly() && data.busy && !execution?.stopping && !execution?.cancelled) actions+=`<textarea id="guide" data-target="${r.id}" rows="3" maxlength="600" placeholder="${t("waiting")}"></textarea>`+
+        if (!data.writes?.length && canSend && !readOnly() && data.busy && !execution?.stopping && !execution?.cancelled) actions+=`<textarea id="guide" data-target="${r.id}" rows="3" maxlength="600" placeholder="${t("waiting")}"></textarea>`+
           row(b("send",t("send"),"","btn primary"),b("interrupt",t("interrupt")));
         actions+=details(t("receipt"),session);
       }
@@ -422,17 +435,25 @@
           body=note(date(h.at)+" · "+name(h.source.role)+" → "+name(h.target?.role || h.requested)+" · "+t("h."+h.state)+" · "+(h.error || h.reason))+
             note(t("remainingH")+" · "+h.remaining)+(h.basis?.reasons || []).filter(x=>x.reason).map(x=>note(name(x.role)+" · "+x.reason)).join("")+details(t("packetH"),h)+body;
         }
+        const writing=!!data.writes?.length;
+        const between=writing && data.writes.length===1 && data.writes[0].receipt?.state==="verified" && run.state==="running";
+        for (const w of data.writes || []) {
+          const count=w.receipt?.verification?.passed;
+          body=note(t("editLog")+" · "+w.stage+" · "+(w.failure || (count ? t("testsPassed")+" "+count : t("pending"))))+
+            details(w.receipt?.file || t("details"),w)+body;
+        }
+        if (between) body=note(t("handoffNeeded"))+body;
         controls=help("hResume");
         if (!readOnly() && moving && !last.target) {
-          controls+=b("cancelH",t("cancelH"),last.id)+b("waitH",t("waitH"),last.id);
-        } else if (!readOnly() && !moving && !e.paused && !e.cancelled && data.revision.version===p.version &&
+          controls+=b("cancelH",t("cancelH"),last.id)+(writing?"":b("waitH",t("waitH"),last.id));
+        } else if ((!writing || between) && !readOnly() && !moving && !e.paused && !e.cancelled && data.revision.version===p.version &&
           run.instances.length<4 && run.tasks.length===(data.handoffs || []).filter(h=>h.target).length+1 &&
           data.scheduling.resources.some(r=>!r.issue && !instance(r.id))) controls+=b("handoff",t("transfer"));
         if (!readOnly() && (!["cancelled","completed","timed-out","failed","budget-exhausted"].includes(run.state) || e.retryable)) {
           if (e.pending && !data.busy) controls+=b("recover",t("reconcile"));
           const manual = e.paused || e.retryable || e.exit || e.uncertain || ["network-interrupted","external-stopped"].includes(e.state);
-          if (!e.cancelled && !e.pending && manual && !data.busy) controls+=b("control",t("resume"),"resume");
-          else if (!manual && !e.stopping && !e.cancelled && !data.waiting) controls+=b("control",t("pause"),"pause");
+          if (!between && !e.cancelled && !e.pending && manual && !data.busy) controls+=b("control",t("resume"),"resume");
+          else if (!between && !manual && !e.stopping && !e.cancelled && !data.waiting) controls+=b("control",t("pause"),"pause");
           if (!e.cancelled && !e.retryable) controls+=b("control",t("cancel"),"cancel");
         }
       } else if (!readOnly() && !run.nativeSessions.length && ["running","paused"].includes(run.state)) {

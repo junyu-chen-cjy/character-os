@@ -67,6 +67,7 @@ function policyFor(value, resources) {
 function compatible(primary, candidate, policy, request) {
   if (candidate.issue) return candidate.issue;
   if (candidate.id === primary.id) return null;
+  if (request.type==="implement") return "WRITE_SCOPE";
   if (!policy.alternatives.includes(candidate.id) || policy.pins?.[candidate.id] !== candidate.pin) return "NOT_AUTHORIZED";
   if (candidate.driver !== primary.driver || (primary.driver !== "api" && candidate.provider !== primary.provider)) return "ADAPTER_SCOPE";
   if (candidate.billing === "api" && !policy.paidFallback) return "PAID_NOT_AUTHORIZED";
@@ -197,7 +198,7 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
       const other=project(row.project,row.version);
       if (!overlaps(other.root)) return false;
       const role=other.roles.find(r=>r.id===row.role);
-      return writing || !role || (role.driver==="api" && !role.readOnly);
+      return writing || row.scope?.type==="implement" || !role || (role.driver==="api" && !role.readOnly);
     });
   }
 
@@ -232,7 +233,7 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
       return current(p.id);
     }
     const decision = assess(p, row, supply);
-    const writing = p.roles.some(r=>(r.id===row.role || row.request.ensemble) && r.driver==="api" && !r.readOnly);
+    const writing = row.scope?.type==="implement" || p.roles.some(r=>(r.id===row.role || row.request.ensemble) && r.driver==="api" && !r.readOnly);
     if (workspaceBusy(p,writing)) {
       if (row.reason==="WORKSPACE_BUSY") return row;
       return update(row,{reason:"WORKSPACE_BUSY",decision:{...decision,reason:"WORKSPACE_BUSY",selected:[],reservations:{}}});
@@ -361,7 +362,8 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
     const reason = receipt?.resourceCode || (preflight ? "QUOTA_UNAVAILABLE" : resourceFault({ code: task.program?.preflightFailure }));
     const notice = reason ? { reason, pool: row.decision.pool, at: now() } : row.interruption;
     if (reason && !row.interruption) fault(row.decision.pool, reason);
-    const unknown = durable.unresolved(task);
+    const unknown = durable.unresolved(task) || (task.edit && task.state==="awaiting-native" &&
+      receipt?.stage==="completed" && !run.durable.pause && !run.durable.cancel);
     const rejected = notice?.rejected && run.state === "failed" && run.graph.tasks.length === 1 &&
       run.usage.modelCalls === 1 && !run.usage.knownTokens && !run.toolCount &&
       ["QUOTA_EXHAUSTED","RATE_LIMITED"].includes(notice.reason);
@@ -401,7 +403,7 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
       const r = list.find(r => r.id === item.id);
       if (!r?.pin || row.pins[item.id] !== r.pin || r.issue) fail("PROFILE_CHANGED");
     }
-    if (workspaceBusy(p,list.some(r=>(r.id===row.role || row.scope?.ensemble) && r.driver==="api" && !r.readOnly))) fail("WORKSPACE_BUSY");
+    if (workspaceBusy(p,row.scope?.type==="implement" || list.some(r=>(r.id===row.role || row.scope?.ensemble) && r.driver==="api" && !r.readOnly))) fail("WORKSPACE_BUSY");
     const pinned = project(p.id, row.version);
     if (digest(pinned.resources || defaults) !== digest(p.resources || defaults)) fail("REVIEW_REQUIRED");
     const policy = p.resources || defaults;

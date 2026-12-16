@@ -231,6 +231,16 @@ async function check() {
       await delay(250);
       assert.ok(await js(wc,'document.body.innerText.includes("已取消")'));
       assert.equal(fixtureCalls,2);
+      await js(wc,'document.querySelector("[data-action=tab][data-arg=planned]").click()');
+      await delay(180);
+      assert.ok(await js(wc,`(()=>{
+        document.querySelector("[data-action=add]").click();
+        const form=document.querySelector("dialog form");
+        form.elements.driver.value="programmable";
+        form.elements.driver.dispatchEvent(new Event("change"));
+        return form.elements.proposePatch.checked===false && form.innerText.includes("允许宿主核验后写入 SQL 提案");
+      })()`));
+      await js(wc,'document.querySelector("dialog[open]").close()');
     }
     if (id === "chat") assert.equal(await js(wc, 'getComputedStyle(document.querySelector(".sidebar-footer")).display'), "none");
     if (id === "chat") await js(wc, `{

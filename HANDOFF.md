@@ -1,5 +1,14 @@
 # Character OS · 开发交接
 
+## Phase 9.4 · 工程写入接续
+
+2026-12-16，基于 `93f32be8`，分支 `feature/character-mas-runtime-v1`。见[操作与限制](docs/project/mas-runtime-phase-9-4.md#两阶段工程写入)、[真实回执](docs/project/mas-phase-9-4-write/trace.json)和[交付 SQL](docs/project/mas-phase-9-4-write/revenue.sql)。
+
+- Architecture 中两个可编程角色授权同一 SQL 路径，设置接替顺序，按运行明确授权两次替换。宿主比对 Git 基线、测试清单和文件摘要，写前验证、写后回读。初版通过才自动申请交接，续改通过全部回归才发布最终证据。工作台可查看两次写入及验收记录。
+- 隔离项目中 Antigravity 和 Codex 两个全新后台会话各用一轮订阅。前者完成客户销售额聚合，后者从实际初版继续处理退款、作废与负数。真实宿主写入 2 次，初版通过 3 例，最终 7 例含原有回归，另有 16 组独立输入通过。没有付费 API 或额外积分。离线复核用 `node scripts/verify-write-handoff.cjs --replay`。
+- 113 项定向测试通过，含 21 项新增受控用例。四个中断点恢复没有重复派发。隔离 Electron 验证授权默认关闭。正式 Mac App 已用原本地证书签名部署，4 个 Helper 通过验签，安装包 11 个变更源码与工作区一致，服务 HTTP 200，模型配置摘要未变。
+- 仅开放单文件、单表 SQLite SELECT。模型提交提案，宿主落盘。外部进程不受本地租约强制约束，Gemini CLI 无强制只读保证。后续扩大写入类型前先提供对应的独立验收与冲突恢复测试。未开启 Phase 9.5。
+
 ## Phase 9.4 · 跨执行者交接
 
 2026-12-16，从 `838193f4` 接续，分支 `feature/character-mas-runtime-v1`。见[交接协议与验收](docs/project/mas-runtime-phase-9-4.md)、[真实回执](docs/project/mas-phase-9-4.trace.json)和[源码学习地图](docs/learning/README.md)。

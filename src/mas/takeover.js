@@ -17,10 +17,10 @@ const uncertain = r => r.graph.tasks.some(t=> durable.unresolved(t) || durable.u
   t.state === "running" || t.failure === "UNCERTAIN_ATTEMPT" || t.native?.stage === "unconfirmed");
 const automatic = p => p.resources?.successors?.length && p.resources.takeover && p.resources.takeover!=="off";
 
-function createTakeover({store,runtime,project,scheduler,compile,busy,execute,decisionContext,checkpoint}) {
+function createTakeover({store,runtime,project,scheduler,compile,busy,execute,writePolicies=[],decisionContext,checkpoint}) {
   const jobs = new Map();
   let closing = false;
-  function check(run,task) {
+  function check(run,task,{reconcile=false}={}) {
     const [id,version] = run.caseId.split(":"), p = project(id), row = scheduler.current(id);
     if (p.version !== Number(version)) fail("AUTHORIZATION_CHANGED");
     if (row?.id !== run.durable.ticket || row.runId !== run.id ||
@@ -29,6 +29,24 @@ function createTakeover({store,runtime,project,scheduler,compile,busy,execute,de
       const h = run.handoffs.find(x=>x.id===task.handoffId);
       if (h?.id !== task.handoffId || row.handoff !== h.id || h.target.task !== task.id) fail("STALE_HANDOFF");
       protocol.verify(h.packet,run,h);
+    }
+    if (task.edit) {
+      const plan=run.durable.delivery;
+      const role=find(p.roles,task.assignment.specId);
+      if (!plan || !role.proposePatch || !role.files.includes(plan.file) || role.driver!=="programmable" ||
+          !row.scope || row.scope.type!=="implement" || row.scope.file!==plan.file ||
+          task.native.paths.length!==1 || task.native.paths[0]!==plan.file || row.role!==role.id ||
+          (task.edit.stage===1 ? plan.source!==role.id : !plan.candidates.includes(role.id))) fail("WRITE_SCOPE");
+      require("./workspace-edit").checkPolicies(plan.file,writePolicies);
+      if (scheduler.workspaceBusy(p,true)) fail("WORKSPACE_BUSY");
+      if (reconcile) return;
+      const edits=require("./workspace-edit");
+      const inspected=edits.inspect(p.root,plan.file);
+      if (digest(inspected.anchor)!==digest(plan.anchor)) fail("WORKSPACE_SCOPE_CHANGED");
+      if (!task.write) {
+        edits.guard(run,task,inspected);
+        if ((run.toolCount||0)>=p.toolBudget || (find(run.agents,task.agentId).toolCount||0)>=role.toolBudget) fail("TOOL_BUDGET");
+      }
     }
     if (task.snapshot) protocol.excerpts(p.root,task.snapshot);
   }
@@ -57,10 +75,12 @@ function createTakeover({store,runtime,project,scheduler,compile,busy,execute,de
           r.handoffs?.length >= 12 || r.graph.tasks.some(x=>x!==t && durable.unfinished(x))) fail("STALE_HANDOFF");
       if (!q.role && (!p.resources?.successors?.length || automaticRequest && !automatic(p))) fail("NOT_AUTHORIZED");
       if (q.role) find(p.roles,key(q.role));
-      const at = Date.now(), audit = t.state === "completed";
+      if (t.edit && (t.edit.stage!==1 || t.write?.state!=="verified" || t.state!=="completed" ||
+          q.role && !r.durable.delivery.candidates.includes(q.role))) fail("WRITE_SCOPE");
+      const at = Date.now(), audit = !t.edit && t.state === "completed";
       const ticket = {id:randomUUID(),requestId,source:protocol.identity(r,t),at,auto:automaticRequest,
         requested:q.role || null, reason:safe(q.reason,160), audit,
-        remaining:safe(q.remaining || (audit ? "Independently check the completed result against the original objective and criteria." :
+        remaining:safe(r.durable.delivery?.remaining || q.remaining || (audit ? "Independently check the completed result against the original objective and criteria." :
           "Continue unfinished work under the original acceptance criteria."),300),
         state:"requested",history:[{state:"requested",at}]};
       (r.handoffs ??= []).push(ticket);
@@ -92,6 +112,11 @@ function createTakeover({store,runtime,project,scheduler,compile,busy,execute,de
     }
     if (!automatic(p) || r.handoffs?.length>=12 || row.version!==p.version || busy.has(id) || r.agents.length>=4 ||
         paused(r,t) || stopped(r,t) || uncertain(r) || r.handoffs?.some(x=>x.source.task===t.id)) return false;
+    if (t.edit) {
+      if (t.edit.stage!==1 || t.state!=="completed" || t.write?.state!=="verified") return false;
+      request(p,id,{requestId:"auto:"+t.id,taskId:t.id,reason:"IMPLEMENTATION_CHECKPOINT"},true);
+      return true;
+    }
     const reason = t.waitReason || t.failure;
     if (p.resources.takeover==="wait" && durable.quota.has(reason) && row.resumeRun) return false;
     const audit = t.state === "completed" && p.resources.auditAfter && !t.handoffId;
@@ -130,7 +155,7 @@ function createTakeover({store,runtime,project,scheduler,compile,busy,execute,de
       }
       if (protocol.calls(r)>=r.budget.calls || r.usage.cost>=r.budget.cost) fail("PROJECT_BUDGET");
       if (!h.packet) {
-        h = transition(id,h,"verifying",{audit:t.state==="completed"});
+        h = transition(id,h,"verifying",{audit:!t.edit && t.state==="completed"});
         await checkpoint?.(h.state,id);
         if (closing) return;
         const data = await protocol.evidence(p.root,files);
@@ -146,7 +171,10 @@ function createTakeover({store,runtime,project,scheduler,compile,busy,execute,de
       const current = await protocol.evidence(p.root,files);
       if (closing) return;
       if (digest(current)!==digest(h.packet.data.facts.files)) fail("EVIDENCE_CHANGED");
-      const input = protocol.brief(h.packet,protocol.excerpts(p.root,current));
+      const docs=protocol.excerpts(p.root,current);
+      const input = t.edit ? JSON.stringify({handoff:h.packet.sha256,files:docs,
+        prior:h.packet.data.reports.filter(e=>e.claim==="inference").map(e=>e.body),passed:t.write.verification.passed})
+        : protocol.brief(h.packet,docs);
       r = store.get(id);
       check(r,durable.owner(r));
       const row = scheduler.current(p.id);
@@ -173,7 +201,7 @@ function createTakeover({store,runtime,project,scheduler,compile,busy,execute,de
         check(run,durable.owner(run));
         protocol.verify(ticket.packet,run,ticket);
         const {pin,origins,files:paths,tools,...resource} = selected;
-        scheduler.update(row,{handoff:h.id,role:selected.id,scope:{role:selected.id,type:selected.driver==="api"?"api":"review",file:files[0]},
+        scheduler.update(row,{handoff:h.id,role:selected.id,scope:{role:selected.id,type:t.edit?"implement":selected.driver==="api"?"api":"review",file:files[0]},
           state:"running",resumeRun:false,interruption:null,request:null,reason:"HANDOFF",
           decision:{selected:[resource],pool:selected.pool,reservations:{[selected.provider]:1},concurrency:1,reason:"HANDOFF"}});
         return {ticket,spec,input,edges:p.edges,paths:files};

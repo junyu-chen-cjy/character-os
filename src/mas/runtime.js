@@ -490,6 +490,12 @@ function createMasRuntime({
     }
     if (run.state !== "paused" && !tasks.some(task => WAITING_TASKS.has(task.state))) {
       if (run.durable?.cancel) return finishRun(run, "cancelled", "CANCELLED", emit, at);
+      const owner = run.durable?.delivery && durable.owner(run);
+      if (owner?.edit?.stage===1 && owner.state==="completed") {
+        durable.freeze(run,at);
+        emit("workspace.awaiting-handoff",{taskId:owner.id});
+        return;
+      }
       const required = tasks.filter(task => task.required !== false && !task.supersededBy);
       const reason = required.find(task => task.state === "failed")?.failure
         ?? required.find(task => task.state === "blocked")?.failure
@@ -931,7 +937,9 @@ function createMasRuntime({
 
   function checkpointControl(id, action, scope) {
     mutate(id, (run, emit, at) => {
-      durable.control(run, emit, at, action, scope);
+      const owner=run.durable?.delivery && durable.owner(run);
+      if (owner?.edit?.stage===1 && owner.state==="completed" && action==="cancel") run.durable.cancel=true;
+      else durable.control(run, emit, at, action, scope);
       if (run.durable.cancel && !run.graph.tasks.some(t => durable.unresolved(t) || t.state === "running")) {
         finishRun(run, "cancelled", "CANCELLED", emit, at);
       } else if (action === "resume") emit("execution.recovering", { scope });
@@ -1137,6 +1145,13 @@ function createMasRuntime({
         for (const artifact of report.artifacts ?? []) {
           publish(run, task, { ...base, type: "artifact", body: JSON.stringify(artifact), artifact }, emit, at, true);
         }
+        if (task.edit && !report.rejected) {
+          const v=task.write?.verification;
+          if (task.write?.state!=="verified" || !v || digest(v)!==digest(report.verification)) fail("UNVERIFIED_WRITE");
+          const ref=publish(run,task,{...base,type:"evidence",body:JSON.stringify({
+            op:task.write.op,verifier:v.verifier,passed:v.passed,results:digest(v.cases)})},emit,at,true);
+          if (task.edit.stage===2) run.resultRef=ref;
+        }
         if (task.native.protocol) {
           if (!report.rejected && typeof report.body === "string") task.dispatch.response = architecture.redact(report.body);
           task.native.replyDigest = digest(typeof report.body === "string" ? report.body : null);
@@ -1237,6 +1252,11 @@ function createMasRuntime({
       next.assignment.criteria = [...new Set([...prior.assignment.criteria,...next.assignment.criteria])];
       next.handoffId = ticket.id;
       next.snapshot = ticket.packet.data.facts.files;
+      if (run.durable.delivery) {
+        if (prior.edit?.stage!==1 || prior.write?.state!=="verified" || spec.driver.kind!=="programmable") fail("WRITE_SCOPE");
+        next.edit={stage:2,baseHash:next.snapshot.files[0].hash};
+        next.assignment.dispatchScope.hostWrite=run.durable.delivery.file;
+      }
       prior.supersededBy = taskId;
       if (durable.unfinished(prior)) prior.state = "blocked";
       run.durable.ownerTask = taskId;
