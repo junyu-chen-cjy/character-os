@@ -6,13 +6,13 @@
   const date = at => new Date(at).toLocaleString(CO.lang === "zh" ? "zh-CN" : "en");
   const b = (action, label, arg = "", cls = "btn", icon = "", attrs = "") =>
     `<button type="button" class="${cls}" data-action="${action}" data-arg="${esc(arg)}" ${attrs}>${icon ? I(icon,15) : ""}${esc(label)}</button>`;
-  const icon = (action, label, glyph) => b(action,"","","rb",glyph,`title="${esc(label)}" aria-label="${esc(label)}"`);
+  const icon = (action, label, glyph) => b(action,"","","ib",glyph,`title="${esc(label)}" aria-label="${esc(label)}"`);
   const row = (...items) => `<div class="row">${items.join("")}</div>`;
   const note = body => `<p class="mute">${esc(body)}</p>`;
   const pre = data => `<pre>${esc(JSON.stringify(data,null,2))}</pre>`;
   const details = (title,data) => `<details><summary>${esc(title)}</summary>${pre(data)}</details>`;
   const segment = (action, values, current) => `<div class="seg">${values.map(key =>
-    b(action,t(key),key,"","",`aria-pressed="${key===current}"`)).join("")}</div>`;
+    b(action,t(action==="layout"?"cv."+key:key==="nav.library"?"tb.roles":key),key,"",({layers:"layers",free:"free",live:"play",planned:"arch",template:"template"})[key],`aria-pressed="${key===current}"`)).join("")}</div>`;
   const field = (name, label, value = "", attrs = "") =>
     `<label>${esc(t(label))}<input name="${name}" value="${esc(value)}" ${attrs}></label>`;
   const select = (name, label, choices, current) => `<label>${esc(t(label))}<select name="${name}">${choices.map(([k,v]) =>
@@ -21,8 +21,8 @@
   const help = key => b("help","?",key,"ib sm","",`title="${esc(t(key))}"`);
   const controls = (name, val) => `<div><b>${t(name)}</b>${tools().map(id => check(name,id,val?.includes(id),id)).join("")}</div>`;
   const tools = () => data.capabilities.filter(c => c.execution === "harness" && c.available).map(c => c.id);
-  const state = { view:"nav.overview", tab:"planned", layout:"lanes", selected:null, runId:null,
-    dock:"dock.comms", open:true, zoom:1, positions:new Map(), linking:null };
+  const state = { view:"nav.canvas", tab:"planned", layout:"layers", inspector:true,pane:"overview",flyout:false,rel:{comm:true,own:true,delegate:true},camera:null,mini:false,replayIndex:null, selected:null, runId:null,
+    dock:"dock.comms", open:false, positions:new Map(), linking:null };
   let data = {}, p, run, sequence = 0, drawing = false;
   let hostEnv = {
     embedded: new URLSearchParams(location.search).get("workbench") === "embedded",
@@ -58,7 +58,7 @@
   const isLive = () => state.tab === "live";
   const readOnly = () => !!state.runId || state.dock === "dock.replay";
   const plan = () => isLive() ? data.revision : p;
-  const instance = id => isLive() && run?.instances.find(a => a.binding.key === id);
+  const instance = id => isLive() && run?.instances.find(a => a.binding?.key === id);
   const roles = () => (plan()?.roles || []).filter(r => !isLive() || instance(r.id));
   const chosen = () => roles().find(r => r.id === state.selected);
   const args = extra => ({id:p?.id,version:p?.version,...extra});
@@ -108,11 +108,13 @@
       try { await submit(new FormData(event.currentTarget)); } finally { button.disabled = false; }
     });
   }
-  async function preview(change) {
+  async function preview(change,point) {
     const {version,hash,diff} = await call("preview",{change});
     modal(t("diff") + " · v" + version, note(t("pending")) + pre(diff), async () => {
       const saved = await call("apply",{change,hash});
-      state.tab = "planned"; state.linking = null;
+      Object.assign(state,{view:"nav.canvas",tab:"planned",linking:null,inspector:true,pane:"overview",flyout:false});
+      if (change.action==="language" && $("askIn")) $("askIn").value="";
+      if (point && saved.roles.length > p.roles.length) state.positions.set(keyFor(saved.roles.at(-1).id),point);
       if (saved.roles.length > p.roles.length) state.selected = saved.roles.at(-1).id;
       await refresh();
       sheet.close();
@@ -264,45 +266,100 @@
     }, "run");
   }
 
+  // Keep view state separate from the versioned project and from the pinned run.
+  let viewport, graph;
+  const initials = name => String(name).match(/[\u4e00-\u9fff]/)?.[0] ||
+    String(name).split(/\s+/).slice(0,2).map(w=>w[0]).join("").toUpperCase();
+  const av = (name,cls="") => `<span class="av ${cls}">${esc(initials(name))}</span>`;
+  const badge = d => `<span class="drv ${d}"><span class="drv-ic ${d}">${I({native:"terminal",programmable:"code",api:"plug"}[d],12)}</span>${esc(t("driver."+d))}</span>`;
+  const nav = (id,glyph,current) => b("page",t(id),id,"nav",glyph,current?'aria-current="page"':"");
+  const onCanvas = () => state.view==="nav.canvas" && !!p;
+  const liveNow = () => run && ["queued","running"].includes(run.state);
+  let display;
+  const statusText = value => display && value ? display.t(value) : value;
+  const projectDot = id => `<span class="sdot ${id===p?.id && liveNow()?"live":"planned"}"><i></i></span>`;
+  const libraryTabs = ["nav.library","tb.tools","tb.models"];
+  const labTabs = ["tb.templates","tb.experiments"];
+  const request = (key,arg,point) => handle(()=>action(key,arg,point))();
+
   function render() {
-    const cv = state.view==="nav.canvas" && !!p;
-    const draft = $("guide")?.dataset.target===state.selected ? $("guide").value : null;
-    const scroll = $("cv") && [$("cv").scrollLeft,$("cv").scrollTop];
-    $("rail").innerHTML = hostEnv.managedByWorkbench ? "" : icon("chat",t("mod.Chat"),"chat")+b("home","","","rb","arch",'aria-current="page"')+
-      '<div class="sp"></div>'+icon("tutorial",t("tutorial"),"play")+icon("theme",t("theme"),"sun")+
-      b("lang",CO.lang==="zh"?"EN":"中","","rb")+b("help","?","","rb");
-    $("side").innerHTML = `<div class="side-head"><h2>${t("nav.arch")}</h2>${b("side","","","ib","sidebar")}</div>`+
-      ["nav.overview","nav.library","tb.tools","tb.models"].map((v,i) => b("page",t(v),v,"nav",["overview","user","tools","cpu"][i],
-        v===state.view?'aria-current="page"':"")).join("")+
-      `<div class="grp"><span class="overline">${t("nav.projects")}</span>${b("new","","","ib sm","plus")}</div><div class="projects">`+
-      data.projects.map(x => b("project",x.name,x.id,"proj truncate "+(p?.id===x.id?"open":""),"arch",`title="${esc(x.name)}"`)+
-        (cv && x.id===p.id ? `<div class="proj-sub open"><div>${b("tab",t("nav.canvas"),"planned","nav","arch")}${b("tab",t("nav.runs"),"live","nav","history")}</div></div>`:"")).join("")+
-      '</div>'+b("tutorial",t("tutorial"),"","nav","play");
-    const standaloneTools = (hostEnv.managedByWorkbench && !hostEnv.embedded)
-      ? icon("theme",t("theme"),"sun") + b("lang",CO.lang==="zh"?"EN":"中","","btn sm") + b("dockback",CO.lang==="zh"?"收回主窗口":"Dock","","btn sm")
-      : "";
-    const admission = data.scheduling?.jobs[0];
-    const queueLabel = admission?.state === "waiting" ? "resWait" : admission?.state === "paused" ? "resPaused" : "resources";
-    $("toolbar").innerHTML = b("side","","","ib","sidebar") + `<b class="truncate">${esc(cv?p.name:t(state.view))}</b><span class="grow"></span>`+
-      (cv && !state.runId ? b("resources",t(queueLabel),"","btn sm") : "")+
-      (cv ? segment("tab",["template","planned","live"],state.tab)+help("hMode")+'<span class="grow"></span>'+ (readOnly() ? t("history") :
-        b("settings",t("mode."+p.mode),"","btn","template")+b("change",t("change"),"","btn","sparkle")+
-        b("add",t("tb.newRole"),"","btn primary","plus")) : help("hLayer")+b("new",t("nav.newProj"),"","btn primary","plus")) + standaloneTools;
+    const cv = onCanvas(), view = state.view;
+    display = data.scheduling ? resourceDisplay.format(data.scheduling,CO.lang) : null;
+    const saved = {};
+    for (const id of ["askIn","guide","flyQ","ibody","stream","projects"]) {
+      const el = $(id);
+      if (el && el.dataset.project === p?.id && (!el.dataset.target || el.dataset.target===state.selected && (!el.dataset.pane || el.dataset.pane===state.pane)))
+        saved[id] = {value:el.value,top:el.scrollTop};
+    }
+    viewport?.destroy(); viewport = null;
+    const lib=libraryTabs.includes(view), lab=labTabs.includes(view);
+    $("rail").innerHTML = hostEnv.managedByWorkbench ? "" : icon("chat",t("mod.Chat"),"chat")+
+      b("home","","","rb","arch",'aria-current="page" title="'+esc(t("nav.arch"))+'"')+'<div class="sp"></div>'+icon("theme",t("theme"),"sun")+b("lang",CO.lang==="zh"?"EN":"中","","rb");
+    $("side").innerHTML = `<div class="side-head"><h2>${t("nav.arch")}</h2>${icon("side",t("nav.hideSide"),"sidebar")}</div>`+
+      nav("nav.overview","overview",view==="nav.overview")+nav("nav.library","book",lib)+nav("nav.lab","flask",lab)+
+      `<div class="grp"><span class="overline">${t("nav.projects")}</span>${icon("new",t("nav.newProj"),"plus")}</div><div class="projects" id="projects">`+
+      data.projects.map(x=>{
+        const open=(cv||view==="nav.runs") && x.id===p?.id;
+        return `<button class="proj ${open?"open":""}" data-action="project" data-arg="${esc(x.id)}" title="${esc(x.name)}">${projectDot(x.id)}<span class="truncate">${esc(x.name)}</span><span class="ch">${I("cr",13)}</span></button>`+
+          (open?`<div class="proj-sub open"><div>${b("project",t("nav.canvas"),x.id,"nav","arch",cv?'aria-current="page"':"")}${nav("nav.runs","history",!cv)}</div></div>`:"");
+      }).join("")+'</div><div class="side-foot">'+b("tutorial",t("tutorial"),"","nav","play")+help("hLayer")+'</div>';
+    const standalone = hostEnv.managedByWorkbench && !hostEnv.embedded ?
+      icon("theme",t("theme"),"sun")+b("lang",CO.lang==="zh"?"EN":"中","","ib")+b("dockback",t("tb.dockIn"),"","btn sm"):"";
+    const head = lib?"nav.library":lab?"nav.lab":view;
+    const crumb = cv || view==="nav.runs" ? `<button class="pbtn" data-action="projects" title="${t("tb.switchProj")}">${projectDot(p.id)}<span class="truncate">${esc(p.name)}</span>${I("cd",11)}</button><span class="sep">/</span><span class="cur">${t(cv?"tb.arch":"tb.runs")}</span><span class="chip line num">v${cv?plan()?.version||p.version:p.version}</span>` : `<span class="cur">${t(head)}</span>`;
+    const mid = cv ? segment("tab",["template","planned","live"],state.tab) :
+      lib ? segment("page",libraryTabs,view) : lab ? segment("page",labTabs,view) : "";
+    const end = cv ? (readOnly()?b("tab",t("backLive"),"live","btn sm","history"):
+      b("settings",t("mode."+p.mode),"","btn",p.mode==="automatic"?"bolt":p.mode==="template"?"template":"user")+
+      (isLive()?b("page",t("tb.runs"),"nav.runs","btn","history"):b("add",t("tb.newRole"),"","btn primary","plus"))) +
+      icon("insp",t("tb.inspector"),"inspector") : b("new",t("nav.newProj"),"","btn primary","plus");
+    $("toolbar").innerHTML=`<div class="crumb">${b("side","","","ib","sidebar",'id="sideBtn" title="'+esc(t("nav.showSide"))+'"')}${crumb}</div><div class="mid">${mid}</div><div class="end">${end}${standalone}</div>`;
     $("view").innerHTML = cv ? canvas() : page();
-    if (draft && $("guide")) $("guide").value = draft;
-    if (scroll && $("cv")) $("cv").scrollTo(...scroll);
-    if ($("history")) $("history").onchange = handle(async e => {
-      state.runId = e.target.value || null; state.selected = null;
-      state.dock = state.runId ? "dock.replay" : "dock.comms"; state.open = true; await refresh();
-    });
+    if (cv) mountGraph();
+    for (const btn of document.querySelectorAll("#cvTools button:not([title])")) btn.title=btn.textContent;
+    for (const id of ["askIn","guide","flyQ","ibody","stream","projects"]) {
+      const el = $(id); if (!el) continue;
+      el.dataset.project=p?.id || "";
+      if (saved[id]) {
+        if (saved[id].value!=null) el.value=saved[id].value;
+        if (id==="flyQ") el.oninput();
+        el.scrollTop=saved[id].top;
+      }
+    }
+    if ($("seek")) $("seek").oninput = e=>{
+      state.replayIndex=Number(e.target.value);
+      const record=run.events[state.replayIndex];
+      $("eventIndex").textContent=(state.replayIndex+1)+" / "+run.events.length;
+      $("eventDetail").innerHTML=details(date(record.at)+" · "+record.type,record).replace("<details>","<details open>");
+    };
+    if ($("history")) $("history").onchange = handle(e=>showRun(e.target.value));
+  }
+  async function showRun(id) {
+    Object.assign(state,{view:"nav.canvas",tab:"live",runId:id||null,selected:null,edge:null,linking:null,flyout:false,
+      dock:id?"dock.replay":"dock.comms",open:true,replayIndex:null,inspector:true,pane:"overview"});
+    await refresh();
+  }
+
+  function emptyCanvas() {
+    return `<div class="studio-wrap"><div class="cv" data-layout="layers"><div class="cv-grid"></div>
+      <div class="live-empty"><h2>${t("tb.arch")}</h2>${note(t("new"))}
+        ${row(b("new",t("nav.newProj"),"","btn primary","plus"),b("tutorial",t("tutorial"),"","btn","play"))}
+      </div></div></div>`;
   }
   function page() {
     let body, sub = "";
+    if (state.view==="nav.canvas") return emptyCanvas();
     if (state.view==="nav.overview") {
       sub = data.projects.length ? t("overview") : t("new");
-      body = data.projects.map(x => `<button class="tr" data-action="project" data-arg="${x.id}"><b>${esc(x.name)}</b>
+      body = data.projects.map(x => `<button class="tr" data-action="project" data-arg="${esc(x.id)}"><b>${esc(x.name)}</b>
         <span>${CO.t("tb.rolesCount",{n:x.count})}</span><span>${t("mode."+x.mode)}</span><span class="chip">v${x.version}</span></button>`).join("")+
         '<div class="live-box">'+row(b("tutorial",t("tutorial"),"","btn","play"),b("help",t("help")))+note(t("constraints"))+'</div>';
+    } else if (state.view==="tb.templates") {
+      sub=t("hMode");
+      body=p?templates(true):note(t("new"));
+    } else if (state.view==="tb.experiments" || state.view==="nav.runs") {
+      sub=state.view==="tb.experiments"?t("labNote"):t("history");
+      body=data.history.map(x=>b("record",date(x.at)+" · "+statusText(x.state)+" · "+x.id,x.id,"nav","history")).join("");
     } else if (state.view==="nav.library") {
       sub = t("hRole");
       body = data.library.map(r => `<div class="tr"><b>${esc(r.name)}</b><span>${r.layer} · ${esc(r.driver)}</span><span>v${r.version}</span>
@@ -320,80 +377,149 @@
       <div class="live-list">${body || note(t("empty"))}</div></div></div>`;
   }
 
-  function canvas() {
-    const edit = !isLive() && !readOnly();
-    const panel = state.tab==="template" ? templates() : inspector(edit);
-    return `<section class="studio-wrap">
-      <div class="ctx-bar">${segment("layout",["lanes","free"],state.layout)}${help("hLayer")}
-      ${edit ? b("connect",state.linking?t("target"):t("connect"),"","btn sm","branch") : ""}
-      ${b("zoom","−","-1","ib sm")}${Math.round(state.zoom*100)}%${b("zoom","+","1","ib sm")}
-      <span class="grow"></span>${isLive() && readOnly() ? t("history") : ""} v${plan()?.version || "—"}
-      ${p.version!==plan()?.version ? " → v"+p.version : ""}${help("hRole")}</div>
-      <div class="studio"><div class="cv-col"><div id="cv" class="cv">${diagram()}</div></div>
-      <aside class="insp"><div class="insp-in">${panel}</div></aside></div>${dock()}</section>`;
-  }
-  const positionKey = id => p.id+":"+state.layout+":"+id;
+  const keyFor = id => p.id+":"+id;
+  const roleFor = id => run?.instances.find(a=>a.id===id)?.binding?.key;
   function diagram() {
-    const list = roles(), lanes = state.layout==="lanes";
-    if (!list.length) return `<div class="live-empty">${note(t(isLive()?"noRun":"inspect"))}${isLive()?b("tab",t("planned"),"planned"):b("add",t("tb.newRole"))}</div>`;
-    const pts = new Map(), counts = [0,0,0];
-    let w = 0,h = 0;
-    const nodes = list.map((r,i) => {
-      const a = instance(r.id), lane = Number(r.layer[1])-1;
-      const {x,y} = state.positions.get(positionKey(r.id)) || (lanes ? {x:40+254*counts[lane]++,y:40+148*lane} :
-        {x:36+i%3*250,y:40+Math.floor(i/3)*140+35*(i%2)});
-      pts.set(r.id,{x,y});
-      w=Math.max(w,x+255);h=Math.max(h,y+120);
-      const branch=a && data.hybrid?.branches.find(x=>x.owner===a.id);
-      const status=a && data.hybrid && (branch ? resourceDisplay.format(data.scheduling,CO.lang).t(branch.reason || branch.state) :
-        t(data.hybrid.branches.some(x=>x.role===r.id)?"hybridMoved":"hybridStandby"));
-      const model = a?.pinnedModel?.model || r.model || (r.driver==="api"?t("default"):r.provider);
-      return `<button class="node ${r.id===state.selected?"selected":""} ${state.linking===r.id?"connect-src":""}" data-action="node" data-arg="${r.id}" style="left:${x}px;top:${y}px">
-        <div class="nb"><div class="n-top"><span class="av">${esc(r.name.slice(0,2))}</span><div class="tx">
-        <div class="n-name truncate">${esc(r.name)}</div><div class="n-sub"><span class="ltag">${r.layer}</span>${esc((a && data.handoffs?.at(-1)?.target?.agent===a.id ? t("currentH")+" · " : "")+(status || a?.state || r.responsibility || t("driver."+r.driver)))}</div></div></div>
-        <div class="n-foot"><span class="app-tag">${esc(t("driver."+r.driver))}</span><span class="mdl truncate">${esc(model)}</span>
-        <span class="tools">${I("tools",12)}${a ? a.binding.tools.effective.length : data.effective[r.id].length}</span></div></div></button>`;
+    const nodes = roles().map(r=>{
+      const a=instance(r.id), branch=a && data.hybrid?.branches.find(x=>x.owner===a.id);
+      const status=a && data.hybrid ? (branch ? statusText(branch.reason || branch.state) :
+        t(data.hybrid.branches.some(x=>x.role===r.id)?"hybridMoved":"hybridStandby")) : statusText(a?.state);
+      return {id:r.id,name:r.name,layer:Number(r.layer[1]),driver:r.driver,provider:r.provider,
+        title:status || r.responsibility || t("driver."+r.driver),status:a?.state,
+        model:a?.pinnedModel?.model || r.model || (r.driver==="api"?t("default"):r.provider),
+        effort:a?.pinnedModel?.effort || r.effort,
+        tools:a?a.binding.tools.effective:data.effective[r.id] || [],resident:plan()?.sources?.[r.id],
+        ...state.positions.get(keyFor(r.id))};
     });
-    const live=isLive() && data.hybrid?.topology;
-    const role=id=>run.instances.find(a=>a.id===id)?.binding.key;
-    const links=live?[...live.ownership,...live.communication].map(e=>({from:role(e.from),to:role(e.to)})):plan().edges;
-    const edges = links.filter(e=>pts.has(e.from)&&pts.has(e.to)).map(e=>{
-      const a=pts.get(e.from),d=pts.get(e.to),down=Math.abs(d.y-a.y)>80;
-      const x=a.x+106,y=a.y+40,dx=d.x+106,dy=d.y+40;
-      const sign=Math.sign(down?dy-y:dx-x);
-      const path=down ? `M${x} ${y+40*sign} C${x} ${(y+dy)/2} ${dx} ${(y+dy)/2} ${dx} ${dy-44*sign}` :
-        `M${x+106*sign} ${y} L${dx-110*sign} ${dy}`;
-      return `<path d="${path}" fill="none" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arrow)"/>`;
-    }).join("");
-    return `<div class="board" style="zoom:${state.zoom};width:${w}px;height:${Math.max(h,lanes?444:0)}px">
-      ${lanes?[1,2,3].map(i=>`<div class="band" style="top:${148*(i-1)}px;height:148px" title="${t("layer."+i+".hint")}">L${i}　${t("layer."+i)}</div>`).join(""):""}
-      <svg width="100%" height="100%"><defs><marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="var(--accent)"/></marker></defs>${edges}</svg>${nodes.join("")}</div>`;
+    const kinds={manages:"delegate",owns:"own",communicates:"comm"};
+    // Live permissions come from this run's graph, never a newer project revision.
+    const links=isLive() ? (run?.graph.edges||[]).filter(e=>Object.hasOwn(kinds,e.type))
+      .map(e=>({a:roleFor(e.from.slice(6)),b:roleFor(e.to.slice(6)),kind:kinds[e.type]})) :
+      p.edges.map(e=>({a:e.from,b:e.to,kind:"comm"}));
+    const ids=new Set(nodes.map(n=>n.id));
+    const edges=links.filter(e=>ids.has(e.a)&&ids.has(e.b)).map((e,i)=>({...e,id:"edge-"+i}));
+    const active=new Set();
+    if(isLive() && liveNow() && !readOnly()) for (const msg of run.messages) {
+      if(msg.status==="consumed") continue;
+      for (const edge of edges) if (edge.kind==="comm" && edge.a===roleFor(msg.sender) && msg.recipients.some(r=>!r.consumed && roleFor(r.id)===edge.b)) active.add(edge.id);
+    }
+    return {nodes,edges,active,esc,nodeInner,library:data.library};
   }
+
+  function nodeInner(n) {
+    const glyph={api:"plug",native:"terminal",programmable:"code"}[n.driver];
+    const status=n.status==="paused"?"paused":["working","running","busy"].includes(n.status)?"working":n.status==="failed"?"error":n.status==="waiting"?"attention":"idle";
+    return `<div class="nb"><div class="n-top">${av(n.name)}<div class="tx"><div class="n-name"><span class="truncate" title="${esc(n.name)}">${esc(n.name)}</span>${n.resident?I("pin",10):""}</div>
+      <div class="n-sub" title="${esc(n.title)}"><span class="ltag">L${n.layer}</span>${esc(n.title)}</div></div>
+      ${n.status?`<span class="sd ${status}" title="${esc(n.status)}"></span>`:""}</div>
+      <div class="n-foot"><span class="drv-ic ${n.driver}" title="${esc(t("driver."+n.driver))}">${I(glyph,11)}</span>
+      <span class="mdl truncate" title="${esc(n.model)}">${esc(n.model)}</span>
+      ${n.effort?`<span class="app-tag">${esc(n.effort)}</span>`:""}<span class="tools" title="${esc(t("tb.tools"))}">${I("tools",11)}${n.tools.length}</span></div></div>`;
+  }
+  function canvas() {
+    const edit=!isLive() && !readOnly();
+    graph=diagram();
+    const panel=state.tab==="template" && !chosen() ? templates() : inspector(edit);
+    const admission=data.scheduling?.jobs[0];
+    const queue=admission?.state==="waiting"?"resWait":admission?.state==="paused"?"resPaused":"resources";
+    const CV=state;
+    const ctx=`<span class="truncate">${esc(state.linking?t("target"):readOnly()?t("history"):isLive()?statusText(run?.state)||t("noRun"):p.mode==="automatic"?t("auto"):CO.t("tb.rolesCount",{n:p.roles.length}))}</span>
+      ${help("hMode")}<span class="end">${state.runId?"":b("resources",t(queue),"","btn sm ghost","cpu")}${help("hResume")}</span>`;
+    const BAND={1:[-52,134],2:[134,320],3:[320,544]};
+    const lanes=[1,2,3].map(i=>`<div class="lane-label" data-l="${i}" title="${esc(t("layer."+i+".hint"))}"><b><i>L${i}</i>${esc(t("layer."+i))}</b></div>`).join("");
+    const tools=segment("layout",["layers","free"],state.layout)+(edit?'<span class="vsep"></span>'+
+      b("connect",t("cv.connect"),"","btn sm ghost"+(state.linking?" on":""),"branch",'title="'+esc(t("hGraph"))+'"')+
+      b("fly",t("cv.roleBtn"),"","btn sm ghost"+(state.flyout?" on":""),"plus"):"");
+    const zoom=b("zoom","","0.82","ib sm","minus",'title="'+esc(t("cv.zoomOut"))+'"')+'<span class="z" id="zlabel"></span>'+
+      b("zoom","","1.22","ib sm","plus",'title="'+esc(t("cv.zoomIn"))+'"')+'<span class="vsep"></span>'+
+      icon("fit",t("cv.fitTip"),"fit")+icon("mini",t("cv.miniTip"),"map");
+    const ask=edit?`<div class="ask-in glass">${I("sparkle",15)}<input id="askIn" placeholder="${esc(t("ask.placeholder"))}" title="${esc(t("example"))}" autocomplete="off"><span class="kbd">⌘K</span>${b("ask","","","btn sm primary","up",'title="'+esc(t("preview"))+'"')}</div>`:"";
+    const fly=edit&&state.flyout?`<div class="fh"><div class="t"><b>${t("fly.title")}</b>${icon("fly",t("close"),"x")}</div>
+      <label class="search">${I("search",14)}<input id="flyQ" placeholder="${esc(t("fly.search"))}"></label></div><div class="fl" id="flyList"></div>
+      <div class="ff">${b("add",t("tb.newRole"),"","btn","plus")}</div>`:"";
+    const empty=nodesEmpty();
+    return `<div class="studio-wrap">
+      <div class="ctx-bar" id="ctxBar">${ctx}</div>
+      <div class="studio" id="studio" data-insp="${state.inspector ? 'open' : 'closed'}">
+        <div class="cv-col">
+          <div class="cv ${CV.flyout ? 'fly-open' : ''}" id="cv" data-layout="${CV.layout}">
+            <div class="cv-grid"></div>
+            <div class="lane-labels" id="laneLabels">${lanes}</div>
+            <div class="world" id="world">
+              <div class="lanes" id="lanes">${[1, 2, 3].map(l => `<div class="lane" style="top:${BAND[l][0]}px;height:${BAND[l][1] - BAND[l][0]}px"></div>`).join('')}</div>
+              <svg class="edges" id="edges" width="1" height="1"><defs>
+                ${['', '-h'].map(s => `<marker id="mk-d${s}" viewBox="0 0 10 10" refX="9.5" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path class="mk-d ${s ? 'mk-hl' : ''}" d="M0 1.2 L9.5 5 L0 8.8 z"/></marker>
+                <marker id="mk-c${s}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path class="mk-c ${s ? 'mk-hl' : ''}" d="M2.5 1.5 L7.5 5 L2.5 8.5"/></marker>
+                <marker id="mk-o${s}" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse"><circle class="mk-o ${s ? 'mk-hl' : ''}" cx="5" cy="5" r="3"/></marker>`).join('')}
+              </defs></svg>
+              <div class="nodes" id="nodes"></div><div class="edge-label" id="edgeLabel"></div>
+            </div>
+            <div class="cv-tools glass" id="cvTools">${tools}</div>
+            <div class="cv-zoom glass" id="cvZoom">${zoom}</div>
+            <div class="cv-legend glass" id="legend"></div>
+            <div class="minimap glass" id="mini"></div>
+            <aside class="flyout ${CV.flyout ? 'open' : ''}" id="fly">${fly}</aside>
+            <div class="askbar" id="ask">${ask}</div>${empty}
+          </div>
+          ${dock()}
+        </div>
+        <aside class="insp" id="insp"><div class="insp-in" id="inspIn">${panel}</div></aside>
+      </div>
+    </div>`;
+
+  }
+  function nodesEmpty() {
+    return graph.nodes.length?"":`<div class="live-empty">${note(t(isLive()?"noRun":"inspect"))}${isLive()?b("tab",t("planned"),"planned"):b("add",t("tb.newRole"))}</div>`;
+  }
+  function mountGraph() {
+    state.sel=chosen()?{type:"node",id:state.selected}:null;
+    state.connect=state.linking?{from:state.linking}:null;
+    state.editable=!isLive()&&!readOnly();
+    viewport=createStudioViewport({P:graph,CV:state,request,toast:notify,interaction:active=>{drawing=active;},
+      savePosition:(id,n)=>{if(Number.isFinite(n.fx))state.positions.set(keyFor(id),{fx:n.fx,fy:n.fy});}});
+    if ($("stream")) {
+      $("stream").onmouseover=e=>{
+        const msg=run?.messages.find(m=>m.id===e.target.closest(".msg")?.dataset.arg);
+        viewport.trace(msg && graph.edges.find(e=>e.kind==="comm" && e.a===roleFor(msg.sender) && msg.recipients.some(r=>roleFor(r.id)===e.b))?.id);
+      };
+      $("stream").onmouseleave=()=>viewport.trace(null);
+    }
+    if ($("flyQ")) {
+      $("flyQ").oninput=()=>{
+        const q=$("flyQ").value.toLowerCase();
+        $("flyList").innerHTML=data.library.filter(r=>r.name.toLowerCase().includes(q)).map(r=>
+          `<button class="li" draggable="true" data-action="pull" data-arg="${esc(r.id)}">${av(r.name,"sm")}<span class="grow truncate">${esc(r.name)}</span>${r.layer}${I("plus",12)}</button>`).join("")||note(t("empty"));
+      };
+      $("flyQ").oninput();
+      $("flyList").ondragstart=e=>{const li=e.target.closest(".li");if(li)e.dataTransfer.setData("text/plain","role:"+li.dataset.arg);};
+    }
+  }
+
   function panel(title, body) {
-    return `<div class="insp-head"><div class="insp-title"><h3 class="grow truncate">${esc(title)}</h3>${help("hTools")}</div></div><div class="inside">${body}</div>`;
+    return `<div class="insp-head"><div class="insp-title"><h3 class="grow truncate">${esc(title)}</h3>${icon("insp",t("close"),"x")}</div></div><div class="ibody inside" id="ibody">${body}</div>`;
   }
-  function templates() {
-    return panel(t("template"),note(t("hMode"))+(p.roles.length?b("blueprint",t("templates")):"")+
-      data.blueprints.map(x=>`<div class="live-box">${esc(x.name)} · v${x.revision}${b("load",t("useTemplate"),x.id)}</div>`).join(""));
+  function templates(page) {
+    const body=note(t("hMode"))+(p.roles.length?b("blueprint",t("templates")):"")+
+      data.blueprints.map(x=>`<div class="live-box">${esc(x.name)} · v${x.revision}${b("load",t("useTemplate"),x.id)}</div>`).join("");
+    return page?body:panel(t("template"),body);
   }
   function inspector(edit) {
     const r=chosen(), rev=plan();
     const intro = rev ? note("v"+rev.version+" · "+date(rev.at)+" · "+t("author")) : "";
     if (!r) return panel(t("project"), intro + note(t(isLive() && !run ? "noRun":"inspect"))+
       (edit?row(b("add",t("tb.newRole"),"","btn primary","plus"),b("settings",t("config"))):"")+
-      note(t("pending"))+note(p.root || p.id)+note(t("hRole"))+note(t("hGraph")));
+      (edit?row(b("change",t("change")),p.roles.length?b("blueprint",t("templates")):""):"")+note(t("pending"))+note(p.root || p.id)+note(t("hRole"))+note(t("hGraph")));
     const actor=instance(r.id), session = actor && run.nativeSessions.find(x=>x.agentId===actor.id);
     const task=actor && run.tasks.find(x=>x.recipient===actor.id);
     const effective=actor?actor.binding.tools.effective:data.effective[r.id];
     const active = run && ["queued","running","paused"].includes(run.state);
-    const def=data.library.find(x=>x.id===(p.sources?.[r.id]?.id || r.id));
+    const def=data.library.find(x=>x.id===(rev.sources?.[r.id]?.id || r.id));
     let actions="";
     if (edit) {
       const ready = p.mode!=="automatic" && !active && !["waiting","paused","unknown","reserved","running"].includes(data.scheduling?.jobs[0]?.state);
       const api = r.driver==="api";
       const program = (r.driver==="programmable" || (r.driver==="native" && r.provider==="codex" && r.model && r.readOnly)) && r.files.length && p.root;
-      actions = row(b("edit",t("edit")),b("remove",t("remove")),b("publish",t("publish")),def?b("update",t("pull")+" v"+def.version,def.id):"")+
-        row(api && effective.length && ready?b("start",t("tools"),"integrity"):"",
+      actions = row(api && effective.length && ready?b("start",t("tools"),"integrity"):"",
           program && r.driver==="programmable" && r.provider==="codex" ? b("start",t("verifyH"),"review","btn","play",ready?"":"disabled"):"",
           b("start",program?(r.driver==="programmable" && r.provider==="codex"?"Codex":t("verifyH")):api?"API":t("unavailable"),api?"api":r.driver==="programmable" && r.provider==="codex"?"guidance":"review","btn primary","play",
             ready && (program || (api && data.profiles.length)) ? "" : "disabled"))+
@@ -412,7 +538,7 @@
       if (!api) actions+=note(t("advisory"));
       if (!api && r.driver==="programmable" && r.provider==="codex" && !program) actions+=note(t("scopeHint"));
     } else if (actor) {
-      actions=note(t("instance")+" · "+actor.id)+note(task?.nativeReason || task?.failure || task?.state);
+      actions=note(t("instance")+" · "+actor.id)+note(task?.nativeReason || task?.failure || statusText(task?.state));
       const execution = data.execution;
       if (!readOnly() && execution && !execution.paused && !execution.cancelled && (data.hybrid || !session && task?.harness)) {
         const scope = (key,id) => {
@@ -438,7 +564,7 @@
       if (session?.sessionId) {
         if (session.provider==="codex" && !readOnly()) actions+=b("location",t("sessionH"),session.sessionId);
         actions+=note(t("session")+" · "+session.sessionId);
-        const canSend = data.waiting?.agentId===actor.id || (task.nativeStage==="started" && task.program && !task.program.providerTerminal);
+        const canSend = data.waiting?.agentId===actor.id || (task?.nativeStage==="started" && task.program && !task.program.providerTerminal);
         if (!data.hybrid && !data.writes?.length && canSend && !readOnly() && data.busy && !execution?.stopping && !execution?.cancelled) actions+=`<textarea id="guide" data-target="${r.id}" rows="3" maxlength="600" placeholder="${t("waiting")}"></textarea>`+
           row(b("send",t("send"),"","btn primary"),b("interrupt",t("interrupt")));
         actions+=details(t("receipt"),session);
@@ -450,12 +576,43 @@
         actions+=details(t("transfer")+" · "+t("h."+h.state),h);
       actions+=details(t("details"),{actor,task});
     }
-    return panel(r.name,`<div class="live-box">${row('<span class="chip">'+r.layer+'</span>',t("driver."+r.driver),help("hDriver"))}
-      ${esc(r.responsibility)}${actions}</div><div class="live-box">${t("model")} · ${esc(actor?.pinnedModel?.model || r.model || t("default"))} / ${esc(actor?.pinnedModel?.effort || r.effort || "—")}
-      ${note(t("tb.tools")+" · "+(effective.join(", ")||"—"))}${t("budget")} · ${r.toolBudget} / ${rev.toolBudget}
-      ${details(t("config"),r)}${intro}</div>`+
-      rev.edges.filter(e=>e.from===r.id).map(e=>row("→ "+esc(rev.roles.find(x=>x.id===e.to).name),edit?b("unlink",t("remove"),e.to):"")).join(""));
+    const panes=["overview","bindings","policy","comms","live"];
+    const model=actor?.pinnedModel?.model || r.model || t("default");
+    const effort=actor?.pinnedModel?.effort || r.effort || "—";
+    const line=(label,value)=>`<div class="kv"><span>${esc(t(label))}</span><strong>${esc(value)}</strong></div>`;
+    const links = graph.edges.filter(e=>e.kind==="comm").map(e=>({from:e.a,to:e.b})).filter(e=>e.from===r.id || e.to===r.id).map(e=>{
+      const outgoing=e.from===r.id, other=rev.roles.find(x=>x.id===(outgoing?e.to:e.from));
+      return row(b("node",(outgoing?"→ ":"← ")+other.name,other.id,"btn ghost"),edit&&outgoing?b("unlink",t("remove"),e.to,"btn sm"):"");
+    }).join("");
+    const info=line("model",model+" / "+effort)+line("tb.tools",effective.join(", ")||"—")+line("budget",r.toolBudget+" / "+rev.toolBudget);
+    const section=(label,content,button="")=>`<section class="isec"><div class="isec-h"><span class="overline">${esc(t(label))}</span>${button}</div>${content}</section>`;
+    const choice=(kind,id,label,glyph)=>b(kind,label,id,"",glyph,
+      `aria-pressed="${id===r[kind]}"${edit?"":" disabled"}`);
+    const mission=section("insp.mission",`<div class="inherit">${esc(r.responsibility||"—")}</div>`,
+      edit?b("edit",t("edit"),"","btn sm ghost"):"");
+    const placement=section("insp.placement",`<div class="frow"><span class="lbl">${t("insp.respLayer")}</span>
+      <div class="seg xs">${["L1","L2","L3"].map(id=>choice("layer",id,id)).join("")}</div></div>
+      <div class="frow col"><span class="lbl">${t("driver")} <span class="faint">${t("insp.driverOrth")}</span></span>
+      <div class="seg full xs">${["native","programmable","api"].map(id=>choice("driver",id,t("driver."+id),{native:"terminal",programmable:"code",api:"plug"}[id])).join("")}</div></div>`);
+    const library=edit?section("insp.libDef",(def?`<div class="inherit">${I("book",15)}${esc(def.name)} · v${def.version}</div>`:"")+
+      row(def?b("update",t("insp.pullDef"),def.id,"btn sm"):"",b("publish",t("publish"),"","btn sm"))):"";
+
+    let body;
+    switch(state.pane) {
+      case "bindings":body=(edit?b("edit",t("edit")):"")+info+details(t("config"),r);break;
+      case "policy":body=(edit?b("edit",t("edit")):"")+info+note(t("hTools"))+details(t("config"),{tools:r.tools,files:r.files,readOnly:r.readOnly,resources:rev.resources});break;
+      case "comms":body=note(t("hGraph"))+links+(actor?run.messages.filter(m=>m.sender===actor.id||m.recipients.some(z=>z.id===actor.id)).map(m=>details(m.type,m)).join(""):"");break;
+      case "live":body=actor?actions:(run?b("tab",t("live"),"live"):note(t("noRun")));break;
+      default:body=mission+placement+library+section("insp.isoState",info+actions)+details(t("config"),r)+intro+
+        (edit?b("remove",t("remove"),"","btn sm ghost"):"");
+    }
+    return `<div class="insp-head"><div class="insp-title">${av(r.name)}<div class="grow truncate"><h3 class="truncate" title="${esc(r.name)}">${esc(r.name)}</h3>
+      <span class="s">${r.layer} · ${esc(t("layer."+r.layer[1]))}</span></div>${icon("insp",t("close"),"x")}</div>
+      ${row(badge(r.driver),r.driver==="api"?"":esc(r.provider),help("hDriver"))}</div>
+      <div class="itabs">${panes.map(k=>b("pane",t("insp.tab."+k),k,"","",`aria-selected="${k===state.pane}"`)).join("")}</div>
+      <div class="ibody inside" id="ibody" data-target="${esc(r.id)}" data-pane="${state.pane}"><div class="role-content">${body}</div></div>`;
   }
+
   function transferDialog() {
     const targets = data.scheduling.resources.filter(r=>!r.issue && !instance(r.id));
     const options = targets.map(r=>[r.id,r.name+" · "+r.provider+" / "+r.model]);
@@ -468,7 +625,7 @@
     },"transfer");
   }
   function dock() {
-    const options=data.history.map((x,i)=>`<option value="${i?x.id:""}" ${x.id===run?.runId?"selected":""}>${date(x.at)} · ${esc(x.state)}</option>`).join("");
+    const options=data.history.map((x,i)=>`<option value="${i?esc(x.id):""}" ${x.id===run?.runId?"selected":""}>${date(x.at)} · ${esc(statusText(x.state))}</option>`).join("");
     let body="", controls="";
     if (run) {
       for (const task of run.tasks) {
@@ -478,9 +635,9 @@
           `<div class="live-msg">${esc(g.message)}</div>`;
         if (task.program?.interventions?.length) body+=pre(task.program.interventions);
       }
-      for (const message of run.messages) body+=pre(message);
+
       for (const result of run.results) body+=`<div class="live-msg">${esc(result.verification)} · ${esc(result.body)}</div>`;
-      if (state.dock==="dock.replay") body=note(t("history"))+run.events.map(e=>details(date(e.at)+" · "+e.type,e)).join("");
+      if (state.dock==="dock.replay") body=replay(run.events);
       else body+=details(t("details"),{usage:run.usage,budget:run.budget,resources:run.resourceLedger,tasks:run.tasks});
       const e = data.execution;
       if (e) {
@@ -526,11 +683,33 @@
       if (!e && !readOnly() && !data.busy && ["running","queued"].includes(run.state) &&
         !run.tasks.some(task=>task.state==="awaiting-approval")) controls+=b("recover",t("recover"));
     }
-    return `<div class="dock" data-open="${state.open}"><div class="dock-bar">${segment("dock",["dock.comms","dock.replay"],state.dock)}
-      ${options?`<select id="history">${options}</select>`:""}<span class="grow truncate">${esc(data.error || run?.failure || (data.waiting?t("waiting"):run?.state))}</span>
-      ${controls}${b("toggle","","","ib",state.open?"cd":"cu")}</div>${state.open?`<div class="live-dock">${body||note(t("dock.noEvents"))}</div>`:""}</div>`;
+    if (run?.messages.length && state.dock==="dock.comms") {
+      const kinds=[...new Set(run.messages.map(m=>m.type))];
+      const filter=state.filter?.id===run.runId && kinds.includes(state.filter.type)?state.filter.type:"";
+      const tabs=["",...kinds].map(k=>b("filter",k||t("dock.fAll"),k,"btn sm ghost","",'aria-pressed="'+(k===filter)+'"'));
+      body='<div class="dock-filter">'+tabs.join("")+'</div>'+
+        run.messages.filter(m=>!filter || m.type===filter).map(messageRow).join("")+body;
+    }
+    const tabs=["dock.comms","dock.replay"].map((k,i)=>b("dock",t(k),k,"",i?"history":"msg",`aria-selected="${state.dock===k}"`)).join("");
+    return `<section class="dock" id="dock" data-open="${state.open}"><div class="dock-bar"><div class="dock-tabs">${tabs}</div>
+      ${options?`<select id="history" aria-label="${t("nav.runs")}">${options}</select>`:""}<span class="grow truncate">${esc(data.error || run?.failure || (data.waiting?t("waiting"):statusText(run?.state)))}</span>
+      ${controls}${icon("toggle",t(state.open?"dock.collapse":"dock.expand"),state.open?"cd":"cu")}</div>${state.open?`<div class="dock-body live-dock" id="stream">${body||note(t("dock.noEvents"))}</div>`:""}</section>`;
   }
-  async function action(name,arg) {
+  function messageRow(m) {
+    const name=id=>data.revision?.roles.find(r=>r.id===roleFor(id))?.name || id;
+    const time=new Date(m.at).toTimeString().slice(0,5);
+    return `<button class="msg" data-action="message" data-arg="${esc(m.id)}"><span class="tm">${esc(time)}</span>
+      <span class="ft">${av(name(m.sender),"sm")}<span class="truncate">${esc(name(m.sender))}</span>${I("arrow",12)}<span class="truncate">${esc(m.recipients.map(r=>name(r.id)).join(", "))}</span></span>
+      <span class="chip truncate" title="${esc(m.type)}">${esc(m.type)}</span><span class="tx">${esc(m.body??m.status)}</span></button>`;
+  }
+  function replay(events) {
+    if (!events.length) return note(t("dock.noEvents"));
+    const idx=Math.min(state.replayIndex??events.length-1,events.length-1);
+    const e=events[idx];
+    return note(t("history"))+`<div class="row"><span class="num" id="eventIndex">${idx+1} / ${events.length}</span><input class="grow" id="seek" aria-label="${t("dock.replay")}" type="range" min="0" max="${events.length-1}" value="${idx}"></div>`+
+      '<div id="eventDetail">'+details(date(e.at)+" · "+e.type,e).replace("<details>","<details open>")+"</div>"+events.map(x=>details(date(x.at)+" · "+x.type,x)).join("");
+  }
+  async function action(name,arg,point) {
     const r=chosen();
     switch(name) {
       case "close": return sheet.close();
@@ -553,21 +732,49 @@
       }
       case "dockback": return call("dock-back");
       case "side": $("app").dataset.side=$("app").dataset.side==="closed"?"open":"closed";return;
-      case "home": case "page": state.view=arg||"nav.overview";return refresh();
+      case "home":state.view="nav.canvas";return refresh();
+      case "page":
+        Object.assign(state,{view:arg==="nav.lab"?"tb.templates":arg||"nav.overview",runId:null,dock:"dock.comms",tab:"planned",linking:null});return refresh();
       case "new": return modal(t("nav.newProj"),field("name","name","","required maxlength=90")+check("choose",t("folder"),false),async f=>{
         const next=await call("create",{name:f.get("name"),choose:f.has("choose")});
         if (next) {sheet.close();await action("project",next.id);}
       },"create");
       case "project":
-        Object.assign(state,{view:"nav.canvas",tab:"planned",runId:null,dock:"dock.comms",selected:null,linking:null});
+        sheet.close();
+        Object.assign(state,{camera:null,pane:"overview",inspector:true,flyout:false,open:false,view:"nav.canvas",tab:"planned",runId:null,dock:"dock.comms",selected:null,linking:null});
         return refresh(arg);
       case "tab":
-        Object.assign(state,{tab:arg,selected:null,linking:null,runId:null,dock:"dock.comms"});
+        Object.assign(state,{tab:arg,selected:null,linking:null,runId:null,dock:"dock.comms",pane:"overview",inspector:true,flyout:false,camera:null,open:arg==="live"});
         return refresh();
-      case "dock": state.dock=arg;state.open=true;break;
+      case "projects":return modal(t("tb.switchProj"),data.projects.map(x=>b("project",x.name,x.id,"nav","arch")).join("")+b("new",t("nav.newProj"),"","btn","plus"));
+      case "record":return showRun(arg);
+      case "dock":
+        if (arg==="dock.replay" && !isLive()) return showRun(data.history[0]?.id);
+        Object.assign(state,{dock:arg,open:true,replayIndex:null});break;
       case "toggle":state.open=!state.open;break;
-      case "layout":state.layout=arg;break;
-      case "zoom":state.zoom=Math.max(.5,Math.min(1.6,state.zoom+Number(arg)*.1));break;
+      case "layout":
+        for(const btn of document.querySelectorAll('[data-action=layout]'))btn.setAttribute("aria-pressed",String(btn.dataset.arg===arg));
+        return viewport.layout(arg);
+      case "zoom":return viewport.zoomBtn(Number(arg));
+      case "fit":return viewport.fit(true);
+      case "mini":return viewport.mini();
+      case "legtoggle":return viewport.filter(arg);
+      case "insp":state.inspector=!state.inspector;break;
+      case "pane":state.pane=arg;break;
+      case "fly":state.flyout=!state.flyout;break;
+      case "ask":{
+        const text=$("askIn")?.value.trim();
+        return text?preview({action:"language",text}):action("change");
+      }
+      case "clear":Object.assign(state,{selected:null,linking:null,flyout:false});break;
+      case "filter":state.filter={id:run.runId,type:arg};break;
+      case "message":return modal(t("dock.comms"),pre(run.messages.find(m=>m.id===arg)));
+      case "edge":{
+        const edge=graph.edges.find(e=>e.id===arg); if (!edge) return;
+        const name=id=>graph.nodes.find(n=>n.id===id).name;
+        return modal(t("rel."+edge.kind),note(name(edge.a)+" → "+name(edge.b))+(edge.kind==="comm"?note(t("hGraph")):""),
+          state.editable?()=>preview({action:"link",from:edge.a,to:edge.b,remove:true}):null,"remove");
+      }
       case "handoff":return transferDialog();
       case "cancelH":case "waitH":
         await call("cancel-handoff",{runId:run.runId,handoffId:arg,wait:name==="waitH"});return refresh();
@@ -588,13 +795,26 @@
         f=>preview({action:"language",text:f.get("text")}),"preview");
       case "add":return roleEditor();
       case "edit":return roleEditor(r);
+      case "layer":
+        if (!isLive() && !readOnly() && r.layer!==arg) return preview({action:"role",value:{...r,layer:arg}});
+        return;
+      case "driver":{
+        if (isLive() || readOnly()) return;
+        roleEditor(r);
+        const driver=sheet.querySelector("[name=driver]");
+        if (driver.value!==arg) {
+          driver.value=arg;
+          driver.onchange();
+        }
+        return;
+      }
       case "remove":return preview({action:"remove",id:r.id});
       case "connect":state.linking=state.linking?null:r?.id||true;break;
       case "unlink":return preview({action:"link",from:r.id,to:arg,remove:true});
       case "node":
         if (state.linking && state.linking!==true && state.linking!==arg) return preview({action:"link",from:state.linking,to:arg});
         if (state.linking) state.linking=arg;
-        state.selected=arg;break;
+        Object.assign(state,{selected:arg,inspector:true,pane:"overview",flyout:false});break;
       case "blueprint":return modal(t("templates"),field("name","name",p.name+" v"+p.version,"required"),async f=>{
         await call("blueprint",{name:f.get("name")});sheet.close();await refresh();
       },"templates");
@@ -607,8 +827,7 @@
         },"publish");
       }
       case "pull":case "update":
-        state.view="nav.canvas";
-        return preview({action:"pull",source:arg||r.id,target:name==="update"?r.id:undefined});
+        return preview({action:"pull",source:arg||r.id,target:name==="update"?r.id:undefined},point);
       case "branchH": {
         const [taskId,version,role]=arg.split("|");
         return modal(t("transfer"),note(t("hybridHelp"))+note(plan().roles.find(r=>r.id===role).name),async()=>{
@@ -643,19 +862,14 @@
     const target=e.target.closest("[data-action]");
     if (target) return action(target.dataset.action,target.dataset.arg);
   }));
-  document.addEventListener("pointerdown",e=>{
-    const node=e.target.closest(".node");
-    if (!node || e.button || state.layout!=="free" || readOnly()) return;
-    const x=node.offsetLeft,y=node.offsetTop;
-    node.setPointerCapture(e.pointerId);
-    drawing=true;
-    node.onpointermove=ev=>{
-      const left=Math.max(0,x+(ev.clientX-e.clientX)/state.zoom);
-      const top=Math.max(0,y+(ev.clientY-e.clientY)/state.zoom);
-      state.positions.set(positionKey(node.dataset.arg),{x:left,y:top});
-      node.style.left=left+"px";node.style.top=top+"px";
-    };
-    node.onlostpointercapture=()=>{ drawing=false;node.onpointermove=null; };
+  document.addEventListener("keydown",e=>{
+    if (sheet.open || !onCanvas()) return;
+    if (e.target.id==="askIn" && !e.isComposing && e.key==="Enter") return request("ask");
+    if (e.key==="Escape") return request("clear");
+    if (e.target.closest("input,textarea,select")) return;
+    if (e.key==="Enter" && e.target.matches(".node")) return request("node",e.target.dataset.id);
+    if ((e.metaKey || e.ctrlKey) && e.key==="k") { e.preventDefault();$("askIn")?.focus(); }
+    if (e.key==="f" && !e.metaKey && !e.ctrlKey) viewport.fit(true);
   });
   CO.syncLocaleData(); syncWorkbenchChrome(); theme();
   if (typeof architecture?.onEnv === "function") {
@@ -664,7 +878,7 @@
   architecture?.command?.("env").then(res => { if (res?.value) applyHostEnv(res.value); }).catch(() => {});
   handle(()=>refresh())();
   setInterval(handle(async()=>{
-    if (p && !document.hidden && !sheet.open && !drawing && !$("guide")?.matches(":focus") &&
+    if (p && !state.runId && !document.hidden && !sheet.open && !drawing && !document.querySelector("#guide:focus,#askIn:focus,#flyQ:focus,#history:focus,#seek:focus") &&
       (data.busy || data.handoffs?.some(h=>!["succeeded","failed","manual","cancelled"].includes(h.state)) || data.scheduling?.jobs[0]?.state === "waiting" || ["queued","running"].includes(run?.state))) await refresh(p.id,true);
   }),1000);
 })();

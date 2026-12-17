@@ -150,11 +150,21 @@ async function check() {
   const win = host.open({ module: "chat" });
   halo.destroy();
   const shell = host.getShellWebContents();
-  const js = (wc, expr) => wc.executeJavaScript(expr);
+  const js = async (wc, expr) => {
+    try { return await wc.executeJavaScript(expr); }
+    catch (err) {
+      console.error("Failed step",expr.trim().slice(0,180),await wc.executeJavaScript("document.body.innerText.slice(-200)"));
+      throw err;
+    }
+  };
   const click = selector => js(shell, `document.querySelector('${selector}').click()`);
   const modules = ["chat", "architecture", "workspace", "memory", "settings"];
   const pages = {};
   await delay(700);
+  if(process.env.STUDIO_MAC_INPUT) {
+    await require('./verify-studio-input.cjs').verify({win,shell,host,providers,profile});
+    assert.deepEqual(errors,[]);return;
+  }
   for (const id of modules) {
     await click(`[data-module="${id}"]`);
     await delay(480);
@@ -165,19 +175,20 @@ async function check() {
     assert.equal(host.getActiveModule(), id);
     assert.equal(win.contentView.children.length, 2);
     assert.equal(win.contentView.children[1].webContents, wc);
-    assert.equal(win.contentView.children[1].getBounds().x, 76);
+    assert.equal(win.contentView.children[1].getBounds().x, host.RAIL_WIDTH);
     assert.equal(BaseWindow.getAllWindows().filter(w => w.isVisible()).length, 1);
     const image = await wc.capturePage().catch(async err=>{
       if (!err.message.includes("display surface")) throw err;
-      await delay(450);
+      win.show();win.focus();wc.invalidate();
+      await delay(600);
       return wc.capturePage();
     });
     assert.ok(image.getSize().width > 0);
     if (process.env.WORKBENCH_SHOTS) {
       fs.writeFileSync(path.join(process.env.WORKBENCH_SHOTS, id + ".png"), image.resize({width:640}).toPNG());
       if (id === "chat") {
-        const rail = await shell.capturePage({ x: 0, y: 0, width: 76, height: win.getContentSize()[1] });
-        fs.writeFileSync(path.join(process.env.WORKBENCH_SHOTS, "rail.png"), rail.resize({width:76}).toPNG());
+        const rail = await shell.capturePage({ x: 0, y: 0, width: host.RAIL_WIDTH, height: win.getContentSize()[1] });
+        fs.writeFileSync(path.join(process.env.WORKBENCH_SHOTS, "rail.png"), rail.resize({width:host.RAIL_WIDTH}).toPNG());
       }
     }
     if (id === "settings") {
@@ -284,6 +295,11 @@ async function check() {
         return !form.elements.sourceWrite.checked && form.innerText.includes("隔离的模块副本") && form.elements.proposePatch.checked===false && form.innerText.includes("允许宿主核验后写入 SQL 提案");
       })()`));
       await js(wc,'document.querySelector("dialog[open]").close()');
+      await js(wc,'document.querySelector(".node").click();document.querySelector("[data-action=connect]").click();document.querySelectorAll(".node")[1].click()');
+      await delay(200);
+      await js(wc,'document.querySelector("dialog[open] form").requestSubmit()');
+      await delay(260);
+      assert.equal(await js(wc,'document.querySelectorAll(".edge.comm").length'),1);
       await js(wc,`{
         document.querySelector("[data-action=node]").click();
         document.querySelector("[data-action=start][data-arg=hybrid]").click();
@@ -300,6 +316,12 @@ async function check() {
       assert.equal(fixtureCalls,4);
       assert.match(await js(wc,"document.body.innerText"),/组织与任务分支[\s\S]*依赖 Review/);
       console.log("PASS: hybrid organization, dependent execution and live projection");
+      assert.ok(await js(wc,'!!document.querySelector("#stream .msg")'));
+      if (process.env.WORKBENCH_SHOTS) await require("./verify-studio-input.cjs").capture(shell,wc,"studio-live");
+      await js(wc,'document.querySelector("[data-action=dock][data-arg=\\"dock.replay\\"]").click()');
+      assert.ok(await js(wc,'document.querySelector("#seek")?.max > 0 && !document.querySelector("[data-action=control]")'));
+      await js(wc,'document.querySelector("[data-action=tab][data-arg=live]").click()');
+      await delay(240);
       if (proof) {
         await js(wc,'[...document.querySelectorAll("[data-action=project]")].find(n=>n.innerText.includes("Inventory reconciliation")).click()');
         await delay(240);
@@ -367,7 +389,7 @@ async function check() {
     assert.ok(text.includes({chat:"Character OS",workspace:"Projects",architecture:"Role Library",memory:"Memory",settings:"General"}[id]), id);
     assert.equal(theme, host.getEffectiveTheme(), id);
     if (id === "workspace") {
-      assert.equal(await js(shell, 'Array.from(document.querySelectorAll(".rail-item-label")).every(x=>x.scrollWidth<=x.clientWidth)'), true);
+      assert.equal(await js(shell, 'document.querySelectorAll(".rail .rb[data-module]").length === 5 && document.querySelector(".rail").offsetWidth === innerWidth'), true);
     }
     await click("#btn-popout");
     await delay(190);
@@ -402,7 +424,7 @@ async function check() {
   assert.deepEqual(errors, []);
   console.log("PASS: five views, pop-out, dock, appearance, language, state and reopen");
 }
-const timeout = setTimeout(() => app.exit(2), 30000);
+const timeout = setTimeout(() => app.exit(2), process.env.STUDIO_MAC_INPUT?60000:30000);
 app.whenReady().then(check).then(() => {
   clearTimeout(timeout);
   app.exit(0);

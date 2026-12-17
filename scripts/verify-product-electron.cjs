@@ -52,13 +52,13 @@ async function verify() {
   await until(() => studio.executeJavaScript('!!document.querySelector("[data-action=new]")'));
   await studio.executeJavaScript('document.querySelector("[data-action=new]").click()');
   await studio.executeJavaScript('document.querySelector("#sheet input[name=name]").value="Isolated product check"; document.querySelector("#sheet form").requestSubmit()');
-  await until(() => studio.executeJavaScript('!!document.querySelector(".studio-wrap")'));
+  await until(() => studio.executeJavaScript('!!document.querySelector("#cv .world")'));
   const project = await studio.executeJavaScript('localStorage.getItem("as-project")');
   assert.ok(project);
   const loaded = new Promise(resolve => studio.once("did-finish-load", resolve));
   studio.reload();
   await loaded;
-  await until(() => studio.executeJavaScript('!!document.querySelector(".studio-wrap")'));
+  await until(() => studio.executeJavaScript('!!document.querySelector("#cv .world")'));
   assert.equal(await studio.executeJavaScript('localStorage.getItem("as-project")'), project);
   const runtime = path.join(home, ".clawd", "runtime.json");
   await until(() => fs.existsSync(runtime));

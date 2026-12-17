@@ -1,6 +1,8 @@
 "use strict";
 // Additional strings for the connected window. The prototype owns the shared vocabulary.
 for (const [id, [en, zh]] of Object.entries({
+  backLive:["Return to live","返回实时"],
+  labNote:["Run evidence for the current project. Automated comparison is not connected here.","当前项目的运行证据。此处尚未接入自动对照实验。"],
   hybrid:["Run organization","运行混合组织"], hybridTree:["Organization and branches","组织与任务分支"],
   hybridHelp:["Choose at least two executors. Parents authorize only the children listed here. Dependencies share published evidence. External agents review one approved file. API roles use their configured profiles and may incur charges.","选择至少两个执行角色。上级仅授权这里列出的子角色，依赖任务共享已发布证据。外部执行者复核单个授权文件。API 角色使用已配置的模型，可能产生费用。"],
   hybridParent:["Parent role","上级角色"],hybridAfter:["Wait for","等待以下任务"],hybridMode:["Assignment","参与方式"],

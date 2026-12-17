@@ -20,7 +20,7 @@ html, body { height: 100%; overflow: hidden; background: var(--bg); }
   user-select: none;
   -webkit-user-select: none;
 }
-.side-drag { height: 8px; flex: none; -webkit-app-region: drag; margin: 0 -10px; }
+.side-drag { height: 8px; flex: none; -webkit-app-region: no-drag; margin: 0 -10px; }
 .nav { display: flex; flex-direction: column; gap: 1px; }
 .nav-btn, .foot-btn {
   appearance: none; border: 0; background: transparent; width: 100%;
@@ -55,7 +55,7 @@ html[data-workbench="embedded"][data-workbench-module="workspace"] #wsBtnSetting
   flex: none; height: 52px;
   display: flex; align-items: center; gap: 10px;
   padding: 0 28px;
-  -webkit-app-region: drag;
+  -webkit-app-region: no-drag;
 }
 html[data-platform="mac"] .top, html[data-platform="mac"] .side-drag { -webkit-app-region: no-drag; }
 .top h1 { margin: 0; font-family: var(--font-display); font-size: var(--fs-lg); font-weight: 620; letter-spacing: -0.012em; }

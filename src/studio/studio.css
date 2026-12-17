@@ -197,10 +197,6 @@ button:disabled {
 }
 
 .studio-shell[data-platform="darwin"][data-fullscreen="false"] {
-  --traffic-inset: 80px;
-}
-
-html[data-workbench="embedded"] .studio-shell[data-platform="darwin"][data-fullscreen="false"] {
   --traffic-inset: 12px;
 }
 
@@ -237,7 +233,7 @@ html[data-workbench="embedded"] .sidebar-footer {
   align-items: center;
   justify-content: space-between;
   padding: 0 10px 0 var(--traffic-inset);
-  -webkit-app-region: drag;
+  -webkit-app-region: no-drag;
   user-select: none;
 }
 
@@ -566,7 +562,7 @@ html[data-workbench="embedded"] .sidebar-footer {
   gap: 12px;
   padding: 0 12px 0 14px;
   border-bottom: 1px solid var(--line);
-  -webkit-app-region: drag;
+  -webkit-app-region: no-drag;
   user-select: none;
 }
 
@@ -1687,7 +1683,7 @@ math {
   align-items: center;
   justify-content: space-between;
   border-bottom: 1px solid var(--line);
-  -webkit-app-region: drag;
+  -webkit-app-region: no-drag;
 }
 .drawer-title-group {
   display: flex;

@@ -771,12 +771,7 @@ function createChatStudioWindow({
       skipTaskbar: false,
       alwaysOnTop: false,
       backgroundColor: resolveBackgroundColor(),
-      ...(isMac
-        ? {
-          titleBarStyle: "hiddenInset",
-          trafficLightPosition: { x: 16, y: 15 },
-        }
-        : {}),
+      titleBarStyle: "default",
       ...(iconPath ? { icon: iconPath } : {}),
       webPreferences: {
         preload: preloadPath,

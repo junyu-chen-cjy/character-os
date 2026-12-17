@@ -10,7 +10,7 @@ html, body { height: 100%; overflow: hidden; background: var(--bg); }
   flex: none; width: var(--side-w); padding: 8px 10px 12px;
   background: var(--bg-side); border-right: 1px solid var(--line);
   display: flex; flex-direction: column; gap: 10px; overflow-y: auto; user-select: none; -webkit-user-select: none;
-  -webkit-app-region: drag;
+  -webkit-app-region: no-drag;
 }
 html[data-platform="mac"] .sidebar { -webkit-app-region: no-drag; }
 .sidebar > * { -webkit-app-region: no-drag; }

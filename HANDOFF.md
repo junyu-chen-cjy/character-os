@@ -1,5 +1,14 @@
 # Character OS · 开发交接
 
+## Phase 9.7 · Architecture Studio 正式前端
+
+2026-12-17，基于 3e3e2bb1，分支 feature/character-mas-runtime-v1。见[前端边界、验收和截图](docs/project/architecture-first-frontend.md)。
+
+- 默认进入画布，空项目提供创建入口。主窗口左侧使用原型的 52 px 图标栏，独立原生标题栏负责拖动，业务视图不再被透明层覆盖。复用原型样式、图标和词典，画布几何与交互在 src/architecture-studio/viewport.js，正式数据及操作在 studio.js。
+- 运行图、角色、消息与回放使用原版本快照。受控组织完成定向通信和依赖执行，历史只读。自由布局是视图状态，自动规划与自动对照实验未接入。不改变 MAS、模型服务、权限、存储、桌面伙伴动画或角色历史。Learning 涉及的路径与调用链未变化。
+- 18 项定向用例通过。隔离 Electron 主进程验证启动、项目恢复及伙伴两次启停。工作台验证弹出收回、主题语言、受控执行及恢复。另有 42 次 AppKit 原生鼠标点击通过，覆盖 960 × 675 窗口。截图为正式渲染器在隔离项目中的输出。未调用付费 API 或额外 AI Credits。
+- 正式 Mac arm64 已用 Character OS Local Development 部署。指定要求未变，4 个 Helper 通过校验，/state HTTP 200，安装包 15 个关键文件与源码一致，模型配置 SHA-256 未变。无 Phase 10、远端基础设施或移动端变更。
+
 ## Phase 9.6 · 产品独立化与架构优先
 
 2026-12-17，基于 7fe3dc66，分支 feature/character-mas-runtime-v1。先读[产品边界](docs/project/product-independence.md)、[资源授权](RESOURCE-NOTICES.md)与[路线](docs/project/character-os-roadmap.md)。上一阶段的 MAS、交接与软件生产证据保留。没有启动 Phase 10。

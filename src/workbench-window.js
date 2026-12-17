@@ -8,7 +8,8 @@ const {
   revealOrdinaryMacWindow,
 } = require("./mac-window");
 
-const RAIL_WIDTH = 76;
+// Match Architecture Studio --rail-w. No draggable or transparent view over the stage.
+const RAIL_WIDTH = 52;
 const DEFAULT_WIDTH = 1360;
 const DEFAULT_HEIGHT = 860;
 const MIN_WIDTH = 940;
@@ -289,6 +290,7 @@ function createWorkbenchWindow(options = {}) {
   }
 
   function sendShellState() {
+    layoutWorkbenchViews();
     if (!isLive(shellView?.webContents)) return;
     try {
       shellView.webContents.send("workbench:state", buildShellState());
@@ -338,7 +340,7 @@ function createWorkbenchWindow(options = {}) {
 
     if (shellView && typeof shellView.setBounds === "function") {
       try {
-        shellView.setBounds({ x: 0, y: 0, width: Math.max(0, totalW), height: Math.max(0, totalH) });
+        shellView.setBounds({ x: 0, y: 0, width: isModulePoppedOut(activeModule) ? totalW : RAIL_WIDTH, height: Math.max(0, totalH) });
       } catch {}
     }
 
@@ -420,12 +422,7 @@ function createWorkbenchWindow(options = {}) {
       fullscreenable: true,
       title: moduleWindowTitle(activeModule),
       backgroundColor: bgColor(),
-      ...(isMac
-        ? {
-            titleBarStyle: "hiddenInset",
-            trafficLightPosition: { x: 14, y: 15 },
-          }
-        : {}),
+      titleBarStyle: "default",
     };
     if (iconPath) opts.icon = iconPath;
 
@@ -736,12 +733,7 @@ function createWorkbenchWindow(options = {}) {
       fullscreenable: true,
       title: moduleWindowTitle(normalized),
       backgroundColor: bgColor(),
-      ...(isMac && groupKey === "chat"
-        ? {
-            titleBarStyle: "hiddenInset",
-            trafficLightPosition: { x: 16, y: 15 },
-          }
-        : {}),
+      titleBarStyle: "default",
     };
     if (iconPath) standaloneOpts.icon = iconPath;
 

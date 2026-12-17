@@ -4,37 +4,12 @@
   const host = window.characterShell;
 
   const MODULES = [
-    {
-      id: "chat",
-      zh: "聊天",
-      en: "Chat",
-      icon: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11a1 1 0 0 1 1 1v6.2a1 1 0 0 1-1 1H6.2L2.5 14V4.5a1 1 0 0 1 1-1Z"/></svg>',
-    },
-    {
-      id: "workspace",
-      zh: "工作区",
-      en: "Workspace",
-      icon: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="2.2" width="5" height="5" rx="1"/><rect x="8.8" y="2.2" width="5" height="5" rx="1"/><rect x="2.2" y="8.8" width="5" height="5" rx="1"/><rect x="8.8" y="8.8" width="5" height="5" rx="1"/></svg>',
-    },
-    {
-      id: "architecture",
-      zh: "架构",
-      en: "Architecture",
-      icon: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.8" y="1.8" width="4.4" height="3" rx="0.8"/><rect x="1.8" y="11.2" width="4.4" height="3" rx="0.8"/><rect x="9.8" y="11.2" width="4.4" height="3" rx="0.8"/><path d="M8 4.8v3.2M4 11.2V8h8v3.2"/></svg>',
-    },
-    {
-      id: "memory",
-      zh: "记忆",
-      en: "Memory",
-      icon: '<svg viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="4" rx="5.2" ry="2"/><path d="M2.8 4v4c0 1.1 2.3 2 5.2 2s5.2-.9 5.2-2V4"/><path d="M2.8 8v4c0 1.1 2.3 2 5.2 2s5.2-.9 5.2-2V8"/></svg>',
-    },
-    {
-      id: "settings",
-      zh: "设置",
-      en: "Settings",
-      icon: '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1"/></svg>',
-    },
-  ];
+    ["architecture", "arch", "架构画布", "Architecture Studio"],
+    ["chat", "chat", "聊天", "Chat"],
+    ["workspace", "workspace", "工作区", "Workspace"],
+    ["memory", "memory", "记忆", "Memory"],
+    ["settings", "settings", "设置", "Settings"],
+  ].map(([id, glyph, zh, en]) => ({id, icon: I(glyph,18), zh, en}));
 
   const I18N = {
     zh: {
@@ -75,12 +50,9 @@
     platform: host?.platform || "darwin",
   };
 
-  const shellEl = document.getElementById("workbench-shell");
   const railModulesEl = document.getElementById("rail-modules");
   const btnPopout = document.getElementById("btn-popout");
-  const iconPopout = document.getElementById("icon-popout");
   const btnTheme = document.getElementById("btn-theme");
-  const iconTheme = document.getElementById("icon-theme");
   const btnLang = document.getElementById("btn-lang");
   const popoutCard = document.getElementById("popout-card");
   const popoutIcon = document.getElementById("popout-icon");
@@ -105,55 +77,28 @@
     return Array.isArray(state.poppedOutModules) && state.poppedOutModules.includes(moduleId);
   }
 
-  function renderThemeIcon() {
-    if (state.effectiveTheme === "dark") {
-      iconTheme.innerHTML = '<path d="M12.8 9.8A5.4 5.4 0 0 1 6.2 3.2a5.5 5.5 0 1 0 6.6 6.6Z"/>';
-    } else {
-      iconTheme.innerHTML = '<circle cx="8" cy="8" r="2.8"/><path d="M8 1.8v1.5M8 12.7v1.5M1.8 8h1.5M12.7 8h1.5M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1"/>';
-    }
-  }
-
-  function renderPopoutIcon(activeIsPopped) {
-    if (activeIsPopped) {
-      iconPopout.innerHTML = '<path d="M10.5 13.5h-7v-7M5.5 10.5l8-8M9 13.5h3A1.5 1.5 0 0 0 13.5 12V9"/>';
-    } else {
-      iconPopout.innerHTML = '<path d="M9.5 2.5h4v4M13.2 2.8 7.5 8.5M7 3.5H4A1.5 1.5 0 0 0 2.5 5v7A1.5 1.5 0 0 0 4 13.5h7a1.5 1.5 0 0 0 1.5-1.5V9"/>';
-    }
-  }
-
   function render() {
-    const t = dict();
-    const zh = isZh();
-
-    document.documentElement.lang = zh ? "zh-CN" : "en";
-    document.documentElement.dataset.theme = state.effectiveTheme === "light" ? "light" : "dark";
-    shellEl.dataset.platform = state.platform || "darwin";
-    shellEl.dataset.fullscreen = state.isFullscreen ? "true" : "false";
-
-    railModulesEl.innerHTML = MODULES.map((mod) => {
-      const active = state.activeModule === mod.id;
-      const popped = isPopped(mod.id);
-      const label = moduleLabel(mod);
-      return `<button type="button" class="rail-item${active ? " is-active" : ""}" role="tab" aria-selected="${active ? "true" : "false"}" data-module="${mod.id}" title="${label} · ${t.popOutHint}">
-        <span class="rail-item-icon">${mod.icon}</span>
-        <span class="rail-item-label">${label}</span>
-        ${popped ? '<span class="rail-popout-badge" aria-hidden="true"></span>' : ""}
-      </button>`;
-    }).join("");
-
-    const activeMod = MODULES.find((m) => m.id === state.activeModule) || MODULES[0];
+    const t = dict(), zh = isZh();
+    const activeMod = MODULES.find(m => m.id === state.activeModule) || MODULES[0];
     const activePopped = isPopped(activeMod.id);
-
-    renderPopoutIcon(activePopped);
-    btnPopout.classList.toggle("is-highlighted", activePopped);
+    document.documentElement.lang = zh ? "zh-CN" : "en";
+    document.documentElement.dataset.theme = state.effectiveTheme;
+    railModulesEl.innerHTML = MODULES.map(mod => {
+      const label = moduleLabel(mod);
+      const current = mod.id === activeMod.id;
+      return (mod.id === "settings" ? '<span class="sp"></span>' : "") +
+        '<button class="rb' + (current ? ' is-active' : '') + '" data-module="' + mod.id + '" aria-label="' + label + '" title="' + label + ' · ' + t.popOutHint + '"' +
+        (current ? ' aria-current="page"' : "") + '>' + mod.icon + '</button>';
+    }).join("");
+    btnPopout.innerHTML = I(activePopped ? "dock" : "ext",17);
     btnPopout.title = activePopped ? t.dockActive : t.popOutActive;
 
-    renderThemeIcon();
+    btnTheme.innerHTML = I(state.effectiveTheme === "dark" ? "sun" : "moon",17);
     btnTheme.title = state.themePreference === "system"
       ? t.themeSystem
       : (state.effectiveTheme === "dark" ? t.themeDark : t.themeLight);
 
-    btnLang.textContent = zh ? "中" : "EN";
+    btnLang.textContent = zh ? "EN" : "中";
     btnLang.title = t.langTip;
 
     if (activePopped) {
