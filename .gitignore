@@ -186,6 +186,10 @@ scripts/manual/reasonix-hook-budget/*
 !scripts/export-agent-icons.js
 !scripts/verify-electron-install.js
 !scripts/verify-workbench-electron.cjs
+!scripts/verify-product-electron.cjs
+!scripts/generate-orbit-tones.js
+!scripts/product-notices.js
+!docs/project/product-independence.md
 !scripts/audit-repository-assets.js
 !scripts/audit-pr-history-assets.js
 !scripts/assert-no-retired-telegram-sidecar.js

@@ -1,7 +1,7 @@
 {
-  "name": "clawd-on-desk",
+  "name": "character-os",
   "version": "0.1.0-alpha.1",
-  "description": "Character OS — desktop companion and local AI coding agent control center (derived from Clawd on Desk under AGPL-3.0-only).",
+  "description": "Architecture-first desktop runtime for multi-agent organizations and software production",
   "main": "src/main.js",
   "scripts": {
     "start": "node launch.js",
@@ -89,12 +89,12 @@
     "register-protocol:dev": "node launch.js --register-protocol"
   },
   "keywords": [
-    "clawd",
-    "desktop-pet",
-    "electron",
-    "claude-code"
+    "character-os",
+    "multi-agent-systems",
+    "software-factory",
+    "electron"
   ],
-  "author": "rullerzhou-afk",
+  "author": "junyu-chen-cjy and Character OS contributors",
   "license": "AGPL-3.0-only",
   "type": "commonjs",
   "build": {
@@ -159,8 +159,8 @@
       ]
     },
     "win": {
-      "icon": "assets/icon.ico",
-      "artifactName": "Clawd-on-Desk-Setup-${version}-${arch}.${ext}",
+      "icon": "assets/character-os-icon.ico",
+      "artifactName": "Character-OS-Setup-${version}-${arch}.${ext}",
       "target": [
         {
           "target": "nsis",
@@ -172,10 +172,10 @@
       ]
     },
     "linux": {
-      "maintainer": "rullerzhou-afk <rullerzhou-afk@users.noreply.github.com>",
-      "icon": "assets/icons",
+      "maintainer": "junyu-chen-cjy <junyu-chen-cjy@users.noreply.github.com>",
+      "icon": "assets/character-os-icon.png",
       "category": "Utility",
-      "artifactName": "Clawd-on-Desk-${version}-${arch}.${ext}",
+      "artifactName": "Character-OS-${version}-${arch}.${ext}",
       "target": [
         {
           "target": "AppImage",
@@ -195,9 +195,9 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "buildUniversalInstaller": false,
-      "installerIcon": "assets/icon.ico",
-      "uninstallerIcon": "assets/icon.ico",
-      "installerHeaderIcon": "assets/icon.ico",
+      "installerIcon": "assets/character-os-icon.ico",
+      "uninstallerIcon": "assets/character-os-icon.ico",
+      "installerHeaderIcon": "assets/character-os-icon.ico",
       "include": "build/installer.nsh"
     },
     "files": [
@@ -205,24 +205,26 @@
       "NOTICE.md",
       "src/**/*",
       "design/architecture-studio/**/*",
-      "assets/LICENSE",
-      "assets/character-os-icon.png",
-      "assets/character-os-icon.icns",
-      "assets/character-os-dock.png",
-      "assets/icon.png",
-      "assets/icons/**/*",
-      "assets/icons/agents/**/*",
-      "assets/svg/**/*",
-      "assets/juggling/**/*",
-      "assets/accessories/**/*",
-      "assets/sounds/**/*",
-      "assets/dock-icon.png",
-      "assets/tray-icon*.png",
       "hooks/**/*",
       "extensions/**/*",
       "agents/**/*",
-      "themes/**/*",
-      "pwa/**/*"
+      "pwa/**/*",
+      "assets/LICENSE",
+      "assets/character-os-dock.png",
+      "assets/character-os-flashTemplate.png",
+      "assets/character-os-flashTemplate@2x.png",
+      "assets/character-os-icon.icns",
+      "assets/character-os-icon.ico",
+      "assets/character-os-icon.png",
+      "assets/character-os-trayTemplate.png",
+      "assets/character-os-trayTemplate@2x.png",
+      "themes/orbit/**/*",
+      "THIRD_PARTY_QUOTA.md",
+      "RESOURCE-NOTICES.md",
+      "assets/icons/256x256.png",
+      "assets/icons/512x512.png",
+      "assets/sounds/orbit-confirm.wav",
+      "assets/sounds/orbit-complete.wav"
     ],
     "asarUnpack": [
       "src/agent-integration/**/*",
@@ -232,18 +234,24 @@
       "node_modules/@trycua/**/*",
       "node_modules/@ubjs/**/*",
       "src/antigravity-usage-worker.js",
-      "assets/svg/**/*",
-      "assets/accessories/**/*",
       "hooks/**/*",
       "extensions/**/*",
       "agents/**/*",
-      "themes/**/*",
-      "node_modules/jsonc-parser/**/*"
+      "node_modules/jsonc-parser/**/*",
+      "themes/orbit/**/*"
     ],
     "extraResources": [
       {
-        "from": "assets/icon.ico",
+        "from": "assets/character-os-icon.ico",
         "to": "icon.ico"
+      },
+      {
+        "from": "node_modules/electron/dist/LICENSE",
+        "to": "notices/electron/LICENSE"
+      },
+      {
+        "from": "node_modules/electron/dist/LICENSES.chromium.html",
+        "to": "notices/electron/LICENSES.chromium.html"
       }
     ],
     "publish": null
@@ -269,5 +277,14 @@
     "qrcode-generator": "^2.0.4",
     "ws": "^8.21.0",
     "yauzl": "^2.10.0"
+  },
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/junyu-chen-cjy/character-os.git"
+  },
+  "homepage": "https://github.com/junyu-chen-cjy/character-os",
+  "bugs": {
+    "url": "https://github.com/junyu-chen-cjy/character-os/issues"
   }
 }

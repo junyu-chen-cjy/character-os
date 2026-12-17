@@ -58,7 +58,7 @@ module.exports = function initMenu(ctx) {
   const macDockVisibility = isMac ? createMacDockVisibilityCoordinator({
     app,
     dock: app.dock,
-    dockIconPath: fs.existsSync(characterDockIcon) ? characterDockIcon : path.join(__dirname, "../assets/dock-icon.png"),
+    dockIconPath: characterDockIcon,
     shouldInstallDockIcon: () => resolveRuntimeDockIconPolicy({
       platform,
       isPackaged: app.isPackaged === true,
@@ -79,8 +79,8 @@ module.exports = function initMenu(ctx) {
     const icon = loadTrayNormalIcon({
       nativeImage,
       platform: process.platform,
-      templatePath: path.join(__dirname, "../assets/tray-iconTemplate.png"),
-      iconPath: path.join(__dirname, "../assets/icon.png"),
+      templatePath: path.join(__dirname, "../assets/character-os-trayTemplate.png"),
+      iconPath: path.join(__dirname, "../assets/character-os-icon.png"),
     });
     ctx.tray = new Tray(icon);
     ctx.tray.setToolTip(TRAY_TOOLTIP);
@@ -106,8 +106,8 @@ module.exports = function initMenu(ctx) {
   function buildMacDockMenu() {
     if (!isMac || typeof app.dock?.setMenu !== "function") return;
     app.dock.setMenu(Menu.buildFromTemplate([
-      ...(typeof ctx.openChatStudio === "function" ? [{ label: t("openChatStudio"), click: () => ctx.openChatStudio() }] : []),
       ...(ctx.openArchitecture ? [{ label: t("openArchitecture"), click: ctx.openArchitecture }] : []),
+      ...(typeof ctx.openChatStudio === "function" ? [{ label: t("openChatStudio"), click: () => ctx.openChatStudio() }] : []),
       { label: t("openDashboard"), click: () => ctx.openDashboard?.() },
       { label: t("settings"), click: () => ctx.openSettingsWindow() },
     ]));
@@ -187,8 +187,9 @@ module.exports = function initMenu(ctx) {
       }
     });
 
-    ctx.contextMenuOwner.on("closed", () => {
-      ctx.contextMenuOwner = null;
+    const owner = ctx.contextMenuOwner;
+    owner.on("closed", () => {
+      if (ctx.contextMenuOwner === owner) ctx.contextMenuOwner = null;
     });
 
     return ctx.contextMenuOwner;
@@ -299,8 +300,8 @@ module.exports = function initMenu(ctx) {
   function buildWorkGroup() {
     return [
       ...(typeof ctx.openChat === "function" ? [{ label: t("openChat"), click: ctx.openChat }] : []),
-      ...(typeof ctx.openChatStudio === "function" ? [{ label: t("openChatStudio"), click: ctx.openChatStudio }] : []),
       ...(ctx.openArchitecture ? [{ label: t("openArchitecture"), click: ctx.openArchitecture }] : []),
+      ...(typeof ctx.openChatStudio === "function" ? [{ label: t("openChatStudio"), click: ctx.openChatStudio }] : []),
       { label: t("openDashboard"), click: () => ctx.openDashboard?.() },
       ...(isMac ? [buildAgentClientsMenuItem()] : []),
     ];

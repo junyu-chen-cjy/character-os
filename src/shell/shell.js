@@ -66,7 +66,7 @@
   };
 
   let state = {
-    activeModule: "workspace",
+    activeModule: "architecture",
     poppedOutModules: [],
     effectiveTheme: "dark",
     themePreference: "system",

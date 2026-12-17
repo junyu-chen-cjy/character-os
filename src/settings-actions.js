@@ -351,6 +351,8 @@ const updateRegistry = {
   codexHookHealthLastNotified: requireString("codexHookHealthLastNotified", { allowEmpty: true }),
   telegramMigrationLastNotified: requireString("telegramMigrationLastNotified", { allowEmpty: true }),
   feishuApprovalMigrationLastNotified: requireString("feishuApprovalMigrationLastNotified", { allowEmpty: true }),
+  desktopCompanion: requireBoolean("desktopCompanion"),
+  startupModule: requireEnum("startupModule", ["architecture", "workspace", "chat", "memory", "settings"]),
   lowPowerIdleMode: requireBoolean("lowPowerIdleMode"),
   keepAwakeWhileWorking: requireBoolean("keepAwakeWhileWorking"),
   petTint(value) {

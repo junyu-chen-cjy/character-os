@@ -12,11 +12,11 @@ const {
   resolvePresenceState,
   normalizeGifBaseUrl,
   presenceImageUrl,
-  buildPresencePayload,
+  buildPresencePayload: actualPayload,
   pickDominantSession,
   encodeFrame,
   decodeFrames,
-  createDiscordPresenceBridge,
+  createDiscordPresenceBridge: actualBridge,
   OP,
   STATE_GIF,
   SVG_GIF,
@@ -38,6 +38,12 @@ function firstFrame(socket) {
 }
 
 const READY_FRAME = encodeFrame(OP.FRAME, { cmd: "DISPATCH", evt: "READY" });
+const gifBaseUrl = "https://example.test/orbit";
+const buildPresencePayload = (session, cfg, visual, runtime = { gifBaseUrl }) => actualPayload(session, cfg, visual, runtime);
+const createDiscordPresenceBridge = opts => actualBridge({ gifBaseUrl, ...opts });
+test("production never mirrors third-party art", () => {
+  assert.equal(actualPayload(null, {mirrorPetAnimation:true}).assets.large_image, CLAWD_ICON_URL);
+});
 const MIRROR_ON = { mirrorPetAnimation: true };
 const clawdVisual = (state, svg) => ({ state, svg, themeId: "clawd" });
 

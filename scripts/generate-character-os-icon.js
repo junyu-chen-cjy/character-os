@@ -167,6 +167,26 @@ function main() {
   }
   fs.writeFileSync(OUT_PNG, pngBySize.get(1024));
   fs.writeFileSync(OUT_DOCK_PNG, pngBySize.get(512));
+  for (const px of [256, 512]) {
+    fs.writeFileSync(path.join(ROOT, "assets", "icons", px + "x" + px + ".png"), pngBySize.get(px));
+  }
+
+  // PNG-in-ICO and monochrome menu-bar glyphs from the same circular mark.
+  const header = Buffer.alloc(22);
+  for (const offset of [2, 4, 10]) header.writeUInt16LE(1, offset);
+  header.writeUInt16LE(32, 12);
+  header.writeUInt32LE(pngBySize.get(256).length, 14);
+  header.writeUInt32LE(22, 18);
+  fs.writeFileSync(OUT_PNG.replace(".png", ".ico"), Buffer.concat([header, pngBySize.get(256)]));
+  for (const size of [16, 32]) for (const mark of ["tray", "flash"]) {
+    const pixels = Buffer.alloc(size * size * 4);
+    for (let i = 0; i < size * size; i++) {
+      const r = Math.hypot(i % size + 0.5 - size / 2, Math.floor(i / size) + 0.5 - size / 2) / size;
+      if (r < 0.44 && (r > 0.32 || r < 0.15 || mark === "flash")) pixels[i * 4 + 3] = 255;
+    }
+    const suffix = size === 32 ? "@2x" : "";
+    fs.writeFileSync(path.join(ROOT, "assets", "character-os-" + mark + "Template" + suffix + ".png"), encodeRgbaPng(size, size, pixels));
+  }
 
   // Modern Apple ICNS container supporting macOS 10.12+ through Tahoe (all Retina scales)
   const icns = encodeIcns([

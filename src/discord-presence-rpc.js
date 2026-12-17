@@ -10,17 +10,9 @@ const { normalizeDiscordPresence, DEFAULT_CLAWD_DISCORD_APP_ID } = require("./di
 
 const OP = Object.freeze({ HANDSHAKE: 0, FRAME: 1, CLOSE: 2, PING: 3, PONG: 4 });
 
-// Legacy image used by the original coarse Presence opt-in. Keep this path
-// byte-for-byte stable unless the separate animation-mirror opt-in is enabled.
-const CLAWD_ICON_URL = "https://raw.githubusercontent.com/rullerzhou-afk/clawd-on-desk/main/assets/icon.png";
-
-// External GIF URLs animate in large_image (uploaded portal assets can't), so the
-// presence mirrors the live clawd sprite without anyone uploading art. These are the
-// enlarged variants (assets/discord-presence, built by tools/build-discord-presence-gifs.py)
-// that fill the card instead of floating tiny in the source canvas. Served from a branch
-// ref like CLAWD_ICON_URL so the link outlives any fork or feature branch; Discord's
-// media proxy may cache stale bytes for a while after a sprite is regenerated.
-const GIF_BASE_URL = "https://raw.githubusercontent.com/rullerzhou-afk/clawd-on-desk/main/assets/discord-presence";
+// No upstream image host or character art. Mirroring requires an explicit development source.
+const CLAWD_ICON_URL = "https://raw.githubusercontent.com/junyu-chen-cjy/character-os/feature/character-mas-runtime-v1/assets/character-os-icon.png";
+const GIF_BASE_URL = "";
 
 // Clawd sprite per resolved image fallback state (see resolvePresenceState).
 // Mirror fallback path: used when no on-screen visual is known yet (bridge just
@@ -149,7 +141,7 @@ function presenceImageUrl(presenceState, gifBaseUrl = GIF_BASE_URL) {
 
 function agentLabel(agentId) {
   const agent = agentId ? getAgent(agentId) : null;
-  return (agent && agent.name) || "Clawd";
+  return (agent && agent.name) || "Character OS";
 }
 
 function buildPresencePayload(session, cfg = {}, visual = null, runtime = {}) {
@@ -167,7 +159,7 @@ function buildPresencePayload(session, cfg = {}, visual = null, runtime = {}) {
     && Object.prototype.hasOwnProperty.call(SVG_GIF, visual.svg)
     ? SVG_GIF[visual.svg]
     : "";
-  const imageUrl = !mirrorEnabled
+  const imageUrl = !gifBaseUrl || !mirrorEnabled
     ? CLAWD_ICON_URL
     : (mirroredGif
       ? `${gifBaseUrl}/${mirroredGif}`
@@ -178,7 +170,7 @@ function buildPresencePayload(session, cfg = {}, visual = null, runtime = {}) {
       ? "Custom agent"
       : ((session && session.agentName) || agentLabel(agentId)),
     state: label,
-    assets: { large_image: imageUrl, large_text: "Clawd on Desk" },
+    assets: { large_image: imageUrl, large_text: "Character OS" },
   };
   const folder = sessionFolderName(session);
   if (cfg.privacyShowProject && folder) {

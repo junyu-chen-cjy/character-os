@@ -67,7 +67,9 @@ let soundOverridesRoot = null; // {userData}/sound-overrides/ — per-theme copi
  * @param {string} appDir - __dirname of the calling module (src/)
  * @param {string} userData - app.getPath("userData")
  */
-function init(appDir, userData) {
+let fallbackId = "clawd";
+function init(appDir, userData, defaultTheme = "clawd") {
+  fallbackId = defaultTheme;
   builtinThemesDir = path.join(appDir, "..", "themes");
   assetsSvgDir = path.join(appDir, "..", "assets", "svg");
   assetsSoundsDir = path.join(appDir, "..", "assets", "sounds");
@@ -157,7 +159,7 @@ function _scanThemesDir(dir, builtin, themes, seen) {
 /**
  * Load a theme by ID without activating it.
  *
- * Strict mode throws on missing/invalid; lenient falls back to "clawd".
+ * Strict mode throws on missing/invalid; lenient uses the configured fallback.
  * Callers detect fallback by comparing the requested id against
  * `returnedTheme._id` / `returnedTheme._variantId` — no synthetic flag needed.
  *
@@ -165,7 +167,7 @@ function _scanThemesDir(dir, builtin, themes, seen) {
  * a missing variant is a UX concern, not a theme-breaking condition.
  *
  * Reads once by default. The retry budget applies per theme read, so an
- * unreadable requested theme and fallback "clawd" can each use the budget.
+ * unreadable requested theme and default theme can each use the budget.
  *
  * @param {string} themeId
  * @param {{ strict?: boolean, variant?: string, overrides?: object|null, readAttempts?: number, retryDelaysMs?: number[] }} [opts]
@@ -173,7 +175,7 @@ function _scanThemesDir(dir, builtin, themes, seen) {
  */
 function loadTheme(themeId, opts = {}) {
   // The retry budget carries over to either fallback read; variant/overrides
-  // are keyed per theme and must not leak onto "clawd".
+  // are keyed per theme and must not leak onto the default theme.
   const retryOpts = { readAttempts: opts.readAttempts, retryDelaysMs: opts.retryDelaysMs };
   const strict = !!opts.strict;
   const requestedVariant = typeof opts.variant === "string" && opts.variant ? opts.variant : "default";
@@ -185,11 +187,11 @@ function loadTheme(themeId, opts = {}) {
     const msg = `Theme "${themeId}" not found${_isMissingFileError(lastError) ? "" : diag}`;
     if (strict) throw new Error(msg);
     console.error(`[theme-loader] ${msg}`);
-    if (themeId !== "clawd") {
-      return loadTheme("clawd", retryOpts);
+    if (themeId !== fallbackId) {
+      return loadTheme(fallbackId, retryOpts);
     }
     // A missing default is fatal: retain diagnostics even for ENOENT/ENOTDIR.
-    throw new Error(`Default theme 'clawd' not found${diag}`);
+    throw new Error(`Default theme '${fallbackId}' not found${diag}`);
   }
 
   const errors = validateTheme(raw);
@@ -197,7 +199,7 @@ function loadTheme(themeId, opts = {}) {
     const msg = `Theme "${themeId}" validation errors: ${errors.join("; ")}`;
     if (strict) throw new Error(msg);
     console.error(`[theme-loader] ${msg}`);
-    if (themeId !== "clawd") return loadTheme("clawd", retryOpts);
+    if (themeId !== fallbackId) return loadTheme(fallbackId, retryOpts);
   }
 
   // Resolve variant + apply patch BEFORE mergeDefaults so that geometry

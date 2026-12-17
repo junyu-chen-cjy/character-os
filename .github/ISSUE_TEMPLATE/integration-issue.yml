@@ -32,8 +32,8 @@ body:
   - type: input
     id: clawd-version
     attributes:
-      label: "Clawd on Desk version"
-      description: "Find the installed version in Settings → About, or use the commit SHA when running from source. If you cannot determine it, enter unknown."
+      label: "Character OS version"
+      description: "Find the installed version in Settings → General, or use the commit SHA when running from source. If you cannot determine it, enter unknown."
       placeholder: "Version or commit SHA"
     validations:
       required: true

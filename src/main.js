@@ -15,10 +15,11 @@ if (maybeRunPackageKoffiSmoke({ app, BrowserWindow })) {
 const _hasExplicitUserDataArg = process.argv.some(
   (arg) => arg === "--user-data-dir" || arg.startsWith("--user-data-dir=")
 );
-if (app.isPackaged && !_hasExplicitUserDataArg) {
+app.setName("Character OS");
+if (!_hasExplicitUserDataArg) {
   const _path = require("path");
-  app.setName("Character OS");
-  app.setPath("userData", _path.join(app.getPath("appData"), "Character OS"));
+
+  app.setPath("userData", _path.join(app.getPath("appData"), app.isPackaged ? "Character OS" : "clawd-on-desk"));
 }
 // ── Linux/Wayland: relaunch under XWayland so the pet is draggable (issue #441) ──
 // Native Wayland ignores client-side window positioning and blocks global cursor
@@ -41,7 +42,7 @@ const _xwaylandRelaunch = planXWaylandRelaunch({
 });
 if (_xwaylandRelaunch) {
   console.log(
-    "Clawd: Linux — relaunching under XWayland (--ozone-platform=x11) " +
+    "Character OS: Linux — relaunching under XWayland (--ozone-platform=x11) " +
     "(issue #441; override with CLAWD_OZONE_PLATFORM=wayland|x11|auto)"
   );
   process.env.CLAWD_OZONE_RELAUNCHED = "1";
@@ -70,7 +71,7 @@ if (_xwaylandRelaunch) {
   }
   if (_xwaylandChild && typeof _xwaylandChild.on === "function") {
     _xwaylandChild.on("error", (err) => {
-      console.error("Clawd: XWayland relaunch spawn error:", err && err.message ? err.message : err);
+      console.error("Character OS: XWayland relaunch spawn error:", err && err.message ? err.message : err);
     });
   }
   if (_xwaylandChild && typeof _xwaylandChild.pid === "number") {
@@ -84,7 +85,7 @@ if (_xwaylandRelaunch) {
   // listener above also prevents async exec failures (ENOENT/EACCES) from
   // crashing this fallback path.
   delete process.env.CLAWD_OZONE_RELAUNCHED;
-  console.error("Clawd: XWayland relaunch failed; continuing under native Wayland (issue #441).");
+  console.error("Character OS: XWayland relaunch failed; continuing under native Wayland (issue #441).");
 }
 
 const { clampTextScale, scaleWidth, scaleHeight, resolveTextScaleForKey } = require("./text-scale");
@@ -255,7 +256,7 @@ if (isWin) {
     const user32 = koffi.load("user32.dll");
     _allowSetForeground = user32.func("bool __stdcall AllowSetForegroundWindow(int dwProcessId)");
   } catch (err) {
-    console.warn("Clawd: koffi/AllowSetForegroundWindow not available:", err.message);
+    console.warn("Character OS: koffi/AllowSetForegroundWindow not available:", err.message);
   }
 }
 
@@ -267,16 +268,16 @@ const { createMacFullscreenProbe } = require("./mac-fullscreen-detect");
 const _isForegroundFullscreen = isMac
   ? createMacFullscreenProbe({
     isMac,
-    onError: (err) => console.warn("Clawd: mac-fullscreen-detect not available:", err && err.message),
+    onError: (err) => console.warn("Character OS: mac-fullscreen-detect not available:", err && err.message),
   })
   : createForegroundFullscreenProbe({
     isWin,
-    onError: (err) => console.warn("Clawd: win-fullscreen-detect not available:", err && err.message),
+    onError: (err) => console.warn("Character OS: win-fullscreen-detect not available:", err && err.message),
   });
 const _hitWindowActivationRuntime = createHitWindowActivationRuntime({
   isWin,
   getHitWindow: () => hitWin,
-  onError: (err) => console.warn("Clawd: win-hit-window-activation failed:", err && err.message),
+  onError: (err) => console.warn("Character OS: win-hit-window-activation failed:", err && err.message),
 });
 // Registered before any window exists so the sandboxed preloads can read the
 // config synchronously on their first load. Keeping it out of argv avoids the
@@ -292,7 +293,7 @@ const { createLinuxX11InputHint } = require("./linux-x11-input-hint");
 const _linuxX11InputHint = createLinuxX11InputHint({
   isLinuxX11: isLinux && app.commandLine.getSwitchValue("ozone-platform") === "x11",
   displayName: app.commandLine.getSwitchValue("display"),
-  onError: (err) => console.warn("Clawd: linux-x11-input-hint failed:", err && err.message),
+  onError: (err) => console.warn("Character OS: linux-x11-input-hint failed:", err && err.message),
 });
 
 // ── Windows: DWM cloak inspection + un-cloak (#525 self-heal) ──
@@ -301,7 +302,7 @@ const _linuxX11InputHint = createLinuxX11InputHint({
 const { createCloakInspector } = require("./win-cloak-recovery");
 const _cloakInspector = createCloakInspector({
   isWin,
-  log: (line) => console.warn(`Clawd: ${line}`),
+  log: (line) => console.warn(`Character OS: ${line}`),
 });
 
 // ── Windows: foreground Windows Terminal probe (server-side wt_hwnd sample,
@@ -313,7 +314,7 @@ const _cloakInspector = createCloakInspector({
 const { createForegroundWindowsTerminalProbe } = require("./win-foreground-terminal");
 const _captureForegroundWindowsTerminal = createForegroundWindowsTerminalProbe({
   isWin,
-  onError: (err) => console.warn("Clawd: win-foreground-terminal not available:", err && err.message),
+  onError: (err) => console.warn("Character OS: win-foreground-terminal not available:", err && err.message),
 });
 
 // ── Windows: switch the dev console to UTF-8 ──
@@ -348,7 +349,7 @@ if (isWin) {
     }
   } catch (err) {
     // Best-effort — mojibake in dev console is annoying but not fatal.
-    console.warn("Clawd: SetConsoleOutputCP(65001) failed:", err && err.message);
+    console.warn("Character OS: SetConsoleOutputCP(65001) failed:", err && err.message);
   }
 }
 
@@ -467,7 +468,7 @@ function _persistCodexAutoStartGate(enabled) {
 
 function _syncCodexAutoStartGate(snapshot, source) {
   if (_persistCodexAutoStartGate(_evaluateCodexAutoStartGate(snapshot))) return true;
-  console.warn(`Clawd: failed to sync Codex auto-start gate (${source})`);
+  console.warn(`Character OS: failed to sync Codex auto-start gate (${source})`);
   return false;
 }
 
@@ -868,14 +869,14 @@ function hydrateSystemBackedSettings() {
   try {
     systemValue = !!_readSystemOpenAtLogin();
   } catch (err) {
-    console.warn("Clawd: failed to read system openAtLogin during hydration:", err && err.message);
+    console.warn("Character OS: failed to read system openAtLogin during hydration:", err && err.message);
   }
   const result = _settingsController.hydrate({
     openAtLogin: systemValue,
     openAtLoginHydrated: true,
   });
   if (result && result.status === "error") {
-    console.warn("Clawd: openAtLogin hydration failed:", result.message);
+    console.warn("Character OS: openAtLogin hydration failed:", result.message);
   }
 }
 
@@ -891,7 +892,7 @@ function hydrateFreshInstallLanguage() {
   try {
     detected = prefsModule.mapLocaleToLang(app.getLocale());
   } catch (err) {
-    console.warn("Clawd: failed to detect device locale for language:", err && err.message);
+    console.warn("Character OS: failed to detect device locale for language:", err && err.message);
     return;
   }
   if (detected && detected !== _settingsController.get("lang")) {
@@ -969,7 +970,7 @@ function safeConsoleError(...args) {
 // ── Theme loader ──
 const themeLoader = require("./theme-loader");
 const createCodexPetMain = require("./codex-pet-main");
-themeLoader.init(__dirname, app.getPath("userData"));
+themeLoader.init(__dirname, app.getPath("userData"), "orbit");
 themeRuntime = createThemeRuntime({
   themeLoader,
   settingsController: _settingsController,
@@ -1125,7 +1126,9 @@ const REGISTER_PROTOCOL_DEV_ARG = codexPetMain.REGISTER_PROTOCOL_DEV_ARG;
 // load path, not activateTheme (which requires ready windows) and not the
 // setThemeSelection command (which goes through activateTheme). The runtime
 // switch path via UI goes through setThemeSelection post-window-ready.
-let _requestedThemeId = _settingsController.get("theme") || "clawd";
+let _requestedThemeId = _settingsController.get("theme") || "orbit";
+// Retain the legacy selection and variant map for rollback. Never load retired art by default.
+if (["clawd", "cloudling", "calico"].includes(_requestedThemeId)) _requestedThemeId = "orbit";
 const _initialVariantMap = _settingsController.get("themeVariant") || {};
 let _requestedVariantId = _initialVariantMap[_requestedThemeId] || "default";
 const _initialThemeOverrides = _settingsController.get("themeOverrides") || {};
@@ -1138,7 +1141,7 @@ if (codexPetMain.summaryHasActiveOrphan(_startupCodexPetSyncSummary, _requestedT
   delete nextVariantMap[orphanThemeId];
   delete nextOverrides[orphanThemeId];
 
-  _requestedThemeId = "clawd";
+  _requestedThemeId = "orbit";
   _requestedVariantId = nextVariantMap[_requestedThemeId] || "default";
   _requestedThemeOverrides = nextOverrides[_requestedThemeId] || null;
   const result = _settingsController.hydrate({
@@ -1147,7 +1150,7 @@ if (codexPetMain.summaryHasActiveOrphan(_startupCodexPetSyncSummary, _requestedT
     themeOverrides: nextOverrides,
   });
   if (result && result.status === "error") {
-    console.warn("Clawd: Codex Pet active theme fallback hydrate failed:", result.message);
+    console.warn("Character OS: Codex Pet active theme fallback hydrate failed:", result.message);
   }
   _startupCodexPetSyncSummary = codexPetMain.mergeSyncSummaries(
     _startupCodexPetSyncSummary,
@@ -1157,7 +1160,7 @@ if (codexPetMain.summaryHasActiveOrphan(_startupCodexPetSyncSummary, _requestedT
 }
 // Theme files can be briefly unreadable on the first launch after an update
 // (#1295, exact trigger unconfirmed): give the startup read a small bounded
-// retry before the fatal "Default theme 'clawd' not found".
+// retry before the fatal "Default theme not found".
 const THEME_STARTUP_READ_ATTEMPTS = 5;
 const THEME_STARTUP_RETRY_DELAYS_MS = [100, 250, 500, 1000];
 const _loadedStartupTheme = themeRuntime.loadInitialTheme(_requestedThemeId, {
@@ -1178,7 +1181,7 @@ if (_loadedStartupTheme._id !== _requestedThemeId || _loadedStartupTheme._varian
     themeVariant: nextVariantMap,
   });
   if (result && result.status === "error") {
-    console.warn("Clawd: theme hydrate after fallback failed:", result.message);
+    console.warn("Character OS: theme hydrate after fallback failed:", result.message);
   }
 }
 
@@ -1575,14 +1578,14 @@ function applyTextScaleNow() {
       settingsWindowRuntime.applyTextScaleToWindow();
     }
   } catch (err) {
-    console.warn("Clawd: settings window text scale failed:", err && err.message);
+    console.warn("Character OS: settings window text scale failed:", err && err.message);
   }
   try {
     if (_dashboard && typeof _dashboard.applyTextScaleToWindow === "function") {
       _dashboard.applyTextScaleToWindow();
     }
   } catch (err) {
-    console.warn("Clawd: dashboard text scale failed:", err && err.message);
+    console.warn("Character OS: dashboard text scale failed:", err && err.message);
   }
   repositionAnchoredFloatingSurfaces();
 }
@@ -1626,6 +1629,7 @@ function prepManualPetVisibility() {
   }
 }
 function togglePetVisibility() {
+  if (!win) return setPetVisibility(true);
   prepManualPetVisibility();
   // #1382: during meeting mode the pet is hidden on purpose, so the toggle
   // means "show it": end the meeting, then apply the user's show intent to
@@ -1640,6 +1644,7 @@ function togglePetVisibility() {
 // lands while the menu is open degrades to a no-op instead of inverting the
 // action (see menu.js).
 function setPetVisibility(visible) {
+  if (!win) return visible ? _settingsController.applyUpdate("desktopCompanion", true) : undefined;
   prepManualPetVisibility();
   if (visible) meetingMode.noteUserOverride("pet-shown");
   return petWindowRuntime.setPetHidden(!visible);
@@ -1948,7 +1953,7 @@ let lastSoundTime = 0;
 const SOUND_COOLDOWN_MS = 10000;
 
 function playSound(name) {
-  if (soundMuted || doNotDisturb) return;
+  if (!win || soundMuted || doNotDisturb) return;
   const now = Date.now();
   if (now - lastSoundTime < SOUND_COOLDOWN_MS) return;
   const url = themeRuntime.getSoundUrl(name);
@@ -1988,8 +1993,8 @@ function flashTaskbar() {
     trayFlashNormalIcon = loadTrayNormalIcon({
       nativeImage,
       platform: process.platform,
-      templatePath: path.join(__dirname, "../assets/tray-iconTemplate.png"),
-      iconPath: path.join(__dirname, "../assets/icon.png"),
+      templatePath: path.join(__dirname, "../assets/character-os-trayTemplate.png"),
+      iconPath: path.join(__dirname, "../assets/character-os-icon.png"),
     });
   }
 
@@ -1999,8 +2004,8 @@ function flashTaskbar() {
     trayFlashHighlightIcon = loadTrayFlashIcon({
       nativeImage,
       platform: process.platform,
-      flashPath: path.join(__dirname, "../assets/tray-icon-flash.png"),
-      flashTemplatePath: path.join(__dirname, "../assets/tray-icon-flashTemplate.png"),
+      flashPath: path.join(__dirname, "../assets/character-os-dock.png"),
+      flashTemplatePath: path.join(__dirname, "../assets/character-os-flashTemplate.png"),
       fileExists: (p) => fs.existsSync(p),
     });
   }
@@ -2243,17 +2248,18 @@ const _permCtx = {
   get win() { return win; },
   get lang() { return lang; },
   get sessions() { return sessions; },
-  get bubbleFollowPet() { return bubbleFollowPet; },
+  get bubbleFollowPet() { return !!win && bubbleFollowPet; },
   get bubbleFollowPreference() { return bubbleFollowPreference; },
   get bubbleFixedCorner() { return bubbleFixedCorner; },
   get permDebugLog() { return permDebugLog; },
   get doNotDisturb() { return doNotDisturb; },
   get hideBubbles() { return getAllBubblesHidden(); },
-  get petHidden() { return petWindowRuntime.isPetEffectivelyHidden(); },
+  get petHidden() { return !!win && petWindowRuntime.isPetEffectivelyHidden(); },
   getBubblePolicy: getRuntimeBubblePolicy,
   getPetWindowBounds,
   getNearestWorkArea,
   getBubbleWorkArea,
+  getStandaloneWorkArea: () => getBubbleWorkArea(false, null),
   getHitRectScreen,
   getHudReservedOffset: () => getSessionHudReservedOffset(),
   getSessionHudBounds: () => getVisibleSessionHudBounds(),
@@ -2777,7 +2783,7 @@ app.on("before-quit", () => {
   _deepseekBalanceCredentialStore.clearCache();
 });
 const _kimiQuotaCredentialStore = createKimiQuotaCredentialStore({ safeStorage });
-app.on("before-quit", () => _kimiQuotaCredentialStore.clearCache());
+
 const _kimiQuotaRuntime = createKimiQuotaRuntime({
   credentialStore: _kimiQuotaCredentialStore,
   client: createKimiQuotaClient({ appVersion: app.getVersion() }),
@@ -2791,7 +2797,7 @@ const _kimiQuotaRuntime = createKimiQuotaRuntime({
 });
 _settingsController.subscribeKey("kimiQuotaCollectionEnabled", (enabled) => {
   void _kimiQuotaRuntime.onCollectionPreferenceChanged(enabled).catch((error) => {
-    console.warn("Clawd: Kimi quota preference reconciliation failed:", error && error.message);
+    console.warn("Character OS: Kimi quota preference reconciliation failed:", error && error.message);
   });
 });
 _settingsController.subscribeKey("agents", (_agents, snapshot) => {
@@ -2832,7 +2838,7 @@ const meetingMode = createMeetingModeController({
     buildTrayMenu();
     buildContextMenu();
   },
-  log: (message) => console.log(`Clawd: ${message}`),
+  log: (message) => console.log(`Character OS: ${message}`),
 });
 
 function disableDoNotDisturb() {
@@ -2907,7 +2913,7 @@ function reconcilePowerSaveBlocker() {
       powerSaveBlockerId = null;
     }
   } catch (err) {
-    console.warn("Clawd: reconcilePowerSaveBlocker failed:", err);
+    console.warn("Character OS: reconcilePowerSaveBlocker failed:", err);
   }
 }
 function releasePowerSaveBlocker() {
@@ -3135,7 +3141,7 @@ const { createWorkspaceUiState } = require("./workspace-ui-state");
 const workspaceUiState = createWorkspaceUiState({
   filePath: path.join(app.getPath("userData"), "workspace-ui-state.json"),
 });
-app.on("before-quit", () => workspaceUiState.flush());
+
 
 const _dashboard = require("./dashboard")({
   app,
@@ -3237,7 +3243,7 @@ const _petHalo = initPetHalo({
   ipcMain,
   agentRegistry,
   get win() { return win; },
-  get petHidden() { return petWindowRuntime.isPetEffectivelyHidden(); },
+  get petHidden() { return !win || petWindowRuntime.isPetEffectivelyHidden(); },
   get menuOpen() { return menuOpen; },
   isDragLocked: () => petWindowRuntime.isDragLocked(),
   getMiniMode: () => _mini.getMiniMode(),
@@ -3434,7 +3440,7 @@ const _serverCtx = {
         content: translate("claudeHookGuardNudgeBody"),
       });
     } catch (err) {
-      console.warn("Clawd: Claude hook guard balloon failed:", err && err.message);
+      console.warn("Character OS: Claude hook guard balloon failed:", err && err.message);
     }
   },
 };
@@ -3480,7 +3486,7 @@ function enqueueMobilePreviewReconcile(snapshot = _settingsController.getSnapsho
 
   _mobilePreviewReconcileTail = _mobilePreviewReconcileTail
     .catch((err) => {
-      console.warn("Clawd: prior mobile preview reconcile failed:", err && err.message);
+      console.warn("Character OS: prior mobile preview reconcile failed:", err && err.message);
     })
     .then(async () => {
       if (desired.revision !== _mobilePreviewReconcileRevision) return;
@@ -3509,7 +3515,7 @@ function enqueueMobilePreviewReconcile(snapshot = _settingsController.getSnapsho
       }
     })
     .catch((err) => {
-      console.warn("Clawd: mobile preview reconcile failed:", err && err.message);
+      console.warn("Character OS: mobile preview reconcile failed:", err && err.message);
     });
 
   // Synchronous facade: settings-effect-router must never receive a rejecting
@@ -4662,9 +4668,9 @@ async function initTelegramMigrationController() {
           return true;
         }
       } catch (err) {
-        console.warn("Clawd: Telegram migration nudge failed:", err && err.message);
+        console.warn("Character OS: Telegram migration nudge failed:", err && err.message);
       }
-      console.warn(`Clawd: ${body}`);
+      console.warn(`Character OS: ${body}`);
       return false;
     },
     openSettings: () => settingsWindowRuntime.open(),
@@ -4688,15 +4694,13 @@ function startDiscordPresence() {
   if (!discordPresenceBridge) {
     discordPresenceBridge = createDiscordPresenceBridge({
       getConfig: () => _settingsController.getSnapshot().discordPresence,
-      // Development-only seam: committed GIF URLs intentionally point at main,
-      // so pre-merge real-device QA may opt into a public test ref/host. A
-      // packaged build always ignores the environment and uses the stable URL.
+      // Only development fixtures can specify a licensed mirror source.
       gifBaseUrl: app.isPackaged ? "" : process.env.CLAWD_DISCORD_GIF_BASE_URL,
       log: (level, msg) => {
         try { sessionLog(`[discord-presence] ${level}: ${msg}`); } catch {}
         // Surface warnings (e.g. wrong App ID) on the house channel; the debug
         // log alone is invisible to an ordinary user.
-        if (level === "warn") { try { console.warn(`Clawd: discord presence: ${msg}`); } catch {} }
+        if (level === "warn") { try { console.warn(`Character OS: discord presence: ${msg}`); } catch {} }
       },
     });
   }
@@ -4955,7 +4959,7 @@ characterRuntime = require("./character-runtime").createCharacterRuntime({
   },
   log: message => console.warn("[character-runtime]", message),
 });
-app.once("before-quit", () => characterRuntime.stop());
+
 app.whenReady().then(() => {
   taskStore.recoverInterruptedDispatches();
   chatService.replayDelegationEvents();
@@ -5119,7 +5123,7 @@ const chatService = require("./chat-service").createChatService({
   listDelegatedTasks: taskStore.list,
   approvalStore: taskStore,
 });
-app.on("before-quit", () => chatService.clearCredentialCache());
+
 
 coreApi = require("./core-api").createCoreApi({
   directory: path.join(app.getPath("userData"), "core-api-v1"),
@@ -5132,12 +5136,12 @@ coreApi = require("./core-api").createCoreApi({
     installed: _runtimeAgentGate.isAgentIntegrationInstalled(agent.id),
   })),
 });
-app.once("before-quit", () => coreApi.close());
+
 
 const characterNetwork = require("./network/character/connector").createDeviceConnector({
   directory: path.join(app.getPath("userData"), "character-network-v1"), coreApi,
 });
-app.once("before-quit", () => characterNetwork.stop());
+
 
 const chatStudioWindow = require("./chat-studio-window").createChatStudioWindow({
   onThemePreferenceChange: theme => workbench.setThemePreference(theme),
@@ -5252,18 +5256,18 @@ const _menuCtx = {
   set autoStartWithClaude(v) { _settingsController.applyUpdate("autoStartWithClaude", v); },
   get openAtLogin() { return openAtLogin; },
   set openAtLogin(v) { _settingsController.applyUpdate("openAtLogin", v); },
-  get bubbleFollowPet() { return bubbleFollowPet; },
+  get bubbleFollowPet() { return !!win && bubbleFollowPet; },
   set bubbleFollowPet(v) { _settingsController.applyUpdate("bubbleFollowPet", v); },
   get hideBubbles() { return getAllBubblesHidden(); },
   set hideBubbles(v) { _settingsController.applyCommand("setAllBubblesHidden", { hidden: !!v }).catch((err) => {
-    console.warn("Clawd: setAllBubblesHidden failed:", err && err.message);
+    console.warn("Character OS: setAllBubblesHidden failed:", err && err.message);
   }); },
   get soundMuted() { return soundMuted; },
   set soundMuted(v) { _settingsController.applyUpdate("soundMuted", v); },
   get soundVolume() { return soundVolume; },
   get pendingPermissions() { return pendingPermissions; },
   repositionBubbles: () => repositionFloatingBubbles(),
-  get petHidden() { return petWindowRuntime.isPetEffectivelyHidden(); },
+  get petHidden() { return !win || petWindowRuntime.isPetEffectivelyHidden(); },
   setPetVisibility: (visible) => setPetVisibility(visible),
   bringPetToPrimaryDisplay: () => bringPetToPrimaryDisplay(),
   get isQuitting() { return isQuitting; },
@@ -5390,7 +5394,7 @@ const _menuCtx = {
   getSettingsWindow,
   getSystemVersion: () => process.getSystemVersion(),
   discoverThemes: () => themeLoader.discoverThemes(),
-  getActiveThemeId: () => themeRuntime.getActiveThemeId("clawd"),
+  getActiveThemeId: () => themeRuntime.getActiveThemeId("orbit"),
   getActiveThemeCapabilities: () => themeRuntime.getActiveThemeCapabilities(),
   ensureUserThemesDir: () => themeLoader.ensureUserThemesDir(),
   openSettingsWindow: (options) => settingsWindowRuntime.open(options),
@@ -5899,7 +5903,14 @@ function loadGeminiSyncConfig() {
 }
 loadGeminiSyncConfig();
 
-app.on("before-quit", () => {
+app.once("before-quit", () => {
+  // Process-owned services survive workbench hides and companion unmounts.
+  _kimiQuotaCredentialStore.clearCache();
+  workspaceUiState.flush();
+  characterRuntime.stop();
+  chatService.clearCredentialCache();
+  coreApi.close();
+  characterNetwork.stop();
   quotaRefreshManager?.stop();
 });
 
@@ -6176,10 +6187,8 @@ registerSessionIpc({
   getLanWsServer: () => _lanWss,
 });
 
-function createWindow() {
-  // Read everything from the settings controller. The mirror caches above
-  // (lang/showTray/etc.) were already initialized at module-load time, so
-  // here we just need the position/mini fields plus the legacy size migration.
+// Core services, screen observers and IPC live for the process, not the companion.
+function startDesktopCore() {
   let prefs = _settingsController.getSnapshot();
   // Legacy S/M/L → P:N migration. Only kicks in for prefs files that haven't
   // been touched since v0; new files always store the proportional form.
@@ -6196,104 +6205,8 @@ function createWindow() {
     applyDockVisibility();
     _menu.buildMacDockMenu();
   }
-  const launchSizingWorkArea = getLaunchSizingWorkArea(
-    prefs,
-    getPrimaryWorkAreaSafe() || SYNTHETIC_WORK_AREA,
-    getNearestWorkArea,
-  );
-  // keepSizeAcrossDisplays preserves the last realized pixel size across restarts.
-  const proportionalSize = getCurrentPixelSize(launchSizingWorkArea);
-  const size = getLaunchPixelSize(prefs, proportionalSize);
-  // #408: seed the in-memory frozen keep-size from the realized launch size, so
-  // display events reuse it instead of re-reading transiently-wrong live bounds.
-  if (keepSizeAcrossDisplaysCached && isProportionalMode()) {
-    keepSizeFrozenPx = { width: size.width, height: size.height };
-    // #408 round-2: restore the frozen origin Wa too. Prefer the dedicated
-    // savedPixelWorkArea (post-fix prefs); fall back to positionDisplay.workArea
-    // for legacy prefs — the next flush will rewrite with the new field.
-    const persistedOrigin = snapshotKeepSizeOriginWa(prefs.savedPixelWorkArea);
-    if (persistedOrigin) {
-      keepSizeFrozenOriginWa = persistedOrigin;
-    } else if (prefs.positionDisplay && prefs.positionDisplay.workArea) {
-      keepSizeFrozenOriginWa = snapshotKeepSizeOriginWa(prefs.positionDisplay.workArea);
-    }
-  }
-
-  const {
-    initialVirtualBounds,
-    initialWindowBounds,
-  } = petWindowRuntime.resolveStartupPlacement(prefs, size, {
-    restoreMiniFromPrefs: (prefsSnapshot, pixelSize) => _mini.restoreFromPrefs(prefsSnapshot, pixelSize),
-  });
-
-  const initialAccessoryDelivery = prepareCurrentAccessorySlotsDelivery();
-  petWindowRuntime.createRenderWindow({
-    BrowserWindow,
-    size,
-    initialWindowBounds,
-    initialVirtualBounds,
-    preloadPath: path.join(__dirname, "preload.js"),
-    loadFilePath: path.join(__dirname, "index.html"),
-    themeConfig: buildRendererThemeConfig(initialAccessoryDelivery.snapshot),
-    rendererConfigChannel,
-    setRenderWindow: (createdWindow) => { win = createdWindow; },
-    isQuitting: () => isQuitting,
-    applyDockVisibility,
-    applyNoInputHint: (createdWindow) => _linuxX11InputHint.applyNoInputHint(createdWindow),
-  });
-  finalizePetAccessorySlotsDelivery(initialAccessoryDelivery, true);
-
   buildContextMenu();
   if (!isMac || showTray) createTray();
-  ensureContextMenuOwner();
-
-  // ── Create input window (hitWin) — small rect over hitbox, receives all pointer events ──
-  hitWin = petWindowRuntime.createHitWindow({
-    BrowserWindow,
-    preloadPath: path.join(__dirname, "preload-hit.js"),
-    loadFilePath: path.join(__dirname, "hit.html"),
-    hitThemeConfig: themeRuntime.getHitRendererConfig(),
-    rendererConfigChannel,
-    isQuitting: () => isQuitting,
-    guardAlwaysOnTop,
-    prepareActivation: (createdHitWin) => (
-      _hitWindowActivationRuntime.controller.prepare(createdHitWin)
-    ),
-    onDidFinishLoad: () => {
-      const hitConfig = themeRuntime.getHitRendererConfig();
-      rendererConfigChannel.setHitConfig(hitConfig);
-      sendToHitWin("theme-config", hitConfig);
-      if (themeRuntime.isReloadInProgress()) return;
-      syncHitStateAfterLoad();
-    },
-    onRenderProcessGone: (details, ownedHitWin) => {
-      safeConsoleError("hitWin renderer crashed:", details.reason);
-      petWindowRuntime.setDragLocked(false);
-      petWindowRuntime.clearDragSnapshot();
-      idlePaused = false;
-      mouseOverPet = false;
-      petWindowRuntime.reloadWindowWebContents(ownedHitWin, { crashKey: "hitWin", details });
-    },
-  });
-  // The visibility coordinator can now see both members of the pet pair.
-  if (isMac) reapplyMacVisibility();
-
-  // Issue #690 plan §4.3.9: these replace (not supplement) the previous
-  // synchronous "move"/"resize" -> syncFloatingWindowsAfterPetBoundsChange()
-  // wiring. Native move/resize callbacks carry no geometry and must not
-  // read/write anything themselves — onNativeGeometryEvent() only
-  // (re)schedules a debounced quiet-point reconcile, which is what now calls
-  // syncFloatingWindowsAfterPetBoundsChange() (as syncDerivedSurfaces()) once
-  // it has classified the settled geometry.
-  win.on("move", () => petWindowRuntime.onNativeGeometryEvent());
-  win.on("resize", () => petWindowRuntime.onNativeGeometryEvent());
-  // §4.3.11: the hit window gets the same geometry-blind debounced treatment,
-  // on its own (longer) HIT_QUIET_MS quiet period.
-  hitWin.on("move", () => petWindowRuntime.onHitNativeGeometryEvent());
-  hitWin.on("resize", () => petWindowRuntime.onHitNativeGeometryEvent());
-
-  syncSessionHudVisibility();
-
   registerPetInteractionIpc({
     ipcMain,
     showContextMenu: (event) => showPetContextMenu(event),
@@ -6363,7 +6276,7 @@ function createWindow() {
     focusSession: (sessionId, options) => focusDashboardSession(sessionId, options),
     statPath: (p) => fs.promises.stat(p),
     openTerminalAt: (dir) => openTerminalAt(dir),
-    dropLog: (message) => console.log(`Clawd: ${message}`),
+    dropLog: (message) => console.log(`Character OS: ${message}`),
   });
 
   registerPermissionIpc({
@@ -6372,7 +6285,6 @@ function createWindow() {
   });
 
   initFocusHelper();
-  startMainTick();
   // Silently connect any remote SSH profile flagged "connect on launch" once
   // the hook server is ACTUALLY listening and its real port is known.
   // runtime.connect() reads getHookServerPort() synchronously to build the SSH
@@ -6404,39 +6316,6 @@ function createWindow() {
     }
   }).catch(() => {});
   startStaleCleanup();
-  // Wait for renderer to be ready before sending initial state
-  // If hooks arrived during startup, respect them instead of forcing idle
-  // Also handles crash recovery (render-process-gone → reload)
-  win.webContents.on("did-start-loading", () => {
-    setLowPowerIdlePaused(false);
-    // A fresh document draws upright: no .mini-left class, no inline scale on
-    // the direction stage. Keeping the old facing here would leave the hit
-    // window mirrored against an unmirrored pet until something happens to
-    // make the renderer report again.
-    setAccessoryMirrored(false);
-  });
-  win.webContents.on("did-finish-load", () => {
-    deliverRendererThemeConfig();
-    petWindowRuntime.resendViewportOffsets();
-    if (themeRuntime.isReloadInProgress()) return;
-    syncRendererStateAfterLoad();
-  });
-
-  // ── Crash recovery: renderer process can die from <object> churn ──
-  win.webContents.on("render-process-gone", (_event, details) => {
-    safeConsoleError("Renderer crashed:", details.reason);
-    setLowPowerIdlePaused(false);
-    petWindowRuntime.setDragLocked(false);
-    idlePaused = false;
-    mouseOverPet = false;
-    resetDisplayedVisualProjection("renderer-process-gone", { preserveCommitted: true });
-    petWindowRuntime.reloadWindowWebContents(win, { crashKey: "renderWin", details });
-  });
-
-  guardAlwaysOnTop(win);
-  startTopmostWatchdog();
-  startFocusablePoll();
-
   // display-metrics-changed fires in bursts during DPI changes and RDP
   // reconnects, and each one re-clamps/repositions the pet — running them all
   // makes the pet visibly jitter mid-transition. Debounce the geometry handler
@@ -6498,6 +6377,189 @@ function createWindow() {
   screen.on("display-metrics-changed", reapplyTextScaleAfterTopologyChange);
   screen.on("display-removed", reapplyTextScaleAfterTopologyChange);
   screen.on("display-added", reapplyTextScaleAfterTopologyChange);
+}
+
+
+function mountCompanion() {
+  const prefs = _settingsController.getSnapshot();
+  const launchSizingWorkArea = getLaunchSizingWorkArea(
+    prefs,
+    getPrimaryWorkAreaSafe() || SYNTHETIC_WORK_AREA,
+    getNearestWorkArea,
+  );
+  // keepSizeAcrossDisplays preserves the last realized pixel size across restarts.
+  const proportionalSize = getCurrentPixelSize(launchSizingWorkArea);
+  const size = getLaunchPixelSize(prefs, proportionalSize);
+  // #408: seed the in-memory frozen keep-size from the realized launch size, so
+  // display events reuse it instead of re-reading transiently-wrong live bounds.
+  if (keepSizeAcrossDisplaysCached && isProportionalMode()) {
+    keepSizeFrozenPx = { width: size.width, height: size.height };
+    // #408 round-2: restore the frozen origin Wa too. Prefer the dedicated
+    // savedPixelWorkArea (post-fix prefs); fall back to positionDisplay.workArea
+    // for legacy prefs — the next flush will rewrite with the new field.
+    const persistedOrigin = snapshotKeepSizeOriginWa(prefs.savedPixelWorkArea);
+    if (persistedOrigin) {
+      keepSizeFrozenOriginWa = persistedOrigin;
+    } else if (prefs.positionDisplay && prefs.positionDisplay.workArea) {
+      keepSizeFrozenOriginWa = snapshotKeepSizeOriginWa(prefs.positionDisplay.workArea);
+    }
+  }
+
+  const {
+    initialVirtualBounds,
+    initialWindowBounds,
+  } = petWindowRuntime.resolveStartupPlacement(prefs, size, {
+    restoreMiniFromPrefs: (prefsSnapshot, pixelSize) => _mini.restoreFromPrefs(prefsSnapshot, pixelSize),
+  });
+
+  const initialAccessoryDelivery = prepareCurrentAccessorySlotsDelivery();
+  petWindowRuntime.createRenderWindow({
+    BrowserWindow,
+    size,
+    initialWindowBounds,
+    initialVirtualBounds,
+    preloadPath: path.join(__dirname, "preload.js"),
+    loadFilePath: path.join(__dirname, "index.html"),
+    themeConfig: buildRendererThemeConfig(initialAccessoryDelivery.snapshot),
+    rendererConfigChannel,
+    setRenderWindow: (createdWindow) => { win = createdWindow; },
+    isQuitting: () => isQuitting,
+    applyDockVisibility,
+    applyNoInputHint: (createdWindow) => _linuxX11InputHint.applyNoInputHint(createdWindow),
+  });
+  finalizePetAccessorySlotsDelivery(initialAccessoryDelivery, true);
+
+  ensureContextMenuOwner();
+
+  // ── Create input window (hitWin) — small rect over hitbox, receives all pointer events ──
+  hitWin = petWindowRuntime.createHitWindow({
+    BrowserWindow,
+    preloadPath: path.join(__dirname, "preload-hit.js"),
+    loadFilePath: path.join(__dirname, "hit.html"),
+    hitThemeConfig: themeRuntime.getHitRendererConfig(),
+    rendererConfigChannel,
+    isQuitting: () => isQuitting,
+    guardAlwaysOnTop,
+    prepareActivation: (createdHitWin) => (
+      _hitWindowActivationRuntime.controller.prepare(createdHitWin)
+    ),
+    onDidFinishLoad: () => {
+      const hitConfig = themeRuntime.getHitRendererConfig();
+      rendererConfigChannel.setHitConfig(hitConfig);
+      sendToHitWin("theme-config", hitConfig);
+      if (themeRuntime.isReloadInProgress()) return;
+      syncHitStateAfterLoad();
+    },
+    onRenderProcessGone: (details, ownedHitWin) => {
+      safeConsoleError("hitWin renderer crashed:", details.reason);
+      petWindowRuntime.setDragLocked(false);
+      petWindowRuntime.clearDragSnapshot();
+      idlePaused = false;
+      mouseOverPet = false;
+      petWindowRuntime.reloadWindowWebContents(ownedHitWin, { crashKey: "hitWin", details });
+    },
+  });
+  // The visibility coordinator can now see both members of the pet pair.
+  if (isMac) reapplyMacVisibility();
+
+  // Issue #690 plan §4.3.9: these replace (not supplement) the previous
+  // synchronous "move"/"resize" -> syncFloatingWindowsAfterPetBoundsChange()
+  // wiring. Native move/resize callbacks carry no geometry and must not
+  // read/write anything themselves — onNativeGeometryEvent() only
+  // (re)schedules a debounced quiet-point reconcile, which is what now calls
+  // syncFloatingWindowsAfterPetBoundsChange() (as syncDerivedSurfaces()) once
+  // it has classified the settled geometry.
+  win.on("move", () => petWindowRuntime.onNativeGeometryEvent());
+  win.on("resize", () => petWindowRuntime.onNativeGeometryEvent());
+  // §4.3.11: the hit window gets the same geometry-blind debounced treatment,
+  // on its own (longer) HIT_QUIET_MS quiet period.
+  hitWin.on("move", () => petWindowRuntime.onHitNativeGeometryEvent());
+  hitWin.on("resize", () => petWindowRuntime.onHitNativeGeometryEvent());
+
+  petWindowRuntime.setPetHidden(false);
+  syncSessionHudVisibility();
+  startMainTick();
+  holidayAccessoryRuntime.start();
+
+  // Wait for renderer to be ready before sending initial state
+  // If hooks arrived during startup, respect them instead of forcing idle
+  // Also handles crash recovery (render-process-gone → reload)
+  win.webContents.on("did-start-loading", () => {
+    setLowPowerIdlePaused(false);
+    // A fresh document draws upright: no .mini-left class, no inline scale on
+    // the direction stage. Keeping the old facing here would leave the hit
+    // window mirrored against an unmirrored pet until something happens to
+    // make the renderer report again.
+    setAccessoryMirrored(false);
+  });
+  win.webContents.on("did-finish-load", () => {
+    deliverRendererThemeConfig();
+    petWindowRuntime.resendViewportOffsets();
+    if (themeRuntime.isReloadInProgress()) return;
+    syncRendererStateAfterLoad();
+  });
+
+  // ── Crash recovery: renderer process can die from <object> churn ──
+  win.webContents.on("render-process-gone", (_event, details) => {
+    safeConsoleError("Renderer crashed:", details.reason);
+    setLowPowerIdlePaused(false);
+    petWindowRuntime.setDragLocked(false);
+    idlePaused = false;
+    mouseOverPet = false;
+    resetDisplayedVisualProjection("renderer-process-gone", { preserveCommitted: true });
+    petWindowRuntime.reloadWindowWebContents(win, { crashKey: "renderWin", details });
+  });
+
+  guardAlwaysOnTop(win);
+  startTopmostWatchdog();
+  startFocusablePoll();
+
+  win.webContents.once("did-finish-load", () => themeRuntime.syncActiveThemeAppearance());
+  themeRuntime.syncActiveThemeAppearance();
+}
+
+function unmountCompanion() {
+  holidayAccessoryRuntime.dispose();
+  if (win && !win.isDestroyed()) flushRuntimeStateToPrefs();
+  _tick.cleanup();
+  _roam.cancelRoam();
+  _mini.cancelPendingMiniPeek(true);
+  _petHalo.notifyImmediateSuppression();
+  topmostRuntime.stopTopmostWatchdog();
+  topmostRuntime.stopFocusablePoll();
+  petWindowRuntime.setDragLocked(false);
+  petWindowRuntime.clearDragSnapshot();
+  idlePaused = mouseOverPet = false;
+  // The non-closable menu owner otherwise outlives its destroyed parent on macOS.
+  const pair = [contextMenuOwner, hitWin, win];
+  contextMenuOwner = hitWin = win = null;
+  resetDisplayedVisualProjection("companion-disabled");
+  _perm.setPermissionSurfacesFullscreenSuppressed(false);
+  _perm.showPermissionSurfacesForPet();
+  for (const w of pair) if (w && !w.isDestroyed()) w.destroy();
+  syncSessionHudVisibility();
+  repositionFloatingBubbles();
+}
+
+function syncCompanion(enabled) {
+  if (isQuitting) return;
+  if (enabled && !win) {
+    try { mountCompanion(); }
+    catch (e) {
+      safeConsoleError("Character OS: Desktop Companion startup failed",e);
+      unmountCompanion();
+      _settingsController.applyUpdate("desktopCompanion",false);
+    }
+  } else if (!enabled && (win || hitWin)) unmountCompanion();
+  rebuildAllMenus();
+}
+
+function openStartupPage(argv) {
+  if (shouldOpenSettingsWindowFromArgv(argv) || argv.some(a => a.startsWith("clawd://"))) return;
+  if (argv.includes("--open-chat")) return chatWindow.open();
+  const module = argv.includes("--open-architecture") ? "architecture"
+    : argv.includes("--open-chat-studio") ? "chat" : _settingsController.get("startupModule");
+  workbench.open({ module });
 }
 
 // Read primary display safely — getPrimaryDisplay() can also throw during
@@ -6577,7 +6639,7 @@ const _miniCtx = {
   // Issue #690 plan §4.3.10's mini transition+animation reconcile protection
   // period release point (mirrors _roamCtx's identical wiring below).
   releaseReconcileProtection: () => petWindowRuntime.releaseReconcileProtection(),
-  get bubbleFollowPet() { return bubbleFollowPet; },
+  get bubbleFollowPet() { return !!win && bubbleFollowPet; },
   get pendingPermissions() { return pendingPermissions; },
   repositionBubbles: () => repositionFloatingBubbles(),
   syncSessionHudVisibility: () => syncSessionHudVisibilityAndBubbles(),
@@ -6625,7 +6687,7 @@ const _roamCtx = {
   repositionSessionHud: () => repositionSessionHud(),
   repositionAnchoredSurfaces: () => repositionAnchoredFloatingSurfaces(),
   repositionBubbles: () => repositionFloatingBubbles(),
-  get bubbleFollowPet() { return bubbleFollowPet; },
+  get bubbleFollowPet() { return !!win && bubbleFollowPet; },
   get pendingPermissions() { return pendingPermissions; },
   getNearestWorkArea,
   clampToScreenVisual,
@@ -6686,7 +6748,7 @@ try {
     _roam.setConstrainAxis(value === true);
   });
 } catch (err) {
-  console.warn("Clawd: freeRoam subscribeKey failed:", err && err.message);
+  console.warn("Character OS: freeRoam subscribeKey failed:", err && err.message);
 }
 
 // ── Idle activities — decorative state beats while no agent is active (#1252) ──
@@ -6738,7 +6800,7 @@ try {
     _idleActivity.setFrequency(value);
   });
 } catch (err) {
-  console.warn("Clawd: idleActivity subscribeKey failed:", err && err.message);
+  console.warn("Character OS: idleActivity subscribeKey failed:", err && err.message);
 }
 
 // Convenience getters for mini state (used throughout main.js)
@@ -6765,7 +6827,7 @@ function installTerminalFocusExtension() {
   extSrc = extSrc.replace("app.asar" + path.sep, "app.asar.unpacked" + path.sep);
 
   if (!fs.existsSync(extSrc)) {
-    console.log("Clawd: terminal-focus extension source not found, skipping auto-install");
+    console.log("Character OS: terminal-focus extension source not found, skipping auto-install");
     return;
   }
 
@@ -6788,13 +6850,13 @@ function installTerminalFocusExtension() {
         fs.copyFileSync(path.join(extSrc, file), path.join(dest, file));
       }
       installed++;
-      console.log(`Clawd: installed terminal-focus extension to ${dest}`);
+      console.log(`Character OS: installed terminal-focus extension to ${dest}`);
     } catch (err) {
-      console.warn(`Clawd: failed to install extension to ${dest}:`, err.message);
+      console.warn(`Character OS: failed to install extension to ${dest}:`, err.message);
     }
   }
   if (installed > 0) {
-    console.log(`Clawd: terminal-focus extension installed to ${installed} editor(s). Restart VS Code/Cursor to activate.`);
+    console.log(`Character OS: terminal-focus extension installed to ${installed} editor(s). Restart VS Code/Cursor to activate.`);
   }
 }
 
@@ -6808,7 +6870,7 @@ const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
   if (process.argv.includes(REGISTER_PROTOCOL_DEV_ARG)) {
     const protocolRegistered = codexPetMain.registerProtocolClient();
-    console.log(`Clawd: clawd:// dev protocol registration ${protocolRegistered ? "succeeded" : "failed"}`);
+    console.log(`Character OS: clawd:// dev protocol registration ${protocolRegistered ? "succeeded" : "failed"}`);
   }
   // Another instance is already running — quit silently
   app.quit();
@@ -6826,33 +6888,12 @@ if (!gotTheLock) {
   ) ? null : _initialPrefsLoad.snapshot;
   _syncCodexAutoStartGate(startupGateSnapshot, "startup");
   app.on("second-instance", (_event, commandLine) => {
-    if (petWindowRuntime.isPetEffectivelyHidden()) {
-      meetingMode.noteUserOverride("pet-shown");
-      prepManualPetVisibility();
-      petWindowRuntime.setPetHidden(false);
-    } else {
-      if (win && !win.isDestroyed()) {
-        win.showInactive();
-        keepOutOfTaskbar(win);
-      }
-      if (hitWin && !hitWin.isDestroyed()) {
-        hitWin.showInactive();
-        keepOutOfTaskbar(hitWin);
-      }
-      // #525: relaunching while the pet is nominally visible is a "where is my
-      // pet?" signal — showInactive() alone cannot clear a DWM cloak, so run
-      // the cloak recovery path too.
-      petWindowRuntime.recoverIfCloaked();
-    }
     if (shouldOpenSettingsWindowFromArgv(commandLine)) {
       settingsWindowRuntime.openWhenReady();
     }
     codexPetMain.enqueueImportUrlsFromArgv(commandLine);
     reapplyMacVisibility();
-    if (commandLine.includes("--open-chat")) void app.whenReady().then(() => chatWindow.open());
-    if (commandLine.includes("--open-workbench")) void app.whenReady().then(() => workbench.open());
-    if (commandLine.includes("--open-architecture")) void app.whenReady().then(() => workbench.open({ module: "architecture" }));
-    if (commandLine.includes("--open-chat-studio")) void app.whenReady().then(() => workbench.open({ module: "chat" }));
+    void app.whenReady().then(() => openStartupPage(commandLine));
   });
 
   // macOS: hide dock icon early if user previously disabled it
@@ -6882,9 +6923,9 @@ if (!gotTheLock) {
         });
       }
     } catch (err) {
-      console.warn("Clawd: Codex hook balloon failed:", err && err.message);
+      console.warn("Character OS: Codex hook balloon failed:", err && err.message);
     }
-    console.warn(`Clawd: Codex official hook needs attention (${verdict.signature}): ${verdict.detailText || ""}`);
+    console.warn(`Character OS: Codex official hook needs attention (${verdict.signature}): ${verdict.detailText || ""}`);
   }
 
   function maybeNudgeCodexHookHealth() {
@@ -6902,7 +6943,7 @@ if (!gotTheLock) {
       }
       if (decision.shouldNotify) fireCodexHookNudge(verdict);
     } catch (err) {
-      console.warn("Clawd: Codex hook health nudge failed:", err && err.message);
+      console.warn("Character OS: Codex hook health nudge failed:", err && err.message);
     }
   }
 
@@ -6933,9 +6974,9 @@ if (!gotTheLock) {
         return true;
       }
     } catch (err) {
-      console.warn("Clawd: preferences authority nudge failed:", err && err.message);
+      console.warn("Character OS: preferences authority nudge failed:", err && err.message);
     }
-    console.warn(`Clawd: ${body}`);
+    console.warn(`Character OS: ${body}`);
     return false;
   }
 
@@ -6947,7 +6988,7 @@ if (!gotTheLock) {
     require("./linux-x11-cursor").installLinuxX11CursorFallback(screen, {
       isLinuxX11: isLinux && app.commandLine.getSwitchValue("ozone-platform") === "x11",
       displayName: app.commandLine.getSwitchValue("display"),
-      onError: (err) => console.warn("Clawd: linux-x11-cursor failed:", err && err.message),
+      onError: (err) => console.warn("Character OS: linux-x11-cursor failed:", err && err.message),
     });
 
     // Older macOS and development builds retain the padded runtime icon from
@@ -6961,22 +7002,22 @@ if (!gotTheLock) {
     installStartupDockIcon({
       dock: app.dock,
       showDock: _settingsController.get("showDock") !== false,
-      dockIconPath: path.join(__dirname, "..", "assets", "dock-icon.png"),
+      dockIconPath: path.join(__dirname, "..", "assets", "character-os-dock.png"),
       installRuntimeIcon: installRuntimeDockIcon,
     });
 
     const protocolRegistered = codexPetMain.registerProtocolClient();
     if (process.argv.includes(REGISTER_PROTOCOL_DEV_ARG)) {
-      console.log(`Clawd: clawd:// dev protocol registration ${protocolRegistered ? "succeeded" : "failed"}`);
+      console.log(`Character OS: clawd:// dev protocol registration ${protocolRegistered ? "succeeded" : "failed"}`);
       app.quit();
       return;
     }
 
     // Import system-backed settings (openAtLogin) into prefs on first run.
-    // Must run before createWindow() so the first menu draw sees the
+    // Must run before startDesktopCore() so the first menu draw sees the
     // hydrated value rather than the schema default.
     hydrateSystemBackedSettings();
-    // First-run only: seed UI language from the device locale, before createWindow
+    // First-run only: seed UI language from the device locale, before startDesktopCore
     // so the very first menu/tray render is already in the user's language.
     hydrateFreshInstallLanguage();
     // Remote SSH installation identity is intentionally lazy. Loading it uses
@@ -6991,7 +7032,7 @@ if (!gotTheLock) {
     recordWindowsProcessChainShadow = createWindowsProcessChainShadowLogger({
       filePath: path.join(app.getPath("userData"), "windows-process-chain-shadow.log"),
     });
-    createWindow();
+    startDesktopCore();
     telemetryStore.open(telemetry, quotaIntelligence.maintain);
     quotaRefreshManager?.start();
     try {
@@ -7008,10 +7049,11 @@ if (!gotTheLock) {
     // read before app.whenReady is not guaranteed on every platform.
     systemThemeAppearanceHandler = () => themeRuntime.syncActiveThemeAppearance();
     nativeTheme.on("updated", systemThemeAppearanceHandler);
-    if (win && !win.isDestroyed()) {
-      win.webContents.once("did-finish-load", () => themeRuntime.syncActiveThemeAppearance());
-    }
-    holidayAccessoryRuntime.start();
+
+    _settingsController.subscribeKey("desktopCompanion", () => {
+      queueMicrotask(() => syncCompanion(_settingsController.get("desktopCompanion")));
+    });
+    syncCompanion(_settingsController.get("desktopCompanion"));
     // WSL agent detection is NOT started here: scanning runs a command inside
     // every installed distro, which boots each stopped VM — too aggressive for
     // app launch. The first Settings→Agents visit triggers the scan instead
@@ -7025,15 +7067,17 @@ if (!gotTheLock) {
         // The main mirror can already be false while the renderer still owns a
         // paused SVG. Always resend the latest cursor position after receipt.
         setForceEyeResend(true);
-        quotaRefreshManager?.handleSystemWake("system-wake-recovery");
+
       },
       log: sessionLog,
       onError: (err) => safeConsoleError(
-        "Clawd: system wake recovery failed:",
+        "Character OS: system wake recovery failed:",
         err && err.message ? err.message : err
       ),
     });
     systemWakeRecovery.start();
+    // Quota refresh must not depend on a pet renderer acknowledgment.
+    powerMonitor.on("resume", () => quotaRefreshManager?.handleSystemWake("system-wake-recovery"));
     if (isMac) {
       const refreshAccessibilityAfterWake = () => {
         platformAdapter.invalidateAccessibilityStatus();
@@ -7068,17 +7112,20 @@ if (!gotTheLock) {
         getShowDock: () => showDock,
         beforeManualShow: () => meetingMode.noteUserOverride("pet-shown"),
         isPetHidden: () => petWindowRuntime.isPetHidden(),
-        setPetHidden: (hidden) => petWindowRuntime.setPetHidden(hidden),
+        setPetHidden: (hidden) => { if (win) petWindowRuntime.setPetHidden(hidden); },
       });
       macHideController.start();
-      app.on("activate", () => { if (macHideController) macHideController.onActivate(); });
+      app.on("activate", () => {
+        if (win && macHideController) macHideController.onActivate();
+        if (!isQuitting && !workbench.getWindow()?.isVisible()) workbench.open({module:_settingsController.get("startupModule")});
+      });
     }
     if (shouldOpenSettingsWindowFromArgv(process.argv)) {
       settingsWindowRuntime.open();
     }
     codexPetMain.enqueueImportUrlsFromArgv(process.argv);
     codexPetMain.flushPendingImportUrls().catch((err) => {
-      console.warn("Clawd: Codex Pet import queue failed:", err && err.message);
+      console.warn("Character OS: Codex Pet import queue failed:", err && err.message);
     });
 
     // Register persistent global shortcuts from the validated prefs snapshot.
@@ -7094,10 +7141,7 @@ if (!gotTheLock) {
     // on-disk hook state; unref'd so it never blocks a fast quit.
     const codexHookNudgeTimer = setTimeout(maybeNudgeCodexHookHealth, 4000);
     if (codexHookNudgeTimer && typeof codexHookNudgeTimer.unref === "function") codexHookNudgeTimer.unref();
-    if (process.argv.includes("--open-chat")) chatWindow.open();
-    if (process.argv.includes("--open-workbench")) workbench.open();
-    if (process.argv.includes("--open-architecture")) workbench.open({ module: "architecture" });
-    if (process.argv.includes("--open-chat-studio")) workbench.open({ module: "chat" });
+    openStartupPage(process.argv);
   });
 
   app.on("before-quit", (event) => {
@@ -7161,6 +7205,7 @@ if (!gotTheLock) {
       try { _remoteSshRuntime.cleanup(); } catch {}
     }
     _hitWindowActivationRuntime.controller.dispose();
+    if (contextMenuOwner && !contextMenuOwner.isDestroyed()) contextMenuOwner.destroy();
     if (hitWin && !hitWin.isDestroyed()) hitWin.destroy();
   });
 

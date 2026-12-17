@@ -16,9 +16,9 @@ const {
 } = require("../src/settings-window-icon");
 
 describe("settings window icon path", () => {
-  it("prefers the 256px project icon for unpackaged Windows runs", () => {
+  it("prefers the Character OS project icon for unpackaged Windows runs", () => {
     const appDir = "D:\\clawd-on-desk";
-    const expected = path.join(appDir, "assets", "icons", "256x256.png");
+    const expected = path.join(appDir, "assets", "character-os-icon.png");
     const actual = getSettingsWindowIconPath({
       platform: "win32",
       isPackaged: false,
@@ -28,9 +28,9 @@ describe("settings window icon path", () => {
     assert.strictEqual(actual, expected);
   });
 
-  it("falls back to icon.ico when the 256px icon is unavailable", () => {
+  it("falls back to icon.ico when the Character OS icon is unavailable", () => {
     const appDir = "D:\\clawd-on-desk";
-    const expected = path.join(appDir, "assets", "icon.ico");
+    const expected = path.join(appDir, "assets", "character-os-icon.ico");
     const actual = getSettingsWindowIconPath({
       platform: "win32",
       isPackaged: false,
@@ -42,7 +42,7 @@ describe("settings window icon path", () => {
 
   it("prefers unpacked packaged assets before falling back to icon.ico", () => {
     const resourcesPath = "C:\\Program Files\\Clawd on Desk\\resources";
-    const expected = path.join(resourcesPath, "app.asar.unpacked", "assets", "icons", "256x256.png");
+    const expected = path.join(resourcesPath, "app.asar.unpacked", "assets", "character-os-icon.png");
     const actual = getSettingsWindowIconPath({
       platform: "win32",
       isPackaged: true,
@@ -79,7 +79,7 @@ describe("windows app user model id", () => {
 describe("windows shell icon path", () => {
   it("prefers icon.ico for unpackaged Windows shell surfaces", () => {
     const appDir = "D:\\clawd-on-desk";
-    const expected = path.join(appDir, "assets", "icon.ico");
+    const expected = path.join(appDir, "assets", "character-os-icon.ico");
     const actual = getWindowsShellIconPath({
       isPackaged: false,
       appDir,
@@ -117,7 +117,7 @@ describe("settings window taskbar details", () => {
     const appDir = "D:\\clawd-on-desk";
     const execPath = "D:\\clawd-on-desk\\node_modules\\electron\\dist\\electron.exe";
     const appPath = "D:\\clawd-on-desk";
-    const iconPath = path.join(appDir, "assets", "icon.ico");
+    const iconPath = path.join(appDir, "assets", "character-os-icon.ico");
     const actual = getSettingsWindowTaskbarDetails({
       platform: "win32",
       isPackaged: false,

@@ -7,7 +7,7 @@ const { detectAgentInstallations: defaultDetectAgentInstallations } = require(".
 
 const PRODUCT_SETTINGS_CHANNELS = new Set([
   "settings:character-network",
-  "settings:get-snapshot", "settings:update", "settings:command",
+  "settings:get-about-info", "settings:get-snapshot", "settings:update", "settings:command",
   "settings:get-startup-render-state", "settings:list-themes", "settings:list-agents",
   "settings:begin-size-preview", "settings:preview-size", "settings:end-size-preview",
   "settings:get-size-context",
@@ -16,6 +16,7 @@ const PRODUCT_SETTINGS_CHANNELS = new Set([
   "settings:memory-consolidate", "settings:memory-export", "settings:memory-open-workspace",
 ]);
 const PRODUCT_SETTINGS_KEYS = new Set([
+  "desktopCompanion", "startupModule", "showPetTelemetry", "chatAutoExpandOnSend",
   "lang", "openAtLogin", "soundMuted", "size", "keepSizeAcrossDisplays",
   "petAlwaysOnTop", "fullscreenAutoHide", "destructiveActionReminder", "permissionBubblesEnabled",
   "computerUseEnabled", "computerUseRemoteImages", "agentExecutionMode",
@@ -397,7 +398,7 @@ function registerSettingsIpc(options = {}) {
   }));
   const now = options.now || (() => Date.now());
   const aboutHeroSvgPath = options.aboutHeroSvgPath
-    || path.join(__dirname, "..", "assets", "svg", "clawd-about-hero.svg");
+    || path.join(__dirname, "..", "themes", "orbit", "assets", "idle.svg");
   const disposers = [];
   let currentFeishuApproverLookup = null;
 
@@ -968,7 +969,7 @@ function registerSettingsIpc(options = {}) {
     try {
       const activeTheme = getActiveTheme();
       const activeId = activeTheme ? activeTheme._id : "clawd";
-      return themeLoader.listThemesWithMetadata().map((theme) => {
+      return themeLoader.listThemesWithMetadata().filter(theme => !options.productSettings || !["clawd", "calico", "cloudling"].includes(theme.id)).map((theme) => {
         const active = theme.id === activeId;
         const runtimeCapabilities = active
           && activeTheme
@@ -1344,11 +1345,11 @@ function registerSettingsIpc(options = {}) {
     } catch {}
     return {
       version: app.getVersion(),
-      repoUrl: "https://github.com/rullerzhou-afk/clawd-on-desk",
-      license: "AGPL-3.0",
+      repoUrl: "https://github.com/junyu-chen-cjy/character-os",
+      license: "AGPL-3.0-only",
       copyright: "\u00a9 2026 Ruller_Lulu",
-      authorName: "Ruller_Lulu / \u9e7f\u9e7f",
-      authorUrl: "https://github.com/rullerzhou-afk",
+      authorName: "Character OS contributors",
+      authorUrl: "https://github.com/junyu-chen-cjy",
       heroSvgContent,
       pendingUpdateVersion,
       autoUpdateCheck,

@@ -84,6 +84,13 @@
     if (poll && next.run?.cursor === run?.cursor && next.busy === data.busy && !!next.waiting === !!data.waiting
       && next.project.version === p.version && next.error === data.error
       && next.scheduling?.jobs[0]?.revision === data.scheduling?.jobs[0]?.revision) return;
+    if (!data.projects && !id && next.projects.length) {
+      const saved = localStorage.getItem("as-project");
+      const target = next.projects.find(x => x.id === saved) || next.projects[0];
+      state.view = "nav.canvas";
+      if (next.project?.id !== target.id) return refresh(target.id);
+    }
+    if (!poll && next.project?.id) localStorage.setItem("as-project", next.project.id);
     data = next; p = data.project; run = data.run;
     if (isLive() && roles().length === 1 && !chosen()) state.selected = roles()[0].id;
     render();

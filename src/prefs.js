@@ -150,6 +150,8 @@ const SCHEMA = {
   preMiniY: { type: "number", default: 0, validate: (v) => Number.isFinite(v) },
   // Pure data prefs
   lang: { type: "string", default: "en", enum: ["en", "zh", "zh-TW", "ko", "ja", "pt-BR", "es"] },
+  desktopCompanion: { type: "boolean", default: false },
+  startupModule: { type: "string", default: "architecture", enum: ["architecture", "workspace", "chat", "memory", "settings"] },
   showTray: { type: "boolean", default: true },
   // Local activity recap is enabled by default for both fresh installs and
   // upgrades. It stores only bounded aggregate/ticket data under ~/.clawd;
@@ -435,7 +437,7 @@ const SCHEMA = {
     normalize: normalizeShortcuts,
   },
   // Theme
-  theme: { type: "string", default: "clawd" },
+  theme: { type: "string", default: "orbit" },
   // Per-theme color filter choice, e.g. { clawd: "matcha", cloudling: "mono" }.
   // Missing entries preserve the theme's native colors. The normalizer also
   // accepts the short-lived pre-detail-view string shape and seeds supported

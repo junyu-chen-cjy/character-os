@@ -235,6 +235,13 @@ async function afterPack(context) {
     targetId: target.id,
     outputPath,
   });
+  const resources = locateResourcesRoot(locateAppRoot(context.appOutDir, target), target);
+  const archive = path.join(resources, "app.asar");
+  const entries = asar.listPackage(archive).map(entry => toPosix(entry).replace(/^\//, ""));
+  for (const file of ["assets/icons/256x256.png", "assets/icons/512x512.png", "themes/orbit/assets/idle.svg", "RESOURCE-NOTICES.md"]) {
+    if (!entries.includes(file)) throw new Error("Missing Character OS resource: " + file);
+  }
+  fs.writeFileSync(path.join(resources, "Character-OS-dependencies.txt"), require("./product-notices").dependencyNotices());
   if (target.runtimePlatform === "linux") {
     require("./prepare-appimage-launcher").prepareAppImageLauncher({
       ...context,
@@ -246,7 +253,7 @@ async function afterPack(context) {
     log.info({ target: target.id, deletedBytes: report.summary.deletedBytes }, "pruned foreign Koffi native payloads");
   } else {
     process.stdout.write(
-      `Clawd: pruned Koffi for ${target.id}; removed ${report.summary.deletedFiles} files ` +
+      `Character OS: pruned Koffi for ${target.id}; removed ${report.summary.deletedFiles} files ` +
       `(${report.summary.deletedBytes} bytes).\n`
     );
   }

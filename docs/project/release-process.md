@@ -1,6 +1,10 @@
-# Release Process
+# Character OS · 本地构建与部署
 
-Use this flow when preparing a Clawd app release.
+按 [README](../../README.md) 安装依赖。macOS arm64 本地目录构建使用 npm run build:mac:dir。正式本机部署使用 npm run deploy:mac，沿用已配置身份，先验签再替换并检查 /state。发布前需检查 [资源清单](../../RESOURCE-NOTICES.md)、对应源码、实际安装包和平台签名。当前不发公开安装包，不触发旧版 tag、APT 或 WinGet 流程。
+
+## 历史参考 · Clawd on Desk
+
+The remaining upstream checklist documents inherited packaging constraints. It is not the Character OS release procedure.
 
 ## Before Tagging
 

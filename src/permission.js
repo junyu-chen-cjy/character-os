@@ -1549,10 +1549,8 @@ function getLocalPresentationEntries() {
 }
 
 function createPresentationGeometry() {
-  if (!ctx.win || ctx.win.isDestroyed()) return null;
-  const petBounds = ctx.getPetWindowBounds();
-  if (!isUsableRect(petBounds)) return null;
-  const workArea = getAnchorWorkArea(petBounds);
+  const petBounds = ctx.win && !ctx.win.isDestroyed() ? ctx.getPetWindowBounds() : null;
+  const workArea = isUsableRect(petBounds) ? getAnchorWorkArea(petBounds) : ctx.getStandaloneWorkArea?.();
   if (!isUsableRect(workArea)) return null;
   const scale = getTextScale(workArea);
   const margin = Math.round(8 * scale);
@@ -1566,7 +1564,7 @@ function createPresentationGeometry() {
     gap,
     compactWidth: getBubbleWidth(scale, workArea),
     expandedWidth: getExpandedBubbleWidth(scale, workArea),
-    hitRect: ctx.bubbleFollowPet ? ctx.getHitRectScreen(petBounds) : null,
+    hitRect: ctx.bubbleFollowPet && petBounds ? ctx.getHitRectScreen(petBounds) : null,
     hudAvoidRects,
     hudReservedOffset: hudAvoidRects.length === 0 && typeof ctx.getHudReservedOffset === "function"
       ? ctx.getHudReservedOffset()

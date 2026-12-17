@@ -2,8 +2,8 @@
 
 const path = require("path");
 
-const WINDOWS_APP_USER_MODEL_ID = "com.clawd.on-desk";
-const SETTINGS_WINDOW_TITLE = "Clawd Settings";
+const WINDOWS_APP_USER_MODEL_ID = "ai.junyuchen.characteros";
+const SETTINGS_WINDOW_TITLE = "Character OS Settings";
 const SETTINGS_WINDOW_LAUNCH_ARG = "--open-settings-window";
 
 function quoteWindowsCommandArg(value) {
@@ -30,14 +30,14 @@ function getSettingsWindowIconPath({
 
   if (isPackaged) {
     candidates.push(
-      path.join(resourcesPath || "", "app.asar.unpacked", "assets", "icons", "256x256.png"),
-      path.join(resourcesPath || "", "app.asar", "assets", "icons", "256x256.png"),
+      path.join(resourcesPath || "", "app.asar.unpacked", "assets", "character-os-icon.png"),
+      path.join(resourcesPath || "", "app.asar", "assets", "character-os-icon.png"),
       path.join(resourcesPath || "", "icon.ico")
     );
   } else {
     candidates.push(
-      path.join(appDir || "", "assets", "icons", "256x256.png"),
-      path.join(appDir || "", "assets", "icon.ico")
+      path.join(appDir || "", "assets", "character-os-icon.png"),
+      path.join(appDir || "", "assets", "character-os-icon.ico")
     );
   }
 
@@ -58,7 +58,7 @@ function getWindowsShellIconPath({
         execPath,
       ]
     : [
-        path.join(appDir || "", "assets", "icon.ico"),
+        path.join(appDir || "", "assets", "character-os-icon.ico"),
       ];
 
   return candidates.find((candidate) => candidate && hasFile(candidate));

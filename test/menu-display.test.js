@@ -240,7 +240,7 @@ it("opens macOS Agent apps from the pet menu and reports a launch failure", () =
   };
   const execFile = (file, args, callback) => {
     calls.push([file, ...args]);
-    callback(args.includes("Antigravity IDE.app") ? new Error("not found") : null);
+    callback(args.includes("com.google.antigravity") ? new Error("not found") : null);
   };
   const initMenu = loadMenuWithElectron(fakeElectron, null, "darwin", execFile);
   let trayTemplate;
@@ -258,10 +258,8 @@ it("opens macOS Agent apps from the pet menu and reports a launch failure", () =
   for (const client of item.submenu) client.click();
   assert.deepEqual(calls, [
     ["/usr/bin/open", "-b", "com.openai.codex"],
-    ["/usr/bin/open", "-b", "com.google.GeminiMacOS"],
-    ["/usr/bin/open", "-a", "Antigravity.app"],
-    ["/usr/bin/open", "-a", "Antigravity IDE.app"],
+    ["/usr/bin/open", "-b", "com.google.antigravity"],
   ]);
   assert.equal(errors.length, 1);
-  assert.equal(errors[0][0], "Could not open Antigravity IDE");
+  assert.equal(errors[0][0], "Could not open Antigravity");
 });

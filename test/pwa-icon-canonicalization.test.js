@@ -51,7 +51,7 @@ test("asset policy owns the canonical Windows and PWA icon sources", () => {
   const entries = new Map(policy.entries.map((entry) => [entry.path, entry]));
 
   for (const canonical of [
-    "assets/icon.ico",
+    "assets/character-os-icon.ico",
     "assets/icons/256x256.png",
     "assets/icons/512x512.png",
   ]) {

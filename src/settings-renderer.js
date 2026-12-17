@@ -22,6 +22,7 @@ const tabs = [
   { id: "character", labelKey: "productCharacter" },
 ];
 let navigation;
+let productVersion = "";
 let themes = [];
 let agents = [];
 let memoryState = null;
@@ -142,7 +143,7 @@ function actionRow(labelKey, buttonKey, action, payload, options = {}) {
 function buildThemeRow() {
   const row = helpers.buildSettingRow({ labelKey: "sidebarTheme" });
   if (!themes.length) return row.element;
-  const selected = state.snapshot?.theme || themes.find(theme => theme.active)?.id;
+  const selected = themes.find(theme => theme.id === state.snapshot?.theme)?.id || themes.find(theme => theme.active)?.id || "orbit";
   const select = helpers.buildSettingsSelect({
     value: selected,
     options: themes.map(theme => ({ value: theme.id, label: theme.name || theme.id })),
@@ -246,12 +247,24 @@ function section(parent, labelKey, rows) {
 
 core.tabs.general = { render(parent) {
   pageHeader(parent, "sidebarGeneral", "productGeneralSubtitle");
+  const startup = helpers.buildSettingRow({ labelKey: "startupModule" });
+  const select = helpers.buildSettingsSelect({
+    value: state.snapshot?.startupModule || "architecture",
+    options: ["architecture", "chat", "workspace", "memory", "settings"].map(value => ({ value, label: t("start_" + value) })),
+    ariaLabel: t("startupModule"),
+    onChange: async value => (await window.settingsAPI.update("startupModule", value))?.status === "ok",
+  });
+  startup.controlElement.appendChild(select.element);
   section(parent, "sidebarGeneral", [
+    startup.element,
     buildLanguageRow(),
     switchRow("openAtLogin", "rowOpenAtLogin"),
     switchRow("chatAutoExpandOnSend", "rowChatAutoExpandOnSend", {
       descriptionKey: "rowChatAutoExpandOnSendDesc",
     }),
+  ]);
+  section(parent, "desktopCompanion", [
+    switchRow("desktopCompanion", "enableCompanion", { descriptionKey: "companionHelp" }),
     switchRow("showPetTelemetry", "rowShowPetTelemetry"),
     buildThemeRow(),
   ]);
@@ -260,6 +273,7 @@ core.tabs.general = { render(parent) {
   ]);
   const network = globalThis.buildCharacterNetworkSettings?.(state.snapshot?.lang);
   if (network) parent.appendChild(helpers.buildSection("Character Network", [network]));
+  section(parent, "productAbout", [helpers.buildSettingRow({ label: "Character OS " + productVersion + " · AGPL-3.0-only", descriptionKey: "productSource" }).element]);
 } };
 
 core.tabs.models = { render(parent) {
@@ -588,7 +602,9 @@ Promise.all([
   typeof window.settingsAPI.getMemoryState === "function"
     ? window.settingsAPI.getMemoryState().catch(() => null)
     : Promise.resolve(null),
-]).then(([snapshot, localThemes, localAgents, localMemoryState]) => {
+  window.settingsAPI.getAboutInfo?.().catch(() => null),
+]).then(([snapshot, localThemes, localAgents, localMemoryState, about]) => {
+  productVersion = about?.version || "";
   themes = localThemes;
   agents = localAgents;
   memoryState = localMemoryState;

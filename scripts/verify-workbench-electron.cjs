@@ -114,6 +114,7 @@ async function check() {
       assert.equal(event.senderFrame, event.sender.mainFrame);
       return snapshot();
     },
+    "settings:get-about-info": () => ({ version: app.getVersion() }),
     "settings:character-network": () => null,
     "settings:memory-get": () => null, "settings:list-themes": () => [], "settings:list-agents": () => [],
     "settings:get-text-scale-context": () => null, "settings:get-size-context": () => null,

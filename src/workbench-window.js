@@ -112,7 +112,7 @@ function createWorkbenchWindow(options = {}) {
   const statePath = path.join(app.getPath("userData"), "workbench-state.json");
   let persisted = loadPersistedState();
 
-  let activeModule = normalizeModule(persisted.activeModule, "workspace");
+  let activeModule = normalizeModule(persisted.activeModule, "architecture");
   let lastWorkspaceSubView = WORKSPACE_SUBVIEWS.has(persisted.lastWorkspaceSubView)
     ? persisted.lastWorkspaceSubView
     : (WORKSPACE_SUBVIEWS.has(options.getWorkspaceView?.()) ? options.getWorkspaceView() : "overview");

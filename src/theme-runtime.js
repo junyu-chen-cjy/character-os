@@ -183,9 +183,6 @@ function createThemeRuntime(options = {}) {
 
   function activateTheme(themeId, variantId) {
     const renderWin = getRenderWindow();
-    if (!isLiveWindow(renderWin)) {
-      throw new Error("theme switch requires ready windows");
-    }
 
     const activateOptions = arguments.length >= 4 ? arguments[3] : null;
     const currentVariantMap = settingsController.get("themeVariant") || {};
@@ -245,6 +242,13 @@ function createThemeRuntime(options = {}) {
     const stateRuntime = getStateRuntime();
     const tickRuntime = getTickRuntime();
     const miniRuntime = getMiniRuntime();
+    if (!isLiveWindow(renderWin)) {
+      setActiveTheme(newTheme);
+      invalidateDisplayedVisual("theme-activation");
+      for (const runtime of [miniRuntime, stateRuntime, tickRuntime]) callMethod(runtime, "refreshTheme");
+      rebuildAllMenus();
+      return { themeId, variantId: newTheme._variantId };
+    }
     let preservedVirtualBounds = getPetWindowBounds();
 
     callMethod(stateRuntime, "cleanup");

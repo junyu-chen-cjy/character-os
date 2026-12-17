@@ -60,12 +60,9 @@ test("readiness gates on enabled + an effective App ID", () => {
   assert.strictEqual(ok.appId, "123456789012345678");
 });
 
-test("shipped default App ID makes an empty config ready out of the box (#215)", () => {
-  assert.match(DEFAULT_CLAWD_DISCORD_APP_ID, /^[0-9]{17,20}$/, "shipped default must be a valid snowflake");
-  const r = readiness({ enabled: true, applicationId: "" });
-  assert.strictEqual(r.ready, true);
-  assert.strictEqual(r.appId, DEFAULT_CLAWD_DISCORD_APP_ID);
-  // A user-saved App ID still wins over the shipped default.
+test("Character OS requires a configured Discord application", () => {
+  assert.equal(DEFAULT_CLAWD_DISCORD_APP_ID, "");
+  assert.equal(readiness({ enabled: true }).reason, "no-app-id");
   const saved = readiness({ enabled: true, applicationId: "111111111111111111" });
   assert.strictEqual(saved.appId, "111111111111111111");
 });

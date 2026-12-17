@@ -1,4 +1,6 @@
-# Setup Guide
+# Character OS · Local setup
+
+Start from the [development branch instructions](../../README.md#run-locally). Architecture Studio opens first. The companion is optional under Settings → General. The following integration reference includes inherited Clawd terminology and compatibility paths. Availability depends on the active build and provider.
 
 [Back to README](../../README.md)
 

@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 1,
+  "name": "Orbit",
+  "author": "Character OS",
+  "version": "1.0.0",
+  "description": "Original geometric desktop companion",
+  "viewBox": {
+    "x": 0,
+    "y": 0,
+    "width": 64,
+    "height": 64
+  },
+  "layout": {
+    "contentBox": {
+      "x": 5,
+      "y": 9,
+      "width": 54,
+      "height": 46
+    },
+    "centerX": 32,
+    "baselineY": 55,
+    "visibleHeightRatio": 0.55,
+    "baselineBottomRatio": 0.06
+  },
+  "eyeTracking": {
+    "enabled": false
+  },
+  "states": {
+    "idle": [
+      "idle.svg"
+    ],
+    "roam": [
+      "idle.svg"
+    ],
+    "thinking": [
+      "working.svg"
+    ],
+    "working": [
+      "working.svg"
+    ],
+    "juggling": [
+      "working.svg"
+    ],
+    "error": [
+      "attention.svg"
+    ],
+    "attention": [
+      "attention.svg"
+    ],
+    "notification": [
+      "attention.svg"
+    ],
+    "sleeping": [
+      "sleeping.svg"
+    ],
+    "waking": [
+      "idle.svg"
+    ],
+    "happy": [
+      "working.svg"
+    ]
+  },
+  "sleepSequence": {
+    "mode": "direct"
+  },
+  "hitBoxes": {
+    "default": {
+      "x": 5,
+      "y": 9,
+      "w": 54,
+      "h": 46
+    }
+  },
+  "sounds": {
+    "complete": "orbit-complete.wav",
+    "confirm": "orbit-confirm.wav"
+  },
+  "reactions": {
+    "clickLeft": {
+      "file": "attention.svg",
+      "duration": 650
+    }
+  }
+}

@@ -1435,7 +1435,7 @@ function startHttpServer() {
         try { saved = writePortHint(port) === true; } catch {}
         if (!saved) console.warn("Clawd could not save its local server restart port hint");
       }
-      console.log(`Clawd state server listening on 127.0.0.1:${port}`);
+      console.log(`Character OS state server listening on 127.0.0.1:${port}`);
       setImmediateFn(() => { syncEnabledStartupIntegrations(); });
       settle(port);
     });

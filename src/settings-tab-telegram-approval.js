@@ -998,7 +998,7 @@
     });
     guide.addEventListener("click", () => {
       helpers.openExternalSafe(
-        "https://github.com/rullerzhou-afk/clawd-on-desk/blob/main/docs/guides/telegram-approval.md"
+        "https://github.com/junyu-chen-cjy/character-os/blob/feature/character-mas-runtime-v1/docs/guides/telegram-approval.md"
       );
     });
     actions.appendChild(verify);

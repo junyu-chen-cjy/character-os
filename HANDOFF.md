@@ -1,5 +1,13 @@
 # Character OS · 开发交接
 
+## Phase 9.6 · 产品独立化与架构优先
+
+2026-12-17，基于 7fe3dc66，分支 feature/character-mas-runtime-v1。先读[产品边界](docs/project/product-independence.md)、[资源授权](RESOURCE-NOTICES.md)与[路线](docs/project/character-os-roadmap.md)。上一阶段的 MAS、交接与软件生产证据保留。没有启动 Phase 10。
+
+- 启动工作台默认打开 Architecture，已有项目恢复画布。设置 → 通用可切换启动页及可选桌宠。桌宠窗口按需挂载，进程拥有运行、监控、恢复、权限入口与网络。仍共享主进程和主题状态。保留既有数据路径与兼容 ID。
+- 正式包使用原创 Orbit、程序化图标及合成提示音。保留上游 AGPL 与署名。未获明确授权的旧角色资源不打包，公开 Fork 仍含历史素材。未来发行前复核源码归档、素材权利及网络用户源码获取途径。GitHub 介绍、主页与 Topics 已指向 Character OS，默认分支仍为 main。未发布安装包。
+- 361 项定向用例通过。两组隔离 Electron 验证真实主进程及工作台，通知、测试组织为受控输入。未新增模型调用。正式 macOS arm64 已按 Character OS Local Development 签名部署，指定要求未变，/state 为 HTTP 200，模型配置摘要一致。ASAR 已核对关键文件、图标与声明。未用真实执行中任务或远端设备做切换试验。
+
 ## Phase 9.5.2 · 真实混合组织软件生产验收与 Phase 9 封版
 
 2026-12-17，基于 `5401dcca`，分支 `feature/character-mas-runtime-v1`。见[架构与 Phase 9 封版总结](docs/project/mas-runtime-phase-9-5-2.md)、[脱敏真实运行 Trace](docs/project/mas-phase-9-5-2/trace.json)、[交付软件 TaskDesk](docs/project/mas-phase-9-5-2/final/app.mjs)、[离线验收脚本](scripts/verify-hybrid-production.cjs)、[定向用例](test/mas-hybrid-production.test.js)及更新后的[源码学习地图](docs/learning/README.md)。
