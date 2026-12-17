@@ -42,6 +42,114 @@ async function until(check) {
   }
   throw new Error("Timed out: " + check);
 }
+// Exercise native NSWindow close and asynchronous macOS Space transitions.
+// Keep the real main process, IPC boundaries, settings and state listener in use.
+async function checkWindows({ shell, studio, health }) {
+  const koffi = require("koffi");
+  const objc = koffi.load("/usr/lib/libobjc.A.dylib");
+  const selector = objc.func("void *sel_registerName(const char *name)");
+  const get = objc.func("objc_msgSend","void *",["void *","void *"]);
+  const schedule = objc.func("objc_msgSend","void",["void *","void *","void *","void *","bool"]);
+  const main = workbench.getWindow();
+  const events = [];
+  const query=objc.func("objc_msgSend","bool",["void *","void *"]);
+  const nativeState=w=>{
+    const n=get(w.getNativeWindowHandle().readBigUInt64LE(),selector("window"));
+    return {space:query(n,selector("isOnActiveSpace")),ordered:query(n,selector("isVisible")),key:query(n,selector("isKeyWindow"))};
+  };
+  function observe(win,label) {
+    for (const e of ["focus","show","hide","close","closed","enter-full-screen","leave-full-screen"]) {
+      win.on(e,()=>events.push(label+"."+e));
+    }
+  }
+  observe(main,"main");
+  app.on("activate",(_,visible)=>events.push("activate:"+visible));
+  async function fullscreen(win,on) {
+    assert.equal(win.isFullScreen(),!on);
+    const done = new Promise(resolve=>win.once(on?"enter-full-screen":"leave-full-screen",resolve));
+    win.setFullScreen(on);
+    await done;
+    await delay(360);
+    assert.equal(win.isFullScreen(),on);
+    assert.ok(win.isVisible());
+  }
+  async function close(win) {
+    const view=win.getNativeWindowHandle().readBigUInt64LE();
+    const native=get(view,selector("window"));
+    schedule(native,selector("performSelectorOnMainThread:withObject:waitUntilDone:"),selector("performClose:"),null,false);
+    await until(()=>!win.isVisible() && !win.isFullScreen());
+    await delay(700);
+    assert.ok(!win.isVisible());
+    await health();
+  }
+  try {
+    await until(()=>main.isVisible());
+    await fullscreen(main,true);
+    await fullscreen(main,false);
+    assert.equal(main.contentView.children[1].webContents,studio);
+    await fullscreen(main,true);
+    const pop=workbench.popOutModule("architecture");
+    observe(pop,"pop");
+    await until(()=>pop.isVisible());
+    await delay(850);
+    const before=nativeState(main);
+    console.log("before",before,nativeState(pop));
+    const begin=events.length;
+    await close(pop);
+    assert.ok(main.isFullScreen());
+    assert.equal(main.contentView.children.length,1);
+    assert.ok(!events.slice(begin).includes("main.focus"));
+    const after=nativeState(main);
+    console.log("after",after,nativeState(pop));
+    assert.equal(after.key,false);
+    assert.equal(after.ordered,before.ordered);
+    if(!before.space)assert.ok(!after.space);
+    assert.ok(workbench.getState().closedPopouts.includes("architecture"));
+    assert.ok(await shell.executeJavaScript('!document.getElementById("popout-card").hidden'));
+    workbench.focusPopOut("architecture");
+    await until(()=>pop.isVisible());
+    assert.equal(pop.contentView.children[0].webContents,studio);
+    await delay(800);
+    await close(main);
+    assert.ok(nativeState(pop).ordered);
+    await fullscreen(pop,true);
+    await close(pop);
+    assert.ok(!main.isVisible());
+    workbench.reopenWorkbench();
+    await until(()=>main.isVisible());
+    assert.ok(!pop.isVisible());
+    assert.equal(main.contentView.children.length,1);
+    await shell.executeJavaScript('document.querySelector("#btn-dock-popout").click()');
+    await until(()=>main.contentView.children.length===2);
+    assert.equal(main.contentView.children[1].webContents,studio);
+    assert.ok(!workbench.isModulePoppedOut("architecture"));
+    await fullscreen(main,true);
+    await close(main);
+    assert.ok(!studio.isDestroyed());
+    app.emit("activate",{},false);
+    await until(()=>main.isVisible());
+    assert.equal(main.contentView.children[1].webContents,studio);
+    assert.equal(main.isFullScreen(),false);
+    for(const id of ["workspace","workspace","chat","settings","memory"]) {
+      workbench.selectModule(id);
+      await delay(350);
+      const page=main.contentView.children[1].webContents;
+      const other=workbench.popOutModule(id);
+      await until(()=>other.isVisible());
+      await delay(320);
+      await close(other);
+      assert.equal(main.contentView.children.length,1);
+      assert.ok(workbench.getState().closedPopouts.includes(id));
+      workbench.dockModule(id);
+      assert.equal(main.contentView.children[1].webContents,page);
+    }
+    assert.deepEqual(errors,[]);
+    console.log("PASS native close, fullscreen exit, explicit reopen and dock, all five surfaces, HTTP listener");
+    app.quit();
+  } finally { console.log(events.join(" ")); }
+}
+
+
 async function verify() {
   await until(() => find("architecture-studio/index.html") && find("shell/shell.html"));
   const shell = find("shell/shell.html");
@@ -66,6 +174,7 @@ async function verify() {
   const health = async () => assert.equal((await fetch("http://127.0.0.1:" + port + "/state")).status, 200);
   await health();
   console.log("PASS Architecture cold start, no companion, live hook listener");
+  if (checkLifecycle) return checkWindows({shell,studio,health});
   await shell.executeJavaScript('document.querySelector("[data-module=settings]").click()');
   await until(() => find("settings.html"));
   const settings = find("settings.html");
@@ -96,10 +205,17 @@ async function verify() {
   console.log("PASS Settings, two mount/unmount cycles, listener, standalone notification and chosen startup module");
   app.quit();
 }
-setTimeout(() => fail("Timeout"),35000).unref();
+setTimeout(() => fail("Timeout"),60000).unref();
 // Capture the real instance to inject a local read-only notification, with no CLI call.
 let permission;
 const init = require("../src/permission");
 require.cache[require.resolve("../src/permission")].exports = Object.assign(ctx => (permission = init(ctx)), init);
+const checkLifecycle = process.platform==="darwin" && process.env.VERIFY_WINDOW_LIFECYCLE==="1";
+let workbench;
+if (checkLifecycle) {
+  const api=require("../src/workbench-window");
+  const create=api.createWorkbenchWindow;
+  api.createWorkbenchWindow=opts=>(workbench=create(opts));
+}
 require("../src/main");
 app.whenReady().then(verify).catch(fail);

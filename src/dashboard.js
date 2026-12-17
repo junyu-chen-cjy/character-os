@@ -458,7 +458,7 @@ module.exports = function initDashboard(ctx) {
   }
 
   let externalHost = null;
-  let standaloneDockBackHandler = null;
+  let standaloneCloseHandler = null;
   let pendingSelectView = "";
   let pendingWorkbenchMode = null;
 
@@ -631,13 +631,10 @@ module.exports = function initDashboard(ctx) {
     dashboardWindow.on("close", (event) => {
       clearPendingOrdinaryShowTimer();
       persistWindowBoundsNow(createdWindow);
-      if (standaloneDockBackHandler && !isAppQuitting()) {
+      if (standaloneCloseHandler && !isAppQuitting()) {
         if (event && typeof event.preventDefault === "function") event.preventDefault();
         quickMode.endForOrdinaryOpen();
-        if (typeof createdWindow.hide === "function") createdWindow.hide();
-        const cb = standaloneDockBackHandler;
-        standaloneDockBackHandler = null;
-        try { cb(); } catch {}
+        standaloneCloseHandler(createdWindow);
         return;
       }
       if (hideOnClose && !isAppQuitting()) {
@@ -1024,8 +1021,8 @@ module.exports = function initDashboard(ctx) {
     }
   }
 
-  function popOutStandalone({ module: modName = "workspace", view = "", onDockBack = null } = {}) {
-    standaloneDockBackHandler = typeof onDockBack === "function" ? onDockBack : null;
+  function popOutStandalone({ module: modName = "workspace", view = "", onStandaloneClose = null } = {}) {
+    standaloneCloseHandler = typeof onStandaloneClose === "function" ? onStandaloneClose : null;
     externalHost = null;
     ensurePageForQuickMode({ forceView: true });
     if (dashboardWindow && !dashboardWindow.isDestroyed()) {
@@ -1036,11 +1033,9 @@ module.exports = function initDashboard(ctx) {
   }
 
   function dockBackToExternal() {
-    standaloneDockBackHandler = null;
+    standaloneCloseHandler = null;
+    clearPendingOrdinaryShowTimer();
     quickMode.endForOrdinaryOpen();
-    if (dashboardWindow && !dashboardWindow.isDestroyed() && typeof dashboardWindow.hide === "function") {
-      try { dashboardWindow.hide(); } catch {}
-    }
   }
 
   return {

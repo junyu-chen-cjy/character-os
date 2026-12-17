@@ -22,6 +22,9 @@
       langTip: "切换界面语言（简体中文 / English）",
       poppedTitle: (name) => `${name} 已在独立窗口中打开`,
       poppedDesc: "独立窗口与统一主工作台实时共享聊天、项目、架构、记忆与设置状态。你可以在旁侧切换其他模块并排工作，或随时将其收回主窗口。",
+      closedTitle: name => name + " 的独立窗口已关闭",
+      closedDesc: "工作状态已保留。可重新打开独立窗口，或将模块收回主窗口。",
+      reopen: "重新打开独立窗口",
       focusWindow: "聚焦独立窗口",
       dockBack: "收回至主窗口",
     },
@@ -35,6 +38,9 @@
       langTip: "Switch language (简体中文 / English)",
       poppedTitle: (name) => `${name} is open in a separate window`,
       poppedDesc: "The standalone window shares live sessions, projects, architecture, memory, and settings with the main workbench. Switch to another module here to work side-by-side, or dock it back anytime.",
+      closedTitle: name => name + " window closed",
+      closedDesc: "Your work is preserved. Reopen the separate window or dock the module here.",
+      reopen: "Reopen Window",
       focusWindow: "Focus Window",
       dockBack: "Dock Back Here",
     },
@@ -104,9 +110,10 @@
     if (activePopped) {
       popoutCard.hidden = false;
       popoutIcon.innerHTML = activeMod.icon;
-      popoutTitle.textContent = t.poppedTitle(moduleLabel(activeMod));
-      popoutDesc.textContent = t.poppedDesc;
-      btnFocusPopout.textContent = t.focusWindow;
+      const closed = state.closedPopouts?.includes(activeMod.id);
+      popoutTitle.textContent = (closed ? t.closedTitle : t.poppedTitle)(moduleLabel(activeMod));
+      popoutDesc.textContent = closed ? t.closedDesc : t.poppedDesc;
+      btnFocusPopout.textContent = closed ? t.reopen : t.focusWindow;
       btnDockPopout.textContent = t.dockBack;
     } else {
       popoutCard.hidden = true;

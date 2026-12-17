@@ -281,6 +281,7 @@ function createWorkbenchWindow(options = {}) {
     return {
       activeModule,
       poppedOutModules: listPoppedOutModules(),
+      closedPopouts: [...poppedOutByGroup.values()].filter(e => parked.has(e.window)).map(e => e.moduleId),
       effectiveTheme: effectiveTheme(),
       themePreference,
       lang: normalizeLangCode(getLang()),
@@ -374,15 +375,84 @@ function createWorkbenchWindow(options = {}) {
     currentAttachedView = null;
   }
 
+  // Closing preserves the owner and its live page. A separate dock command alone
+  // transfers it. AppKit completes fullscreen transitions asynchronously.
+  const parked = new WeakSet();
+  const closeHandlers = new WeakMap();
+  const leaving = new WeakSet();
+
+  function hideOnly(win) {
+    // AppKit's orderOut picks another key window synchronously, including
+    // a sibling on an unrelated fullscreen Space. Exclude our other hosts
+    // for that operation only; never order, hide or unminimize them.
+    const siblings = [];
+    try {
+      if (isMac && win.isFocused?.()) {
+        for (const other of [workbenchWin, ...Array.from(poppedOutByGroup.values(), e => e.window)]) {
+          if (other !== win && isLive(other) && other.isFocusable?.() && !other.isFocused()) {
+            siblings.push(other);
+            other.setFocusable(false);
+          }
+        }
+      }
+      win.hide();
+    } finally {
+      for (const other of siblings) if (isLive(other)) other.setFocusable(true);
+    }
+  }
+
+  function watchHost(win) {
+    if (closeHandlers.has(win)) return closeHandlers.get(win);
+    const finish = () => {
+      if (!parked.has(win) || isAppQuitting() || !isLive(win)) return;
+      if (isMac && win.isFullScreen?.()) {
+        if (!leaving.has(win)) {
+          leaving.add(win);
+          win.setFullScreen(false);
+        }
+        return;
+      }
+      hideOnly(win);
+    };
+    win.on("enter-full-screen", finish);
+    win.on("leave-full-screen", () => {
+      leaving.delete(win);
+      finish();
+    });
+    win.on("show", finish);
+    win.on("closed", () => clearTimeout(pendingShows.get(win)));
+    const park = () => {
+      clearTimeout(pendingShows.get(win));
+      parked.add(win);
+      finish();
+      sendShellState();
+    };
+    closeHandlers.set(win, park);
+    return park;
+  }
+
+  function reopenWorkbench() {
+    // Only an explicit Dock reopen with no other visible workbench host.
+    // A normal activation (including a focus transfer) must not select a module.
+    if (isAppQuitting() || !isLive(workbenchWin) || !parked.has(workbenchWin)
+        || leaving.has(workbenchWin) || workbenchWin.isVisible()) return;
+    for (const {window} of poppedOutByGroup.values()) {
+      if (isLive(window) && (window.isVisible() || window.isMinimized?.() || leaving.has(window))) return;
+    }
+    open();
+  }
+
+
   function presentMacOrPlatformWindow(targetWin) {
     if (!isLive(targetWin)) return;
+    parked.delete(targetWin);
     if (isMac) {
       clearTimeout(pendingShows.get(targetWin));
       applyOrdinaryMacWindowBehavior(targetWin);
       const promoted = typeof onOrdinaryShow === "function" ? onOrdinaryShow(targetWin) : null;
       const settleMs = Number.isFinite(promoted?.settleMs) && promoted.settleMs > 0 ? promoted.settleMs : 0;
       const runReveal = () => {
-        if (!isLive(targetWin)) return;
+        if (!isLive(targetWin) || parked.has(targetWin) || isAppQuitting()) return;
         applyOrdinaryMacWindowBehavior(targetWin);
         revealOrdinaryMacWindow(targetWin);
       };
@@ -500,13 +570,13 @@ function createWorkbenchWindow(options = {}) {
         providers.dashboard?.onExternalHostBlur?.();
       }
     });
+    const parkMain = watchHost(createdWin);
     createdWin.on("close", (event) => {
       writePersistedStateNow();
       if (!isAppQuitting()) {
         if (event && typeof event.preventDefault === "function") event.preventDefault();
         if (activeModule === "settings" && !isModulePoppedOut("settings")) providers.settings?.onHostHidden?.();
-        clearTimeout(pendingShows.get(createdWin));
-        if (typeof createdWin.hide === "function") createdWin.hide();
+        parkMain();
       }
     });
     createdWin.on("closed", () => {
@@ -684,17 +754,13 @@ function createWorkbenchWindow(options = {}) {
       provider.detachFromExternalHost?.();
       provider.setExternalHost?.(null);
       const targetView = (WORKSPACE_SUBVIEWS.has(openOptions.view) ? openOptions.view : lastWorkspaceSubView);
+      parked.delete(provider.getWindow?.());
       const win = provider.popOutStandalone({
         module: normalized,
         view: targetView,
-        onDockBack: () => {
-          poppedOutByGroup.delete("dashboard");
-          configureDashboardExternalHost();
-          if (isLive(workbenchWin) && activeModule === "workspace") {
-            mountDockedModule(activeModule);
-          } else {
-            sendShellState();
-          }
+        onStandaloneClose: host => {
+          const entry = poppedOutByGroup.get("dashboard");
+          if (entry?.window === host) entry.park();
         },
       });
       if (isLive(win)) {
@@ -702,6 +768,7 @@ function createWorkbenchWindow(options = {}) {
           moduleId: normalized,
           window: win,
           usesProviderWindow: true,
+          park: watchHost(win),
         });
         syncProviderEnv("dashboard", false);
         sendShellState();
@@ -781,6 +848,7 @@ function createWorkbenchWindow(options = {}) {
       moduleId: normalized,
       window: standaloneWin,
       usesProviderWindow: false,
+      view,
     });
 
     const savePopoutBounds = () => {
@@ -804,39 +872,19 @@ function createWorkbenchWindow(options = {}) {
       provider.onHostMoved?.(standaloneWin);
     });
 
-    let releasedView = false;
-    const releaseAndDock = () => {
-      if (releasedView) return;
-      releasedView = true;
+    const park = watchHost(standaloneWin);
+    standaloneWin.on("close", event => {
+      if (isAppQuitting()) return;
+      event.preventDefault();
       savePopoutBounds();
-      try {
-        standaloneWin.contentView.removeChildView(view);
-      } catch {}
-      poppedOutByGroup.delete(groupKey);
-      if (groupKey === "settings" && activeModule !== normalized) provider.onHostHidden?.();
-      if (groupKey === "settings" && isLive(workbenchWin)) {
-        provider.setExternalHost?.(workbenchWin);
-      } else if (groupKey === "architecture" && isLive(workbenchWin)) {
-        provider.setHostWindow?.(workbenchWin);
-      }
-      if (isLive(workbenchWin) && activeModule === normalized) {
-        mountDockedModule(normalized);
-      } else {
-        syncProviderEnv(groupKey, true);
-        sendShellState();
-      }
-    };
-
-    standaloneWin.on("close", () => {
-      if (!isAppQuitting()) {
-        releaseAndDock();
-      }
+      if (groupKey === "settings") provider.onHostHidden?.();
+      park();
     });
     standaloneWin.on("closed", () => {
-      if (!isAppQuitting()) {
-        releaseAndDock();
-      } else {
+      // A late native teardown cannot claim a newer host or focus the main window.
+      if (poppedOutByGroup.get(groupKey)?.window === standaloneWin) {
         poppedOutByGroup.delete(groupKey);
+        if (!isAppQuitting()) sendShellState();
       }
     });
 
@@ -855,36 +903,31 @@ function createWorkbenchWindow(options = {}) {
     const normalized = normalizeModule(moduleId, activeModule);
     const groupKey = groupForModule(normalized);
     const entry = poppedOutByGroup.get(groupKey);
-    if (!entry) {
-      open({ module: normalized });
-      return true;
-    }
-
-    if (entry.usesProviderWindow) {
-      poppedOutByGroup.delete("dashboard");
-      providers.dashboard?.dockBackToExternal?.();
-      ensureWorkbenchWindow();
-      configureDashboardExternalHost();
-      mountDockedModule(normalized);
-      presentMacOrPlatformWindow(workbenchWin);
-      return true;
-    }
-
+    if (!entry || !isLive(entry.window)) return false;
     const standaloneWin = entry.window;
-    // The close handler releases the exact view before Electron destroys the host.
-    if (isLive(standaloneWin)) standaloneWin.close();
-    else poppedOutByGroup.delete(groupKey);
+    poppedOutByGroup.delete(groupKey);
+    clearTimeout(pendingShows.get(standaloneWin));
+    if (entry.usesProviderWindow) {
+      // Workspace keeps its own ordinary host for the quick selector.
+      providers.dashboard.dockBackToExternal();
+      entry.park();
+    } else {
+      standaloneWin.contentView.removeChildView(entry.view);
+      standaloneWin.destroy();
+    }
     ensureWorkbenchWindow();
     mountDockedModule(normalized);
     presentMacOrPlatformWindow(workbenchWin);
     return true;
   }
 
+
   function focusPopOut(moduleId) {
     const normalized = normalizeModule(moduleId, activeModule);
     const entry = poppedOutByGroup.get(groupForModule(normalized));
     if (!entry || !isLive(entry.window)) return false;
     presentMacOrPlatformWindow(entry.window);
+    sendShellState();
     return true;
   }
 
@@ -920,6 +963,7 @@ function createWorkbenchWindow(options = {}) {
           ...opts,
         });
         presentMacOrPlatformWindow(entry.window);
+        sendShellState();
         return entry.window;
       }
     }
@@ -1028,6 +1072,7 @@ function createWorkbenchWindow(options = {}) {
     RAIL_WIDTH,
     VALID_MODULES,
     open,
+    reopenWorkbench,
     selectModule: (moduleId, opts) => {
       if (isLive(workbenchWin)) {
         mountDockedModule(moduleId, opts);

@@ -1,5 +1,13 @@
 # Character OS · 开发交接
 
+## Phase 9.7.1 · 窗口生命周期
+
+2026-12-18，基于 576eacb8。关闭工作台或独立窗口只隐藏目标并保留页面及分离关系，明确收回时才迁移视图。Workspace 取消关闭即合并的回调。全屏关闭等待 AppKit 离开全屏后隐藏，普通退出全屏保留窗口。隐藏期间临时排除同工作台的其他窗口作为焦点接收者，随后恢复。Dock 重新激活仅在无可见窗口且工作台被主动关闭后恢复当前模块，不重选启动页。退出应用仍走原退出路径。
+
+- 隔离 macOS 正式主进程验收通过。VERIFY_WINDOW_LIFECYCLE=1 配合 scripts/verify-product-electron.cjs 的临时 HOME，使用 NSWindow performClose 验证全屏主窗、独立窗、显式重开和收回，五个模块保留原页面，关闭后 /state 仍为 HTTP 200。未派发模型任务。
+- 实测关闭独立窗时全屏主窗没有获取焦点。该次两窗均在活动 Space，未验证所有跨桌面组合。系统可在全屏切换期间发送 hide/show，最终以窗口实际可见性和焦点为准。
+- 定向 Node 用例 84/87。Dashboard 的旧显式 focus 次数断言与两项额度标题断言在 576eacb8 上同样失败，本轮未修改其预期。
+
 ## Phase 9.7 · Architecture Studio 正式前端
 
 2026-12-17，基于 3e3e2bb1，分支 feature/character-mas-runtime-v1。见[前端边界、验收和截图](docs/project/architecture-first-frontend.md)。

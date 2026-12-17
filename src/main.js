@@ -7115,9 +7115,9 @@ if (!gotTheLock) {
         setPetHidden: (hidden) => { if (win) petWindowRuntime.setPetHidden(hidden); },
       });
       macHideController.start();
-      app.on("activate", () => {
+      app.on("activate", (_event, hasVisibleWindows) => {
         if (win && macHideController) macHideController.onActivate();
-        if (!isQuitting && !workbench.getWindow()?.isVisible()) workbench.open({module:_settingsController.get("startupModule")});
+        if (!isQuitting && hasVisibleWindows === false) workbench.reopenWorkbench();
       });
     }
     if (shouldOpenSettingsWindowFromArgv(process.argv)) {

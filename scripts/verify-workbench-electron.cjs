@@ -404,8 +404,18 @@ async function check() {
       assert.ok(other.isVisible());
       await click('[data-module="memory"]');
     }
-    if (id === "chat" || id === "workspace") other.close();
-    else await click("#btn-popout");
+    if (id === "chat" || id === "workspace") {
+      other.close();
+      await delay(140);
+      assert.ok(!other.isVisible());
+      assert.ok(host.getState().closedPopouts.includes(id));
+      assert.equal(win.contentView.children.length, 1);
+      await click("#btn-focus-popout");
+      await delay(180);
+      assert.ok(other.isVisible());
+      assert.equal(other.contentView.children[0].webContents, pages[id]);
+    }
+    await click("#btn-popout");
     await delay(180);
     assert.equal(host.getPopOutWindow(id), null);
     assert.equal(win.contentView.children[1].webContents, pages[id]);
