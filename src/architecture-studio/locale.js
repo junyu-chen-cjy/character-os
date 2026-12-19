@@ -1,6 +1,16 @@
 "use strict";
 // Additional strings for the connected window. The prototype owns the shared vocabulary.
 for (const [id, [en, zh]] of Object.entries({
+  ev:["Evolution","架构演化"],evPolicy:["Evolution policy","演化策略"],ev_off:["Off","禁止"],ev_review:["Require approval","逐次审批"],ev_auto:["Automatic within grants","范围内自动批准"],
+  evHelp:["Applies to the next Hybrid run. New roles use one API turn on an explicitly selected binding, without tools. Limits reserve usage for this run.","仅对下一次混合运行生效。新增角色无工具，使用明确授权的 API 绑定一次，可能计费。限额按本次运行预留。"],
+  evLimit:["Only untouched tasks can be edited. Rollback creates a revision and cannot undo side effects.","只能修改未开始的任务。回退会创建新版本，不能撤销外部副作用。"],
+  evPlanHelp:["One subscription request using a compact task summary. May apply automatically within policy.","用任务摘要请求一次订阅规划，授权范围内可能自动生效。"],
+  ev_proposers:["Roles allowed to propose","可提议角色"],ev_targets:["Automatic targets","自动变更对象"],ev_locked:["Protected roles","锁定角色"],ev_autoKinds:["Automatic changes","自动批准的变更类型"],
+  ev_sources:["New role model bindings","新增角色可用模型绑定"],ev_layers:["Allowed layers","允许新增的层级"],ev_roles:["Role limit","角色上限"],ev_concurrency:["Concurrency","并发上限"],
+  ev_revisions:["Revision limit","修订次数上限"],ev_calls:["Extra calls","额外调用上限"],ev_tokens:["Extra tokens","额外 Token 上限"],ev_cost:["Extra MAS cost","额外 MAS 成本上限"],
+  evChange:["Local change","局部变更"],evReason:["Reason","变更原因"],evEvidence:["Evidence","证据"],evBenefit:["Expected benefit","预期收益"],evTarget:["Affected role","受影响角色"],
+  ev_add:["Add reviewer after target","在目标后新增复核角色"],ev_depend:["Add prerequisite","追加依赖"],ev_supplement:["Supplement instructions","补充职责"],ev_link:["Add communication route","新增通信连接"],
+  ev_retire:["Retire an unused new role","回收未开始的新增角色"],ev_rollback:["Reverse last change","回退上一次变更"],evTo:["Recipient","接收角色"],evAfter:["Prerequisite","前置角色"],
   planner:["Architecture Planner","架构规划器"],designLimits:["Constraints","约束条件"],requestPlan:["Request proposal","请求规划"],
   discovering:["Checking models…","正在核对模型…"],planning:["Planning…","正在规划…"],interrupted:["Interrupted","已中断"],
   proposed:["Validated · review required","校验通过 · 等待审核"],accepted:["Accepted","已接受"],rejected:["Rejected","已拒绝"],failed:["Failed","失败"],

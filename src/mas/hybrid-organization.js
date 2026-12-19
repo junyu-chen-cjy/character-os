@@ -391,6 +391,12 @@ function createGovernor({store,project,scheduler,runtime,nativeReview,approvals,
   function context(r) {
     const [id,rev]=r.caseId.split(":"),p=project(id),row=scheduler.current(id);
     if (row?.runId!==r.id || row.id!==r.durable.ticket || row.version!==Number(rev) || !authorized(r,p,project(id,row.version))) fail("AUTHORIZATION_CHANGED");
+    if (r.hybrid.evolution) {
+      const evo=require("./evolution");
+      const pins={...row.pins};
+      for (const a of r.hybrid.evolution.added) pins[a.role.id]=pins[a.source];
+      return {p:evo.projectView(r,p),row:{...row,pins},policy:policyOf(p)};
+    }
     return {p,row,policy:policyOf(p)};
   }
   function check(r,t,{reconcile=false}={}) {
@@ -436,7 +442,7 @@ function createGovernor({store,project,scheduler,runtime,nativeReview,approvals,
   function transfer(r,t,ctx,inventory,pools,emit,at,why,choice,preview=false) {
     const b=t.branch,source=find(r.agents,t.agentId),{policy,p}=ctx;
     const original=find(r.hybrid.jobs,b.role);
-    if (!portable(t) || b.history.length || durable.uncertainTool(t) || t.stop || t.holds?.length ||
+    if (r.hybrid.evolution?.added.some(a=>a.role.id===b.role) || !portable(t) || b.history.length || durable.uncertainTool(t) || t.stop || t.holds?.length ||
         t.state!=="pending" || r.graph.tasks.some(x=>x.parentId===t.id) ||
         r.hybrid.jobs.some(x=>x.parent===b.role) || !policy.successors?.length) return false;
     const route=(a,z)=>r.topology.communication.some(e=>e.from===a && e.to===z);
@@ -546,6 +552,7 @@ function createGovernor({store,project,scheduler,runtime,nativeReview,approvals,
     return r.graph.tasks.some(t=>{
       if (t.state!=="pending" || t.stop || t.holds?.length || t.waitReason && !durable.quota.has(t.waitReason)) return false;
       if (t.dependsOn.some(id=>find(r.graph.tasks,id).state!=="completed")) return false;
+      if (r.hybrid.evolution && require("./evolution").pending(r.hybrid.evolution)?.tasks?.includes(t.id)) return false;
       const why=reason(r,t,find(r.hybrid.jobs,t.branch.executor),ctx,resources,pools);
       if (!why || why!==t.branch.reason) return true;
       if ((durable.quota.has(why) || why==="POOL_EMPTY") && !["wait","off"].includes(ctx.policy.takeover) && portable(t)) {
@@ -555,6 +562,10 @@ function createGovernor({store,project,scheduler,runtime,nativeReview,approvals,
     });
   }
   function admit(r,t,emit,at) {
+    const proposal=r.hybrid.evolution && require("./evolution").pending(r.hybrid.evolution);
+    if (proposal?.tasks?.includes(t.id) && !t.branch.turn) {
+      wait(t,"EVOLUTION_REVIEW",emit,at);return false;
+    }
     let ctx;
     try { ctx=context(r); } catch { wait(t,"AUTHORIZATION_CHANGED",emit,at);return false; }
     const resources=scheduler.resources(ctx.p),pools=scheduler.pools(),b=t.branch;

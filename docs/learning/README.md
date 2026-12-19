@@ -8,6 +8,8 @@
 2. [第二章 · 资源调度、SQLite 持久执行与副作用治理](02-resource-scheduler-and-durable-execution.md) — 共享额度池、SQLite 事务快照与乐观锁、用户暂停/恢复、中断对账与副作用幂等性。
 3. [第三章 · 跨执行者交接包与工程工作区保护](03-handoff-and-workspace-protection.md) — `character-os.handoff.v1` 交接协议、任务所有权切换、隔离副本、`node --permission` 验收、目录原子发布与崩溃恢复。
 4. [第四章 · 混合组织调度、任务依赖与权限治理](04-hybrid-organization-governance.md) — 委派树与依赖 DAG、并发锁与局部隔离、权限天花板、客观审计触发的自主返工与确定性复验。
+5. [第五章 · 从目标到可执行的组织](05-architecture-planning.md) — 三种设计模式、目标分析、角色与任务合同、确定性校验。
+6. [第六章 · 运行中的组织如何安全改变](06-live-architecture-governance.md) — 调整请求、局部审批、安全迁移与事务恢复。
 
 ## 源码阅读地图
 
@@ -29,8 +31,12 @@
 | 12．跨执行者交接 | 摘要校验、版本比较、事务 | [src/mas/takeover.js](../../src/mas/takeover.js) 的 `request`、`resolve`、`check` → [src/mas/handoff.js](../../src/mas/handoff.js) 的 `pack`、`verify`、`choose` → `runtime.acceptHandoff` | 哪一步切换任务所有权？哪些证据可以跨角色，哪些必须留在原实例？ |
 | 13．工程工作区保护 | 文件系统 inode、原子重命名、进程沙箱 | [src/mas/source-workspace.js](../../src/mas/source-workspace.js) 的 `authorize` / `authorizeHybrid`、`prepare`、`createWriter`、`install`、`restoreOriginal` → [src/mas/source-acceptance.js](../../src/mas/source-acceptance.js) 的 `manifest`、`verify`、`check` | 为什么先改隔离副本再整体替换 `src/`？在 `moved` 后崩溃如何防止覆盖外部改动？ |
 | 14．混合组织调度与返工 | DAG 拓扑、读写锁、能力边界 | [src/mas/hybrid-organization.js](../../src/mas/hybrid-organization.js) 的 `plan`、`seal`、`createGovernor`（`admit`、`dispatch`、`transfer`）、`complete`、`finish` | 委派树与依赖 DAG 为何分离？局部故障怎样不阻塞同级分支？客观审计如何触发有界返工？ |
+| 15．架构规划 | 拓扑排序、接口与模式校验 | [规划器](../../src/mas/architecture-planner.js) 的 `generate` → [设计合同](../../src/mas/design-contract.js) 的 `validate`、`compileTasks` | 为什么三种入口最终能运行同一张图？ |
+| 16．运行期治理 | 事务、乐观并发、权限交集 | [演化治理](../../src/mas/evolution.js) 的 `collect`、`operate`、`localChange` → [运行时](../../src/mas/runtime.js) 的 `validateEvolution` → [持久化](../../src/mas/store.js) 的 `transact` | 怎样只增加一个角色，同时保证旧任务不会重跑？ |
 
 ## 推荐阅读与动手顺序
+
+- 第四章之后，先跟随第五章把一个自然语言目标转换成任务依赖，再读第六章，比较接受设计和批准运行中变更的两个提交点。
 
 - 初读时配合 [test/mas-handoff.test.js](../../test/mas-handoff.test.js)、[test/mas-source-workspace.test.js](../../test/mas-source-workspace.test.js) 与 [test/mas-hybrid-production.test.js](../../test/mas-hybrid-production.test.js) 中的受控用例，用纸笔画出两条时间线：一条记录 SQLite 已经提交的事实，另一条记录外部进程或文件系统可能正在发生的动作。
 - 将崩溃点沿时间线逐步向后移动，判断系统能否在不重复外部副作用、不覆盖用户改动的前提下安全恢复。所有受控测试均无需真实账号或模型费用。

@@ -42,6 +42,8 @@ function timeline(run, events, after, until) {
     const replyOnly = e.type === "native.lifecycle" && e.state === "completed" && task?.native?.stage === "reply-verified";
     rows.push({
       schemaVersion: 1, id: eventId, runId: run.id, groupId: run.group?.id, sequence: e.sequence, at: e.at,
+      ...(e.liveVersion?{liveVersion:e.liveVersion}:{}),
+      ...(e.type.startsWith("evolution.")?{requestId:e.requestId,actor:e.actor,base:e.base,error:e.error}:{}),
       type: e.type, activity, source, cause, agentId, taskId, specId: binding?.specId, version: binding?.version,
       ...(e.type.startsWith("program.") ? { requestId: e.requestId, detail: e.detail, sessionId: e.sessionId, turnId: e.turnId } : {}),
       ...(e.round !== undefined ? { round: e.round } : {}),

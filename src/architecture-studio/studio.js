@@ -57,7 +57,13 @@
   }
   const isLive = () => state.tab === "live";
   const readOnly = () => !!state.runId || state.dock === "dock.replay";
-  const plan = () => isLive() ? data.revision : p;
+  const historic=()=>isLive() && state.dock==="dock.replay" && state.replayIndex!=null && data.evolution?.history.find(h=>h.version===(run.events[state.replayIndex]?.liveVersion || 1));
+  const plan = () => {
+    if (!isLive()) return p;
+    const h=historic();
+    if (!h) return data.revision;
+    return {...data.revision,roles:h.roles.map(r=>data.revision.roles.find(v=>v.id===r.id) || {...r,driver:"api",files:[]})};
+  };
   const instance = id => isLive() && run?.instances.find(a => a.binding?.key === id);
   const roles = () => (plan()?.roles || []).filter(r => !isLive() || instance(r.id));
   const chosen = () => roles().find(r => r.id === state.selected);
@@ -120,6 +126,12 @@
       sheet.close();
     }, "save");
   }
+  const evolutionAction=createEvolutionPanel({sheet,t,b,esc,field,select,check,note,row,details,modal,call,refresh,preview,current:()=>data,
+    replay(version) {
+      const i=run.events.findIndex(x=>x.type==="evolution.applied" && x.liveVersion===version);
+      Object.assign(state,{tab:"live",dock:"dock.replay",open:true,selected:null,replayIndex:Math.max(0,i)});
+      render();
+    }});
   function resourceSettings() {
     const info = data.scheduling, policy = info.policy;
     const display = resourceDisplay.format(info, CO.lang);
@@ -335,6 +347,7 @@
     }
     if ($("seek")) $("seek").oninput = e=>{
       state.replayIndex=Number(e.target.value);
+      if (data.evolution) return render();
       const record=run.events[state.replayIndex];
       $("eventIndex").textContent=(state.replayIndex+1)+" / "+run.events.length;
       $("eventDetail").innerHTML=details(date(record.at)+" · "+record.type,record).replace("<details>","<details open>");
@@ -405,6 +418,14 @@
       [...p.edges.map(e=>({a:e.from,b:e.to,kind:"comm"})),
         ...(p.design?.jobs || []).filter(j=>j.parent).map(j=>({a:j.parent,b:j.role,kind:"own"})),
         ...(p.design?.delegations || []).map(e=>({a:e.from,b:e.to,kind:"delegate"}))];
+    if (historic()) {
+      const h=historic();
+      links.splice(0,links.length,...links.filter(l=>l.kind!=="comm"),...h.links.map(e=>({a:roleFor(e.from),b:roleFor(e.to),kind:"comm"})));
+      for (const n of nodes) {
+        n.status=h.tasks.find(x=>x.role===n.id)?.state || "waiting";
+        n.title=statusText(n.status);
+      }
+    }
     const ids=new Set(nodes.map(n=>n.id));
     const edges=links.filter(e=>ids.has(e.a)&&ids.has(e.b)).map((e,i)=>({...e,id:"edge-"+i}));
     const active=new Set();
@@ -432,8 +453,10 @@
     const admission=data.scheduling?.jobs[0];
     const queue=admission?.state==="waiting"?"resWait":admission?.state==="paused"?"resPaused":"resources";
     const CV=state;
+    const evo=isLive()?(data.evolution?b("evShow",t("ev")+" v"+(historic()?.version || data.evolution.version)+
+      (data.evolution.requests.some(x=>x.state==="pending")?" •":""),"","btn sm ghost"):""):b("evPolicy",t("evPolicy"),"","btn sm ghost");
     const ctx=`<span class="truncate">${esc(state.linking?t("target"):readOnly()?t("history"):isLive()?statusText(run?.state)||t("noRun"):p.mode==="automatic" && !p.design?t("auto"):CO.t("tb.rolesCount",{n:p.roles.length}))}</span>
-      ${help("hMode")}<span class="end">${state.runId?"":b("resources",t(queue),"","btn sm ghost","cpu")}${help("hResume")}</span>`;
+      ${help("hMode")}<span class="end">${evo}${state.runId?"":b("resources",t(queue),"","btn sm ghost","cpu")}${help("hResume")}</span>`;
     const BAND={1:[-52,134],2:[134,320],3:[320,544]};
     const lanes=[1,2,3].map(i=>`<div class="lane-label" data-l="${i}" title="${esc(t("layer."+i+".hint"))}"><b><i>L${i}</i>${esc(t("layer."+i))}</b></div>`).join("");
     const tools=segment("layout",["layers","free"],state.layout)+(edit?'<span class="vsep"></span>'+
@@ -747,6 +770,8 @@
       case "page":
         Object.assign(state,{view:arg==="nav.lab"?"tb.templates":arg||"nav.overview",runId:null,dock:"dock.comms",tab:"planned",linking:null});return refresh();
       case "planner":case "planConfig":case "planCancelWait":case "planReject":case "planEdit":return planner.action(name,arg);
+      case "evShow":case "evPolicy":case "evNew":case "evAccept":case "evEdit":case "evReject":
+      case "evPause":case "evResume":case "evReplay":case "evPlan":return evolutionAction(name,arg);
       case "planManual":
         if (p.mode==="manual") return sheet.close();
         return preview({action:"project",mode:"manual",allowed:p.allowed,defaults:p.defaults,toolBudget:p.toolBudget,share:p.share});

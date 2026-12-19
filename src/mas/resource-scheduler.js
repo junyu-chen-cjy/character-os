@@ -358,7 +358,7 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
       if (run.usage.modelCalls>policy.apiCalls || policy.totalCalls!=null && db.spent(run.projectId)>policy.totalCalls ||
           task.branch.history.length && !policy.paidFallback) fail("PROJECT_BUDGET");
       if (task.snapshot) require("./handoff").excerpts(run.projectId,task.snapshot);
-      executor=task.branch.executor;
+      executor=require("./evolution").binding(run,task.branch.executor);
     }
     if (row.handoff) {
       const p = project(row.project), run = store.get(row.runId);

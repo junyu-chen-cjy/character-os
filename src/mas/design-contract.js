@@ -155,6 +155,8 @@ function validate(p,request,result,{normalize,compile,toolAccess,scheduler,toolR
     diff.push({field,before:base[field],after});
   }
   const design={schemaVersion:1,requestId:request.id,goal:request.goal,constraints:request.constraints,
+    locks:[...new Set([...(p.design?.locks || []),...config.locked])],
+    adaptScope:request.mode==="template"?config.scope:undefined,
     criteria,supervision,jobs,delegations,rationale:text(result.rationale,500),risks:list(result.risks,s=>text(s,240),8)};
   const next={...p,version:p.version+1,goal:request.goal,mode:request.mode,roles,edges,design,
     sources:Object.fromEntries(Object.entries(p.sources || {}).filter(([id])=>seen.has(id)))};

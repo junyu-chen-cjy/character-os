@@ -8,11 +8,18 @@ const dir=fs.mkdtempSync(path.join(app.getPath("temp"),"character-planner-"));
 app.setPath("userData",dir);
 app.setPath("sessionData",dir);
 const subscription=process.argv.includes("--subscription");
-let calls=0;
+const evolution=process.argv.includes("--evolution");
+let calls=0,reviewTarget;
 const profile={profileId:"isolated",provider:"fixture",name:"Fixture",model:"controlled",hasKey:true,
   identity:"controlled",effort:"low",supportedEfforts:["low"],capabilities:{tools:true}};
 const catalog=()=>({listProfiles:()=>[profile],defaultSelection:profile,resolveRoleBinding:()=>profile,
   capabilitiesFor:()=>profile.capabilities,model:async()=>{
+    if (evolution) {
+      calls++;
+      return {content:calls===1?JSON.stringify({evolution:{reason:"Missing review",benefit:"Verify correctness",
+        evidence:"One calculation",affected:[reviewTarget],change:{kind:"add",name:"Audit",layer:"L2",target:reviewTarget,
+          source:reviewTarget,work:"Check sums"}}}):"checked",usage:{total:100}};
+    }
     assert.ok(!subscription && ++calls===1);
     return {content:JSON.stringify({roles:[{id:"fix",name:"Reviewer",layer:"L2",responsibility:"Explain arithmetic defect",
       owner:"",after:[],binding:"primary",tools:[]}],links:[],criteria:["twice(3) should return 6"],concurrency:1,
@@ -33,6 +40,7 @@ async function main() {
       if (await js(code)) return;
       await new Promise(r=>setTimeout(r,100));
     }
+    if(evolution) console.log(calls,await js('cmd("snapshot").then(s=>JSON.stringify([s.error,s.run?.state,s.evolution?.requests,s.hybrid?.branches.map(b=>[b.name,b.reason]),el("[data-action=evShow]")?.textContent]))'));
     throw Error(code+" "+await js('document.querySelector("dialog")?.innerText?.slice(0,450)'));
   };
   await new Promise(resolve=>wc.once("did-finish-load",resolve));
@@ -42,6 +50,53 @@ async function main() {
   await until('el("[data-action=new]")!==null');
   await js('click("[data-action=new]");setField("name","Isolated");setField("mode","manual");submit()');
   await until('!!el("#toolbar [data-action=planner]")');
+  if (evolution) {
+    reviewTarget=await js(`(async()=>{
+      const id=localStorage.getItem("as-project");
+      window.cmd=async(op,args={})=>{const result=await architecture.command(op,{id,...args});if(result.error)throw Error(result.error);return result.value};
+      let p=(await cmd("snapshot")).project;
+      for(const name of ["Lead","Reader"]) {
+        const change={action:"role",value:{name,layer:"L1",profileId:"isolated",model:"controlled",effort:"low",inherit:false}};
+        const version=p.version;
+        p=await cmd("apply",{change,version,hash:(await cmd("preview",{change,version})).hash});
+      }
+      return p.roles[0].id;
+    })()`);
+    await js('click("[data-action=tab][data-arg=planned]")');
+    await until('document.querySelectorAll(".node").length===2');
+    await js('click("[data-action=evPolicy]");setField("mode","review");["proposers","targets","sources"].forEach(k=>click("dialog [name="+k+"]"));click("dialog [name=layers][value=L2]");submit()');
+    await until('!!el("dialog pre")');
+    await js("submit()");
+    await until('!el("dialog").open');
+    await js(`cmd("snapshot").then(({project:p})=>cmd("start",{version:p.version,type:"hybrid",goal:"Evaluate 2 + 2",criteria:["Answer 4"],
+      jobs:p.roles.map(r=>({role:r.id,work:"Calculate 2 + 2"})),confirm:true}))`);
+    await js('click("[data-action=tab][data-arg=live]")');
+    await until('el("[data-action=evShow]")?.textContent.includes("•")');
+    await js('click("[data-action=evShow]")');
+    await until('!!el("dialog [data-action=evEdit]")');
+    await js('click("dialog [data-action=evEdit]");setField("work","Verify calculation");submit()');
+    await until('!!el("dialog [data-action=evAccept]")');
+    await js('click("dialog [data-action=evAccept]")');
+    await until('document.querySelectorAll("dialog [data-action=evReplay]").length===2');
+    await js('click("dialog [data-action=evReplay]")');
+    await until('document.querySelectorAll(".node").length===2 && !!el("#seek")');
+    await js('click("[data-action=tab][data-arg=live]")');
+    await until('document.querySelectorAll(".node").length===3');
+    const result=await js('cmd("snapshot").then(s=>[s.evolution.version,s.run.state,s.evolution.requests.map(x=>x.state)])');
+    assert.deepEqual(result,[2,"completed",["superseded","applied"]]);
+    assert.equal(calls,3);
+    calls=0;
+    await js(`cmd("snapshot").then(({project:p})=>cmd("start",{version:p.version,type:"hybrid",goal:"Evaluate again",criteria:["Answer 4"],
+      jobs:p.roles.map(r=>({role:r.id,work:"Calculate 2 + 2"})),confirm:true}))`);
+    await js('click("[data-action=tab][data-arg=live]")');
+    await until('el("[data-action=evShow]")?.textContent.includes("•")');
+    await js('click("[data-action=evShow]")');
+    await until('!!el("dialog [data-action=evReject]")');
+    await js('click("dialog [data-action=evReject]")');
+    await until('cmd("snapshot").then(s=>s.run.state==="completed" && s.evolution.requests[0]?.state==="rejected")');
+    assert.equal(calls,2);
+    console.log({result,rejected:true});return;
+  }
   await js('click("[data-action=add]");setField("name","Reviewer");submit()');
   await until('!!el("dialog pre")');
   await js('submit()');

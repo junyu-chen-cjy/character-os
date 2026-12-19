@@ -119,9 +119,11 @@ function openMasStore(filename) {
       const events = [];
       const emit = (type, at, details = {}) => {
         if (run.durable) Object.assign(run.durable, { savedAt: at, lastEvent: type });
-        events.push({ sequence: ++run.sequence, type, at, ...details });
+        events.push({ sequence: ++run.sequence, type, at,
+          ...(run.hybrid?.evolution?{liveVersion:run.hybrid.evolution.version}:{}), ...details });
       };
       const result = change(run, emit);
+      if (initial && run.hybrid?.evolution) for (const event of events) event.liveVersion??=1;
       if (initial || events.length) write.run(id, JSON.stringify(run));
       for (const event of events) writeEvent.run(id, event.sequence, JSON.stringify(event));
       db.exec("COMMIT");
@@ -157,7 +159,7 @@ function openMasStore(filename) {
   // One current admission per Studio project. A durable fence precedes any asynchronous work.
   const admissions = db.prepare("SELECT payload FROM mas_admission ORDER BY rowid");
   const faults = db.prepare("SELECT payload FROM mas_pool_fault");
-  const usage = db.prepare("SELECT SUM(snapshot ->> '$.usage.modelCalls') AS calls FROM mas_runs WHERE snapshot ->> '$.projectId' = ?");
+  const usage = db.prepare("SELECT SUM((snapshot ->> '$.usage.modelCalls') + COALESCE(snapshot ->> '$.hybrid.evolution.plannerCalls',0)) AS calls FROM mas_runs WHERE snapshot ->> '$.projectId' = ?");
   const designCalls = db.prepare("SELECT json_extract(payload,'$.spent') AS calls FROM mas_architecture_versions WHERE project_id=? AND kind='planner' AND id='current' ORDER BY version DESC LIMIT 1");
   const planned = db.prepare("SELECT 1 FROM mas_architecture_versions WHERE project_id=? AND kind='planner' AND json_extract(payload,'$.id')=? LIMIT 1");
   const scheduling = {

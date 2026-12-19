@@ -194,11 +194,11 @@ function createPlanner(host) {
       return {body:task.harness.rounds.at(-1).assistantContent,runId:id,toolCalls:run.toolCount || 0,tokens:run.usage.unknownCalls?null:run.usage.knownTokens};
     } finally {models.delete(projectId);grants.delete(projectId);}
   }
-  async function program(p,b,instruction,{ms,signal,event}) {
+  async function program(p,b,instruction,{ms,signal,event,output=schema}) {
     const driver=compile(p,normalize({...b.driver,name:"Architecture Planner",inherit:false,readOnly:b.driver.provider!=="antigravity"},"designer")).driver;
     return isolated(async cwd=>{
       const result=await adapters[driver.provider].execute({driver:{...driver,program:{...driver.program,timeoutMs:ms}},
-        cwd,requestId:randomUUID(),sessionId:null,identity,instruction,schema,enabled:false,signal,controls(){},
+        cwd,requestId:randomUUID(),sessionId:null,identity,instruction,schema:output,enabled:false,signal,controls(){},
         beforeTurn:async()=>{if (project(p.id).version!==p.version) fail("VERSION_CONFLICT");return instruction;},
         emit:event});
       if (result.stage!=="completed") fail(result.resourceCode || "PLANNER_FAILED");
@@ -358,7 +358,44 @@ function createPlanner(host) {
       live.set(id,job);
     }
   }
-  return {status,command,models,grants,wake,toolsFor,close:()=>Promise.allSettled([...live.values()])};
+  // A Live change uses the same isolated subscription adapter and lease as a
+  // design. Its reservation and receipt belong to the run, never the canvas.
+  function subscription(p,input) {
+    if (input?.driver!=="programmable") fail("SUBSCRIPTION_REQUIRED");
+    return binding(p,"adjust",input).driver;
+  }
+  async function adjust(p,driver,summary,tokens,check) {
+    if (live.has(p.id) || leases.has(p.id)) fail("PLANNER_BUSY");
+    const b=binding(p,"adjust",driver);
+    const provider=driver.provider;
+    const str={type:"string"};
+    const object=properties=>({type:"object",properties,required:Object.keys(properties),additionalProperties:false});
+    const output=object({reason:str,benefit:str,evidence:str,affected:{type:"array",items:str},
+      change:object({kind:{type:"string",enum:["add","supplement","depend","link"]},target:str,source:str,layer:str,name:str,work:str})});
+    const instruction=[identity,"Propose one minimal local change for this runtime. Do not execute. Match the schema "+JSON.stringify(output),
+      "Use exact role IDs in affected and target. For supplement append work to an unstarted API task. For add use an authorized source binding, layer, name and work, with target as predecessor. For depend, target waits for source. For link, target sends to source. Unused fields empty strings. Each text under 150 characters.",
+      JSON.stringify(summary)].join("\n");
+    if (Buffer.byteLength(instruction)+1024>tokens) fail("EVOLUTION_BUDGET");
+    let sent=false;
+    const job=(async()=>{
+      const options=await discover(provider);
+      const m=options.find(x=>x.model===driver.model && x.efforts.includes(driver.effort));
+      if (!m || m.disabled || m.exhausted || m.remaining==null) fail("QUOTA_UNAVAILABLE");
+      if (scheduler.pools().get(b.pool)?.reason || (scheduler.usage().get(provider)||0)>=(scheduler.limits[provider]??1)) fail("RESOURCE_UNAVAILABLE");
+      check();
+      leases.set(p.id,provider);
+      const {body,...receipt}=await deadline(signal=>program(p,b,instruction,{signal,ms:75000,output,event(type){
+        if (type!=="submitting") return;
+        if (sent) fail("DUPLICATE_REQUEST");
+        check();sent=true;
+      }}),75000);
+      if (!sent || Buffer.byteLength(body || "")>8192 || receipt.tokens>tokens) fail("EVOLUTION_BUDGET");
+      return {input:JSON.parse(body),receipt};
+    })();
+    live.set(p.id,job);
+    try {return await job;} finally {live.delete(p.id);leases.delete(p.id);}
+  }
+  return {status,command,models,grants,wake,toolsFor,subscription,adjust,close:()=>Promise.allSettled([...live.values()])};
 }
 function equalDiff(before,after) {return digest(before)===digest(after);}
 module.exports={createPlanner};

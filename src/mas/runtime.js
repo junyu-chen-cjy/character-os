@@ -397,6 +397,7 @@ function createMasRuntime({
       const emit = emitFor(record, append, at);
       emit("run.created", { mode, recipe: recipeId, version: recipe.version, budget: run.budget, model: run.model });
       recipe.start(commands(record, emit, at), structuredClone(input));
+      if (record.hybrid) hybridHost.init?.(record,at);
       if (!run.graph.tasks.length) fail("EMPTY_GRAPH");
     }, run);
     return id;
@@ -415,6 +416,11 @@ function createMasRuntime({
   }
 
   function finishRun(run, state, reason, emit, at) {
+    const proposal=run.hybrid?.evolution && require("./evolution").pending(run.hybrid.evolution);
+    if (proposal) {
+      proposal.state="cancelled";proposal.decisionAt=at;proposal.error=reason || "RUN_ENDED";
+      emit("evolution.cancelled",{requestId:proposal.id,error:proposal.error});
+    }
     for (const task of run.graph.tasks) {
       if (task.state === "running") stopClaim(run, task, reason, emit, at);
       if (["pending", "awaiting-native", "awaiting-subtasks", "awaiting-approval"].includes(task.state)) {
@@ -511,7 +517,16 @@ function createMasRuntime({
         emit("agent.reclaimed", { agentId: member.id, ownerId: owner.id });
       }
     }
-    if (run.state !== "paused" && !tasks.some(task => WAITING_TASKS.has(task.state))) {
+    if (run.hybrid?.evolution && run.state==="running") {
+      hybridHost.collect(run,emit,at,(draft,out)=>commands(draft,out,at));
+      if (!run.durable.cancel && require("./evolution").pending(run.hybrid.evolution) &&
+          !run.graph.tasks.some(t=>WAITING_TASKS.has(t.state))) {
+        durable.freeze(run,at);
+        emit("evolution.awaiting-review",{});
+        return;
+      }
+    }
+    if (run.state !== "paused" && !run.graph.tasks.some(task => WAITING_TASKS.has(task.state))) {
       if (run.durable?.cancel) return finishRun(run, "cancelled", "CANCELLED", emit, at);
       const owner = !run.hybrid && run.durable?.delivery && durable.owner(run);
       if (owner?.edit?.stage===1 && owner.state==="completed") {
@@ -520,7 +535,7 @@ function createMasRuntime({
         return;
       }
       if (run.hybrid) hybrid.finish(run,emit,at);
-      const required = tasks.filter(task => task.required !== false && !task.supersededBy);
+      const required = run.graph.tasks.filter(task => task.required !== false && !task.supersededBy);
       const reason = required.find(task => task.state === "failed")?.failure
         ?? required.find(task => task.state === "blocked")?.failure
         ?? (run.architecture?.bindings.some(b => !run.agents.some(a => a.binding.key === b.key)) ? "INCOMPLETE_PLAN" : null)
@@ -608,7 +623,7 @@ function createMasRuntime({
       if (run.state !== "running" || run.durable?.frozenAt != null || run.hybrid && (run.durable.pause || run.durable.cancel)) return null;
       const tasks = run.graph.tasks;
       const concurrent = tasks.filter(run.hybrid ? hybrid.lease : assignment.occupying).length;
-      if (concurrent >= run.budget.concurrency) return null;
+      if (concurrent >= Math.min(run.budget.concurrency,run.hybrid?.evolution?.policy.concurrency ?? Infinity)) return null;
       const eligible = tasks.filter(task => {
         if (task.state !== "pending" || durable.held(task) && !(run.hybrid && durable.quota.has(task.waitReason) && !task.stop && !task.holds?.length) || tasks.some(other => other.agentId === task.agentId && ["running", "awaiting-native"].includes(other.state))) return false;
         return task.dependsOn.every(dep => {
@@ -1332,6 +1347,13 @@ function createMasRuntime({
   });
   return {
     architecture: architectureSvc, acceptHandoff,
+    validateEvolution(r) {
+      const {bindings,edges}=r.architecture;
+      architecture.template({id:"live",bindings:bindings.map(({key,specId,version})=>({key,specId,version})),edges});
+      const problems=architecture.issues(r.architecture,registry,discover,{...r,modelService:model});
+      if (problems.length) fail(problems[0].code);
+    },
+    evolve:(id,change)=>mutate(id,(r,emit,at)=>change(r,emit,at,(draft,out)=>commands(draft,out,at))),
     registerDefinition, create, drive, control, checkpointControl, checkpointBoundary, reclaim, prepareExecutionApproval, exportTrace, close,
     approveToolCall: harnessController.approveToolCall,
     recoverHarness: harnessController.recoverRun,
