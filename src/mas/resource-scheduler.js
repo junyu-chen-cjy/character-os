@@ -176,6 +176,7 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
     return map;
   }
 
+  const planning=new Map();
   function usage(exclude) {
     const total = new Map(Object.entries(occupancy()));
     for (const row of db.all()) {
@@ -191,6 +192,7 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
         total.set(provider, ["codex","antigravity"].includes(provider) ? Math.max(total.get(provider) || 0, n) : (total.get(provider) || 0) + n);
       }
     }
+    for (const provider of planning.values()) total.set(provider,(total.get(provider)||0)+1);
     return total;
   }
 
@@ -576,7 +578,7 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
     timer = setInterval(tick, Math.max(30000, interval));
     timer.unref?.();
   }
-  return { workspaceBusy, resources, pools, usage, limits, update, submit, control, acknowledge, tick, callModel, settled, report, current, fault, resume,
+  return { planning, workspaceBusy, resources, pools, usage, limits, update, submit, control, acknowledge, tick, callModel, settled, report, current, fault, resume,
     policy: (p, value) => policyFor(value, resources(p)),
     describe(p) {
       const model = report(p.id);

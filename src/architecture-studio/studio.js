@@ -82,7 +82,7 @@
     const next = await call("snapshot", {id,runId:state.runId});
     if (seq !== sequence || (poll && (sheet.open || drawing))) return;
     if (poll && next.run?.cursor === run?.cursor && next.busy === data.busy && !!next.waiting === !!data.waiting
-      && next.project.version === p.version && next.error === data.error
+      && next.planner?.revision===data.planner?.revision && next.project.version === p.version && next.error === data.error
       && next.scheduling?.jobs[0]?.revision === data.scheduling?.jobs[0]?.revision) return;
     if (!data.projects && !id && next.projects.length) {
       const saved = localStorage.getItem("as-project");
@@ -149,10 +149,12 @@
         auto:f.has("auto"),waitFirst:f.has("waitFirst"),paidFallback:f.has("paidFallback"),apiCalls:Number(f.get("calls")),
         totalCalls:f.get("total")===""?null:Number(f.get("total")),concurrency:Number(f.get("parallel"))}}),"preview");
   }
+  const planner=createPlannerPanel({sheet,t,b,esc,field,select,check,note,row,details,modal,call,refresh,
+    showProject:id=>action("project",id),current:()=>data});
   function projectSettings() {
     modal(t("project"), note(p.root || t("local")) +
       select("mode","project",["manual","template","automatic"].map(k => [k,t("mode."+k)]),p.mode) +
-      note(t("auto")) + row(controls("allowed",p.allowed), controls("defaults",p.defaults)) +
+      b("planner",t("planner"))+note(t("auto")) + row(controls("allowed",p.allowed), controls("defaults",p.defaults)) +
       field("budget","budget",p.toolBudget,'type="number" min="0" max="200" required') +
       check("share",t("share"),p.share) + note(p.id),
       f => preview({action:"project",mode:f.get("mode"),allowed:f.getAll("allowed"),defaults:f.getAll("defaults"),
@@ -200,19 +202,23 @@
     bindings();
   }
   function organizationDialog() {
-    let body=note(t("hybridHelp"))+field("goal","task","","required maxlength=600")+field("criterion","criteriaH","","required maxlength=240");
+    const design=p.design;
+    let body=note(t("hybridHelp"))+field("goal","task",p.goal,"required maxlength=600")+
+      (design?.criteria || [""]).map(v=>field("criterion","criteriaH",v,"required maxlength=240")).join("")+
+      (design?note(design.constraints)+note(design.supervision):"");
     for (const [i,r] of p.roles.entries()) {
+      const job=design?.jobs.find(j=>j.role===r.id);
       const modes=[["run",t("hybridActive")],["skip",t("hybridSkip")]];
       const standby=p.resources?.successors.includes(r.id);
       if (standby) modes.push(["standby",t("hybridReserve")]);
       const parents=p.roles.filter(x=>x.layer<r.layer && x.driver==="api");
       body+=note([r.layer,r.name,r.provider,r.model || r.profileId].filter(Boolean).join(" · "))+
         row(select("mode"+i,"hybridMode",modes,standby?"standby":"run"),
-          parents.length?select("parent"+i,"hybridParent",[["","—"],...parents.map(x=>[x.id,x.name])]):"")+
+          parents.length?select("parent"+i,"hybridParent",[["","—"],...parents.map(x=>[x.id,x.name])],job?.parent):"")+
         field("work"+i,"task",r.responsibility,"maxlength=600")+
         (r.files.length?select("file"+i,"file",[...(r.driver==="api"?[["","—"]]:[]),...r.files.map(k=>[k,k])]):"")+
         check("exclusive"+i,t("hybridExclusive"),!r.readOnly)+
-        note(t("hybridAfter"))+p.roles.filter(x=>x!==r).map(x=>check("after"+i,x.name,false,x.id)).join("");
+        note(t("hybridAfter"))+p.roles.filter(x=>x!==r).map(x=>check("after"+i,x.name,job?.after.includes(x.id),x.id)).join("");
     }
     body+=check("panel",t("hybridPanel"),false);
     if (p.roles.some(r=>r.driver!=="api")) body+=check("vendorBlock",t("hybridBlock"),false);
@@ -222,7 +228,7 @@
         standby:f.get("mode"+i)==="standby",file:f.get("file"+i),parent:f.get("parent"+i),
         after:f.getAll("after"+i),exclusive:f.has("exclusive"+i)}]);
       await call("start",{type:"hybrid",jobs,confirm:true,requireVendorBlock:f.has("vendorBlock"),restricted:f.has("restricted"),panel:f.has("panel"),
-        goal:f.get("goal"),criteria:[f.get("criterion")]});
+        goal:f.get("goal"),criteria:f.getAll("criterion")});
       sheet.close();
       Object.assign(state,{tab:"live",runId:null,dock:"dock.comms",open:true});
       await refresh();
@@ -244,7 +250,7 @@
       body += select("tool","tb.tools",data.effective[r.id].filter(k => ["text_digest","file_digest"].includes(k)).map(k => [k,k])) +
         field("text","text","","maxlength=1800") + (files.length ? select("file","file",files) : "");
     } else {
-      body += field("goal","task","","required maxlength=600") + field("criterion","criteriaH","","maxlength=240") + note(t("resRetry"));
+      body += field("goal","task",p.goal,"required maxlength=600") + (p.design?.criteria || [""]).map(v=>field("criterion","criteriaH",v,"maxlength=240")).join("") + note(t("resRetry"));
       if (kind==="review") body+=note(t("fileH"))+(r.provider==="codex"?check("restricted",t("restrictedH"),false):note(t("restrictedH")));
       const policy = data.scheduling?.policy;
       if (policy?.auto && !policy.waitFirst) body += note(t("alternatives")+" · "+
@@ -253,7 +259,7 @@
       else body += (files.length && p.root ? select("handoffFile","file",[["","—"],...files])+note(t("fileH")):"") + note(t("api")) + (p.roles.length>1 ? check("ensemble",t("ensemble"),false) : "");
     }
     modal(t("run"),body,async f => {
-      const started = await call("start",{type:kind,role:r.id,confirm:true,...Object.fromEntries(f),allowWrite:f.has("allowWrite"),criteria:[f.get("criterion")].filter(Boolean),restricted:f.has("restricted"),ensemble:f.has("ensemble")});
+      const started = await call("start",{type:kind,role:r.id,confirm:true,...Object.fromEntries(f),allowWrite:f.has("allowWrite"),criteria:f.getAll("criterion").filter(Boolean),restricted:f.has("restricted"),ensemble:f.has("ensemble")});
       sheet.close();
       Object.assign(state,{tab:"live",runId:null,dock:"dock.comms",open:true});
       await refresh();
@@ -310,7 +316,7 @@
     const mid = cv ? segment("tab",["template","planned","live"],state.tab) :
       lib ? segment("page",libraryTabs,view) : lab ? segment("page",labTabs,view) : "";
     const end = cv ? (readOnly()?b("tab",t("backLive"),"live","btn sm","history"):
-      b("settings",t("mode."+p.mode),"","btn",p.mode==="automatic"?"bolt":p.mode==="template"?"template":"user")+
+      b("planner",t("mode."+p.mode),"","btn",p.mode==="automatic"?"bolt":p.mode==="template"?"template":"user")+
       (isLive()?b("page",t("tb.runs"),"nav.runs","btn","history"):b("add",t("tb.newRole"),"","btn primary","plus"))) +
       icon("insp",t("tb.inspector"),"inspector") : b("new",t("nav.newProj"),"","btn primary","plus");
     $("toolbar").innerHTML=`<div class="crumb">${b("side","","","ib","sidebar",'id="sideBtn" title="'+esc(t("nav.showSide"))+'"')}${crumb}</div><div class="mid">${mid}</div><div class="end">${end}${standalone}</div>`;
@@ -395,7 +401,9 @@
     // Live permissions come from this run's graph, never a newer project revision.
     const links=isLive() ? (run?.graph.edges||[]).filter(e=>Object.hasOwn(kinds,e.type))
       .map(e=>({a:roleFor(e.from.slice(6)),b:roleFor(e.to.slice(6)),kind:kinds[e.type]})) :
-      p.edges.map(e=>({a:e.from,b:e.to,kind:"comm"}));
+      [...p.edges.map(e=>({a:e.from,b:e.to,kind:"comm"})),
+        ...(p.design?.jobs || []).filter(j=>j.parent).map(j=>({a:j.parent,b:j.role,kind:"own"})),
+        ...(p.design?.delegations || []).map(e=>({a:e.from,b:e.to,kind:"delegate"}))];
     const ids=new Set(nodes.map(n=>n.id));
     const edges=links.filter(e=>ids.has(e.a)&&ids.has(e.b)).map((e,i)=>({...e,id:"edge-"+i}));
     const active=new Set();
@@ -423,7 +431,7 @@
     const admission=data.scheduling?.jobs[0];
     const queue=admission?.state==="waiting"?"resWait":admission?.state==="paused"?"resPaused":"resources";
     const CV=state;
-    const ctx=`<span class="truncate">${esc(state.linking?t("target"):readOnly()?t("history"):isLive()?statusText(run?.state)||t("noRun"):p.mode==="automatic"?t("auto"):CO.t("tb.rolesCount",{n:p.roles.length}))}</span>
+    const ctx=`<span class="truncate">${esc(state.linking?t("target"):readOnly()?t("history"):isLive()?statusText(run?.state)||t("noRun"):p.mode==="automatic" && !p.design?t("auto"):CO.t("tb.rolesCount",{n:p.roles.length}))}</span>
       ${help("hMode")}<span class="end">${state.runId?"":b("resources",t(queue),"","btn sm ghost","cpu")}${help("hResume")}</span>`;
     const BAND={1:[-52,134],2:[134,320],3:[320,544]};
     const lanes=[1,2,3].map(i=>`<div class="lane-label" data-l="${i}" title="${esc(t("layer."+i+".hint"))}"><b><i>L${i}</i>${esc(t("layer."+i))}</b></div>`).join("");
@@ -469,7 +477,7 @@
 
   }
   function nodesEmpty() {
-    return graph.nodes.length?"":`<div class="live-empty">${note(t(isLive()?"noRun":"inspect"))}${isLive()?b("tab",t("planned"),"planned"):b("add",t("tb.newRole"))}</div>`;
+    return graph.nodes.length?"":`<div class="live-empty">${note(t(isLive()?"noRun":"inspect"))}${isLive()?b("tab",t("planned"),"planned"):row(b("planner",t("planner")),b("add",t("tb.newRole")))}</div>`;
   }
   function mountGraph() {
     state.sel=chosen()?{type:"node",id:state.selected}:null;
@@ -499,7 +507,7 @@
     return `<div class="insp-head"><div class="insp-title"><h3 class="grow truncate">${esc(title)}</h3>${icon("insp",t("close"),"x")}</div></div><div class="ibody inside" id="ibody">${body}</div>`;
   }
   function templates(page) {
-    const body=note(t("hMode"))+(p.roles.length?b("blueprint",t("templates")):"")+
+    const body=note(t("hMode"))+(!data.blueprints.length?note(t("noTemplate")):"")+(p.roles.length?b("blueprint",t("templates")):"")+
       data.blueprints.map(x=>`<div class="live-box">${esc(x.name)} · v${x.revision}${b("load",t("useTemplate"),x.id)}</div>`).join("");
     return page?body:panel(t("template"),body);
   }
@@ -508,6 +516,8 @@
     const intro = rev ? note("v"+rev.version+" · "+date(rev.at)+" · "+t("author")) : "";
     if (!r) return panel(t("project"), intro + note(t(isLive() && !run ? "noRun":"inspect"))+
       (edit?row(b("add",t("tb.newRole"),"","btn primary","plus"),b("settings",t("config"))):"")+
+      (edit?b("planner",t("planner")+(data.planner?" · "+t(data.planner.state):""),"","btn","sparkle"):"")+
+      (rev.design?details(t("planner"),rev.design):"")+
       (edit?row(b("change",t("change")),p.roles.length?b("blueprint",t("templates")):""):"")+note(t("pending"))+note(p.root || p.id)+note(t("hRole"))+note(t("hGraph")));
     const actor=instance(r.id), session = actor && run.nativeSessions.find(x=>x.agentId===actor.id);
     const task=actor && run.tasks.find(x=>x.recipient===actor.id);
@@ -516,14 +526,14 @@
     const def=data.library.find(x=>x.id===(rev.sources?.[r.id]?.id || r.id));
     let actions="";
     if (edit) {
-      const ready = p.mode!=="automatic" && !active && !["waiting","paused","unknown","reserved","running"].includes(data.scheduling?.jobs[0]?.state);
+      const ready = (p.mode!=="automatic" || p.design) && !active && !["waiting","paused","unknown","reserved","running"].includes(data.scheduling?.jobs[0]?.state);
       const api = r.driver==="api";
       const program = (r.driver==="programmable" || (r.driver==="native" && r.provider==="codex" && r.model && r.readOnly)) && r.files.length && p.root;
       actions = row(api && effective.length && ready?b("start",t("tools"),"integrity"):"",
           program && r.driver==="programmable" && r.provider==="codex" ? b("start",t("verifyH"),"review","btn","play",ready?"":"disabled"):"",
           b("start",program?(r.driver==="programmable" && r.provider==="codex"?"Codex":t("verifyH")):api?"API":t("unavailable"),api?"api":r.driver==="programmable" && r.provider==="codex"?"guidance":"review","btn primary","play",
             ready && (program || (api && data.profiles.length)) ? "" : "disabled"))+
-        note(p.mode==="automatic"?t("auto"):api?t("hTools"):t("constraints"));
+        note(p.mode==="automatic" && !p.design?t("auto"):api?t("hTools"):!program?t("externalPlan"):t("constraints"));
       if (p.roles.length>=2) actions+=row(b("start",t("hybrid"),"hybrid","btn","branch",ready?"":"disabled"));
       if (program && r.sourceWrite) {
         const configured=p.resources?.takeover && p.resources.takeover!=="off" && p.resources.successors.some(id=>id!==r.id);
@@ -735,9 +745,20 @@
       case "home":state.view="nav.canvas";return refresh();
       case "page":
         Object.assign(state,{view:arg==="nav.lab"?"tb.templates":arg||"nav.overview",runId:null,dock:"dock.comms",tab:"planned",linking:null});return refresh();
-      case "new": return modal(t("nav.newProj"),field("name","name","","required maxlength=90")+check("choose",t("folder"),false),async f=>{
-        const next=await call("create",{name:f.get("name"),choose:f.has("choose")});
-        if (next) {sheet.close();await action("project",next.id);}
+      case "planner":case "planConfig":case "planReject":case "planEdit":return planner.action(name,arg);
+      case "planManual":
+        if (p.mode==="manual") return sheet.close();
+        return preview({action:"project",mode:"manual",allowed:p.allowed,defaults:p.defaults,toolBudget:p.toolBudget,share:p.share});
+      case "planTemplates":return modal(t("template"),templates(true));
+      case "new": return modal(t("nav.newProj"),field("name","name","","required maxlength=90")+
+        select("mode","project",["automatic","template","manual"].map(k=>[k,t("mode."+k)]),"manual")+
+        field("goal","task","","maxlength=600")+check("choose",t("folder"),false),async f=>{
+        const next=await call("create",{name:f.get("name"),mode:f.get("mode"),goal:f.get("goal"),choose:f.has("choose")});
+        if (next) {
+          sheet.close();await action("project",next.id);
+          if (next.mode==="automatic") planner.configurePanel("automatic",next.goal);
+          if (next.mode==="template") await action("planTemplates");
+        }
       },"create");
       case "project":
         sheet.close();
@@ -773,7 +794,7 @@
         const edge=graph.edges.find(e=>e.id===arg); if (!edge) return;
         const name=id=>graph.nodes.find(n=>n.id===id).name;
         return modal(t("rel."+edge.kind),note(name(edge.a)+" → "+name(edge.b))+(edge.kind==="comm"?note(t("hGraph")):""),
-          state.editable?()=>preview({action:"link",from:edge.a,to:edge.b,remove:true}):null,"remove");
+          state.editable && edge.kind==="comm"?()=>preview({action:"link",from:edge.a,to:edge.b,remove:true}):null,"remove");
       }
       case "handoff":return transferDialog();
       case "cancelH":case "waitH":
@@ -815,10 +836,12 @@
         if (state.linking && state.linking!==true && state.linking!==arg) return preview({action:"link",from:state.linking,to:arg});
         if (state.linking) state.linking=arg;
         Object.assign(state,{selected:arg,inspector:true,pane:"overview",flyout:false});break;
-      case "blueprint":return modal(t("templates"),field("name","name",p.name+" v"+p.version,"required"),async f=>{
-        await call("blueprint",{name:f.get("name")});sheet.close();await refresh();
+      case "blueprint":return modal(t("templates"),field("name","name",p.name+" v"+p.version,"required")+
+        check("portable",t("portablePlan"),false),async f=>{
+        await call("blueprint",{name:f.get("name"),portable:f.has("portable")});sheet.close();await refresh();
       },"templates");
-      case "load":return preview({action:"blueprint",source:arg});
+      case "load":return modal(t("fixedPlan"),field("goal","task",p.goal || p.name,"required maxlength=600"),
+        f=>preview({action:"blueprint",source:arg,goal:f.get("goal")}),"preview");
       case "publish": {
         const {files,origins,...definition}=r;
         const expected=data.library.find(x=>x.id===r.id)?.version||0;
@@ -879,6 +902,6 @@
   handle(()=>refresh())();
   setInterval(handle(async()=>{
     if (p && !state.runId && !document.hidden && !sheet.open && !drawing && !document.querySelector("#guide:focus,#askIn:focus,#flyQ:focus,#history:focus,#seek:focus") &&
-      (data.busy || data.handoffs?.some(h=>!["succeeded","failed","manual","cancelled"].includes(h.state)) || data.scheduling?.jobs[0]?.state === "waiting" || ["queued","running"].includes(run?.state))) await refresh(p.id,true);
+      (["planning","discovering"].includes(data.planner?.state) || data.busy || data.handoffs?.some(h=>!["succeeded","failed","manual","cancelled"].includes(h.state)) || data.scheduling?.jobs[0]?.state === "waiting" || ["queued","running"].includes(run?.state))) await refresh(p.id,true);
   }),1000);
 })();

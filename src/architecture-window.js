@@ -151,7 +151,7 @@ function createArchitectureWindow({
           if (selection.canceled) return { value: null };
           root = selection.filePaths[0];
         }
-        args = { name: args.name, root };
+        args = { name: args.name, root, mode:args.mode, goal:args.goal };
       }
       return { value: await get().command(op, args) };
     } catch (e) { return { error: /^[A-Z][A-Z0-9_]{1,64}$/.test(e.code) ? e.code : "INVALID_REQUEST" }; }

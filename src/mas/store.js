@@ -158,10 +158,13 @@ function openMasStore(filename) {
   const admissions = db.prepare("SELECT payload FROM mas_admission ORDER BY rowid");
   const faults = db.prepare("SELECT payload FROM mas_pool_fault");
   const usage = db.prepare("SELECT SUM(snapshot ->> '$.usage.modelCalls') AS calls FROM mas_runs WHERE snapshot ->> '$.projectId' = ?");
+  const designCalls = db.prepare("SELECT json_extract(payload,'$.spent') AS calls FROM mas_architecture_versions WHERE project_id=? AND kind='planner' AND id='current' ORDER BY version DESC LIMIT 1");
+  const planned = db.prepare("SELECT 1 FROM mas_architecture_versions WHERE project_id=? AND kind='planner' AND json_extract(payload,'$.id')=? LIMIT 1");
   const scheduling = {
+    planned: (scope,id) => !!planned.get(scope,id),
     all: () => admissions.all().map(row => JSON.parse(row.payload)),
     faults: () => faults.all().map(row => JSON.parse(row.payload)),
-    spent: project => usage.get(project).calls || 0,
+    spent: project => (usage.get(project).calls || 0) + (designCalls.get(project)?.calls || 0),
     fault(row) {
       db.prepare("INSERT OR REPLACE INTO mas_pool_fault VALUES (?,?)").run(row.pool, JSON.stringify(row));
     },

@@ -1,5 +1,14 @@
 # Character OS · 开发交接
 
+## Phase 10.1 · 统一架构设计与可配置 Planner
+
+2026-12-19，基于 f435a2f9。见[设计协议与使用边界](docs/project/mas-runtime-phase-10-1.md)。新建项目或点击画布顶栏模式进入。手动和固定模板无需模型，局部辅助和模板适配显式授权。自动提案经确定性校验、差异审核和确认后保存。Hybrid 绑定固定版本，独立确认运行。设计请求和回执复用 SQLite，重启不会自动重发已提交请求。
+
+- 真实隔离 Electron 画布使用 Codex 订阅 gpt-6-luna / low，1 次提交，回报 8069 Token。生成三层三角色，编辑后接受，项目运行历史 0。初次集成发现提交前取消信号错位，已修复。未调用付费 API 或额外 AI Credits。
+- 74 项定向 Node 测试通过（mas-planner、mas-studio、mas-programmable、mas-resource-scheduler、mas-hybrid）。受控 API Harness 验证工具续接和保存后 Hybrid 执行。隔离正式 Electron 也已用受控响应验证三种入口。
+- 正式 Mac App 已使用 Character OS Local Development 签名部署，指定要求不变，4 个 Helper 通过验证。/state 返回 HTTP 200，app.asar 对应 13 个源码文件一致，模型配置哈希未改变。
+- 订阅 Token 依赖厂商回报，成本为 MAS 单位。原生桌面规划不可用。Antigravity 仅接入现有受限 CLI，未实测规划。外部复核保留原文件授权要求。未改 Learning 路径或启动 10.2。
+
 ## Phase 9.7.1 · 窗口生命周期
 
 2026-12-18，基于 576eacb8。关闭工作台或独立窗口只隐藏目标并保留页面及分离关系，明确收回时才迁移视图。Workspace 取消关闭即合并的回调。全屏关闭等待 AppKit 离开全屏后隐藏，普通退出全屏保留窗口。隐藏期间临时排除同工作台的其他窗口作为焦点接收者，随后恢复。Dock 重新激活仅在无可见窗口且工作台被主动关闭后恢复当前模块，不重选启动页。退出应用仍走原退出路径。

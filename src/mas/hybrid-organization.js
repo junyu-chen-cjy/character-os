@@ -115,6 +115,17 @@ async function plan(p,q,compile,resources,writePolicies=[]) {
     }
   }
   validateGraph(executing.map(j=>({id:j.id,dependsOn:j.after})));
+  const edges=compileTopology(p,jobs,specs);
+  const scope=normalizeScope({objective:safe(q.goal,600),
+    organizationPolicy:p.design?.supervision,constraints:p.design?.constraints?[p.design.constraints]:[],criteria:list(q.criteria || [],v=>safe(v,240),4),
+    nativeClients:[...new Set(jobs.filter(j=>j.external).map(j=>j.provider))],
+    verifyPaths:[...new Set([...jobs.map(j=>j.file).filter(Boolean),...(delivery?.paths || [])])],verifier:delivery?"source-and-branch-receipts":"branch-receipts"});
+  return {jobs,scope,edges,specs:[...specs.values()],panel:q.panel===true,requireVendorBlock:q.requireVendorBlock===true,delivery};
+}
+
+// Used by Studio validation and execution alike. The caller owns the job/spec copies.
+function compileTopology(p,jobs,specs) {
+  const policy=policyOf(p);
   validateGraph(jobs.map(j=>({id:j.id,dependsOn:j.parent?[j.parent]:[]})));
   const edges=p.edges.filter(e=>specs.has(e.from) && specs.has(e.to));
   const walk=(j,depth)=>{
@@ -124,6 +135,8 @@ async function plan(p,q,compile,resources,writePolicies=[]) {
     j.units=1+(j.continuation?1:0)+(j.audit?j.audit.maxRework*2:0);
     const s=specs.get(j.id);
     const grants=new Set(s.permissionPolicy.grants);
+    const route=p.design?.delegations.some(e=>e.from===j.id && specs.has(e.to));
+    if (route) grants.add("delegate");
     for (const c of children) {
       const parent=find(p.roles,j.id), child=find(p.roles,c.id);
       const childSpec=specs.get(c.id);
@@ -139,6 +152,7 @@ async function plan(p,q,compile,resources,writePolicies=[]) {
         grants.add(g);
       }
     }
+    if (route && !children.length) specs.set(j.id,agentSpec({...s,permissionPolicy:{...s.permissionPolicy,grants:[...grants]}}));
     if (children.length) {
       grants.add("spawn"); grants.add("delegate");
       const all=[...grants];
@@ -150,10 +164,10 @@ async function plan(p,q,compile,resources,writePolicies=[]) {
     }
   };
   for (const j of jobs.filter(x=>!x.parent)) walk(j,0);
-  const scope=normalizeScope({objective:safe(q.goal,600),criteria:list(q.criteria || [],v=>safe(v,240),4),
-    nativeClients:[...new Set(jobs.filter(j=>j.external).map(j=>j.provider))],
-    verifyPaths:[...new Set([...jobs.map(j=>j.file).filter(Boolean),...(delivery?.paths || [])])],verifier:delivery?"source-and-branch-receipts":"branch-receipts"});
-  return {jobs,scope,edges,specs:[...specs.values()],panel:q.panel===true,requireVendorBlock:q.requireVendorBlock===true,delivery};
+  for (const e of p.design?.delegations || []) {
+    if (specs.has(e.from) && specs.has(e.to) && !edges.some(x=>x.type===e.type && x.from===e.from && x.to===e.to)) edges.push(e);
+  }
+  return edges;
 }
 
 const recipe={
@@ -658,4 +672,4 @@ function createGovernor({store,project,scheduler,runtime,nativeReview,approvals,
     });
   }};
 }
-module.exports={authorized,name,recipe,plan,seal,view,lease,complete,finish,createGovernor};
+module.exports={compileTopology,authorized,name,recipe,plan,seal,view,lease,complete,finish,createGovernor};

@@ -671,4 +671,4 @@ function redact(value) {
   return value.replace(/(?:\b(?:sk-|gh[pousr]_|github_pat_|AKIA)[\w-]{12,}|\bBearer\s+\S+|\b(?:api[_-]?key|password|access[_-]?token|secret|authorization|refresh[_-]?token)["']?\s*[:=]\s*["']?[^"\s,}]+|-----BEGIN [\w ]*PRIVATE KEY-----[\s\S]*)/gi, "[redacted]");
 }
 
-module.exports = { compile, issues, allowed, architectureService, redact, projectHarnessTask };
+module.exports = { template, compile, issues, allowed, architectureService, redact, projectHarnessTask };

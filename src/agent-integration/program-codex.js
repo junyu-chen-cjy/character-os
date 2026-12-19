@@ -45,10 +45,11 @@ async function status(client, cwd, model) {
       efforts: m.supportedReasoningEfforts.map(e => e.reasoningEffort) })) } };
 }
 
-async function discover(cwd) {
-  const client = rpc(base, cwd, () => {});
+async function discover(cwd, signal, restricted = false) {
+  const client = rpc(restricted ? studioOptions(cwd, {program:{shell:"disabled"}}) : base, cwd, () => {});
+  signal?.addEventListener?.("abort", client.close, {once:true});
   try { return (await status(client, cwd)).discovery; }
-  finally { client.close(); }
+  finally { signal?.removeEventListener?.("abort", client.close); client.close(); }
 }
 
 function options(driver, enabled, servers) {
