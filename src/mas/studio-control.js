@@ -24,11 +24,11 @@ const limits = { agents: 16, depth: 5, calls: 6, cost: 300000, concurrency: 3, t
 const local = { profileId: "local", model: "local-tools", identity: "deterministic" };
 const guidanceRecipe = {
   version: 1,
-  start(api, { binding, file, goal, review, name, sourcePaths }) {
+  start(api, { binding, file, goal, review, name, sourcePaths, instruction }) {
     const agentId = api.spawn({ binding, goal });
     api.task({ agentId, kind: "native", name: name || "Codex · review",
       native: { protocol: "mas.v1", purpose: sourcePaths ? "source" : "review", paths: sourcePaths || [file] },
-      input: sourcePaths ? "Inspect the current module tree first. Preserve existing work." : review ? "Check the supplied evidence. No tools, subagents or changes. Answer in judgment." : "Follow the human review guidance. No tools, no subagents, no changes. Put the answer in judgment. Return empty messages and null request." });
+      input: sourcePaths ? "Inspect the current module tree first. Preserve existing work." : (instruction && instruction!==goal?instruction+"\n":"") + (review ? "Check the supplied evidence. No tools, subagents or changes. Answer in judgment." : "Follow the human review guidance. No tools, no subagents, no changes. Put the answer in judgment. Return empty messages and null request.") });
   },
   complete() {},
 };
@@ -139,7 +139,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     } });
   const lastProbe = new Map();
   const scheduler = createResourceScheduler({ ...scheduling, store, project, catalog, dispatch,
-    wakeHybrid:row=>wake(row.runId), takeover:row=>takeover?.resolve(row), running: id => busy.has(id), continueRun, supervise(row) {
+    wakePlanning:()=>planner.wake(),wakeHybrid:row=>wake(row.runId), takeover:row=>takeover?.resolve(row), running: id => busy.has(id), continueRun, supervise(row) {
       if (Date.now() - (lastProbe.get(row.runId) || 0) >= 30000) supervise(row);
     },
     tools: (p, r) => toolAccess(p, r).tools });
@@ -150,7 +150,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
   const writer = edits.createWriter({store,check:takeover.check,checkpoint:scheduling.writeCheckpoint});
   const nativeReview = require("./native-review").createNativeReview({runtime,store,check,adapter:adapters?.codex});
   const governor=hybrid.createGovernor({store,project,scheduler,runtime,nativeReview,approvals,decisionContext:scheduling.decisionContext});
-  const planner = require("./architecture-planner").createPlanner({store,project,library,profiles,compile,normalize,
+  const planner = require("./architecture-planner").createPlanner({store,project,projects,capabilities,library,profiles,compile,normalize,
     toolAccess,catalog,adapters,runtime,scheduler,model,toolRegistry:require("./agent-spec").toolRegistry(bound.tools,bound.toolDefinitions)});
   queueMicrotask(scheduler.tick);
 
@@ -231,7 +231,11 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
         // Reuse only explicitly published role definitions and routes. No old goal,
         // execution state, profile credentials, permissions or resource policy.
         delete saved.goal;
-        if (saved.design) saved.design={...saved.design,requestId:null,constraints:"",risks:[],rationale:""};
+        if (saved.design) {
+          const {criteria,supervision,jobs,delegations}=saved.design;
+          saved.design={schemaVersion:1,requestId:null,constraints:"",risks:[],rationale:"",criteria,supervision,delegations,
+            jobs:jobs.map(({role,parent,after})=>({role,parent,after}))};
+        }
       }
       next.roles = saved.roles;
       next.sources = saved.sources || {};
@@ -283,6 +287,12 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       next.edges = next.edges.filter(e => e.from !== change.id && e.to !== change.id);
     } else fail("INVALID_CHANGE");
     if (next.design && action==="remove") {
+      if (next.design.schemaVersion===2) {
+        // Removing an author invalidates the saved audit and delivery coverage.
+        // Keep the remaining graph as a fixed design, not a validated task plan.
+        const {jobs,analysis,waves,allocations,...fixed}=next.design;
+        next.design={...fixed,schemaVersion:1,jobs:jobs.map(({role,after,parent})=>({role,after,parent}))};
+      }
       next.design.jobs=next.design.jobs.filter(j=>j.role!==change.id).map(j=>({...j,
         parent:j.parent===change.id?null:j.parent,after:j.after.filter(k=>k!==change.id)}));
       next.design.delegations=next.design.delegations.filter(e=>e.from!==change.id && e.to!==change.id);
@@ -326,7 +336,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     const run = active && view(p, active);
     const rev = history.find(h => h.id === active)?.revision.split(":")[1];
     return { projects: projects().map(({ id,name,version,mode,roles }) => ({ id,name,version,mode,count: roles.length })),
-      planner: p ? visiblePlanner(planner.status(p)) : null,
+      planner: p ? visiblePlanner(planner.status(p)) : null,plannerTools:p?planner.toolsFor(p).filter(x=>x.selectable):[],
       blueprints: p ? [...store.list(p.id,"blueprint"), ...store.list(space,"portable").filter(r=>r.project!==p.id)] : [], library: library(), profiles: profiles(), capabilities: capabilities(), project: visibleProject(p),
       effective: p ? Object.fromEntries(p.roles.map(r => [r.id, toolAccess(p, r).tools])) : {},
       scheduling: p ? scheduler.describe(p) : null,
@@ -408,7 +418,8 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     }
     if (p.mode==="automatic" && !p.design) fail("PROPOSAL_REQUIRED");
     // Automatic is design provenance. Execution always uses a pinned Architecture Spec.
-    if (p.design && input.type==="hybrid") input={goal:p.goal,criteria:p.design.criteria,jobs:p.design.jobs,...input};
+    if (p.design && input.type==="hybrid") input={goal:p.goal,criteria:p.design.criteria,jobs:p.design.jobs,
+      panel:!!p.design.analysis?.discussionRounds,...input};
     if (input.type==="hybrid") return hybrid.plan(p.mode==="automatic"?{...p,mode:"template"}:p,input,compile,scheduler.resources(p),[policy,providerPolicy]).then(plan=>{
       if (project(p.id).version!==p.version) fail("VERSION_CONFLICT");
       return scheduler.submit(p,{type:"hybrid",...plan});
@@ -473,12 +484,14 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     const edges = roles.length > 1 ? p.edges : [];
     const tpl = service.save("template", { id: randomUUID(), bindings, edges });
     const goal = direct ? input.tool : safe(input.goal, 600);
+    const planned=p.roles.length===1 && !direct && !input.delivery ? p.design?.jobs.find(j=>j.role===role.id && j.contract) : null;
+    const instruction=planned?require("./design-contract").taskInstruction(planned,planned.work):goal;
     const recipe = program ? "guidance" : direct ? "integrity" : "api-harness";
     const args = direct ? { binding: selected.id, tool: input.tool,
       input: JSON.stringify(input.tool === "text_digest" ? { text: safe(input.text, 1800) } : { file: safe(input.file) }) }
-      : program ? { binding: selected.id, file: input.file, goal, sourcePaths:input.delivery?.paths, review:input.type==="review",name:role.name }
+      : program ? { binding: selected.id, file: input.file, goal, instruction, sourcePaths:input.delivery?.paths, review:input.type==="review",name:role.name }
       : { agents: roles.map(r => ({ key: r.id, binding: r.id, goal })), links: edges.map(e => [e.from, e.to]),
-        tasks: roles.map(r => ({ agent: r.id, name: r.name, input: goal, harness: { maxRounds: 6, autoPublishResult: true } })) };
+        tasks: roles.map(r => ({ agent: r.id, name: r.name, input: instruction, harness: { maxRounds: planned?.calls || 6, autoPublishResult: true } })) };
     const id = runtime.create({ projectId: scope(p), caseId: p.id + ":" + p.version, permissions,
       model: program || direct ? local : catalog().defaultSelection, plan: { id: tpl.id, version: 1, mode: p.mode==="automatic"?"template":p.mode },
       limits: decision ? { ...limits, concurrency: decision.concurrency, calls: program ? limits.calls : decision.calls } : limits, objective: goal, criteria:input.criteria, mode: roles.length === 1 ? "single-agent" : "independent-ensemble", recipe, input: args });
@@ -818,8 +831,8 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
   }
   return { command, query, shared: () => projects().filter(p => p.share).map(({id,name}) => ({id,name})),
     scheduler, async settled(id) { while (busy.has(id) || takeover.jobs.has(id)) await (busy.get(id) || takeover.jobs.get(id)); }, async close() {
-      await planner.close();
       scheduler.close();
+      await planner.close();
       const stopping = takeover.close();
       for (const id of busy.keys()) store.transact(id,(run,emit)=>{
         if (!run.durable || TERMINAL.has(run.state)) return;

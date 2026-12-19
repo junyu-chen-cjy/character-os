@@ -1,5 +1,14 @@
 # Character OS · 开发交接
 
+## Phase 10.2 · 目标驱动自适应规划
+
+2026-12-19，基于 b99d728b。见[规划合同与验收边界](docs/project/mas-runtime-phase-10-2.md)。Studio 顶栏模式按钮打开规划器。v2 单次提案给出任务分析、角色和资源、依赖分组、复核、验收与失败策略，允许单角色。按授权提供角色库与模板摘要。锁定冲突单独呈现，质量警告与硬错误分开。默认单次提交，有限修正和未发送订阅等待需主动选择。接受保存版本，运行另行确认。
+
+- 真实隔离 Electron 使用 Codex 订阅 gpt-6-luna / low 规划简单 Bug 建议，1 次、8,998 Token，生成 L1 单角色单任务。编辑后确认，生产运行历史为 0。Antigravity 仅发现资源，Gemini 池已耗尽，未调用推理。无付费 API 或额外 AI Credits。
+- mas-planner、mas-studio、mas-hybrid、mas-resource-scheduler 共 62 项定向测试通过。受控模型验证软件与非软件设计、模板锁、重启唤醒和三角色 Hybrid 实际任务执行。正式窗口隔离受控验收通过。
+- 原 Character OS Local Development 签名部署，指定要求未变，4 个 Helper 验证通过，本地 /state HTTP 200，app.asar 中 8 个变更源码文件与工作区一致，模型配置哈希不变。
+- 交付覆盖按声明标签校验，语义质量需人工审核。实际讨论与返工仍需另行启动，外部复核需逐文件授权。未开展运行期拓扑变更或版本迁移。Learning 引用未变。
+
 ## Phase 10.1 · 统一架构设计与可配置 Planner
 
 2026-12-19，基于 f435a2f9。见[设计协议与使用边界](docs/project/mas-runtime-phase-10-1.md)。新建项目或点击画布顶栏模式进入。手动和固定模板无需模型，局部辅助和模板适配显式授权。自动提案经确定性校验、差异审核和确认后保存。Hybrid 绑定固定版本，独立确认运行。设计请求和回执复用 SQLite，重启不会自动重发已提交请求。

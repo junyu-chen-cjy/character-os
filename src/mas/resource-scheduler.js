@@ -122,7 +122,7 @@ function decide({ resources, request, policy = defaults, pools, usage, limits, s
 }
 
 function createResourceScheduler({ store, project, catalog, tools, dispatch, observations = () => [],
-  wakeHybrid, continueRun, supervise, takeover, running = () => false, workspaces = () => [], occupancy = () => ({}), now = Date.now, providerLimits = {}, interval = 60000 }) {
+  wakePlanning, wakeHybrid, continueRun, supervise, takeover, running = () => false, workspaces = () => [], occupancy = () => ({}), now = Date.now, providerLimits = {}, interval = 60000 }) {
   const db = store.scheduling;
   const limits = { codex: 1, antigravity: 1, api: 3, ...providerLimits };
   const resources = p => inventory(p, catalog, role => tools(p, role));
@@ -299,6 +299,7 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
 
   function tick() {
     if (closed) return;
+    wakePlanning?.();
     const rows = db.all().filter(row => {
       if (row.scope?.type==="hybrid") {
         if (row.runId && row.state==="running" && !running(row.runId)) wakeHybrid(row);

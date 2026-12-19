@@ -215,12 +215,13 @@
       body+=note([r.layer,r.name,r.provider,r.model || r.profileId].filter(Boolean).join(" · "))+
         row(select("mode"+i,"hybridMode",modes,standby?"standby":"run"),
           parents.length?select("parent"+i,"hybridParent",[["","—"],...parents.map(x=>[x.id,x.name])],job?.parent):"")+
-        field("work"+i,"task",r.responsibility,"maxlength=600")+
-        (r.files.length?select("file"+i,"file",[...(r.driver==="api"?[["","—"]]:[]),...r.files.map(k=>[k,k])]):"")+
+        field("work"+i,"task",job?.work || r.responsibility,"maxlength=600")+
+        (job?.contract?details(t("criteriaH"),job.contract):"")+
+        (r.files.length?select("file"+i,"file",[...(r.driver==="api"?[["","—"]]:[]),...r.files.map(k=>[k,k])],job?.file):"")+
         check("exclusive"+i,t("hybridExclusive"),!r.readOnly)+
         note(t("hybridAfter"))+p.roles.filter(x=>x!==r).map(x=>check("after"+i,x.name,job?.after.includes(x.id),x.id)).join("");
     }
-    body+=check("panel",t("hybridPanel"),false);
+    body+=check("panel",t("hybridPanel"),!!design?.analysis?.discussionRounds);
     if (p.roles.some(r=>r.driver!=="api")) body+=check("vendorBlock",t("hybridBlock"),false);
     if (p.roles.some(r=>r.provider==="antigravity")) body+=check("restricted",t("hybridRestricted"),false);
     modal(t("hybrid"),body,async f=>{
@@ -516,7 +517,7 @@
     const intro = rev ? note("v"+rev.version+" · "+date(rev.at)+" · "+t("author")) : "";
     if (!r) return panel(t("project"), intro + note(t(isLive() && !run ? "noRun":"inspect"))+
       (edit?row(b("add",t("tb.newRole"),"","btn primary","plus"),b("settings",t("config"))):"")+
-      (edit?b("planner",t("planner")+(data.planner?" · "+t(data.planner.state):""),"","btn","sparkle"):"")+
+      (edit?b("planner",t("planner")+(data.planner?" · "+planner.status(data.planner.state):""),"","btn","sparkle"):"")+
       (rev.design?details(t("planner"),rev.design):"")+
       (edit?row(b("change",t("change")),p.roles.length?b("blueprint",t("templates")):""):"")+note(t("pending"))+note(p.root || p.id)+note(t("hRole"))+note(t("hGraph")));
     const actor=instance(r.id), session = actor && run.nativeSessions.find(x=>x.agentId===actor.id);
@@ -745,7 +746,7 @@
       case "home":state.view="nav.canvas";return refresh();
       case "page":
         Object.assign(state,{view:arg==="nav.lab"?"tb.templates":arg||"nav.overview",runId:null,dock:"dock.comms",tab:"planned",linking:null});return refresh();
-      case "planner":case "planConfig":case "planReject":case "planEdit":return planner.action(name,arg);
+      case "planner":case "planConfig":case "planCancelWait":case "planReject":case "planEdit":return planner.action(name,arg);
       case "planManual":
         if (p.mode==="manual") return sheet.close();
         return preview({action:"project",mode:"manual",allowed:p.allowed,defaults:p.defaults,toolBudget:p.toolBudget,share:p.share});
@@ -902,6 +903,6 @@
   handle(()=>refresh())();
   setInterval(handle(async()=>{
     if (p && !state.runId && !document.hidden && !sheet.open && !drawing && !document.querySelector("#guide:focus,#askIn:focus,#flyQ:focus,#history:focus,#seek:focus") &&
-      (["planning","discovering"].includes(data.planner?.state) || data.busy || data.handoffs?.some(h=>!["succeeded","failed","manual","cancelled"].includes(h.state)) || data.scheduling?.jobs[0]?.state === "waiting" || ["queued","running"].includes(run?.state))) await refresh(p.id,true);
+      (["planning","discovering","waiting"].includes(data.planner?.state) || data.busy || data.handoffs?.some(h=>!["succeeded","failed","manual","cancelled"].includes(h.state)) || data.scheduling?.jobs[0]?.state === "waiting" || ["queued","running"].includes(run?.state))) await refresh(p.id,true);
   }),1000);
 })();

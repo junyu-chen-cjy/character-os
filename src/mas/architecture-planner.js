@@ -25,7 +25,7 @@ async function isolated(fn) {
 }
 function createPlanner(host) {
   const {store,project,library,scheduler,runtime,catalog,normalize,compile,toolAccess,profiles,adapters=providers}=host;
-  const live=new Map(), models=new Map(), grants=new Map(), leases=scheduler.planning;
+  const waiting=new Set(), live=new Map(), models=new Map(), grants=new Map(), leases=scheduler.planning;
   const read=p=>store.lookup(scope(p),"planner","current");
   const save=(p,d)=>store.save(scope(p),"planner","current",d.revision,{...d,revision:d.revision+1,at:Date.now()});
   function status(p) {
@@ -38,6 +38,14 @@ function createPlanner(host) {
     if (d.state==="proposed" && d.version<p.version &&
         project(p.id,d.version+1).design?.requestId===d.id) d=save(p,{...d,state:"accepted"});
     return {...d,stale:d.version!==p.version && d.state!=="accepted"};
+  }
+  function toolsFor(p) {
+    const allowed=new Set(toolAccess(p,{driver:"api",inherit:false,allow:p.allowed,readOnly:true}).tools);
+    return host.capabilities().filter(t=>p.allowed.includes(t.id) && t.execution==="harness").map(t=>({
+      id:t.id,type:t.type,description:t.description,verification:t.verification,available:t.available,
+      selectable:allowed.has(t.id) && t.sideEffect==="read-only" && !t.resources.fileParam && !t.resources.urlParam &&
+        t.permissions.every(g=>g==="tool:"+t.id)
+    }));
   }
   function binding(p,id,input,selectable=true) {
     fields(input,["driver","model","profileId","provider","effort","pool"]);
@@ -56,16 +64,25 @@ function createPlanner(host) {
     one(provider,["codex","antigravity"]);
     if (!adapters[provider]?.discover) fail("ADAPTER_UNAVAILABLE");
     const found=await isolated(cwd=>deadline(signal=>adapters[provider].discover(cwd,signal,true),Math.min(30000,Math.max(1,ms))));
-    return found.models.map(({model,efforts})=>({model,efforts,pool:scheduler.resources({allowed:[],roles:[
-      normalize({name:"Planner",driver:"programmable",provider,model,inherit:false},"planner")]})[0].pool}));
+    const buckets=Object.values(found.quota || {}).filter(q=>provider==="codex" || /gemini/i.test(q.groupLabel));
+    const measured=buckets.filter(q=>!q.disabled && Number.isFinite(q.usedPercent)).sort((a,b)=>b.usedPercent-a.usedPercent);
+    const remaining=measured.length?Math.max(0,100-measured[0].usedPercent):null;
+    const disabled=buckets.some(q=>q.disabled);
+    return found.models.map(({model,efforts})=>{
+      const pool=scheduler.resources({allowed:[],roles:[normalize({name:"Planner",driver:"programmable",provider,model,inherit:false},"planner")]})[0].pool;
+      // Codex discovery reports the standard pool only. Spark is checked at dispatch.
+      return pool==="codex-spark"?{model,efforts,pool}:
+        {model,efforts,pool,remaining,resetAt:measured[0]?.resetAt,exhausted:remaining===0,disabled};
+    });
   }
   function prepare(p,q) {
     const mode=one(q.mode,["automatic","manual","template"]);
     if (mode==="template" && (!p.blueprint || p.mode!=="template")) fail("TEMPLATE_REQUIRED");
-    const c=fields(q.config,["primary","alternate","calls","tokens","cost","timeout","failure","scope","locked","tools","library","profiles","digestTool"]);
-    const config={calls:integer(c.calls,3,1),tokens:integer(c.tokens,1000000,512),cost:integer(c.cost,1000000,512),
-      timeout:integer(c.timeout,120,5),failure:one(c.failure,["stop","format"]),scope:list(c.scope,k=>one(k,scopes)),
-      locked:list(c.locked,k=>one(k,p.roles.map(r=>r.id))),tools:list(c.tools,k=>one(k,p.allowed.filter(t=>t==="text_digest"))),
+    const c=fields(q.config,["primary","alternate","calls","tokens","cost","timeout","failure","scope","locked","tools","library","profiles","digestTool","wait","varyEffort","templates"]);
+    const tools=toolsFor(p);
+    const config={wait:flag(c.wait),varyEffort:flag(c.varyEffort),templates:flag(c.templates),calls:integer(c.calls,3,1),tokens:integer(c.tokens,1000000,512),cost:integer(c.cost,1000000,512),
+      timeout:integer(c.timeout,120,5),failure:one(c.failure,["stop","format","repair"]),scope:list(c.scope,k=>one(k,scopes)),
+      locked:list(c.locked,k=>one(k,p.roles.map(r=>r.id))),tools:list(c.tools,k=>one(k,tools.filter(t=>t.selectable).map(t=>t.id))),
       library:flag(c.library),digestTool:flag(c.digestTool),profiles:list(c.profiles || [],s=>text(s,120),8)};
     if (!config.scope.length) fail("DESIGN_SCOPE_REQUIRED");
     const choices=[binding(p,"primary",c.primary)];
@@ -82,20 +99,61 @@ function createPlanner(host) {
     });
     const current=scheduler.resources(p).map(r=>({id:r.id,selectable:false,pin:r.pin,pool:r.pool,
       driver:{driver:r.driver,provider:r.provider,model:r.model,effort:r.effort}}));
-    const pools=scheduler.pools();
     const bindings=[...current,...[...choices,...selected].map(({resource,...b})=>b)];
     if (new Set(bindings.map(b=>b.id)).size!==bindings.length) fail("DUPLICATE_BINDING");
-    return {choices,request:{schemaVersion:1,id:key(q.requestId),mode,goal:text(q.goal,600),
-      constraints:q.constraints?text(q.constraints,300):"",config,base:describe(p,toolAccess),bindings,
-      library:config.library?library().slice(0,32).map(({name,layer,responsibility})=>({name,layer,responsibility})):[],
-      permissions:{allowApi:q.allowApi===true,restricted:q.restricted===true,tools:config.tools,toolBudget:p.toolBudget,apiCalls:(p.resources || defaults).apiCalls},
-      pools:bindings.map(b=>({pool:b.pool,reason:pools.get(b.pool)?.reason || null}))}};
+    const policy=p.resources || defaults;
+    return {choices,request:{schemaVersion:2,id:key(q.requestId),mode,goal:text(q.goal,600),
+      constraints:q.constraints?text(q.constraints,300):"",config,base:describe(p,toolAccess),bindings,tools,
+      library:config.library?library().slice(0,32).map(({id,version,name,layer,responsibility,driver,model})=>
+        ({id,version,name,layer,responsibility,driver,model})):[],
+      templates:config.templates?store.list(p.id,"blueprint").slice(0,8).map(ref=>{
+        const saved=project(p.id,ref.revision);
+        return {...ref,roles:saved.roles.map(r=>[r.layer,r.name,r.driver]),links:saved.edges.length};
+      }):[],
+      preferences:{preferred:policy.preferred,waitFirst:policy.waitFirst,alternatives:policy.alternatives,
+        successors:policy.successors,subscriptionFirst:true},
+      permissions:{allowApi:q.allowApi===true,restricted:q.restricted===true,tools:config.tools,toolBudget:p.toolBudget,
+        apiCalls:policy.apiCalls,totalCalls:policy.totalCalls,workspace:!!p.root,
+        fileScopes:p.roles.map(r=>({role:r.id,files:r.files.length,readOnly:r.readOnly}))}}};
+  }
+  function enrich(p,request,available) {
+    const pools=scheduler.pools(), usage=scheduler.usage(), policy=p.resources || defaults;
+    const current=scheduler.resources(p);
+    const used=store.scheduling.spent(scope(p));
+    request.permissions.remainingCalls=policy.totalCalls==null?null:Math.max(0,policy.totalCalls-used-1);
+    for (const b of [...request.bindings]) {
+      if (request.config.varyEffort && b.selectable) {
+        const efforts=b.driver.driver==="api"?profiles().find(v=>v.profileId===b.driver.profileId)?.supportedEfforts:
+          available.get(b.driver.provider)?.find(v=>v.model===b.driver.model)?.efforts;
+        for (const effort of (efforts || []).filter(v=>v && v!==b.driver.effort).slice(0,5)) {
+          const {resource,...variant}=binding(p,b.id+"."+key(effort),{...b.driver,effort});
+          request.bindings.push(variant);
+        }
+      }
+    }
+    for (const b of request.bindings) {
+      const r=current.find(x=>x.id===b.id) || binding(p,b.id,b.driver).resource;
+      const pool=pools.get(r.pool);
+      const slots=scheduler.limits[r.provider] ?? scheduler.limits[r.billing] ?? 1;
+      const supports=r.billing==="api"?host.model.capabilitiesFor({kind:"api",profileId:r.profileId}):null;
+      const discovered=available.get(r.provider)?.find(m=>m.model===r.model && m.efforts.includes(r.effort));
+      b.unavailable=!!r.issue || (r.driver==="programmable" && available.has(r.provider) && !discovered);
+      const observed=discovered?.remaining!=null && !pool?.reason;
+      b.status={source:observed?"observed":pool?.source || "unknown",
+        remaining:observed?discovered.remaining:pool?.remaining??null,resetAt:observed?discovered.resetAt??null:pool?.resetAt??null,
+        reason:pool?.reason || (discovered?.exhausted?"POOL_EMPTY":discovered?.disabled?"QUOTA_UNAVAILABLE":null),slots:Math.max(0,slots-(usage.get(r.provider)||0))};
+      b.capabilities={tools:supports?.tools??null,contextWindow:r.contextWindow??null,structured:supports?.structuredOutput??null,
+        verifiedModel:r.billing==="api"?!!r.pin:!!discovered};
+      b.billing=r.billing;b.cost=null;
+    }
   }
   function prompt(request) {
     const {bindings,...info}=request;
     return [request.config.digestTool?identity.replace("No tools,", "Only text_digest may be called. No"):identity,"Use this JSON schema: "+JSON.stringify(schema),
-      "Return the complete graph. Use L1, L2, L3 by function. Use unique short ASCII ids for new roles. Keep existing ids and locked fields. Only change authorized scope. Default to 3 roles on a blank canvas.",
-      "binding is a binding id, use primary by default. tools defaults to []. owner is empty unless a higher-level API role must create a managed child. after lists dependency ids. links: communicates or delegates (authorized routes only). Use communicates for peers. Never change existing permissions. Keep concurrency within base. Give 1-4 short criteria. Respond in goal language.",
+      "Analyze the goal and design the smallest sufficient organization in one response. Simple tasks can use one role. Use L1, L2, L3 only as needed. No fixed staffing or workflow. Prefer authorized reusable expertise and subscriptions. Unknown capacity or price is not proof of availability.",
+      "Return the full graph. Preserve base IDs and locked fields; new IDs short ASCII. Pick binding IDs from the inventory; avoid unavailable or exhausted pools. Use approved tools only. owner is empty unless a higher-level API role creates a managed child. after is a list of dependency IDs, links are communicates or delegates. Parallelize independent work within base concurrency.",
+      "One task per role. For an existing role without a prior task and locked duties, use its existing responsibility as work. Inputs, outputs and deliverables are short labels. Every deliverable must appear verbatim in outputs. libraryId is empty or the exact authorized definition id. Explain each assignment/change in reason. Budget calls per role: external 1, API 1-4 within shared limit. Independent audit requires a separate read-only reviewer with reviewOf IDs in after. Give concrete checks, communication protocol and bounded failure policy. Discussion rounds 0-3, rework limit 0-2. 1-4 criteria.",
+      "If locked constraints make the goal impossible, report analysis.conflicts and alternatives instead of relaxing constraints. Otherwise both arrays empty. Respond concisely in goal language.",
       JSON.stringify({...info,bindings:bindings.map(({pin,...b})=>b)})].join("\n");
   }
   async function api(p,b,instruction,{remaining,ms,signal,event,maxCalls,digestTool}) {
@@ -149,38 +207,63 @@ function createPlanner(host) {
       return {body:result.body,sessionId:result.sessionId,turnId:result.turnId,tokens:usage?.totalTokens ?? usage?.total_tokens ?? null};
     });
   }
-  async function generate(p,q) {
+  async function generate(p,q,resume=false) {
     const prev=read(p);
-    if (prev?.id===q.requestId) return status(p);
+    if (!resume && prev?.id===q.requestId) return status(p);
+    if (!resume && prev?.state==="waiting") fail("PLANNER_BUSY");
     if (live.has(p.id) || running.has(prev?.state)) fail("PLANNER_BUSY");
-    if (store.scheduling.planned(scope(p),key(q.requestId))) fail("DUPLICATE_REQUEST");
+    if (!resume && store.scheduling.planned(scope(p),key(q.requestId))) fail("DUPLICATE_REQUEST");
     if (q.confirm!==true || q.revision!==(prev?.revision || 0)) fail("CONFIRM_REQUIRED");
     const {choices,request}=prepare(p,q), {config}=request;
+    if (resume && (prev.state!=="waiting" || prev.version!==p.version || prev.id!==request.id ||
+        digest(prev.request)!==digest(request))) fail("STALE_REQUEST");
     let d=save(p,{id:request.id,version:p.version,revision:q.revision,request,state:"discovering",
-      spent:prev?.spent || 0,calls:0,receipts:[]});
+      spent:prev?.spent || 0,calls:0,receipts:[],diagnostics:[]});
     const expires=Date.now()+config.timeout*1000;
     try {
       const policy=p.resources || defaults;
       let chosen,reason;
       const available=new Map();
+      const reasons=[];
       for (const b of choices) {
-        if (b.driver.driver==="programmable") {
-          const provider=b.driver.provider;
-          if (!available.has(provider)) available.set(provider,await discover(provider,expires-Date.now()));
-          const options=available.get(provider);
-          if (!options.some(m=>m.model===b.driver.model && m.efforts.includes(b.driver.effort))) fail("MODEL_UNAVAILABLE");
-        }
+        if (b.driver.driver!=="programmable" || available.has(b.driver.provider)) continue;
+        const provider=b.driver.provider;
+        if (scheduler.pools().get(b.pool)?.reason) continue;
+        try { available.set(provider,await discover(provider,expires-Date.now())); }
+        catch(e) {available.set(provider,[]);reasons.push(code(e));}
       }
       for (const b of choices) {
         const decision=decide({resources:[b.resource],request:{role:b.id},policy,pools:scheduler.pools(),
           usage:scheduler.usage(),limits:scheduler.limits,spent:store.scheduling.spent(scope(p))});
-        if (decision.selected.length) {chosen=b;break;}
-        reason=decision.reason;
-        if (!["POOL_EMPTY","PROVIDER_BUSY","QUOTA_EXHAUSTED","RATE_LIMITED"].includes(reason)) fail(reason);
+        if (!decision.selected.length) {
+          if (!["POOL_EMPTY","PROVIDER_BUSY","QUOTA_EXHAUSTED","QUOTA_UNAVAILABLE","RATE_LIMITED"].includes(decision.reason)) fail(decision.reason);
+          reasons.push(decision.reason);continue;
+        }
+        if (b.driver.driver==="programmable") {
+          const m=available.get(b.driver.provider)?.find(m=>m.model===b.driver.model && m.efforts.includes(b.driver.effort));
+          if (!m) {reasons.push("MODEL_UNAVAILABLE");continue;}
+          if (m.exhausted || m.disabled) {
+            const denied=m.exhausted?"QUOTA_EXHAUSTED":"QUOTA_UNAVAILABLE";
+            scheduler.fault(b.pool,denied,m.resetAt);
+            reasons.push(denied);continue;
+          }
+        }
+        chosen=b;break;
       }
-      if (!chosen) fail(reason);
+      reason=reasons[0];
+      if (!chosen) {
+        if (config.wait && choices.every(b=>b.resource.billing==="subscription") &&
+            reasons.every(v=>["POOL_EMPTY","PROVIDER_BUSY","QUOTA_EXHAUSTED","QUOTA_UNAVAILABLE","RATE_LIMITED"].includes(v))) {
+          waiting.add(p.id);
+          return save(p,{...d,state:"waiting",reason});
+        }
+        fail(reason || "MODEL_UNAVAILABLE");
+      }
+      enrich(p,request,available);
       leases.set(p.id,chosen.resource.provider);
-      const instruction=prompt(request);
+      request.selected=chosen.id;
+      const original=prompt(request);
+      let instruction=original;
       let remaining=Math.min(config.cost,config.tokens);
       for (;;) {
         const ms=expires-Date.now();
@@ -207,13 +290,23 @@ function createPlanner(host) {
         else remaining=0;
         if (remaining<0 || Buffer.byteLength(body || "")>65536) fail("PROVIDER_BUDGET_OVERRUN");
         if (project(p.id).version!==p.version) fail("VERSION_CONFLICT");
-        let proposal;
-        try {proposal=JSON.parse(body);} catch {
-          if (config.failure==="format" && d.calls<config.calls && remaining>0) continue;
-          fail("OUTPUT_FORMAT_ERROR");
+        try {
+          let proposal;
+          try {proposal=JSON.parse(body);} catch {fail("OUTPUT_FORMAT_ERROR");}
+          const {next,...assessment}=validate(p,request,proposal,host);
+          return save(p,{...d,proposal,...assessment,state:"proposed",valid:true});
+        } catch (err) {
+          const error=code(err);
+          d.diagnostics.push({call:d.calls,error});
+          const conflict=err.conflict || (error.startsWith("LOCKED_") && request.mode==="template"?
+            {issues:[error],alternatives:["KEEP_TEMPLATE","REVIEW_SCOPE"]}:null);
+          if (conflict) return save(p,{...d,state:"conflict",valid:false,error,conflict});
+          const repair=config.failure==="repair" || config.failure==="format" && error==="OUTPUT_FORMAT_ERROR";
+          if (!repair || d.calls>=config.calls || !remaining ||
+              /PERMISSION|BUDGET|SECRET|LOCKED|PROFILE|SCOPE|UNAVAILABLE|STALE/.test(error)) throw err;
+          instruction=original+"\nThe previous proposal failed deterministic validation: "+error+
+            ". Correct this problem and return a complete replacement within the same scope.";
         }
-        const {diff}=validate(p,request,proposal,host);
-        return save(p,{...d,proposal,diff,state:"proposed",valid:true});
       }
     } catch (e) {
       return save(p,{...d,state:"failed",error:code(e),valid:false});
@@ -221,6 +314,12 @@ function createPlanner(host) {
   }
   async function command(p,op,q) {
     if (op==="planner-options") return discover(q.provider);
+    if (op==="planner-cancel-wait") {
+      const d=read(p);
+      if (!d || d.state!=="waiting" || d.id!==q.requestId || d.revision!==q.revision) fail("STALE_REQUEST");
+      waiting.delete(p.id);
+      return save(p,{...d,state:"cancelled"});
+    }
     if (op==="planner-request") {
       if (live.has(p.id)) {
         if (read(p)?.id===q.requestId) return status(p);
@@ -234,13 +333,32 @@ function createPlanner(host) {
     if (!d || d.id!==q.requestId || d.revision!==q.revision || d.state!=="proposed" || d.stale) fail("STALE_PROPOSAL");
     if (op==="planner-reject") return save(p,{...d,state:"rejected"});
     const proposal=op==="planner-revise"?q.proposal:d.proposal;
-    const {next,diff}=validate(p,d.request,proposal,host);
-    if (op==="planner-revise") return save(p,{...d,proposal,diff,edited:true});
+    const {next,diff,...assessment}=validate(p,d.request,proposal,host);
+    if (op==="planner-revise") return save(p,{...d,proposal,diff,...assessment,edited:true});
     if (op!=="planner-accept" || q.confirm!==true || !equalDiff(d.diff,diff)) fail("STALE_PROPOSAL");
     store.save("studio:v1","project",p.id,p.version,{...next,at:Date.now(),by:"human"});
     return save(p,{...d,state:"accepted"});
   }
-  return {status,command,models,grants,close:()=>Promise.allSettled([...live.values()])};
+  // Reuse the resource scheduler clock. A waiting request has never been sent.
+  for (const p of host.projects()) if (read(p)?.state==="waiting") waiting.add(p.id);
+  function wake() {
+    for (const id of waiting) {
+      if (live.has(id)) continue;
+      const p=project(id),d=read(p);
+      if (d?.state!=="waiting") {waiting.delete(id);continue;}
+      const {config,mode,goal,constraints,permissions}=d.request;
+      const pools=scheduler.pools(),usage=scheduler.usage();
+      if (p.version===d.version && [config.primary,config.alternate].filter(Boolean).every(b=>
+        pools.get(b.pool)?.reason || (usage.get(b.provider)||0)>=(scheduler.limits[b.provider]??1))) continue;
+      waiting.delete(id);
+      const job=generate(p,{config,mode,goal,constraints,restricted:permissions.restricted,requestId:d.id,
+        revision:d.revision,confirm:true},true).catch(e=>{
+          if (read(p)?.revision===d.revision) save(p,{...d,state:"failed",error:code(e)});
+        }).finally(()=>live.delete(id));
+      live.set(id,job);
+    }
+  }
+  return {status,command,models,grants,wake,toolsFor,close:()=>Promise.allSettled([...live.values()])};
 }
 function equalDiff(before,after) {return digest(before)===digest(after);}
 module.exports={createPlanner};

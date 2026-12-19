@@ -96,11 +96,15 @@ async function plan(p,q,compile,resources,writePolicies=[]) {
     }
     const spec=compile(p,external || role.profileId ? role : {...role,profileId:resource.profileId,model:resource.model,effort:resource.effort},false,isSource);
     specs.set(id,spec);
+    const planned=!isSource && !isTool && !standby && p.design?.jobs.find(j=>j.role===id && j.contract);
+    if (planned && planned.contract.reviewOf.length && planned.task.reviewOf.some(k=>!after.includes(k))) fail("AUDIT_DEPENDENCY");
+    const work=safe(input.work || role.responsibility || q.goal,1600);
     jobs.push({id,parent,after,standby,purpose:input.purpose || null,file,snapshot,external,isSource,isTool,tool,toolInput,
       stage:isSource ? integer(input.stage ?? 1,2,1) : null,
       verifyStage:isSource ? integer(input.verifyStage ?? input.stage ?? 1,2,1) : null,
       continuation,audit,name:role.name,
-      work:safe(input.work || role.responsibility || q.goal,1600),
+      work:planned?require("./design-contract").taskInstruction(planned,work):work,
+      ...(planned?{calls:planned.calls,contract:planned.contract}:{}),
       exclusive:isSource || input.exclusive===true || (!isTool && !role.readOnly),
       provider:isTool ? "character" : resource.provider,pool:isTool ? "local-tool" : resource.pool});
   }
@@ -133,6 +137,7 @@ function compileTopology(p,jobs,specs) {
     const children=jobs.filter(x=>x.parent===j.id);
     if (children.length && (j.external || j.standby)) fail("MANAGED_DENIED");
     j.units=1+(j.continuation?1:0)+(j.audit?j.audit.maxRework*2:0);
+    j.callAllocation=j.calls || j.units*4;
     const s=specs.get(j.id);
     const grants=new Set(s.permissionPolicy.grants);
     const route=p.design?.delegations.some(e=>e.from===j.id && specs.has(e.to));
@@ -144,6 +149,7 @@ function compileTopology(p,jobs,specs) {
           child.origins.some(o=>!parent.origins.includes(o)) || (parent.readOnly && !childSpec.permissionPolicy.readOnly)) fail("CHILD_SCOPE");
       walk(c,depth+1);
       j.units+=c.units;
+      j.callAllocation+=c.callAllocation;
       for (const type of ["owns","manages","delegates"]) edges.push({from:j.id,to:c.id,type});
       // Execution routing is limited to the named child bindings. No parent
       // receives a tool that was absent from its own effective tool policy.
@@ -176,13 +182,13 @@ const recipe={
     api.organization(scope);
     const tasks=new Map(), entryTasks=new Map();
     function add(job,commands) {
-      const agentId=commands.spawn({binding:job.id,goal:job.work.slice(0,500),allocation:{calls:Math.max(4,job.units*4),cost:Math.max(70000,job.units*70000)}});
+      const agentId=commands.spawn({binding:job.id,goal:job.work.slice(0,500),allocation:{calls:job.callAllocation ?? Math.max(4,job.units*4),cost:Math.max(70000,job.units*70000)}});
       if (job.standby) return;
       const id=commands.task({agentId,name:job.name,input:job.isTool ? job.toolInput : job.work,context:{phase:job.isTool?"verify":"work"},
         ...(job.isSource ? {kind:"native",native:{protocol:"mas.v1",purpose:"source",paths:delivery.paths}}
           : job.isTool ? {kind:"tool",tool:job.tool}
           : job.external ? {kind:"native",native:{protocol:"mas.v1",purpose:"review",paths:[job.file]}}
-          : {harness:{maxRounds:4,autoPublishResult:true}})});
+          : {harness:{maxRounds:job.calls || 4,autoPublishResult:true}})});
       entryTasks.set(job.id,id);
       let terminalId=id;
       if (job.continuation) {

@@ -14,8 +14,14 @@ const profile={profileId:"isolated",provider:"fixture",name:"Fixture",model:"con
 const catalog=()=>({listProfiles:()=>[profile],defaultSelection:profile,resolveRoleBinding:()=>profile,
   capabilitiesFor:()=>profile.capabilities,model:async()=>{
     assert.ok(!subscription && ++calls===1);
-    return {content:JSON.stringify({roles:["Lead","Review","Test"].map((name,i)=>({id:name,name,layer:"L"+(i+1),responsibility:name,
-      owner:"",after:[],binding:"primary",tools:[]})),links:[],criteria:["Tests pass"],concurrency:2,supervision:"Review",rationale:"Scope",risks:[]})};
+    return {content:JSON.stringify({roles:[{id:"fix",name:"Reviewer",layer:"L2",responsibility:"Explain arithmetic defect",
+      owner:"",after:[],binding:"primary",tools:[]}],links:[],criteria:["twice(3) should return 6"],concurrency:1,
+      supervision:"Human checks example",rationale:"A single calculation",risks:[],
+      analysis:{complexity:"small",scale:"one expression",skills:["arithmetic"],deliverables:["recommendation"],
+        resources:[],independentAudit:false,discussionRounds:0,protocol:"Return a note",reworkLimit:0,
+        onFailure:"Explain missing input",conflicts:[],alternatives:[]},
+      tasks:[{role:"fix",work:"Explain the minimal fix",inputs:["expression"],outputs:["recommendation"],
+        acceptance:"Include a failing example",reviewOf:[],calls:1,libraryId:"",reason:"No files needed"}]})};
   }});
 async function main() {
   const host=createArchitectureWindow({app,ipcMain,dialog,BrowserWindow,catalog,scheduling:{interval:0}});
@@ -51,7 +57,7 @@ async function main() {
   await js("submit()");
   await until('!el("dialog").open && el("#toolbar [data-action=planner]").textContent.match(/Template|模板/)');
   assert.equal(calls,0);
-  await js('click("[data-action=new]");setField("name","Design");setField("goal","Design three independent read-only roles, one per layer, for reviewing a CSV parser. Use primary only, empty owners and no tools.");setField("mode","automatic");submit()');
+  await js('click("[data-action=new]");setField("name","Design");setField("goal","Identify a minimal fix and regression check for this bug: twice(x) returns x + 1 instead of x * 2. Deliver a short written recommendation only. No file changes.");setField("mode","automatic");submit()');
   await until('!!el("dialog [name=primary]")');
   if (subscription) {
     await until('!!el("[name=primaryModel]")',35000);
@@ -66,11 +72,14 @@ async function main() {
   await js('click("[data-action=planEdit]");setField("name0","Reviewer A");submit()');
   await until('!!el("[data-action=planEdit]")');
   await js('submit()');
-  await until('!el("dialog").open && document.querySelectorAll(".node").length===3');
+  await until('!el("dialog").open && document.querySelectorAll(".node").length>0');
   const summary=await js(`architecture.command("snapshot",{id:localStorage.getItem("as-project")}).then(({value:v})=>({
     mode:v.project.mode,state:v.planner.state,roles:v.project.roles.map(r=>r.layer),calls:v.planner.calls,
+    complexity:v.project.design.analysis.complexity,tasks:v.project.design.jobs.length,warnings:v.planner.warnings,
     name:v.project.roles[0].name,model:v.project.roles[0].model,tokens:v.planner.receipts[0].tokens,history:v.history.length}))`);
   assert.equal(summary.state,"accepted");
+  assert.equal(summary.tasks,summary.roles.length);
+  assert.ok(summary.tasks<=2);
   assert.equal(summary.name,"Reviewer A");
   assert.equal(summary.calls,1);
   assert.equal(summary.history,0);
