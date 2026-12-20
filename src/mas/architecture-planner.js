@@ -85,6 +85,8 @@ function createPlanner(host) {
       locked:list(c.locked,k=>one(k,p.roles.map(r=>r.id))),tools:list(c.tools,k=>one(k,tools.filter(t=>t.selectable).map(t=>t.id))),
       library:flag(c.library),digestTool:flag(c.digestTool),profiles:list(c.profiles || [],s=>text(s,120),8)};
     if (!config.scope.length) fail("DESIGN_SCOPE_REQUIRED");
+    if (Object.keys(p.production?.reserves||{}).length) fail("CLEAR_STANDBYS");
+    if (p.production && (mode!=="template" || config.scope.some(k=>!p.production.scope.includes(k)))) fail("LOCKED_TEMPLATE");
     const choices=[binding(p,"primary",c.primary)];
     if (c.alternate) choices.push(binding(p,"alternate",c.alternate));
     if (choices.some(x=>x.resource.billing==="api") && q.allowApi!==true) fail("PAID_NOT_AUTHORIZED");
@@ -104,12 +106,13 @@ function createPlanner(host) {
     const policy=p.resources || defaults;
     return {choices,request:{schemaVersion:2,id:key(q.requestId),mode,goal:text(q.goal,600),
       constraints:q.constraints?text(q.constraints,300):"",config,base:describe(p,toolAccess),bindings,tools,
-      library:config.library?library().slice(0,32).map(({id,version,name,layer,responsibility,driver,model})=>
-        ({id,version,name,layer,responsibility,driver,model})):[],
+      library:config.library?library().slice(0,48).map(({id,version,name,layer,responsibility,driver,model,card})=>
+        ({id,version,name,layer,responsibility,driver,model,skills:card?.skills,layers:card?.layers,required:card?.required,managed:card?.managed,native:card?.native})):[],
       templates:config.templates?store.list(p.id,"blueprint").slice(0,8).map(ref=>{
         const saved=project(p.id,ref.revision);
         return {...ref,roles:saved.roles.map(r=>[r.layer,r.name,r.driver]),links:saved.edges.length};
-      }):[],
+      }).concat(host.definitions.all("template").slice(0,16).map(v=>({id:v.id,version:v.version,name:v.name,fit:v.fit,avoid:v.avoid,
+        slots:v.slots.map(s=>[s.key,s.ref || s.name,s.after]),adaptable:v.adaptable}))):[],
       preferences:{preferred:policy.preferred,waitFirst:policy.waitFirst,alternatives:policy.alternatives,
         successors:policy.successors,subscriptionFirst:true},
       permissions:{allowApi:q.allowApi===true,restricted:q.restricted===true,tools:config.tools,toolBudget:p.toolBudget,
@@ -152,6 +155,7 @@ function createPlanner(host) {
     return [request.config.digestTool?identity.replace("No tools,", "Only text_digest may be called. No"):identity,"Use this JSON schema: "+JSON.stringify(schema),
       "Analyze the goal and design the smallest sufficient organization in one response. Simple tasks can use one role. Use L1, L2, L3 only as needed. No fixed staffing or workflow. Prefer authorized reusable expertise and subscriptions. Unknown capacity or price is not proof of availability.",
       "Return the full graph. Preserve base IDs and locked fields; new IDs short ASCII. Pick binding IDs from the inventory; avoid unavailable or exhausted pools. Use approved tools only. owner is empty unless a higher-level API role creates a managed child. after is a list of dependency IDs, links are communicates or delegates. Parallelize independent work within base concurrency.",
+      "When useful, use a template as a starting point. Adapt the task DAG to the goal, cite its name in rationale, and reuse the appropriate authorized libraryId for each task. Never invent a model or tool grant.",
       "One task per role. For an existing role without a prior task and locked duties, use its existing responsibility as work. Inputs, outputs and deliverables are short labels. Every deliverable must appear verbatim in outputs. libraryId is empty or the exact authorized definition id. Explain each assignment/change in reason. Budget calls per role: external 1, API 1-4 within shared limit. Independent audit requires a separate read-only reviewer with reviewOf IDs in after. Give concrete checks, communication protocol and bounded failure policy. Discussion rounds 0-3, rework limit 0-2. 1-4 criteria.",
       "If locked constraints make the goal impossible, report analysis.conflicts and alternatives instead of relaxing constraints. Otherwise both arrays empty. Respond concisely in goal language.",
       JSON.stringify({...info,bindings:bindings.map(({pin,...b})=>b)})].join("\n");

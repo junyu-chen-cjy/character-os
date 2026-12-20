@@ -8,12 +8,14 @@ const dir=fs.mkdtempSync(path.join(app.getPath("temp"),"character-planner-"));
 app.setPath("userData",dir);
 app.setPath("sessionData",dir);
 const subscription=process.argv.includes("--subscription");
+const library=process.argv.includes("--library");
 const evolution=process.argv.includes("--evolution");
 let calls=0,reviewTarget;
 const profile={profileId:"isolated",provider:"fixture",name:"Fixture",model:"controlled",hasKey:true,
   identity:"controlled",effort:"low",supportedEfforts:["low"],capabilities:{tools:true}};
 const catalog=()=>({listProfiles:()=>[profile],defaultSelection:profile,resolveRoleBinding:()=>profile,
   capabilitiesFor:()=>profile.capabilities,model:async()=>{
+    if (library) return {content:"checked "+(++calls),usage:{total:50}};
     if (evolution) {
       calls++;
       return {content:calls===1?JSON.stringify({evolution:{reason:"Missing review",benefit:"Verify correctness",
@@ -50,6 +52,40 @@ async function main() {
   await until('el("[data-action=new]")!==null');
   await js('click("[data-action=new]");setField("name","Isolated");setField("mode","manual");submit()');
   await until('!!el("#toolbar [data-action=planner]")');
+  if (library) {
+    await js(`window.snap=()=>architecture.command("snapshot",{id:localStorage.getItem("as-project")}).then(x=>x.value);
+      click('[data-action=page][data-arg="nav.library"]')`);
+    await until('document.querySelectorAll("[data-lib]").length===18');
+    await js('click("[data-action=libCopy]")');
+    await until('!!el("#binding")');
+    await js('setField("name","Team lead");submit()');
+    await until('document.querySelectorAll("[data-lib]").length===19');
+    await js(`click('[data-lib^="libUser"] [data-action=libUse]')`);
+    await until('!!el("dialog[open] [name=profile]")');
+    await js("submit()");
+    await until('!!el("dialog[open] pre") && !el("[name=profile]")');
+    await js("submit()");
+    await until('!el("dialog").open && document.querySelectorAll(".node").length===1');
+    await js(`click('[data-action=page][data-arg="nav.lab"]')`);
+    await until('document.querySelectorAll("[data-lib]").length===6');
+    await js(`click('[data-action=libCopy][data-arg*="preset-factory"]')`);
+    await until('!!el("dialog[open] #libSlot")');
+    await js('setField("name","My factory");submit()');
+    await until('document.querySelectorAll("[data-lib]").length===7');
+    await js(`click('[data-lib^="libUser"] [data-action=libUse]')`);
+    await until('!!el("dialog[open] [name=goal]")');
+    await js('setField("goal","Test delivery");submit()');
+    await until('!!el("dialog[open] pre") && !el("[name=goal]")');
+    await js("submit()");
+    await until('!el("dialog").open && document.querySelectorAll(".node").length===6');
+    assert.equal(calls,0);
+    await js('click("[data-action=libRun]");submit()');
+    await until('snap().then(s=>s.run?.state==="completed")');
+    assert.equal(calls,6);
+    console.log("Studio library: 18 + custom, manual pull, 6 + custom, controlled Hybrid receipt",
+      await js("snap().then(s=>s.hybrid.receipt.tasks.length)"));
+    return;
+  }
   if (evolution) {
     reviewTarget=await js(`(async()=>{
       const id=localStorage.getItem("as-project");

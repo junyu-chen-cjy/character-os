@@ -14,6 +14,7 @@ const { createResourceScheduler } = require("./resource-scheduler");
 
 const hybrid = require("./hybrid-organization");
 const evolution = require("./evolution");
+const production = require("./production-library");
 const protocol = require("./handoff");
 const sources = require("./source-workspace");
 const edits = require("./workspace-edit");
@@ -152,14 +153,16 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
   const writer = edits.createWriter({store,check:takeover.check,checkpoint:scheduling.writeCheckpoint});
   const nativeReview = require("./native-review").createNativeReview({runtime,store,check,adapter:adapters?.codex});
   const governor=hybrid.createGovernor({store,project,scheduler,runtime,nativeReview,approvals,decisionContext:scheduling.decisionContext});
-  const planner = require("./architecture-planner").createPlanner({store,project,projects,capabilities,library,profiles,compile,normalize,
+  const shelf=production.makeLibrary({space,store,normalize,compile,scheduler,profiles,catalog,model,toolRegistry:require("./agent-spec").toolRegistry(bound.tools,bound.toolDefinitions)});
+  const planner = require("./architecture-planner").createPlanner({store,project,projects,capabilities,library:()=>shelf.all("role"),
+    definitions:shelf,profiles,compile,normalize,
     toolAccess,catalog,adapters,runtime,scheduler,model,toolRegistry:require("./agent-spec").toolRegistry(bound.tools,bound.toolDefinitions)});
   const evolver=evolution.createEvolution({runtime,scheduler,planner,store,context:governor.context,checkpoint:scheduling.evolutionCheckpoint});
   queueMicrotask(scheduler.tick);
 
   function normalize(input, id) {
     const driver = one(input.driver ?? "api", ["api","native","programmable"]);
-    return { id: key(id), name: safe(input.name.trim(), 90), layer: one(input.layer ?? "L2", ["L1","L2","L3"]),
+    return { ...(input.card?{card:production.card(input.card)}:{}),id: key(id), name: safe(input.name.trim(), 90), layer: one(input.layer ?? "L2", ["L1","L2","L3"]),
       driver, provider: driver === "api" ? "configured-api" : one(input.provider ?? "codex", ["codex","antigravity"]),
       ...(driver==="programmable" && input.sourceWrite===true ? {sourceWrite:true} : {}),
       ...(driver==="programmable" && input.proposePatch===true ? {proposePatch:true} : {}),
@@ -201,7 +204,8 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       driver, toolBindings: tools, permissionPolicy: { grants, readOnly: source ? false : role.readOnly },
       delegationPolicy: { allowNativeSubagents: role.driver === "api" ? false : null },
       communicationPolicy: { send: ["result","task-request","information-request","task-response"], receive: ["result","task-request","information-request","task-response"] },
-      systemInstructions: guidance.map(s => s.content).join("\n") });
+      ...production.roleSpec(role),
+      systemInstructions: [role.card && production.instructions(role.card),...guidance.map(s => s.content)].filter(Boolean).join("\n") });
     const issues = driverIssues(spec);
     if (issues.length) fail(issues[0]);
     return spec;
@@ -230,7 +234,27 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     next.version++;
     next.fingerprints = bound.fingerprints;
     const action = change.action;
+    if (action==="reserves") return shelf.reserves(p,change.bindings);
+    if (action==="instantiate") return shelf.instantiate(p,change);
+    if (action==="blueprint" || action==="project" && change.mode!=="template") {
+      if (next.production) {
+        if (Object.keys(next.production.reserves||{}).length) fail("CLEAR_STANDBYS");
+        delete next.production;delete next.design;delete next.blueprint;}
+    } else if (next.production && ["role","pull","remove","link"].includes(action)) {
+      if (action!=="role" || !change.value.id) fail("LOCKED_TEMPLATE");
+      const old=find(p.roles,change.value.id);
+      const r=normalize(change.value,old.id);
+      const scope=next.production.scope;
+      const reserves=next.production.reserves||{};
+      if (reserves[r.id] || Object.values(reserves).includes(r.id)) fail("CLEAR_STANDBYS");
+      const card=old.card && {...old.card,native:r.card?.native};
+      if (!scope.includes("layers") && r.layer!==old.layer ||
+          !scope.includes("duties") && (old.name!==r.name || old.responsibility!==r.responsibility ||
+          digest(card||null)!==digest(r.card||null))) fail("LOCKED_TEMPLATE");
+      if (next.design.jobs.find(j=>j.role===r.id)?.task?.reviewOf.length && (!r.readOnly || r.sourceWrite || r.proposePatch)) fail("AUDIT_PERMISSION");
+    }
     if (action==="evolution") {
+      if (Object.keys(p.production?.reserves||{}).length && change.value.mode!=="off") fail("CLEAR_STANDBYS");
       const current=scheduler.current(p.id);
       if (current?.scope.type==="hybrid" && ["running","reserved","unknown"].includes(current.state)) fail("RUN_BUSY");
       next.evolution=evolution.policy(p,change.value);
@@ -272,6 +296,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       if (link) return propose(p, { action: "link", from: byName(link[1]).id, to: byName(link[2]).id });
       fail("UNSUPPORTED_PROPOSAL");
     } else if (action === "project") {
+      if (change.defaultProfile!==undefined) next.defaultProfile=change.defaultProfile?one(change.defaultProfile,profiles().map(m=>m.profileId)):null;
       next.defaults = list(change.defaults);
       next.allowed = list(change.allowed);
       next.toolBudget = integer(change.toolBudget, 200);
@@ -279,9 +304,12 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       next.mode = one(change.mode, ["automatic","manual","template"]);
       if (next.defaults.some(id => !next.allowed.includes(id)) || next.allowed.some(id => !Object.hasOwn(bound.tools, id))) fail("TOOL_UNAVAILABLE");
     } else if (action === "role" || action === "pull") {
-      const source = action === "pull" ? store.lookup(space, "library", key(change.source)) ?? fail("UNKNOWN_ROLE") : change.value;
+      const source = action === "pull" ? shelf.lookup("role",change.source,change.revision) : change.value;
       const id = action === "pull" ? change.target : source.id;
-      const role = normalize(source, id || randomUUID());
+      const value=action==="pull" && source.card?shelf.select(p,source,change.profile):
+        action==="role" && p.defaultProfile && (source.driver??"api")==="api" && !source.profileId?
+          shelf.select(p,source,p.defaultProfile):source;
+      const role = normalize(value, id || randomUUID());
       if (action === "pull") {
         next.sources ??= {};
         next.sources[role.id] = { id: source.id, version: source.version };
@@ -319,8 +347,9 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
 
   function preview(p, change) {
     const next = propose(p, change);
-    const fields = ["mode","goal","blueprint","design","defaults","allowed","share","toolBudget","edges","roles"];
-    if (change.action === "resources") fields.push("resources");
+    const fields = ["mode","goal","blueprint","defaultProfile","production","design","defaults","allowed","share","toolBudget","edges","roles"];
+    if (["resources","instantiate","reserves"].includes(change.action)) fields.push("resources");
+    if (change.action==="instantiate") fields.push("evolution");
     if (change.action === "evolution") fields.push("evolution");
     const diff = fields.filter(f => digest(p[f] ?? null) !== digest(next[f] ?? null)).map(field => ({ field, before: p[field], after: next[field] }));
     const sources = Object.entries(next.sources ?? {}).map(([id, ref]) => [p.roles.some(r => r.id === id) ? id : "new",ref]);
@@ -368,6 +397,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       hybrid: active ? hybrid.view(live) : null,
       handoffs: active ? store.get(active).hybrid?.transfers || store.get(active).handoffs || [] : [],
       execution: active ? durable.summary(store.get(active),busy.has(active)) : null,
+      presets:require("./production-presets").roles,templates:shelf.all("template"),readiness:p?shelf.readiness(p):[],
       history, run, revision: rev ? visibleProject(evolution.projectView(live,project(p.id, Number(rev)))) : null, error: errors.get(active),
       waiting: pending.get(active)?.target, busy: busy.has(active) };
   }
@@ -441,6 +471,22 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       runtime.control(latest.id, "cancel"); // reconcile records the actual timeout first
     }
     if (p.mode==="automatic" && !p.design) fail("PROPOSAL_REQUIRED");
+    if (p.production && input.type==="hybrid") {
+      if (input.jobs || input.goal || input.criteria) fail("LOCKED_TEMPLATE");
+      const jobs=p.design.jobs.map(j=>{
+        const role=find(p.roles,j.role);
+        return {...j,file:input.files?.[j.role] || (role.driver!=="api" && role.files.length===1?role.files[0]:null)};
+      });
+      for (const [role,source] of Object.entries(p.production.reserves||{})) {
+        if (p.resources.successors.includes(role)) jobs.push({role,standby:true,after:[],file:input.files?.[source]||null});
+      }
+      input={type:"hybrid",jobs,confirm:true,restricted:input.restricted,requireVendorBlock:input.requireVendorBlock};
+    }
+    if (p.roles.some(r=>r.card)) {
+      const used=input.type==="hybrid"?(input.jobs || p.design?.jobs || []).map(j=>j.role):input.ensemble?p.roles.map(r=>r.id):[input.role];
+      const bad=shelf.readiness(p).find(x=>used.includes(x.id) && x.issue && (input.type!=="integrity" || x.missing.length));
+      if (bad) fail(bad.issue);
+    }
     // Automatic is design provenance. Execution always uses a pinned Architecture Spec.
     if (p.design && input.type==="hybrid") input={goal:p.goal,criteria:p.design.criteria,jobs:p.design.jobs,
       panel:!!p.design.analysis?.discussionRounds,...input};
@@ -490,7 +536,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       const tpl=service.save("template",{id:randomUUID(),bindings,edges:input.edges});
       const id=runtime.create({projectId:scope(p),caseId:p.id+":"+p.version,model:local,mode:"hybrid",
         permissions:[...new Set(input.specs.flatMap(s=>s.permissionPolicy.grants))],
-        limits:{...limits,calls:48,cost:900000,concurrency:decision.concurrency,
+        limits:{...limits,calls:48,cost:900000,concurrency:Math.min(decision.concurrency,p.production?.concurrency??3),
           ...(input.delivery ? {durationMs:900000,callMs:120000} : {})},
         policy:{allowNativeSubagents:!input.requireVendorBlock},
         plan:{id:tpl.id,version:1,mode:p.mode==="automatic"?"template":p.mode},recipe:hybrid.name,input,
@@ -712,9 +758,11 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
 
   async function command(op, q = {}) {
     if (op === "snapshot") return snapshot(q.id, q.runId);
+    if (op.startsWith("library-") && op!=="library-capture") return shelf.command(op,q);
     if (op === "create") return create(q.name, q.root, q.mode, q.goal);
     const p = project(q.id);
     if (p.version !== q.version) fail("VERSION_CONFLICT");
+    if (op==="library-capture") return shelf.command(op,q,p);
     if (op==="planner-options") return planner.command(p,op,q);
     if (op.startsWith("planner-")) return visiblePlanner(await planner.command(p,op,q));
     if (op === "preview" || op === "apply") {

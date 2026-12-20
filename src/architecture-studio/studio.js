@@ -141,7 +141,7 @@
     const queue = ["waiting","paused"].includes(job?.state) ?
       row(b("schedule", t(job.state === "paused" ? "resume" : "pause"), job.state === "paused" ? "resume" : "pause"),
         b("schedule", t("cancel"), "cancel")) : "";
-    modal(t("resources"), display.jobs.flat().map(note).join("") + queue +
+    modal(t("resources"), (p.production?b("libReserve",t("libReserve")):"")+display.jobs.flat().map(note).join("") + queue +
       note(display.slots) + display.pools.map(note).join("") +
       info.unconfirmed.map(({pool}) => b("recharge",t("recharge")+" · "+
         info.resources.filter(r => r.pool === pool).map(label).join(", "),pool)).join("") +
@@ -163,32 +163,39 @@
   }
   const planner=createPlannerPanel({sheet,t,b,esc,field,select,check,note,row,details,modal,call,refresh,
     showProject:id=>action("project",id),current:()=>data});
+  const shelf=createLibraryPanel({sheet,t,b,esc,field,select,check,note,row,details,modal,call,refresh,preview,
+    current:()=>data,roleEditor,showRun:async()=>{
+      sheet.close();
+      Object.assign(state,{tab:"live",runId:null,dock:"dock.comms",open:true});
+      await refresh();
+    }});
   function projectSettings() {
     modal(t("project"), note(p.root || t("local")) +
       select("mode","project",["manual","template","automatic"].map(k => [k,t("mode."+k)]),p.mode) +
-      b("planner",t("planner"))+note(t("auto")) + row(controls("allowed",p.allowed), controls("defaults",p.defaults)) +
+      shelf.profile("defaultProfile",p.defaultProfile,false)+b("planner",t("planner"))+note(t("auto")) + row(controls("allowed",p.allowed), controls("defaults",p.defaults)) +
       field("budget","budget",p.toolBudget,'type="number" min="0" max="200" required') +
       check("share",t("share"),p.share) + note(p.id),
-      f => preview({action:"project",mode:f.get("mode"),allowed:f.getAll("allowed"),defaults:f.getAll("defaults"),
+      f => preview({action:"project",defaultProfile:f.get("defaultProfile"),mode:f.get("mode"),allowed:f.getAll("allowed"),defaults:f.getAll("defaults"),
         toolBudget:Number(f.get("budget")),share:f.has("share")}),"preview");
   }
-  function roleEditor(r = {}) {
+  function roleEditor(r = {},save=null) {
     modal(t("role"), field("name","name",r.name,"required maxlength=90") +
       field("responsibility","responsibility",r.responsibility,"maxlength=300") +
       select("layer","layer",[1,2,3].map(i => ["L"+i,"L"+i+" · "+t("layer."+i)]),r.layer || "L2") +
       select("driver","driver",["api","programmable","native"].map(d => [d,t("driver."+d)]),r.driver) +
       '<div id="binding"></div><details open><summary>'+t("advanced")+'</summary><div id="policy"></div>'+
-      `<label>${t("files")}<textarea rows="2" name="files">${esc(r.files?.join("\n"))}</textarea></label></details>`,
+      (save?"":`<label>${t("files")}<textarea rows="2" name="files">${esc(r.files?.join("\n"))}</textarea></label>`)+"</details>"+(r.card?shelf.cardFields(r.card):""),
       f => {
         const driver = f.get("driver"), provider = f.get("provider"), profileId = f.get("profile") || null;
         const profile = data.profiles.find(item => item.profileId === profileId);
-        return preview({ action:"role",value:{ id:r.id, name:f.get("name"), responsibility:f.get("responsibility"),
+        const value={...(r.card?{card:shelf.readCard(f)}:{}),id:r.id, name:f.get("name"), responsibility:f.get("responsibility"),
           layer:f.get("layer"),driver,provider,profileId,model:profile?.model || f.get("model"), effort:f.get("effort"),
           sourceWrite:f.has("sourceWrite"),proposePatch:f.has("proposePatch"),inherit:f.has("inherit"), readOnly:driver==="api" ? f.has("strict") : provider==="codex" && !!f.get("model"),
           allow:f.getAll("allow"), deny:f.getAll("deny"), skills:f.has("skill") ? ["integrity_review"] : [],
           groups:f.has("group") ? ["integrity"] : [],toolBudget:Number(f.get("budget") || 0),
-          files:f.get("files").trim().split(/\r?\n/).filter(Boolean) } });
-      }, "preview");
+          files:(f.get("files")||"").trim().split(/\r?\n/).filter(Boolean)};
+        return save?save(value):preview({action:"role",value});
+      },save?"save":"preview");
     const form = sheet.querySelector("form").elements;
     function bindings() {
       const kind = form.driver.value, api = kind==="api";
@@ -200,11 +207,11 @@
         check("inherit",t("inherit"),r.inherit ?? true)+check("strict",t("strict"),r.readOnly ?? true)+check("group",t("group"),r.groups?.length)+check("skill",t("skill"),r.skills?.length)+
         field("budget","budget",r.toolBudget ?? 6,'type="number" min="0" max="100" required')+note(t("noNetwork"))
         : note(t("advisory"))+note(t("constraints"))+(kind==="programmable" ?
-          check("sourceWrite",t("sourceWrite"),r.sourceWrite)+check("proposePatch",t("proposePatch"),r.proposePatch)+field("budget","budget",r.toolBudget ?? 1,'type="number" min="0" max="100" required'):"");
+          (save?"":check("sourceWrite",t("sourceWrite"),r.sourceWrite)+check("proposePatch",t("proposePatch"),r.proposePatch))+field("budget","budget",r.toolBudget ?? 1,'type="number" min="0" max="100" required'):"");
       if (!api) return;
       const effort = () => {
         const item = data.profiles.find(m => m.profileId === form.profile.value);
-        $("effort").innerHTML = item?.supportedEfforts.length ? select("effort","effort",
+        $("effort").innerHTML = item?.supportedEfforts?.length ? select("effort","effort",
           [["",t("default")+" · "+(item.defaultEffort || "—")],...item.supportedEfforts.map(v => [v,v])],item.profileId===r.profileId ? r.effort : "") : "";
       };
       form.profile.onchange = effort;
@@ -214,6 +221,7 @@
     bindings();
   }
   function organizationDialog() {
+    if (p.production) return shelf.runDialog();
     const design=p.design;
     let body=note(t("hybridHelp"))+field("goal","task",p.goal,"required maxlength=600")+
       (design?.criteria || [""]).map(v=>field("criterion","criteriaH",v,"required maxlength=240")).join("")+
@@ -376,14 +384,13 @@
         '<div class="live-box">'+row(b("tutorial",t("tutorial"),"","btn","play"),b("help",t("help")))+note(t("constraints"))+'</div>';
     } else if (state.view==="tb.templates") {
       sub=t("hMode");
-      body=p?templates(true):note(t("new"));
+      body=shelf.listing("template")+(p?templates(true,true):note(t("new")));
     } else if (state.view==="tb.experiments" || state.view==="nav.runs") {
       sub=state.view==="tb.experiments"?t("labNote"):t("history");
       body=data.history.map(x=>b("record",date(x.at)+" · "+statusText(x.state)+" · "+x.id,x.id,"nav","history")).join("");
     } else if (state.view==="nav.library") {
       sub = t("hRole");
-      body = data.library.map(r => `<div class="tr"><b>${esc(r.name)}</b><span>${r.layer} · ${esc(r.driver)}</span><span>v${r.version}</span>
-        ${p?b("pull",t("add")+" · "+p.name,r.id):""}</div>`).join("");
+      body=shelf.listing("role");
     } else if (state.view==="tb.models") {
       sub = t("hDriver");
       body = data.profiles.map(m => `<div class="tr"><b>${esc(m.name)}</b><span>${esc(m.model)}</span><span>${esc(m.supportedEfforts.join(" · "))}</span>
@@ -433,7 +440,7 @@
       if(msg.status==="consumed") continue;
       for (const edge of edges) if (edge.kind==="comm" && edge.a===roleFor(msg.sender) && msg.recipients.some(r=>!r.consumed && roleFor(r.id)===edge.b)) active.add(edge.id);
     }
-    return {nodes,edges,active,esc,nodeInner,library:data.library};
+    return {nodes,edges,active,esc,nodeInner,library:shelf.roles()};
   }
 
   function nodeInner(n) {
@@ -456,7 +463,7 @@
     const evo=isLive()?(data.evolution?b("evShow",t("ev")+" v"+(historic()?.version || data.evolution.version)+
       (data.evolution.requests.some(x=>x.state==="pending")?" •":""),"","btn sm ghost"):""):b("evPolicy",t("evPolicy"),"","btn sm ghost");
     const ctx=`<span class="truncate">${esc(state.linking?t("target"):readOnly()?t("history"):isLive()?statusText(run?.state)||t("noRun"):p.mode==="automatic" && !p.design?t("auto"):CO.t("tb.rolesCount",{n:p.roles.length}))}</span>
-      ${help("hMode")}<span class="end">${evo}${state.runId?"":b("resources",t(queue),"","btn sm ghost","cpu")}${help("hResume")}</span>`;
+      ${help("hMode")}<span class="end">${edit && p.production?b("libRun",t("hybrid"),"","btn sm","play",data.busy?"disabled":""):""}${evo}${state.runId?"":b("resources",t(queue),"","btn sm ghost","cpu")}${help("hResume")}</span>`;
     const BAND={1:[-52,134],2:[134,320],3:[320,544]};
     const lanes=[1,2,3].map(i=>`<div class="lane-label" data-l="${i}" title="${esc(t("layer."+i+".hint"))}"><b><i>L${i}</i>${esc(t("layer."+i))}</b></div>`).join("");
     const tools=segment("layout",["layers","free"],state.layout)+(edit?'<span class="vsep"></span>'+
@@ -519,7 +526,7 @@
     if ($("flyQ")) {
       $("flyQ").oninput=()=>{
         const q=$("flyQ").value.toLowerCase();
-        $("flyList").innerHTML=data.library.filter(r=>r.name.toLowerCase().includes(q)).map(r=>
+        $("flyList").innerHTML=shelf.roles().filter(r=>r.name.toLowerCase().includes(q)).map(r=>
           `<button class="li" draggable="true" data-action="pull" data-arg="${esc(r.id)}">${av(r.name,"sm")}<span class="grow truncate">${esc(r.name)}</span>${r.layer}${I("plus",12)}</button>`).join("")||note(t("empty"));
       };
       $("flyQ").oninput();
@@ -530,8 +537,8 @@
   function panel(title, body) {
     return `<div class="insp-head"><div class="insp-title"><h3 class="grow truncate">${esc(title)}</h3>${icon("insp",t("close"),"x")}</div></div><div class="ibody inside" id="ibody">${body}</div>`;
   }
-  function templates(page) {
-    const body=note(t("hMode"))+(!data.blueprints.length?note(t("noTemplate")):"")+(p.roles.length?b("blueprint",t("templates")):"")+
+  function templates(page,classicOnly=false) {
+    const body=(classicOnly?"":shelf.quick())+note(t("hMode"))+(p.roles.length?b("blueprint",t("templates")):"")+
       data.blueprints.map(x=>`<div class="live-box">${esc(x.name)} · v${x.revision}${b("load",t("useTemplate"),x.id)}</div>`).join("");
     return page?body:panel(t("template"),body);
   }
@@ -547,7 +554,7 @@
     const task=actor && run.tasks.find(x=>x.recipient===actor.id);
     const effective=actor?actor.binding.tools.effective:data.effective[r.id];
     const active = run && ["queued","running","paused"].includes(run.state);
-    const def=data.library.find(x=>x.id===(rev.sources?.[r.id]?.id || r.id));
+    const def=shelf.roles().find(x=>x.id===(rev.sources?.[r.id]?.id || r.id));
     let actions="";
     if (edit) {
       const ready = (p.mode!=="automatic" || p.design) && !active && !["waiting","paused","unknown","reserved","running"].includes(data.scheduling?.jobs[0]?.state);
@@ -558,7 +565,7 @@
           b("start",program?(r.driver==="programmable" && r.provider==="codex"?"Codex":t("verifyH")):api?"API":t("unavailable"),api?"api":r.driver==="programmable" && r.provider==="codex"?"guidance":"review","btn primary","play",
             ready && (program || (api && data.profiles.length)) ? "" : "disabled"))+
         note(p.mode==="automatic" && !p.design?t("auto"):api?t("hTools"):!program?t("externalPlan"):t("constraints"));
-      if (p.roles.length>=2) actions+=row(b("start",t("hybrid"),"hybrid","btn","branch",ready?"":"disabled"));
+      if (p.roles.length>=2 || p.production) actions+=row(b("start",t("hybrid"),"hybrid","btn","branch",ready?"":"disabled"));
       if (program && r.sourceWrite) {
         const configured=p.resources?.takeover && p.resources.takeover!=="off" && p.resources.successors.some(id=>id!==r.id);
         actions+=row(b("start",t("source"),"source","btn","play",ready && configured?"":"disabled"),
@@ -628,8 +635,8 @@
       <div class="seg xs">${["L1","L2","L3"].map(id=>choice("layer",id,id)).join("")}</div></div>
       <div class="frow col"><span class="lbl">${t("driver")} <span class="faint">${t("insp.driverOrth")}</span></span>
       <div class="seg full xs">${["native","programmable","api"].map(id=>choice("driver",id,t("driver."+id),{native:"terminal",programmable:"code",api:"plug"}[id])).join("")}</div></div>`);
-    const library=edit?section("insp.libDef",(def?`<div class="inherit">${I("book",15)}${esc(def.name)} · v${def.version}</div>`:"")+
-      row(def?b("update",t("insp.pullDef"),def.id,"btn sm"):"",b("publish",t("publish"),"","btn sm"))):"";
+    const library=edit?section("insp.libDef",(def?`<div class="inherit">${I("book",15)}${esc(def.name)} · v${rev.sources?.[r.id]?.version ?? def.version}</div>`:"")+
+      row(def && !p.production?b("update",t("insp.pullDef"),def.id,"btn sm"):"",b("publish",t("publish"),"","btn sm"))):"";
 
     let body;
     switch(state.pane) {
@@ -637,7 +644,7 @@
       case "policy":body=(edit?b("edit",t("edit")):"")+info+note(t("hTools"))+details(t("config"),{tools:r.tools,files:r.files,readOnly:r.readOnly,resources:rev.resources});break;
       case "comms":body=note(t("hGraph"))+links+(actor?run.messages.filter(m=>m.sender===actor.id||m.recipients.some(z=>z.id===actor.id)).map(m=>details(m.type,m)).join(""):"");break;
       case "live":body=actor?actions:(run?b("tab",t("live"),"live"):note(t("noRun")));break;
-      default:body=mission+placement+library+section("insp.isoState",info+actions)+details(t("config"),r)+intro+
+      default:body=mission+placement+(edit && r.card?shelf.status(r.id):"")+library+section("insp.isoState",info+actions)+details(t("config"),r)+intro+
         (edit?b("remove",t("remove"),"","btn sm ghost"):"");
     }
     return `<div class="insp-head"><div class="insp-title">${av(r.name)}<div class="grow truncate"><h3 class="truncate" title="${esc(r.name)}">${esc(r.name)}</h3>
@@ -744,6 +751,7 @@
       '<div id="eventDetail">'+details(date(e.at)+" · "+e.type,e).replace("<details>","<details open>")+"</div>"+events.map(x=>details(date(x.at)+" · "+x.type,x)).join("");
   }
   async function action(name,arg,point) {
+    if (name.startsWith("lib")) return shelf.action(name,arg);
     const r=chosen();
     switch(name) {
       case "close": return sheet.close();

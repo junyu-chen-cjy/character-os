@@ -141,6 +141,12 @@ function createArchitectureWindow({
       }
       if (op === "tutorial") { launch(true, args.lang); return {}; }
       if (op === "chat") { openChat(); return {}; }
+      if (op === "library-file-save") {
+        const doc=await get().command("library-export",args);
+        const dest=await dialog.showSaveDialog({defaultPath:"character-"+doc.kind+".json",filters:[{name:"JSON",extensions:["json"]}]});
+        if (!dest.canceled) await require("node:fs").promises.writeFile(dest.filePath,JSON.stringify(doc,null,2),{flag:"wx",mode:0o600});
+        return {value:!dest.canceled};
+      }
       if (op === "create") {
         let root = null;
         if (args.choose) {

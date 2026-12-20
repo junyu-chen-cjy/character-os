@@ -45,7 +45,7 @@ window.createPlannerPanel=function({sheet,t,b,esc,field,select,check,note,row,de
         row(number("tokens","planTokens",32000,512,1000000),number("cost","planCost",32000,512,1000000))+
         select("failure","onFailure",[["stop",t("stopPlan")],["format",t("retryPlan")],["repair",t("repairPlan")]],c.failure)+
         check("wait",t("waitPlan"),false)+note(t("budgetNote"))) +
-      fold("editScope",note(t("scopeNote"))+scopes.map(k=>check("scope",t("allow_"+k),blank && k!=="tools",k)).join("")+
+      fold("editScope",note(t("scopeNote"))+scopes.filter(k=>!p.production || p.production.scope.includes(k)).map(k=>check("scope",t("allow_"+k),blank && k!=="tools",k)).join("")+
         (p.roles.length?note(t("lockPlan"))+p.roles.map(r=>check("locked",r.name,false,r.id)).join(""):"")+
         (data.plannerTools || []).map(x=>check("tools",t("allow_tools")+" · "+x.id,false,x.id)).join("")+
         check("varyEffort",t("varyPlan"),false)+check("templates",t("templatesPlan"),false)+
@@ -140,7 +140,7 @@ window.createPlannerPanel=function({sheet,t,b,esc,field,select,check,note,row,de
     else if (d?.state==="waiting") body+=note(d.reason)+row(b("planner",t("state")),b("planCancelWait",t("cancel")));
     else if (busy) body+=note(t("noRetry"))+b("planner",t("state"));
     else body+=row(b("planConfig",t("mode.automatic"),"automatic","btn primary"),b("planTemplates",t("mode.template")),b("planManual",t("mode.manual")))+
-      (p.mode==="template" && p.blueprint?b("planConfig",t("adaptPlan"),"template"):"")+
+      (p.mode==="template" && p.blueprint && (!p.production || p.production.scope.length)?b("planConfig",t("adaptPlan"),"template"):"")+
       (p.mode==="manual"?b("planConfig",t("assistPlan"),"manual"):"")+b("settings",t("config"));
     modal(t("planner"),body,pending?async()=>{
       await call("planner-accept",{requestId:d.id,revision:d.revision,confirm:true});

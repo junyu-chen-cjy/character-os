@@ -50,7 +50,7 @@ function describe(p, tools) {
     criteria:p.design?.criteria || [], supervision:p.design?.supervision || ""
   };
 }
-function validate(p,request,result,{normalize,compile,toolAccess,scheduler,toolRegistry,model,store}) {
+function validate(p,request,result,{normalize,compile,toolAccess,scheduler,toolRegistry,model,store,definitions}) {
   const adaptive=request.schemaVersion===2;
   exact(result,adaptive?schema:legacy);
   if (adaptive) {
@@ -62,8 +62,8 @@ function validate(p,request,result,{normalize,compile,toolAccess,scheduler,toolR
     }
   }
   const {base,config,bindings}=request;
-  const editable = category=>config.scope.includes(category);
-  const locked = id=>config.locked.includes(id);
+  const editable = category=>config.scope.includes(category) && (!p.production || p.production.scope.includes(category));
+  const locked = id=>config.locked.includes(id) || p.production && p.design.locks.includes(id);
   const requireChange=(category,id)=>{
     if (!editable(category) || locked(id)) fail("LOCKED_"+category.toUpperCase());
   };
@@ -116,7 +116,11 @@ function validate(p,request,result,{normalize,compile,toolAccess,scheduler,toolR
     const changeTools=!old || !equal(old.tools,tools);
     if (changeTools && tools.some(t=>!config.tools.includes(t))) fail("PERMISSION_SCOPE");
     if (changeTools && existing && (existing.groups.length || existing.skills.length)) fail("PERMISSION_SCOPE");
-    const role=normalize({...existing, ...(binding===id && existing ? {} : target.driver),
+    const ref=adaptive && Array.isArray(result.tasks) && result.tasks.find(t=>t?.role===id)?.libraryId;
+    const permitted=ref && request.library.find(x=>x.id===ref);
+    const source=permitted && definitions?.lookup("role",ref,permitted.version);
+    if (source?.card && source.card.required.some(k=>!tools.includes(k))) fail("TOOL_REQUIRED");
+    const role=normalize({...(!existing && source?.card?{card:source.card}:{}),...existing, ...(binding===id && existing ? {} : target.driver),
       ...(!existing?{inherit:false,readOnly:target.driver.provider!=="antigravity",toolBudget:Math.min(p.toolBudget,6)}:{}),
       ...(changeTools?{inherit:false,allow:tools}:{}),
       name:text(item.name,90),responsibility:item.responsibility==="" && old? "":text(item.responsibility,300),

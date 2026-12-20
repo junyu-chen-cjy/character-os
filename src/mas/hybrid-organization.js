@@ -31,7 +31,7 @@ function portable(t) {
 }
 
 async function plan(p,q,compile,resources,writePolicies=[]) {
-  if (p.mode==="automatic" || !Array.isArray(q.jobs) || q.jobs.length<2 || q.jobs.length>12) fail("INVALID_ORGANIZATION");
+  if (p.mode==="automatic" || !Array.isArray(q.jobs) || q.jobs.length<(p.production?1:2) || q.jobs.length>12) fail("INVALID_ORGANIZATION");
   const jobs=[],specs=new Map(),policy=policyOf(p);
   const sourceInputs=q.jobs.filter(j=>j.kind==="source" || j.source===true);
   const sourceRoleIds=sourceInputs.map(j=>key(j.role));
@@ -109,7 +109,7 @@ async function plan(p,q,compile,resources,writePolicies=[]) {
       provider:isTool ? "character" : resource.provider,pool:isTool ? "local-tool" : resource.pool});
   }
   const executing=jobs.filter(j=>!j.standby);
-  if (executing.length<2) fail("INVALID_ORGANIZATION");
+  if (executing.length<(p.production?1:2)) fail("INVALID_ORGANIZATION");
   for (const j of executing) {
     if (j.audit) {
       const target=jobs.find(x=>x.id===j.audit.reworkTarget && x.isSource && !x.standby);
@@ -132,9 +132,15 @@ function compileTopology(p,jobs,specs) {
   const policy=policyOf(p);
   validateGraph(jobs.map(j=>({id:j.id,dependsOn:j.parent?[j.parent]:[]})));
   const edges=p.edges.filter(e=>specs.has(e.from) && specs.has(e.to));
+  for (const e of edges) {
+    if (e.type==="communicates" && (!specs.get(e.from).communicationPolicy.send.includes("result") ||
+      !specs.get(e.to).communicationPolicy.receive.includes("result"))) fail("COMMUNICATION_DENIED");
+  }
   const walk=(j,depth)=>{
     if (depth>4) fail("DEPTH_BUDGET");
     const children=jobs.filter(x=>x.parent===j.id);
+    const card=find(p.roles,j.id).card;
+    if (card && (children.length>card.managed || j.calls>card.calls)) fail("ROLE_BUDGET");
     if (children.length && (j.external || j.standby)) fail("MANAGED_DENIED");
     j.units=1+(j.continuation?1:0)+(j.audit?j.audit.maxRework*2:0);
     j.callAllocation=j.calls || j.units*4;
@@ -164,7 +170,7 @@ function compileTopology(p,jobs,specs) {
       const all=[...grants];
       specs.set(j.id,agentSpec({...s,permissionPolicy:{...s.permissionPolicy,grants:all},
         delegationPolicy:{...s.delegationPolicy,permissionCeiling:all,allowManagedSubagents:true,
-          maxDirect:children.length,maxConcurrent:policy.concurrency,maxDepth:4,allowRedelegation:true,
+          maxDirect:children.length,maxConcurrent:Math.min(policy.concurrency,card?.concurrency??3),maxDepth:4,allowRedelegation:true,
           roles:children.map(c=>c.id),drivers:[...new Set(children.map(c=>specs.get(c.id).driver.kind))],
           inheritTools:s.toolBindings}}));
     }
@@ -448,6 +454,7 @@ function createGovernor({store,project,scheduler,runtime,nativeReview,approvals,
     const route=(a,z)=>r.topology.communication.some(e=>e.from===a && e.to===z);
     const candidates=[];
     for (const id of policy.successors) {
+      if (p.production && p.production.reserves?.[id]!==b.role) continue;
       const j=r.hybrid.jobs.find(x=>x.id===id && x.standby);
       if (!j || choice && id!==choice || j.parent!==original.parent || j.file!==b.file ||
           Boolean(j.isSource)!==Boolean(t.edit?.source) ||
