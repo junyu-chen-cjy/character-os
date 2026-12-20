@@ -549,3 +549,42 @@ test("Live dependency cycle and duplicate request rejected, new route preserves 
   assert.equal(result.hybrid.branches.find(v=>v.role===a).owner,before.hybrid.branches[0].owner);
   assert.equal(f.calls.length,4);
 });
+
+test("Studio saves task, delegation and owner independently; precise human advice survives pause and restart",async t=>{
+  const f=await fixture(t,[{layer:"L1"},{layer:"L2"},{layer:"L3"}]);
+  const [a,b,c]=f.ids;
+  const route={action:"workflow",role:b,parent:a,after:[c],communicates:[a],delegates:[c],work:"Check evidence",criteria:"State result"};
+  await f.edit(route);
+  await assert.rejects(f.edit({...route,role:c,parent:null,after:[b],delegates:[]}),/DEPENDENCY_CYCLE/);
+  const before=(await f.call("snapshot")).project;
+  assert.deepEqual(before.design.delegations,[{type:"delegates",from:b,to:c}]);
+  assert.equal(before.edges[0].to,a);
+  const old=await f.call("project-revision",{revision:before.version-1});
+  assert.equal(old.revision.design,undefined);
+  const pool=(await f.call("snapshot")).readiness[0].pool;
+  const wake=emptyPool(f,pool);
+  await f.start([{}, {parent:a,after:[c]},{}]);
+  let s=await f.snap();
+  const task=s.run.tasks.find(t=>t.recipient===s.run.instances.find(x=>x.binding.key===b).id);
+  assert.equal(task.canAdvise,true);
+  const advice={requestId:randomUUID(),agentId:task.recipient,taskId:task.taskId,assignment:task.assignment.version,
+    liveVersion:1,count:0,confirm:true,message:"inspect marker 2821"};
+  await f.call("control",{action:"pause"});
+  await assert.rejects(f.call("advise",{...advice,agentId:s.run.instances[0].id}),/STALE_GUIDANCE/);
+  await assert.rejects(f.call("advise",{...advice,liveVersion:2}),/STALE_GUIDANCE/);
+  const seq=await f.call("advise",advice);
+  assert.equal(await f.call("advise",advice),seq);
+  await f.restart();
+  wake();await f.snap();
+  assert.equal(f.calls.length,0);
+  await f.call("control",{action:"resume"});
+  s=await f.snap();
+  assert.equal(s.run.state,"completed",s.error);
+  const event=s.run.events.find(e=>e.type==="human.guidance");
+  assert.equal(event.source,"human");
+  assert.equal(event.sequence,seq);
+  assert.equal(event.taskId,task.taskId);
+  assert.equal(f.calls.filter(c=>c.input.includes(advice.message)).length,1);
+  assert.ok(f.calls.find(c=>c.id===task.recipient).input.includes(advice.message));
+  await assert.rejects(f.call("advise",{...advice,requestId:randomUUID(),count:1}),/STALE_GUIDANCE/);
+});

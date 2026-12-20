@@ -222,7 +222,7 @@ function nativeReference(task) {
   return { providerId: n.client, identitySource: task.program?.identitySource, sessionId: n.sessionId, runId: n.turnId, nativeTaskId: n.taskId,
     parentRef: null, childRefs: n.children?.length ? n.children.map(c => c.sessionId) : null,
     internalTeam: n.children?.length ? "observed" : "unobservable", bindingId: n.bindingId, instanceId: task.agentId, taskId: task.id,
-    status: n.stage, completion: n.observed?.completion, source: n.transport, createdAt: n.observed?.startedAt ?? null, completedAt: n.observed?.endedAt ?? null,
+    status: n.stage, model:n.observed?.model, completion: n.observed?.completion, source: n.transport, createdAt: n.observed?.startedAt ?? null, completedAt: n.observed?.endedAt ?? null,
     capabilities: capabilities(n.programmable ? task.assignment.driver : { kind: "native", provider: n.client }).features };
 }
 
@@ -268,6 +268,7 @@ function projectHarnessTask(task, { content = false } = {}) {
       toolId: e.toolId,
       sideEffect: e.sideEffect,
       status: e.status,
+      ...(h.approvals?.[e.executionId]?{decision:h.approvals[e.executionId].approved}:{}),
       deduplicated: Boolean(e.deduplicated),
       reconciled: Boolean(e.reconciled),
       argsDigest: e.argsDigest,
@@ -605,6 +606,9 @@ function inspect(run, events, { content = false, after = 0 } = {}) {
   const decisions = events.filter(e => e.type === "organization.decision");
   const tasks = run.graph.tasks.map(t => ({
     taskId: t.id, name: t.name, state: t.state, kind: t.kind, failure: t.failure,
+    ...(content && t.advice?.length ? {advice:t.advice} : {}),
+    ...(t.priorBranch ? {prior:{agentId:t.priorBranch.agentId,dispatch:t.priorBranch.dispatch,
+      harness:projectHarnessTask(t.priorBranch,{content})}} : {}),
     program: t.program && { interface: t.program.interface, requestId: t.program.requestId, submittedAt: t.program.submittedAt,
       approval: t.program.approval, processId: t.program.pid, effective: t.program.effective, schema: t.program.schema,
       identitySource: t.program.identitySource, requestHash: t.program.requestHash, providerTerminal: t.program.providerTerminal,

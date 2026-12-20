@@ -41,7 +41,7 @@ function createPlanner(host) {
   }
   function toolsFor(p) {
     const allowed=new Set(toolAccess(p,{driver:"api",inherit:false,allow:p.allowed,readOnly:true}).tools);
-    return host.capabilities().filter(t=>p.allowed.includes(t.id) && t.execution==="harness").map(t=>({
+    return host.capabilities(p).filter(t=>p.allowed.includes(t.id) && t.execution==="harness").map(t=>({
       id:t.id,type:t.type,description:t.description,verification:t.verification,available:t.available,
       selectable:allowed.has(t.id) && t.sideEffect==="read-only" && !t.resources.fileParam && !t.resources.urlParam &&
         t.permissions.every(g=>g==="tool:"+t.id)

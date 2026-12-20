@@ -1347,6 +1347,15 @@ function createMasRuntime({
   });
   return {
     architecture: architectureSvc, acceptHandoff,
+    // Host-only. Keep the registry object shared by architecture and the harness.
+    installMcpTool(definition,fn) {
+      const [entry]=toolRegistry({[definition.id]:fn},[definition]);
+      const previous=registry.find(t=>t.id===entry.id);
+      if (entry.kind!=="mcp" || entry.sideEffect!=="approval-required" || !entry.implemented ||
+          previous && (previous.provider!==entry.provider || previous.kind!=="mcp")) fail("MCP_NOT_APPROVED");
+      if (previous) Object.assign(previous,entry); else registry.push(entry);
+      tools[entry.id]=fn;
+    },
     validateEvolution(r) {
       const {bindings,edges}=r.architecture;
       architecture.template({id:"live",bindings:bindings.map(({key,specId,version})=>({key,specId,version})),edges});

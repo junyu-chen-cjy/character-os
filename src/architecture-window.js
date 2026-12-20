@@ -41,6 +41,22 @@ function createArchitectureWindow({
   const index = path.join(__dirname, "architecture-studio", "index.html");
   const indexUrl = pathToFileURL(index).href;
   const get = () => control ??= createStudioControl({ filename: path.join(app.getPath("userData"), "mas", "studio.sqlite"), catalog, scheduling,
+    mcpHost:{
+      async select() {
+        const choice=await dialog.showOpenDialog({title:"MCP · stdio",properties:["openFile"]});
+        if (choice.canceled || !choice.filePaths.length) return null;
+        return require("node:fs").realpathSync(choice.filePaths[0]);
+      },
+      async authorize({executable,cwd}) {
+        const zh=resolvedEnv().lang?.toLowerCase().startsWith("zh");
+        const answer=await dialog.showMessageBox({type:"warning",defaultId:0,cancelId:0,
+          buttons:zh?["取消","启动一次"]:["Cancel","Launch once"],
+          message:zh?"启动此受信任的 MCP 程序？":"Launch this trusted MCP executable?",
+          detail:[executable,cwd,zh?"程序将以你的系统权限在此目录运行，无沙箱。启动本身可能更改文件或访问网络。工具另行授权。":
+            "Runs unsandboxed with your OS permissions in this folder. Launch alone can change files or access the network. Tools require separate approval."].join("\n")});
+        return answer.response===1;
+      }
+    },
     openLocation: ({root,thread}) => thread ? require("electron").shell.openExternal("codex://threads/"+thread)
       : require("electron").shell.openPath(root) });
   const tool = architectureTool(get);

@@ -5,25 +5,26 @@
 function timeline(run, events, after, until) {
   const tasks = new Map(run.graph.tasks.map(t => [t.id, t]));
   const bindings = new Map(run.agents.map(a => [a.id, a.binding]));
-  const causes = new Map();
+  const causes = new Map(), owners=new Map();
   const rows = [];
   for (const e of events) {
     if (e.sequence > until) break;
     const taskId = e.taskId ?? e.byTaskId ?? null;
     const task = tasks.get(taskId);
-    const agentId = e.agentId ?? e.sender ?? e.authorId ?? task?.agentId ?? e.from ?? null;
+    if (e.type==="task.created" || e.type==="task.reassigned") owners.set(taskId,e.agentId);
+    const agentId = e.agentId ?? e.sender ?? e.authorId ?? owners.get(taskId) ?? task?.agentId ?? e.from ?? null;
     const binding = bindings.get(agentId);
-    const source = e.receipt?.transport
+    const source = (e.actor==="human" && "human") || e.receipt?.transport
       || (e.type.startsWith("program.") && e.source)
       || (e.type.startsWith("native.") && e.source)
       || (e.type.startsWith("native.") ? "native-provider"
         : (e.type.startsWith("harness.") || e.type.startsWith("context.") || e.type.startsWith("tool.")) ? "api-harness"
           : "mas-runtime");
     const parent = e.byTaskId ?? (e.type === "task.created" ? task?.assignment?.causedBy : null);
-    const cause = causes.get(e.replyTo) ?? causes.get(e.messageId) ?? causes.get(e.executionId) ?? causes.get(e.attemptId)
+    const cause = causes.get(e.requestId) ?? causes.get(e.replyTo) ?? causes.get(e.messageId) ?? causes.get(e.executionId) ?? causes.get(e.attemptId)
       ?? causes.get(parent) ?? causes.get(taskId) ?? causes.get(e.parentId) ?? null;
     const eventId = run.id + ":" + e.sequence;
-    for (const id of [e.messageId, e.executionId, e.attemptId, taskId, agentId]) if (id) causes.set(id, eventId);
+    for (const id of [e.requestId,e.messageId, e.executionId, e.attemptId, taskId, agentId]) if (id) causes.set(id, eventId);
     if (e.sequence <= after) continue;
     let activity = e.type;
     if (e.type === "attempt.started" || e.type === "attempt.finished") {
@@ -43,10 +44,13 @@ function timeline(run, events, after, until) {
     rows.push({
       schemaVersion: 1, id: eventId, runId: run.id, groupId: run.group?.id, sequence: e.sequence, at: e.at,
       ...(e.liveVersion?{liveVersion:e.liveVersion}:{}),
+      ...(e.type.startsWith("execution.") && e.tasks?{scope:e.scope,taskIds:e.tasks,agents:[...new Set(e.tasks.map(id=>owners.get(id)).filter(Boolean))]}:{}),
+      ...(e.type==="human.guidance"?{requestId:e.requestId,actor:e.actor,assignment:e.assignment}:{}),
       ...(e.type.startsWith("evolution.")?{requestId:e.requestId,actor:e.actor,base:e.base,error:e.error}:{}),
       type: e.type, activity, source, cause, agentId, taskId, specId: binding?.specId, version: binding?.version,
       ...(e.type.startsWith("program.") ? { requestId: e.requestId, detail: e.detail, sessionId: e.sessionId, turnId: e.turnId } : {}),
       ...(e.round !== undefined ? { round: e.round } : {}),
+      ...(e.type==="tool.approval-decided"?{approved:e.approved}:{}),
       ...(e.executionId ? { executionId: e.executionId, wireCallId: e.wireCallId, sideEffect: e.sideEffect } : {}),
       ...(e.type.startsWith("context.") ? {
         metrics: e.metrics, steps: e.steps, method: e.method, compactedRoundCount: e.compactedRoundCount,
@@ -147,6 +151,9 @@ function resources(run) {
 
   for (const task of run.graph.tasks) {
     const bucket = ownByAgent.get(task.agentId);
+    // After takeover the previous receipt remains charged to its original owner.
+    const prior=task.priorBranch;
+    if (prior?.harness?.usage && ownByAgent.has(prior.agentId)) addBuckets(ownByAgent.get(prior.agentId),prior.harness.usage);
     if (bucket && task.harness?.usage) {
       addBuckets(bucket, task.harness.usage);
       // Include any compaction call tokens recorded outside round accumulation

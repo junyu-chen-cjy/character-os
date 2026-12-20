@@ -14,6 +14,7 @@ const { createResourceScheduler } = require("./resource-scheduler");
 
 const hybrid = require("./hybrid-organization");
 const evolution = require("./evolution");
+const operations = require("./studio-operations");
 const production = require("./production-library");
 const protocol = require("./handoff");
 const sources = require("./source-workspace");
@@ -44,14 +45,15 @@ const digestRecipe = {
   },
 };
 
-function createStudioControl({ filename, catalog, registry = builtinRegistry(), adapters, policy = {}, providerPolicy = {}, scheduling = {}, openLocation }) {
+function createStudioControl({ filename, catalog, registry = builtinRegistry(), adapters, policy = {}, providerPolicy = {}, scheduling = {}, openLocation, mcpHost }) {
   const store = openMasStore(filename);
   const pending = new Map(), approvals = new Map(), busy = new Map(), errors = new Map();
   const project = (id, version) => store.lookup(space, "project", key(id), version) ?? fail("UNKNOWN_PROJECT");
   const projects = () => store.list(space, "project");
   const scope = p => p.root || p.id;
   const library = () => store.list(space, "library");
-  const capabilities = () => registry.catalog();
+  const fingerprints = id => Object.fromEntries(Object.entries(bound.fingerprints).filter(([tool])=>mcp.usable(tool,id)));
+  const capabilities = p => registry.catalog().filter(c=>mcp.usable(c.id,p?.id));
   function profiles() {
     try { return catalog().listProfiles().map(({ profileId, name, model, defaultEffort, supportedEfforts, hasKey, provider }) =>
       ({ profileId, name, model, defaultEffort, supportedEfforts, hasKey, provider })); } catch { return []; }
@@ -63,9 +65,9 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
   function toolAccess(p, role) {
     const policies = [policy, providerPolicy, { allow: p.allowed }, { deny: role.deny, readOnly: role.readOnly }];
     const selection = registry.resolve({ ...role, role: role.id, defaults: p.defaults, policies });
-    return { ...selection, policies };
+    return { ...selection,tools:selection.tools.filter(id=>mcp.usable(id,p.id)), policies };
   }
-  const bound = registry.harness((item, ctx) => store.transact(ctx.runId, (run, emit) => {
+  const reserveTool = (item, ctx) => store.transact(ctx.runId, (run, emit) => {
     const task = find(run.graph.tasks, ctx.taskId), agent = find(run.agents, ctx.agentId);
     if (task.agentId !== agent.id || run.state !== "running" || task.state !== "running" || Date.now() >= run.deadline
         || !agent.binding.tools.effective.includes(item.id) || !task.permissions.includes("tool:" + item.id)) fail("PERMISSION_SCOPE");
@@ -105,7 +107,8 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     const scopes = [policy, providerPolicy].map(host => ({ ...host, files: host.files ?? policies[0].files }));
     return { policies: [...policies, ...scopes], grants: task.permissions, root: planning?null:current.root, driver: "api",
       approved: task.harness?.approvals[ctx.executionId]?.approved === true };
-  }));
+  });
+  const bound=registry.harness(reserveTool);
   const check=(r,t,opts)=>r.hybrid ? governor.check(r,find(r.graph.tasks,t.id),opts) : takeover.check(r,t,opts);
   const runtime = createMasRuntime({ storage: store, model, ...bound, recipes: { [hybrid.name]:hybrid.recipe, guidance: guidanceRecipe, integrity: digestRecipe },
     hybridHost: {check,init:(r,at)=>evolution.init(r,project(r.caseId.split(":")[0]),at),
@@ -153,10 +156,18 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
   const writer = edits.createWriter({store,check:takeover.check,checkpoint:scheduling.writeCheckpoint});
   const nativeReview = require("./native-review").createNativeReview({runtime,store,check,adapter:adapters?.codex});
   const governor=hybrid.createGovernor({store,project,scheduler,runtime,nativeReview,approvals,decisionContext:scheduling.decisionContext});
-  const shelf=production.makeLibrary({space,store,normalize,compile,scheduler,profiles,catalog,model,toolRegistry:require("./agent-spec").toolRegistry(bound.tools,bound.toolDefinitions)});
+  const studioTools=require("./agent-spec").toolRegistry(bound.tools,bound.toolDefinitions);
+  const mcp=require("./studio-mcp").studioMcp({...mcpHost,registry,install(id) {
+    const update=registry.harness(reserveTool);
+    const definition=update.toolDefinitions.find(x=>x.id===id);
+    runtime.installMcpTool(definition,update.tools[id]);
+    Object.assign(bound,update);
+    studioTools.splice(0,studioTools.length,...require("./agent-spec").toolRegistry(bound.tools,bound.toolDefinitions));
+  }});
+  const shelf=production.makeLibrary({space,store,normalize,compile,scheduler,profiles,catalog,model,toolRegistry:studioTools});
   const planner = require("./architecture-planner").createPlanner({store,project,projects,capabilities,library:()=>shelf.all("role"),
     definitions:shelf,profiles,compile,normalize,
-    toolAccess,catalog,adapters,runtime,scheduler,model,toolRegistry:require("./agent-spec").toolRegistry(bound.tools,bound.toolDefinitions)});
+    toolAccess,catalog,adapters,runtime,scheduler,model,toolRegistry:studioTools});
   const evolver=evolution.createEvolution({runtime,scheduler,planner,store,context:governor.context,checkpoint:scheduling.evolutionCheckpoint});
   queueMicrotask(scheduler.tick);
 
@@ -219,7 +230,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     }
     return store.save(space, "project", id, 0, { id, name: safe(name.trim(), 90), root, version: 1,
       roles: [], edges: [], mode: one(mode,["manual","automatic","template"]), ...(goal?{goal:safe(goal,600)}:{}), at: Date.now(), by: "human", defaults: ["text_digest"], allowed: ["text_digest"],
-      fingerprints: bound.fingerprints, toolBudget: 12, share: false });
+      fingerprints: fingerprints(id), toolBudget: 12, share: false });
   }
   function evolutionPins(p) {
     const resources=scheduler.resources(p);
@@ -232,10 +243,19 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
   function propose(p, change) {
     const next = structuredClone(p);
     next.version++;
-    next.fingerprints = bound.fingerprints;
+    next.fingerprints = fingerprints(p.id);
     const action = change.action;
+    if (action==="duplicate") {
+      if (p.production || p.mode!=="manual") fail("LOCKED_TEMPLATE");
+      const role=find(p.roles,key(change.role));
+      // Copy the role contract, never file grants, session bindings or topology.
+      const draft=propose(p,{action:"role",value:{...role,id:null,name:change.name,files:[],origins:[],sourceWrite:false,proposePatch:false}});
+      const copy=draft.roles.at(-1);
+      if (p.sources?.[role.id]) (draft.sources??={})[copy.id]=p.sources[role.id];
+      return draft;
+    }
     if (action==="reserves") return shelf.reserves(p,change.bindings);
-    if (action==="instantiate") return shelf.instantiate(p,change);
+    if (action==="instantiate") return {...shelf.instantiate(p,change),templateRevision:next.version};
     if (action==="blueprint" || action==="project" && change.mode!=="template") {
       if (next.production) {
         if (Object.keys(next.production.reserves||{}).length) fail("CLEAR_STANDBYS");
@@ -252,6 +272,11 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
           !scope.includes("duties") && (old.name!==r.name || old.responsibility!==r.responsibility ||
           digest(card||null)!==digest(r.card||null))) fail("LOCKED_TEMPLATE");
       if (next.design.jobs.find(j=>j.role===r.id)?.task?.reviewOf.length && (!r.readOnly || r.sourceWrite || r.proposePatch)) fail("AUDIT_PERMISSION");
+    }
+    if (action==="workflow") {
+      operations.workflow(next,change);
+      operations.validateWorkflow(next,compile);
+      return next;
     }
     if (action==="evolution") {
       if (Object.keys(p.production?.reserves||{}).length && change.value.mode!=="off") fail("CLEAR_STANDBYS");
@@ -282,6 +307,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       next.edges = saved.edges;
       next.mode = "template";
       next.blueprint = ref.id;
+      next.templateRevision=next.version;
       next.goal = safe(change.goal || p.goal || saved.goal || p.name,600);
       delete next.design;
       if (saved.design) next.design = {...saved.design,goal:next.goal};
@@ -302,7 +328,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       next.toolBudget = integer(change.toolBudget, 200);
       next.share = flag(change.share);
       next.mode = one(change.mode, ["automatic","manual","template"]);
-      if (next.defaults.some(id => !next.allowed.includes(id)) || next.allowed.some(id => !Object.hasOwn(bound.tools, id))) fail("TOOL_UNAVAILABLE");
+      if (next.defaults.some(id => !next.allowed.includes(id)) || next.allowed.some(id => !Object.hasOwn(bound.tools, id) || !mcp.usable(id,p.id))) fail("TOOL_UNAVAILABLE");
     } else if (action === "role" || action === "pull") {
       const source = action === "pull" ? shelf.lookup("role",change.source,change.revision) : change.value;
       const id = action === "pull" ? change.target : source.id;
@@ -385,10 +411,19 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     const active = runId || history[0]?.id;
     const run = active && view(p, active);
     const live=active && store.get(active);
+    if (run) for (const task of run.tasks) {
+      const source=find(live.graph.tasks,task.taskId);
+      task.canAdvise=operations.canAdvise(live,source) && live.caseId===p.id+":"+p.version && Date.now()<live.deadline;
+      if (task.program && !live.hybrid && !live.durable?.delivery && !run.endedAt) {
+        const obs=runtime.architecture(scope(p)).inspectProgram(active,task.taskId,{content:true});
+        task.program.controls=obs.controls;
+        task.program.preview=obs.output;
+      }
+    }
     const rev = history.find(h => h.id === active)?.revision.split(":")[1];
     return { projects: projects().map(({ id,name,version,mode,roles }) => ({ id,name,version,mode,count: roles.length })),
       planner: p ? visiblePlanner(planner.status(p)) : null,plannerTools:p?planner.toolsFor(p).filter(x=>x.selectable):[],
-      blueprints: p ? [...store.list(p.id,"blueprint"), ...store.list(space,"portable").filter(r=>r.project!==p.id)] : [], library: library(), profiles: profiles(), capabilities: capabilities(), project: visibleProject(p),
+      blueprints: p ? [...store.list(p.id,"blueprint"), ...store.list(space,"portable").filter(r=>r.project!==p.id)] : [], library: library(), profiles: profiles(), capabilities: capabilities(p),mcp:p?mcp.catalog(p):[], project: visibleProject(p),
       effective: p ? Object.fromEntries(p.roles.map(r => [r.id, toolAccess(p, r).tools])) : {},
       scheduling: p ? scheduler.describe(p) : null,
       writes: active ? store.get(active).graph.tasks.filter(t=>t.edit).map(t=>({taskId:t.id,stage:t.edit.stage,
@@ -762,6 +797,29 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     if (op === "create") return create(q.name, q.root, q.mode, q.goal);
     const p = project(q.id);
     if (p.version !== q.version) fail("VERSION_CONFLICT");
+    if (op.startsWith("mcp-")) return mcp.command(op,p,q);
+    if (op==="template-base") {
+      if (p.mode!=="template" || !p.blueprint) return null;
+      // Read only this project's own instantiated snapshot, never a portable source project.
+      let base=p.templateRevision?project(p.id,p.templateRevision):p;
+      if (!p.templateRevision) {
+        while (base.version>1) {
+          const prev=project(p.id,base.version-1);
+          if (prev.mode!=="template" || prev.blueprint!==p.blueprint || prev.production?.version!==p.production?.version ||
+              !prev.roles.some(r=>base.roles.some(x=>x.id===r.id))) break;
+          base=prev;
+        }
+      }
+      return base.blueprint===p.blueprint?visibleProject(base):null;
+    }
+    if (op==="project-revision") {
+      const version=integer(q.revision,p.version,1);
+      const revision=visibleProject(project(p.id,version));
+      const before=version>1?visibleProject(project(p.id,version-1)):{};
+      const diff=Object.keys({...before,...revision}).filter(k=>!["at","by","fingerprints","version"].includes(k) &&
+        digest(before[k]??null)!==digest(revision[k]??null)).map(field=>({field,before:before[field],after:revision[field]}));
+      return {revision,diff};
+    }
     if (op==="library-capture") return shelf.command(op,q,p);
     if (op==="planner-options") return planner.command(p,op,q);
     if (op.startsWith("planner-")) return visiblePlanner(await planner.command(p,op,q));
@@ -802,6 +860,11 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     if (!id || store.history(scope(p))[0]?.id !== id) fail("READ_ONLY_HISTORY");
     const run = view(p, id);
     const checkpoint = store.get(id);
+    if (op==="approve") {
+      const task=find(checkpoint.graph.tasks,q.taskId);
+      if (q.agentId && task.agentId!==q.agentId) fail("STALE_ASSIGNMENT");
+      if (task.harness?.approvals?.[q.executionId]) fail("APPROVAL_NOT_PENDING");
+    }
     if (op==="location" && openLocation) {
       if (!q.session && p.root && fs.realpathSync(p.root)===p.root) return openLocation({root:p.root});
       const session = checkpoint.nativeSessions?.find(s=>s.sessionId===q.session && s.provider==="codex");
@@ -809,6 +872,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       return openLocation({thread:session.sessionId});
     }
     if (checkpoint.hybrid) {
+      if (op==="advise") return operations.advise(store,governor,p,q);
       if (op==="evolution") {
         if (q.confirm!==true || !checkpoint.hybrid.evolution) fail("EVOLUTION_DISABLED");
         const action=one(q.action,["request","edit","reject","accept","pause","resume","plan"]);
@@ -923,7 +987,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
   }
   return { command, query, shared: () => projects().filter(p => p.share).map(({id,name}) => ({id,name})),
     scheduler, async settled(id) { while (busy.has(id) || takeover.jobs.has(id)) await (busy.get(id) || takeover.jobs.get(id)); }, async close() {
-      scheduler.close();
+      scheduler.close();mcp.close();
       await planner.close();
       const stopping = takeover.close();
       for (const id of busy.keys()) store.transact(id,(run,emit)=>{

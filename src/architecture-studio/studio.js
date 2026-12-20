@@ -19,7 +19,7 @@
     `<option value="${esc(k)}" ${k === current ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`;
   const check = (name,label,on,value="yes") => `<label><input type="checkbox" name="${name}" value="${esc(value)}" ${on ? "checked" : ""}> ${esc(label)}</label>`;
   const help = key => b("help","?",key,"ib sm","",`title="${esc(t(key))}"`);
-  const controls = (name, val) => `<div><b>${t(name)}</b>${tools().map(id => check(name,id,val?.includes(id),id)).join("")}</div>`;
+  const controls = (name, val) => `<div><b>${t(name)}</b>${tools().map(id => check(name,(data.capabilities.find(c=>c.id===id)?.type==="mcp"?"MCP · "+data.capabilities.find(c=>c.id===id).name+" · ":"")+id,val?.includes(id),id)).join("")}</div>`;
   const tools = () => data.capabilities.filter(c => c.execution === "harness" && c.available).map(c => c.id);
   const state = { view:"nav.canvas", tab:"planned", layout:"layers", inspector:true,pane:"overview",flyout:false,rel:{comm:true,own:true,delegate:true},camera:null,mini:false,replayIndex:null, selected:null, runId:null,
     dock:"dock.comms", open:false, positions:new Map(), linking:null };
@@ -56,13 +56,19 @@
     if (data?.projects && (previousMode !== hostEnv.embedded || previousLang !== CO.lang)) render();
   }
   const isLive = () => state.tab === "live";
-  const readOnly = () => !!state.runId || state.dock === "dock.replay";
+  const templateView=()=>state.tab==="template" && state.templateBase?.id===p?.id && !!state.templateBase;
+  const readOnly = () => templateView() || !!state.runId || state.dock === "dock.replay";
   const historic=()=>isLive() && state.dock==="dock.replay" && state.replayIndex!=null && data.evolution?.history.find(h=>h.version===(run.events[state.replayIndex]?.liveVersion || 1));
   const plan = () => {
-    if (!isLive()) return p;
+    if (!isLive()) return templateView()?state.templateBase:p;
     const h=historic();
     if (!h) return data.revision;
-    return {...data.revision,roles:h.roles.map(r=>data.revision.roles.find(v=>v.id===r.id) || {...r,driver:"api",files:[]})};
+    return {...data.revision,roles:h.roles.map(r=>{
+      const existing=data.revision.roles.find(v=>v.id===r.id);
+      const binding=run.instances.find(a=>a.id===r.agent)?.binding;
+      const spec=run.specs.find(s=>s.id===binding?.specId && s.version===binding?.version);
+      return existing || {...r,driver:spec?.driver?.kind,provider:spec?.driver?.provider,files:[]};
+    })};
   };
   const instance = id => isLive() && run?.instances.find(a => a.binding?.key === id);
   const roles = () => (plan()?.roles || []).filter(r => !isLive() || instance(r.id));
@@ -88,7 +94,9 @@
     const next = await call("snapshot", {id,runId:state.runId});
     if (seq !== sequence || (poll && (sheet.open || drawing))) return;
     if (poll && next.run?.cursor === run?.cursor && next.busy === data.busy && !!next.waiting === !!data.waiting
+      && !next.run?.tasks.some(x=>x.program?.preview!==run?.tasks.find(y=>y.taskId===x.taskId)?.program?.preview)
       && next.planner?.revision===data.planner?.revision && next.project.version === p.version && next.error === data.error
+      && next.run?.runId===run?.runId
       && next.scheduling?.jobs[0]?.revision === data.scheduling?.jobs[0]?.revision) return;
     if (!data.projects && !id && next.projects.length) {
       const saved = localStorage.getItem("as-project");
@@ -127,9 +135,9 @@
     }, "save");
   }
   const evolutionAction=createEvolutionPanel({sheet,t,b,esc,field,select,check,note,row,details,modal,call,refresh,preview,current:()=>data,
-    replay(version) {
+    readOnly,replay(version) {
       const i=run.events.findIndex(x=>x.type==="evolution.applied" && x.liveVersion===version);
-      Object.assign(state,{tab:"live",dock:"dock.replay",open:true,selected:null,replayIndex:Math.max(0,i)});
+      Object.assign(state,{tab:"live",dock:"dock.replay",open:true,selected:null,query:null,replayIndex:Math.max(0,i)});
       render();
     }});
   function resourceSettings() {
@@ -169,26 +177,32 @@
       Object.assign(state,{tab:"live",runId:null,dock:"dock.comms",open:true});
       await refresh();
     }});
+  const observer=createStudioObserver({sheet,state,current:()=>data,t,b,esc,field,select,check,note,row,details,
+    modal,call,refresh,preview,render,readOnly,statusText:s=>statusText(s),date,roleFor:id=>roleFor(id),plan,messageRow});
   function projectSettings() {
     modal(t("project"), note(p.root || t("local")) +
       select("mode","project",["manual","template","automatic"].map(k => [k,t("mode."+k)]),p.mode) +
-      shelf.profile("defaultProfile",p.defaultProfile,false)+b("planner",t("planner"))+note(t("auto")) + row(controls("allowed",p.allowed), controls("defaults",p.defaults)) +
+      shelf.profile("defaultProfile",p.defaultProfile,false)+b("obsMcp","MCP")+b("planner",t("planner"))+note(t("auto")) + row(controls("allowed",p.allowed), controls("defaults",p.defaults)) +
       field("budget","budget",p.toolBudget,'type="number" min="0" max="200" required') +
-      check("share",t("share"),p.share) + note(p.id),
+      check("share",t("share"),p.share)+note(t("obsTools"))+note(p.id),
       f => preview({action:"project",defaultProfile:f.get("defaultProfile"),mode:f.get("mode"),allowed:f.getAll("allowed"),defaults:f.getAll("defaults"),
         toolBudget:Number(f.get("budget")),share:f.has("share")}),"preview");
   }
   function roleEditor(r = {},save=null) {
+    const fallback={...data.presets.find(x=>x.id==="builtin-executor").card,identity:r.name || "",
+      description:r.responsibility?.slice(0,200)||"",method:r.responsibility||"",native:r.driver==="api"?"block":"provider"};
     modal(t("role"), field("name","name",r.name,"required maxlength=90") +
       field("responsibility","responsibility",r.responsibility,"maxlength=300") +
       select("layer","layer",[1,2,3].map(i => ["L"+i,"L"+i+" · "+t("layer."+i)]),r.layer || "L2") +
       select("driver","driver",["api","programmable","native"].map(d => [d,t("driver."+d)]),r.driver) +
       '<div id="binding"></div><details open><summary>'+t("advanced")+'</summary><div id="policy"></div>'+
-      (save?"":`<label>${t("files")}<textarea rows="2" name="files">${esc(r.files?.join("\n"))}</textarea></label>`)+"</details>"+(r.card?shelf.cardFields(r.card):""),
+      (save?"":`<label>${t("files")}<textarea rows="2" name="files">${esc(r.files?.join("\n"))}</textarea></label>`)+"</details>"+(r.card?shelf.cardFields(r.card):
+        check("useContract",t("obsPolicy"),false)+'<fieldset id="optCard" hidden disabled>'+shelf.cardFields(fallback)+'</fieldset>')+
+        note(t("obsTools"))+(data.capabilities.some(c=>c.type==="mcp" && c.available && c.execution==="harness")?"":note(t("obsNoMcp"))),
       f => {
         const driver = f.get("driver"), provider = f.get("provider"), profileId = f.get("profile") || null;
         const profile = data.profiles.find(item => item.profileId === profileId);
-        const value={...(r.card?{card:shelf.readCard(f)}:{}),id:r.id, name:f.get("name"), responsibility:f.get("responsibility"),
+        const value={...(r.card || f.has("useContract")?{card:shelf.readCard(f)}:{}),id:r.id, name:f.get("name"), responsibility:f.get("responsibility"),
           layer:f.get("layer"),driver,provider,profileId,model:profile?.model || f.get("model"), effort:f.get("effort"),
           sourceWrite:f.has("sourceWrite"),proposePatch:f.has("proposePatch"),inherit:f.has("inherit"), readOnly:driver==="api" ? f.has("strict") : provider==="codex" && !!f.get("model"),
           allow:f.getAll("allow"), deny:f.getAll("deny"), skills:f.has("skill") ? ["integrity_review"] : [],
@@ -197,6 +211,15 @@
         return save?save(value):preview({action:"role",value});
       },save?"save":"preview");
     const form = sheet.querySelector("form").elements;
+    if (form.useContract) form.useContract.onchange=()=>{
+      const box=$("optCard");
+      box.hidden=box.disabled=!form.useContract.checked;
+      box.querySelector("details").open=true;
+      if (!form.identity.value) form.identity.value=form.namedItem("name").value;
+      if (!form.description.value) form.description.value=form.responsibility.value.slice(0,200);
+      if (!form.namedItem("method").value) form.namedItem("method").value=form.responsibility.value;
+      form.native.value=form.driver.value==="api"?"block":"provider";
+    };
     function bindings() {
       const kind = form.driver.value, api = kind==="api";
       $("binding").innerHTML = api ? select("profile","profile",[["",t("default")],...data.profiles.map(m =>
@@ -217,14 +240,17 @@
       form.profile.onchange = effort;
       effort();
     }
-    form.driver.onchange = bindings;
+    form.driver.onchange = ()=>{
+      bindings();
+      if (form.native) form.native.value=form.driver.value==="api"?"block":"provider";
+    };
     bindings();
   }
   function organizationDialog() {
     if (p.production) return shelf.runDialog();
     const design=p.design;
     let body=note(t("hybridHelp"))+field("goal","task",p.goal,"required maxlength=600")+
-      (design?.criteria || [""]).map(v=>field("criterion","criteriaH",v,"required maxlength=240")).join("")+
+      (design?.criteria?.length?design.criteria:[""]).map(v=>field("criterion","criteriaH",v,"required maxlength=240")).join("")+
       (design?note(design.constraints)+note(design.supervision):"");
     for (const [i,r] of p.roles.entries()) {
       const job=design?.jobs.find(j=>j.role===r.id);
@@ -336,7 +362,7 @@
     const crumb = cv || view==="nav.runs" ? `<button class="pbtn" data-action="projects" title="${t("tb.switchProj")}">${projectDot(p.id)}<span class="truncate">${esc(p.name)}</span>${I("cd",11)}</button><span class="sep">/</span><span class="cur">${t(cv?"tb.arch":"tb.runs")}</span><span class="chip line num">v${cv?plan()?.version||p.version:p.version}</span>` : `<span class="cur">${t(head)}</span>`;
     const mid = cv ? segment("tab",["template","planned","live"],state.tab) :
       lib ? segment("page",libraryTabs,view) : lab ? segment("page",labTabs,view) : "";
-    const end = cv ? (readOnly()?b("tab",t("backLive"),"live","btn sm","history"):
+    const end = cv ? (templateView()?b("tab",t("planned"),"planned"):readOnly()?b("tab",t("backLive"),"live","btn sm","history"):
       b("planner",t("mode."+p.mode),"","btn",p.mode==="automatic"?"bolt":p.mode==="template"?"template":"user")+
       (isLive()?b("page",t("tb.runs"),"nav.runs","btn","history"):b("add",t("tb.newRole"),"","btn primary","plus"))) +
       icon("insp",t("tb.inspector"),"inspector") : b("new",t("nav.newProj"),"","btn primary","plus");
@@ -353,18 +379,13 @@
         el.scrollTop=saved[id].top;
       }
     }
-    if ($("seek")) $("seek").oninput = e=>{
-      state.replayIndex=Number(e.target.value);
-      if (data.evolution) return render();
-      const record=run.events[state.replayIndex];
-      $("eventIndex").textContent=(state.replayIndex+1)+" / "+run.events.length;
-      $("eventDetail").innerHTML=details(date(record.at)+" · "+record.type,record).replace("<details>","<details open>");
-    };
+    observer.mount();
+    if ($("seek")) $("seek").onchange = e=>{state.replayIndex=Number(e.target.value);render();$("stream").scrollTop=0;};
     if ($("history")) $("history").onchange = handle(e=>showRun(e.target.value));
   }
   async function showRun(id) {
     Object.assign(state,{view:"nav.canvas",tab:"live",runId:id||null,selected:null,edge:null,linking:null,flyout:false,
-      dock:id?"dock.replay":"dock.comms",open:true,replayIndex:null,inspector:true,pane:"overview"});
+      dock:id?"dock.replay":"dock.comms",open:true,query:null,replayIndex:null,inspector:true,pane:"overview"});
     await refresh();
   }
 
@@ -397,7 +418,7 @@
         <span>${esc(m.defaultEffort || "—")}</span></div>`).join("") || note(t("noModel"));
     } else {
       sub = t("hTools");
-      body = data.capabilities.map(c => `<div class="tr"><div>${details(c.name,c)}</div><span>${esc(c.provider)} · ${esc(c.type)}</span>
+      body = (p?b("obsMcp","MCP"):"")+data.capabilities.map(c => `<div class="tr"><div>${details(c.name,c)}</div><span>${esc(c.provider)} · ${esc(c.type)}</span>
         <span>${esc(c.configuration)} · ${esc(c.verification)}</span><span>v${c.version}</span></div>`).join("");
     }
     return `<div class="page"><div class="page-in"><div class="page-head"><div><h1>${esc(t(state.view))}</h1>${note(sub)}</div></div>
@@ -407,34 +428,31 @@
   const keyFor = id => p.id+":"+id;
   const roleFor = id => run?.instances.find(a=>a.id===id)?.binding?.key;
   function diagram() {
+    const rev=plan(),frame=isLive() && observer.frame();
     const nodes = roles().map(r=>{
-      const a=instance(r.id), branch=a && data.hybrid?.branches.find(x=>x.owner===a.id);
-      const status=a && data.hybrid ? (branch ? statusText(branch.reason || branch.state) :
-        t(data.hybrid.branches.some(x=>x.role===r.id)?"hybridMoved":"hybridStandby")) : statusText(a?.state);
+      const a=instance(r.id);
+      const observed=a && (frame?frame(a.id):observer.node(a));
       return {id:r.id,name:r.name,layer:Number(r.layer[1]),driver:r.driver,provider:r.provider,
-        title:status || r.responsibility || t("driver."+r.driver),status:a?.state,
+        title:observed?.title || t("obsIdle")+" · "+(r.responsibility || t("driver."+r.driver)),status:observed?.status,
         model:a?.pinnedModel?.model || r.model || (r.driver==="api"?t("default"):r.provider),
         effort:a?.pinnedModel?.effort || r.effort,
-        tools:a?a.binding.tools.effective:data.effective[r.id] || [],resident:plan()?.sources?.[r.id],
+        tools:a?a.binding.tools.effective:templateView()?r.tools||[]:data.effective[r.id] || [],resident:plan()?.sources?.[r.id],
         ...state.positions.get(keyFor(r.id))};
     });
-    const kinds={manages:"delegate",owns:"own",communicates:"comm"};
+    const kinds={delegates:"delegate",owns:"own",communicates:"comm"};
     // Live permissions come from this run's graph, never a newer project revision.
     const links=isLive() ? (run?.graph.edges||[]).filter(e=>Object.hasOwn(kinds,e.type))
       .map(e=>({a:roleFor(e.from.slice(6)),b:roleFor(e.to.slice(6)),kind:kinds[e.type]})) :
-      [...p.edges.map(e=>({a:e.from,b:e.to,kind:"comm"})),
-        ...(p.design?.jobs || []).filter(j=>j.parent).map(j=>({a:j.parent,b:j.role,kind:"own"})),
-        ...(p.design?.delegations || []).map(e=>({a:e.from,b:e.to,kind:"delegate"}))];
+      [...rev.edges.map(e=>({a:e.from,b:e.to,kind:"comm"})),
+        ...(rev.design?.jobs || []).filter(j=>j.parent).map(j=>({a:j.parent,b:j.role,kind:"own"})),
+        ...(rev.design?.delegations || []).map(e=>({a:e.from,b:e.to,kind:"delegate"}))];
     if (historic()) {
       const h=historic();
       links.splice(0,links.length,...links.filter(l=>l.kind!=="comm"),...h.links.map(e=>({a:roleFor(e.from),b:roleFor(e.to),kind:"comm"})));
-      for (const n of nodes) {
-        n.status=h.tasks.find(x=>x.role===n.id)?.state || "waiting";
-        n.title=statusText(n.status);
-      }
+
     }
     const ids=new Set(nodes.map(n=>n.id));
-    const edges=links.filter(e=>ids.has(e.a)&&ids.has(e.b)).map((e,i)=>({...e,id:"edge-"+i}));
+    const edges=links.filter((e,i)=>ids.has(e.a)&&ids.has(e.b) && links.findIndex(x=>x.kind===e.kind && x.a===e.a && x.b===e.b)===i).map((e,i)=>({...e,id:"edge-"+i}));
     const active=new Set();
     if(isLive() && liveNow() && !readOnly()) for (const msg of run.messages) {
       if(msg.status==="consumed") continue;
@@ -461,9 +479,9 @@
     const queue=admission?.state==="waiting"?"resWait":admission?.state==="paused"?"resPaused":"resources";
     const CV=state;
     const evo=isLive()?(data.evolution?b("evShow",t("ev")+" v"+(historic()?.version || data.evolution.version)+
-      (data.evolution.requests.some(x=>x.state==="pending")?" •":""),"","btn sm ghost"):""):b("evPolicy",t("evPolicy"),"","btn sm ghost");
-    const ctx=`<span class="truncate">${esc(state.linking?t("target"):readOnly()?t("history"):isLive()?statusText(run?.state)||t("noRun"):p.mode==="automatic" && !p.design?t("auto"):CO.t("tb.rolesCount",{n:p.roles.length}))}</span>
-      ${help("hMode")}<span class="end">${edit && p.production?b("libRun",t("hybrid"),"","btn sm","play",data.busy?"disabled":""):""}${evo}${state.runId?"":b("resources",t(queue),"","btn sm ghost","cpu")}${help("hResume")}</span>`;
+      (data.evolution.requests.some(x=>x.state==="pending")?" •":""),"","btn sm ghost"):""):templateView()?"":b("evPolicy",t("evPolicy"),"","btn sm ghost");
+    const ctx=`<span class="truncate">${esc(state.linking?t("target"):templateView()?t("template"):readOnly()?t("history"):isLive()?statusText(run?.state)||t("noRun"):p.mode==="automatic" && !p.design?t("auto"):CO.t("tb.rolesCount",{n:p.roles.length}))}</span>
+      ${help("hMode")}<span class="end">${b("obsRevision",t("obsArchive")+" v"+(plan()?.version||p.version),String(plan()?.version||p.version),"btn sm ghost")}${edit && p.production?b("libRun",t("hybrid"),"","btn sm","play",data.busy?"disabled":""):""}${evo}${readOnly()?"":b("resources",t(queue),"","btn sm ghost","cpu")}${help("hResume")}</span>`;
     const BAND={1:[-52,134],2:[134,320],3:[320,544]};
     const lanes=[1,2,3].map(i=>`<div class="lane-label" data-l="${i}" title="${esc(t("layer."+i+".hint"))}"><b><i>L${i}</i>${esc(t("layer."+i))}</b></div>`).join("");
     const tools=segment("layout",["layers","free"],state.layout)+(edit?'<span class="vsep"></span>'+
@@ -550,9 +568,10 @@
       (edit?b("planner",t("planner")+(data.planner?" · "+planner.status(data.planner.state):""),"","btn","sparkle"):"")+
       (rev.design?details(t("planner"),rev.design):"")+
       (edit?row(b("change",t("change")),p.roles.length?b("blueprint",t("templates")):""):"")+note(t("pending"))+note(p.root || p.id)+note(t("hRole"))+note(t("hGraph")));
-    const actor=instance(r.id), session = actor && run.nativeSessions.find(x=>x.agentId===actor.id);
-    const task=actor && run.tasks.find(x=>x.recipient===actor.id);
-    const effective=actor?actor.binding.tools.effective:data.effective[r.id];
+    const actor=instance(r.id);
+    const task=actor && observer.primary(actor.id);
+    const session=actor && run.nativeSessions.find(x=>x.agentId===actor.id && x.taskId===task?.taskId && !x.releasedAt);
+    const effective=actor?actor.binding.tools.effective:templateView()?r.tools||[]:data.effective[r.id]||[];
     const active = run && ["queued","running","paused"].includes(run.state);
     const def=shelf.roles().find(x=>x.id===(rev.sources?.[r.id]?.id || r.id));
     let actions="";
@@ -579,7 +598,8 @@
       if (!api) actions+=note(t("advisory"));
       if (!api && r.driver==="programmable" && r.provider==="codex" && !program) actions+=note(t("scopeHint"));
     } else if (actor) {
-      actions=note(t("instance")+" · "+actor.id)+note(task?.nativeReason || task?.failure || statusText(task?.state));
+      actions=note(t("instance")+" · "+actor.id)+note(task?.nativeReason || task?.failure || statusText(task?.state))+
+        observer.controls(actor);
       const execution = data.execution;
       if (!readOnly() && execution && !execution.paused && !execution.cancelled && (data.hybrid || !session && task?.harness)) {
         const scope = (key,id) => {
@@ -591,13 +611,12 @@
         const open = execution.scopes.filter(s=>s.agentId===actor.id && !s.stop);
         if (open.length) actions+=scope("roleScope",actor.id)+open.map(s=>note(s.taskId.slice(0,8))+scope("branchScope",s.taskId)).join("");
       }
-      if (data.hybrid && task) {
-        const br=data.hybrid.branches.find(x=>x.id===task.taskId);
+      if (data.hybrid) for (const br of data.hybrid.branches.filter(x=>x.owner===actor.id)) {
         actions+=details(t("hybridTree"),br);
         if (br?.portable && !readOnly() && !execution.paused && !execution.cancelled) {
-          for (const target of run.instances.filter(i=>!data.hybrid.branches.some(x=>x.role===i.binding.key || x.owner===i.id))) {
+          for (const target of run.instances.filter(i=>data.revision.resources?.successors?.includes(i.binding.key) && !data.hybrid.branches.some(x=>x.role===i.binding.key || x.owner===i.id))) {
             const id=target.binding.key;
-            actions+=b("branchH",t("transfer")+" → "+plan().roles.find(x=>x.id===id).name,[br.id,br.version,id].join("|"));
+            actions+=b("branchH",t("transfer")+" → "+br.id.slice(0,8)+" · "+(plan().roles.find(x=>x.id===id)?.name || id),[br.id,br.version,id].join("|"));
           }
         }
       }
@@ -605,14 +624,14 @@
       if (session?.sessionId) {
         if (session.provider==="codex" && !readOnly()) actions+=b("location",t("sessionH"),session.sessionId);
         actions+=note(t("session")+" · "+session.sessionId);
-        const canSend = data.waiting?.agentId===actor.id || (task?.nativeStage==="started" && task.program && !task.program.providerTerminal);
+        const canSend = session.provider==="codex" && (data.waiting?.taskId===session.taskId || task?.program?.controls?.steer);
+        if (!canSend || data.hybrid) actions+=note(t("obsControl"));
         if (!data.hybrid && !data.writes?.length && canSend && !readOnly() && data.busy && !execution?.stopping && !execution?.cancelled) actions+=`<textarea id="guide" data-target="${r.id}" rows="3" maxlength="600" placeholder="${t("waiting")}"></textarea>`+
           row(b("send",t("send"),"","btn primary"),b("interrupt",t("interrupt")));
         actions+=details(t("receipt"),session);
       }
-      for (const e of task?.harness?.toolExecutions || []) if (e.status==="pending-approval" && !readOnly()) {
-        actions+=pre([e.toolId,e.args])+row(b("approve",t("approve"),e.executionId),b("reject",t("reject"),e.executionId));
-      }
+      if (!session && r.driver!=="api") actions+=note(t("obsControl"));
+      actions+=observer.inspect(actor);
       for (const h of data.handoffs || []) if ([h.source.agent,h.target?.agent].includes(actor.id))
         actions+=details(t("transfer")+" · "+t("h."+h.state),h);
       actions+=details(t("details"),{actor,task});
@@ -625,7 +644,7 @@
       const outgoing=e.from===r.id, other=rev.roles.find(x=>x.id===(outgoing?e.to:e.from));
       return row(b("node",(outgoing?"→ ":"← ")+other.name,other.id,"btn ghost"),edit&&outgoing?b("unlink",t("remove"),e.to,"btn sm"):"");
     }).join("");
-    const info=line("model",model+" / "+effort)+line("tb.tools",effective.join(", ")||"—")+line("budget",r.toolBudget+" / "+rev.toolBudget);
+    const info=line("model",model+" / "+effort)+line("tb.tools",effective.join(", ")||"—")+line("budget",(r.toolBudget??t("obsUnknown"))+" / "+rev.toolBudget);
     const section=(label,content,button="")=>`<section class="isec"><div class="isec-h"><span class="overline">${esc(t(label))}</span>${button}</div>${content}</section>`;
     const choice=(kind,id,label,glyph)=>b(kind,label,id,"",glyph,
       `aria-pressed="${id===r[kind]}"${edit?"":" disabled"}`);
@@ -644,7 +663,7 @@
       case "policy":body=(edit?b("edit",t("edit")):"")+info+note(t("hTools"))+details(t("config"),{tools:r.tools,files:r.files,readOnly:r.readOnly,resources:rev.resources});break;
       case "comms":body=note(t("hGraph"))+links+(actor?run.messages.filter(m=>m.sender===actor.id||m.recipients.some(z=>z.id===actor.id)).map(m=>details(m.type,m)).join(""):"");break;
       case "live":body=actor?actions:(run?b("tab",t("live"),"live"):note(t("noRun")));break;
-      default:body=mission+placement+(edit && r.card?shelf.status(r.id):"")+library+section("insp.isoState",info+actions)+details(t("config"),r)+intro+
+      default:body=mission+placement+(!isLive()?observer.planned(r):"")+(edit && r.card?shelf.status(r.id):"")+library+section("insp.isoState",info+actions)+details(t("config"),r)+intro+
         (edit?b("remove",t("remove"),"","btn sm ghost"):"");
     }
     return `<div class="insp-head"><div class="insp-title">${av(r.name)}<div class="grow truncate"><h3 class="truncate" title="${esc(r.name)}">${esc(r.name)}</h3>
@@ -678,7 +697,7 @@
       }
 
       for (const result of run.results) body+=`<div class="live-msg">${esc(result.verification)} · ${esc(result.body)}</div>`;
-      if (state.dock==="dock.replay") body=replay(run.events);
+      if (state.dock==="dock.replay") body="";
       else body+=details(t("details"),{usage:run.usage,budget:run.budget,resources:run.resourceLedger,tasks:run.tasks});
       const e = data.execution;
       if (e) {
@@ -724,12 +743,10 @@
       if (!e && !readOnly() && !data.busy && ["running","queued"].includes(run.state) &&
         !run.tasks.some(task=>task.state==="awaiting-approval")) controls+=b("recover",t("recover"));
     }
-    if (run?.messages.length && state.dock==="dock.comms") {
-      const kinds=[...new Set(run.messages.map(m=>m.type))];
-      const filter=state.filter?.id===run.runId && kinds.includes(state.filter.type)?state.filter.type:"";
-      const tabs=["",...kinds].map(k=>b("filter",k||t("dock.fAll"),k,"btn sm ghost","",'aria-pressed="'+(k===filter)+'"'));
-      body='<div class="dock-filter">'+tabs.join("")+'</div>'+
-        run.messages.filter(m=>!filter || m.type===filter).map(messageRow).join("")+body;
+    if (run) {
+      const archive=state.dock==="dock.replay";
+      if (state.open) body=observer.feed(archive)+(archive?details(t("obsSnapshot"),{tasks:run.tasks,artifacts:run.artifacts,results:run.results,usage:run.resourceLedger.runtime}):'<details><summary>'+esc(t("resources"))+'</summary>'+
+        observer.usage(run.resourceLedger.runtime)+details(t("budget"),{run:run.budget,project:readOnly()?undefined:data.scheduling.spent,measurements:run.resourceLedger.providerMeasurements})+'</details>'+body);
     }
     const tabs=["dock.comms","dock.replay"].map((k,i)=>b("dock",t(k),k,"",i?"history":"msg",`aria-selected="${state.dock===k}"`)).join("");
     return `<section class="dock" id="dock" data-open="${state.open}"><div class="dock-bar"><div class="dock-tabs">${tabs}</div>
@@ -743,14 +760,8 @@
       <span class="ft">${av(name(m.sender),"sm")}<span class="truncate">${esc(name(m.sender))}</span>${I("arrow",12)}<span class="truncate">${esc(m.recipients.map(r=>name(r.id)).join(", "))}</span></span>
       <span class="chip truncate" title="${esc(m.type)}">${esc(m.type)}</span><span class="tx">${esc(m.body??m.status)}</span></button>`;
   }
-  function replay(events) {
-    if (!events.length) return note(t("dock.noEvents"));
-    const idx=Math.min(state.replayIndex??events.length-1,events.length-1);
-    const e=events[idx];
-    return note(t("history"))+`<div class="row"><span class="num" id="eventIndex">${idx+1} / ${events.length}</span><input class="grow" id="seek" aria-label="${t("dock.replay")}" type="range" min="0" max="${events.length-1}" value="${idx}"></div>`+
-      '<div id="eventDetail">'+details(date(e.at)+" · "+e.type,e).replace("<details>","<details open>")+"</div>"+events.map(x=>details(date(x.at)+" · "+x.type,x)).join("");
-  }
   async function action(name,arg,point) {
+    if (name.startsWith("obs")) return observer.action(name,arg);
     if (name.startsWith("lib")) return shelf.action(name,arg);
     const r=chosen();
     switch(name) {
@@ -799,7 +810,8 @@
         Object.assign(state,{camera:null,pane:"overview",inspector:true,flyout:false,open:false,view:"nav.canvas",tab:"planned",runId:null,dock:"dock.comms",selected:null,linking:null});
         return refresh(arg);
       case "tab":
-        Object.assign(state,{tab:arg,selected:null,linking:null,runId:null,dock:"dock.comms",pane:"overview",inspector:true,flyout:false,camera:null,open:arg==="live"});
+        state.templateBase=arg==="template" && p.blueprint?await call("template-base"):null;
+        Object.assign(state,{tab:arg,replayIndex:null,query:null,selected:null,linking:null,runId:null,dock:"dock.comms",pane:"overview",inspector:true,flyout:false,camera:null,open:arg==="live"});
         return refresh();
       case "projects":return modal(t("tb.switchProj"),data.projects.map(x=>b("project",x.name,x.id,"nav","arch")).join("")+b("new",t("nav.newProj"),"","btn","plus"));
       case "record":return showRun(arg);
@@ -822,12 +834,13 @@
         return text?preview({action:"language",text}):action("change");
       }
       case "clear":Object.assign(state,{selected:null,linking:null,flyout:false});break;
-      case "filter":state.filter={id:run.runId,type:arg};break;
+
       case "message":return modal(t("dock.comms"),pre(run.messages.find(m=>m.id===arg)));
       case "edge":{
         const edge=graph.edges.find(e=>e.id===arg); if (!edge) return;
         const name=id=>graph.nodes.find(n=>n.id===id).name;
-        return modal(t("rel."+edge.kind),note(name(edge.a)+" → "+name(edge.b))+(edge.kind==="comm"?note(t("hGraph")):""),
+        return modal(t("rel."+edge.kind),note(name(edge.a)+" → "+name(edge.b))+(edge.kind==="comm"?note(t("hGraph")):"")+
+          (state.editable && p.mode==="manual" && !p.production?b("obsWorkflow",t("obsWorkflow"),edge.kind==="own"?edge.b:edge.a):""),
           state.editable && edge.kind==="comm"?()=>preview({action:"link",from:edge.a,to:edge.b,remove:true}):null,"remove");
       }
       case "handoff":return transferDialog();
@@ -904,11 +917,13 @@
       case "recover":return modal(t(data.execution?.pending?"reconcile":"recover"),note(t(data.execution?.pending?"hResume":"recovery")),async()=>{
         await call("recover",{runId:run.runId,confirm:true});sheet.close();await refresh();
       },data.execution?.pending?"reconcile":"recover");
-      case "approve":case "reject":
-        await call("approve",{...scope(),taskId:run.tasks.find(x=>x.recipient===scope().agentId).taskId,executionId:arg,approved:name==="approve"});
+      case "approve":case "reject": {
+        const [taskId,executionId]=arg.split("|");
+        await call("approve",{...scope(),taskId,executionId,approved:name==="approve"});
         return refresh();
+      }
       case "interrupt":case "send":{
-        const session=run.nativeSessions.find(x=>x.agentId===scope().agentId);
+        const session=run.nativeSessions.find(x=>x.agentId===scope().agentId && !x.releasedAt && x.taskId===observer.primary(scope().agentId)?.taskId);
         await call(name,{...scope(),sessionId:session.sessionId,turnId:session.turnId,message:$("guide").value});
         $("guide").value=""; return refresh();
       }
@@ -935,7 +950,7 @@
   architecture?.command?.("env").then(res => { if (res?.value) applyHostEnv(res.value); }).catch(() => {});
   handle(()=>refresh())();
   setInterval(handle(async()=>{
-    if (p && !state.runId && !document.hidden && !sheet.open && !drawing && !document.querySelector("#guide:focus,#askIn:focus,#flyQ:focus,#history:focus,#seek:focus") &&
+    if (p && !state.runId && !document.hidden && !sheet.open && !drawing && !document.querySelector("#guide:focus,#askIn:focus,#flyQ:focus,#history:focus,#seek:focus,[data-query]:focus") &&
       (["planning","discovering","waiting"].includes(data.planner?.state) || data.busy || data.handoffs?.some(h=>!["succeeded","failed","manual","cancelled"].includes(h.state)) || data.scheduling?.jobs[0]?.state === "waiting" || ["queued","running"].includes(run?.state))) await refresh(p.id,true);
   }),1000);
 })();

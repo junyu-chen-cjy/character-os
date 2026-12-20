@@ -152,6 +152,8 @@ function buildPinnedState({
       objective: redact(assignment?.objective ?? run.organization?.objective ?? run.objective ?? agent.goal),
       goal: redact(assignment?.goal ?? agent.goal),
       instruction: redact(task.input),
+      ...(task.advice?.length ? {humanGuidance:task.advice.filter(a=>a.agentId===agent.id)
+        .map(a=>({sequence:a.sequence,message:redact(a.message)}))} : {}),
     },
     effectivePermissions: {
       grants: [...task.permissions],

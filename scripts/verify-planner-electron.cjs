@@ -8,13 +8,19 @@ const dir=fs.mkdtempSync(path.join(app.getPath("temp"),"character-planner-"));
 app.setPath("userData",dir);
 app.setPath("sessionData",dir);
 const subscription=process.argv.includes("--subscription");
+const observer=process.argv.includes("--observer"),gate=Promise.withResolvers(),instructions=[];
 const library=process.argv.includes("--library");
 const evolution=process.argv.includes("--evolution");
 let calls=0,reviewTarget;
 const profile={profileId:"isolated",provider:"fixture",name:"Fixture",model:"controlled",hasKey:true,
   identity:"controlled",effort:"low",supportedEfforts:["low"],capabilities:{tools:true}};
 const catalog=()=>({listProfiles:()=>[profile],defaultSelection:profile,resolveRoleBinding:()=>profile,
-  capabilitiesFor:()=>profile.capabilities,model:async()=>{
+  capabilitiesFor:()=>profile.capabilities,model:async ctx=>{
+    if (observer) {
+      instructions.push(JSON.stringify(ctx.messages));
+      if (++calls===1) await gate.promise;
+      return {content:"4",usage:{total:25}};
+    }
     if (library) return {content:"checked "+(++calls),usage:{total:50}};
     if (evolution) {
       calls++;
@@ -43,6 +49,7 @@ async function main() {
       await new Promise(r=>setTimeout(r,100));
     }
     if(evolution) console.log(calls,await js('cmd("snapshot").then(s=>JSON.stringify([s.error,s.run?.state,s.evolution?.requests,s.hybrid?.branches.map(b=>[b.name,b.reason]),el("[data-action=evShow]")?.textContent]))'));
+    if (observer) console.log(await js('document.querySelector("#toasts").textContent+" "+document.querySelector("#ibody")?.innerText?.slice(0,200)'));
     throw Error(code+" "+await js('document.querySelector("dialog")?.innerText?.slice(0,450)'));
   };
   await new Promise(resolve=>wc.once("did-finish-load",resolve));
@@ -52,6 +59,50 @@ async function main() {
   await until('el("[data-action=new]")!==null');
   await js('click("[data-action=new]");setField("name","Isolated");setField("mode","manual");submit()');
   await until('!!el("#toolbar [data-action=planner]")');
+  if (observer) {
+    const selectNode=async i=>{
+      const rect=await js(`(()=>{const n=document.querySelectorAll(".node")[${i}].getBoundingClientRect();return {x:Math.round(n.x+n.width/2),y:Math.round(n.y+n.height/2)}})()`);
+      for(const type of ["mouseDown","mouseUp"]) wc.sendInputEvent({type,button:"left",clickCount:1,...rect});
+    };
+    const apply=async()=>{
+      await until('el("dialog[open] h2")?.textContent.includes("v") && !!el("dialog pre")');
+      await js("submit()");
+      await until('!el("dialog").open');
+    };
+    await js(`window.snap=()=>architecture.command("snapshot",{id:localStorage.getItem("as-project")}).then(x=>x.value);
+      click("[data-action=add]");setField("name","Source");setField("responsibility","Provide values");
+      setField("profile","isolated");setField("layer","L1");click("dialog [name=useContract]");setField("managed","1");submit()`);
+    await apply();
+    await js('click("[data-action=obsCopy]");setField("name","Reader");submit()');
+    await apply();
+    await js('click("[data-action=layer][data-arg=L2]")');
+    await apply();
+    await js('click("[data-action=obsWorkflow]");setField("work","Read the value");setField("criteria","Give a result");click("dialog [name=after]");click("dialog [name=communicates]");submit()');
+    await apply();
+    await js('click("[data-action=obsRevision]")');
+    await until('!!el("dialog[open] details")');
+    await js('click("dialog [data-action=close]");click("[data-action=start][data-arg=hybrid]");setField("goal","Check 2 + 2");submit()');
+    await until('!el("dialog").open && !!el("[data-query=actor]")');
+    await new Promise(r=>setTimeout(r,420));
+    await selectNode(1);
+    await until('!!el("[data-action=obsAdvise]")');
+    await js('click("[data-action=obsAdvise]");setField("message","Observe marker X42");submit()');
+    await until('!el("dialog").open && snap().then(s=>s.run.events.some(e=>e.source==="human"))');
+    gate.resolve();
+    await until('snap().then(s=>s.run.state==="completed")');
+    await js('click("[data-action=tab][data-arg=live]")');
+    await until('!!el("[data-query=type] option[value=human\\\\.guidance]")');
+    await js(`const filter=el("[data-query=type]");filter.value="human.guidance";filter.dispatchEvent(new Event("change"))`);
+    await until('!!el("[data-event=human\\\\.guidance]")');
+    assert.equal(await js('!!el("[data-event=attempt\\\\.started]")'),false);
+    await js(`click('[data-action=dock][data-arg="dock.replay"]')`);
+    await until('!!el("#seek") && !el("[data-action=control]")');
+    assert.equal(calls,2);
+    assert.equal(instructions[0].includes("Observe marker X42"),false);
+    assert.ok(instructions[1].includes("Observe marker X42"));
+    console.log("Studio: create, duplicate, layer, workflow, revision, live pointer, advice, filtered read-only replay; controlled turns",calls);
+    return;
+  }
   if (library) {
     await js(`window.snap=()=>architecture.command("snapshot",{id:localStorage.getItem("as-project")}).then(x=>x.value);
       click('[data-action=page][data-arg="nav.library"]')`);
@@ -79,6 +130,10 @@ async function main() {
     await js("submit()");
     await until('!el("dialog").open && document.querySelectorAll(".node").length===6');
     assert.equal(calls,0);
+    await js('click("[data-action=tab][data-arg=template]")');
+    await until('!el("[data-action=libRun]") && document.querySelectorAll(".node").length===6 && !el("[data-action=add]")');
+    await js('click("[data-action=tab][data-arg=planned]")');
+    await until('!!el("[data-action=libRun]")');
     await js('click("[data-action=libRun]");submit()');
     await until('snap().then(s=>s.run?.state==="completed")');
     assert.equal(calls,6);

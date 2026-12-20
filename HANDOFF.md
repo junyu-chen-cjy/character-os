@@ -1,5 +1,13 @@
 # Character OS · 开发交接
 
+## Phase 11.2 · Studio 配置、观测与人工控制
+
+基于 619cc2c6。[Studio 操作与边界](docs/project/mas-runtime-phase-11-2.md)。手动画布新增复制角色、任务及独立关系编辑、角色合同、项目版本差异与模板基线。角色检查器按实际实例和任务关联会话、调用、权限、资源、交接及交付物。通信与回放共用运行事件，按角色、任务、事件、消息及 Live 版本过滤。历史控制只读，检查器存档与回放游标分开。
+
+- 混合组织尚未派发的 API 任务支持定向人工指导，暂停及重启后保留，接管者不继承。实时指导及中断仍受精确 Codex 通道限制。工具审批核验实例、任务和调用。项目级 MCP 入口限受信任的独立 stdio 程序，启动无沙箱，需明确确认、注册、授权和逐次审批。重启不自动启动。
+- 74 项定向测试通过。补充核对重复审批与错误实例、指导恢复。隔离 Electron 通过 observer、evolution、library 三组，覆盖实际节点鼠标点击、受控执行、架构审批与拒绝、两版回放、模板基线和六条软件工厂回执。MCP 使用本地受控子进程。未调用真实模型或新增 AI Credits，未实测厂商控制与账单。Learning 引用无变动。
+- 原 Character OS Local Development 身份签名部署，指定要求不变，4 个 Helper 通过，/state HTTP 200，16 个改动源码与安装包一致，模型配置哈希未变。未启动 Phase 11.3。
+
 ## Phase 11.1 · 生产角色库与组织模板
 
 基于 085c4c8b。[使用与边界](docs/project/mas-runtime-phase-11-1.md)。正式 Studio 角色库提供 18 个可复制职责，模板与实验提供 Single Agent、Supervisor、Society、Software Factory、Research Lab、Simulation。支持搜索筛选、版本、项目覆盖、从画布保存、可移植导入导出。预置图默认固定，规划器按授权读取摘要和引用指定版本。角色实例及运行记录沿用现有项目隔离机制。备用仅限符合条件的 API 任务，切换与付费须另行授权。

@@ -1,5 +1,5 @@
 "use strict";
-window.createEvolutionPanel=function({sheet,t,b,esc,field,select,check,note,row,details,modal,call,refresh,preview,current,replay}) {
+window.createEvolutionPanel=function({sheet,t,b,esc,field,select,check,note,row,details,modal,call,refresh,preview,current,readOnly,replay}) {
   const kinds=["add","supplement","depend","link","retire","rollback"];
   const layers=["L1","L2","L3"];
   const fold=(label,body)=>'<details><summary>'+esc(t(label))+'</summary>'+body+'</details>';
@@ -67,7 +67,7 @@ window.createEvolutionPanel=function({sheet,t,b,esc,field,select,check,note,row,
     const {run,evolution:e,history}=current();
     if (!e) return modal(t("ev"),note(t("evHelp")));
     const x=e.requests.find(v=>["pending","planning"].includes(v.state));
-    const live=history[0]?.id===run.runId && ["running","paused"].includes(run.state);
+    const live=!readOnly() && history[0]?.id===run.runId && ["running","paused"].includes(run.state);
     const controls=!live?"":row(b(e.paused?"evResume":"evPause",t(e.paused?"resume":"pause")),
       !x && !e.paused?b("evNew",t("evChange")):"")+
       (!x && !e.paused?row(...["codex","antigravity"].map(k=>b("evPlan",t("planner")+" · "+k,k))):"");

@@ -95,3 +95,7 @@ pre{margin:5px 0;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-wo
 @container(max-width:680px){.cv-legend{display:none}}
 @container(max-width:410px){.cv-zoom .z{min-width:30px}.cv-tools .btn,.cv-tools .seg button{padding-inline:4px}}
 @media(max-width:1180px){.role-content .seg.full svg{display:none}}
+.dock-filter [data-query]{flex:1 1 100px;min-width:78px;max-width:240px;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:4px}
+.live-dock details>summary,.role-content details>summary{overflow-wrap:anywhere;white-space:normal}
+.live-dock>.btn+details{display:inline-block;max-width:calc(100% - 80px);vertical-align:top}
+#optCard{min-width:0;border:none;padding:0}

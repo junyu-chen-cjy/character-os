@@ -205,6 +205,7 @@ async function requestReply({ endpoint, model, reasoningEffort, apiKey, messages
     ...parameters,
     ...(hasTools ? { tools, tool_choice: toolChoice || "auto" } : {}),
   };
+  run.sentModel = payload.model;
   run.sentEffort = payload.thinking?.type === "disabled" ? "none" : payload.reasoning_effort ?? null;
   run.thinking = payload.thinking?.type ?? null;
   run.streaming = payload.stream;

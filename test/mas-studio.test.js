@@ -264,3 +264,39 @@ test("Studio holds a rejected Codex preflight until fresh quota, with no first t
   service.scheduler.tick();assert.notEqual(current().state,"waiting");
   assert.equal(checks,2);
 });
+
+test("Studio connects only a host-selected MCP server; discovery, local grants and execution approval are independent",async t=>{
+  const root=temp(t),serverFile=path.join(root,"server");
+  fs.writeFileSync(serverFile,"#!"+fs.realpathSync(process.execPath)+"\n"+[
+    'require("node:readline").createInterface({input:process.stdin}).on("line",line=>{',
+    'const {method,id}=JSON.parse(line);const out=result=>console.log(JSON.stringify({jsonrpc:"2.0",id,result:{resultType:"complete",...result}}));',
+    'if(method==="server/discover")return out({ttlMs:60000,supportedVersions:["2026-07-28"],capabilities:{tools:{}}});',
+    'if(method==="tools/list")return out({tools:[{name:"inspect",description:"fixture",inputSchema:{type:"object",properties:{}}}]});',
+    'if(method==="tools/call")return out({content:[{type:"text",text:"checked"}]});});',
+  ].join("\n"),{mode:0o700});
+  let approved=false,tool,calls=0;
+  const catalog=mockCatalog(async()=>++calls===1?{content:"",toolCalls:[{id:"wire",name:tool,arguments:"{}"}]}:{content:"done"});
+  const {apply,call,start,finish,service}=await setup(t,{catalog,mcpHost:{select:async()=>serverFile,authorize:async()=>approved}},root);
+  await assert.rejects(call("mcp-connect",{confirm:true}),/MCP_NOT_APPROVED/);
+  approved=true;
+  const server=await call("mcp-connect",{confirm:true,executable:"ignored"});
+  const s=await call("snapshot");
+  assert.ok(!s.capabilities.some(x=>x.type==="mcp"));
+  tool=await call("mcp-bind",{server,name:"inspect",revision:s.mcp[0].revision,confirm:true});
+  const other=await service.command("create",{name:"other"});
+  assert.ok(!(await service.command("snapshot",{id:other.id})).capabilities.some(x=>x.id===tool));
+  await apply({...config,allowed:[tool]});
+  await apply({action:"role",value:{name:"Operator",readOnly:false,allow:[tool]}});
+  const runId=await start({type:"api",goal:"Controlled tool"});
+  const task=(await finish(runId)).tasks[0];
+  assert.equal(task.state,"awaiting-approval");
+  const request={runId,taskId:task.taskId,executionId:task.harness.toolExecutions[0].executionId,approved:true};
+  await assert.rejects(call("approve",{...request,agentId:"wrong"}),/STALE_ASSIGNMENT/);
+  await call("approve",{...request,agentId:task.recipient});
+  await assert.rejects(call("approve",{...request,approved:false}),/APPROVAL_NOT_PENDING/);
+  const receipt=(await finish(runId)).tasks[0].harness.toolExecutions[0];
+  assert.equal(receipt.status,"completed",receipt.error);
+  assert.match(receipt.result,/checked/);
+  await call("mcp-disconnect",{server});
+  assert.ok(!(await call("snapshot")).capabilities.some(x=>x.id===tool));
+});
