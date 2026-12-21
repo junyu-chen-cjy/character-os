@@ -192,16 +192,9 @@ function createArchitectureWindow({
         return {value:!dest.canceled};
       }
       if (op==="member-change") {
+        // Role-level read/write permissions express capability within project scope;
+        // never force an immediate OS file picker when toggling permissions.
         args={...args,selectedFile:null};
-        const batchNeedsRead=args.field==="batch" && Array.isArray(args.patches) &&
-          args.patches.some(x=>x?.field==="permission" && x?.permission==="read" && x?.value===true);
-        if(batchNeedsRead || (args.field==="permission" && args.permission==="read" && args.value===true) ||
-            (args.field==="add" && (args.definition?.read===true || args.requestRead===true))){
-          const parent=hostWin && !hostWin.isDestroyed?.()?hostWin:win;
-          const selection=await dialog.showOpenDialog(...(parent?[parent]:[]),{properties:["openFile"]});
-          if(selection.canceled)return {value:null};
-          args.selectedFile=selection.filePaths[0];
-        }
       }
       if (op === "create") {
         let root = null;

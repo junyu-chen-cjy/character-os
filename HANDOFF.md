@@ -1,5 +1,14 @@
 # Character OS · 开发交接
 
+## Phase 11.3.6 · 角色配置统一、权限交互简化与真实运行修复
+
+基于 `061ca56c`，分支 `feature/character-mas-runtime-v1`。详见 [Phase 11.3.6 工程说明](docs/project/mas-runtime-phase-11-3-6.md)。
+
+- **真实运行失败根因定位与最小可靠修复**：只读核查真实 `studio.sqlite` 失败记录（含 `2026/12/22 02:41:55` `64fbf6cd` 及后续共 5 次运行），确认预置模板槽位 `calls: 1` 被直接写入 `harness.maxRounds` 与 `allocation.calls`，而 API Harness 默认暴露 `mas_working_memory`，导致首轮工具调用后即触发 `MAX_AGENT_ROUNDS` 并级联 `DEPENDENCY_FAILED`。现已将 API Harness 轮次与模板 `calls: 1` 解耦（默认不少于 4 轮有界推理，项目 `apiCalls` 默认 18 / 上限 64），并在 `api-harness.js` 加入末轮工具守卫（末轮不再附带可选工具，引导模型直接汇总交付）及 `MAX_AGENT_ROUNDS` 检查点有界安全接续（`+2` 轮且解阻未执行的下游任务，保留所有安全边界）；同步修复 `organization-adapter.js` 切换至 Antigravity 时硬编码 `readOnly: true` 触发 `HARD_REQUIREMENT:readOnly`（被降级为 `INVALID_REQUEST`）的问题。
+- **模型与推理强度分离、统一 9 步检查器与简化五项权限**：新增 `src/mas/model-effort-catalog.js` 将厂商以模型 ID 后缀编码的思考档位（如 Antigravity `gemini-4-neon-low/medium/high/xhigh`）去重分组为单模型 + 离散横向滑条，提交和执行时精确映射回底层真实 CLI model ID 与 effort；创建、编辑、角色库详情与运行中只读详情统一 9 步核心层级（`AI → 模型 → 离散横向推理强度滑条（不支持时隐藏） → 名称 → 职责 → 可折叠完整 Prompt → 五项权限 → 折叠高级设置 → 创建/保存`）；显式选择 `API` 默认开启 `动用 API 额度`（不改项目预算，可手动关闭）；开启 `读取文件` / `编辑文件` 不再强弹系统文件选择器，修改 `动用 API 额度` 或预算不再弹逐项确认，全部原子提交。
+- **三层人类可读诊断与遥测完整数值**：重构 `observer.js` / `organization.js` 诊断弹窗为第 1 层失败条 → 第 2 层确定性人类可读诊断（发生了什么、基于真实运行记录的原因、各成员任务状态、进度保留与真实安全操作）→ 第 3 层默认折叠的技术 JSON/事件；统一遥测中心 `Token 总量`、`请求数`、`Token 构成` 及悬浮提示改为完整千位分隔整数（如 `2,467,055,686`），纵轴刻度保留 `K/M/B` 紧凑格式；同步更新 `design/org-studio/DESIGN.md`。
+- **验收与正式部署**：55/55 定向测试通过（`mas-organization-adapter` 10/10、`mas-planner` 13/13、`settings-models-bundle` 6/6、`workbench-window` 2/2、`mas-api-harness` 8/8、`mas-studio` 16/16），真实隔离 Electron（mock keychain + 临时 `HOME`）通过全流程交互、中英深浅及 5 张实机截图核验，零控制台报错、零文件选择器弹窗、零付费调用。`npm run deploy:mac` 沿用 `Character OS Local Development` 部署 `/Applications/Character OS.app`（CDHash `b0de876034d4dea38d205c69757acd5021757577`，designated requirement 不变，4 个 Helper 通过，PID `39903`，`/state` HTTP 200，`model.json` 与 `history.json` SHA-256 完整不变）。
+
 ## Phase 11.3.5 · 正式前端迁移与统一遥测中心
 
 基于 `c151adff`，分支 `feature/character-mas-runtime-v1`。完整说明与需 Codex 承接的后端任务清单见 [Phase 11.3.5 工程说明](docs/project/mas-runtime-phase-11-3-5.md)。独立原型 `design/org-studio/` 保留为设计基准，未打入正式包。

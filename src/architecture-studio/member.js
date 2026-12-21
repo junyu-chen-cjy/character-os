@@ -1,12 +1,67 @@
 "use strict";
-// Organization Studio's 3-mode Staged Role Inspector (Create / Edit / Read-only helper).
+// Organization Studio's Unified 3-Mode Staged Role Inspector (Create / Edit / Read-only helper).
+// Core order: AI → Model → Discrete Reasoning Effort Slider → Role Name → Duty → Collapsible Prompt → 5 Permissions → Collapsed Advanced → Create/Save.
 // All edits stay in a local frontend draft until explicit Create / Save commits atomically.
-// Switching AI NEVER silently alters user permission intent; unsupported capabilities show inline hints.
 window.createMemberInspector = function ({ L, esc, ic, current, call, state, modal, note, request, notify, refresh, render }) {
   const choices = new Map();
   const loadingProviders = new Set();
   let advOpen = false;
+  let promptOpen = false;
   let draft = null; // { mode: 'create'|'edit', roleId, baseVersion, source, revision, point, dirty, val, base }
+
+  const EFFORT_SUFFIX_RE = /^(.+)-(minimal|low|medium|high|xhigh|max)$/;
+  const EFFORT_LABELS = {
+    minimal: () => L("极低", "Minimal"),
+    low: () => L("低", "Low"),
+    medium: () => L("中", "Medium"),
+    high: () => L("高", "High"),
+    xhigh: () => L("极高", "X-High"),
+    max: () => L("最高", "Max"),
+  };
+
+  const effortLabel = lv => (EFFORT_LABELS[lv] ? EFFORT_LABELS[lv]() : lv || L("默认", "Default"));
+
+  function parseBaseModel(provider, rawModel, rawEffort, list = []) {
+    if (!rawModel) return { baseModel: "", effort: rawEffort || "" };
+    for (const m of list) {
+      if (m.model === rawModel) return { baseModel: m.model, effort: rawEffort || "" };
+      if (m.effortModelMap) {
+        const hit = Object.entries(m.effortModelMap).find(([, raw]) => raw === rawModel);
+        if (hit) return { baseModel: m.model, effort: rawEffort || hit[0] };
+      }
+    }
+    if (provider === "antigravity") {
+      const m = EFFORT_SUFFIX_RE.exec(rawModel);
+      if (m) return { baseModel: m[1], effort: rawEffort || m[2] };
+    }
+    return { baseModel: rawModel, effort: rawEffort || "" };
+  }
+
+  function renderEffortSlider({ levels, value, defaultEffort = "", attrRange, attrTickAction }) {
+    if (!Array.isArray(levels) || levels.length < 2) return "";
+    const effective = (value && levels.includes(value))
+      ? value
+      : (defaultEffort && levels.includes(defaultEffort) ? defaultEffort : levels[0]);
+    const idx = Math.max(0, levels.indexOf(effective));
+    const pct = levels.length > 1 ? (idx / (levels.length - 1)) * 100 : 0;
+    const isDefault = !value && !!defaultEffort;
+    return `<div class="fld effort-fld">
+      <div class="effort-head">
+        <label>${L("推理强度", "Reasoning effort")}</label>
+        <span class="effort-val">${esc(effortLabel(effective))}${isDefault ? `<small> · ${L("默认", "Default")}</small>` : ""}</span>
+      </div>
+      <div class="effort-slider" style="--pct:${pct}%">
+        <div class="effort-track"><i class="effort-fill"></i></div>
+        <input type="range" class="effort-range" min="0" max="${levels.length - 1}" step="1" value="${idx}"
+          ${attrRange} data-levels="${esc(levels.join(","))}" aria-label="${esc(L("推理强度", "Reasoning effort"))}">
+        <div class="effort-ticks">${levels.map((lv, i) =>
+          `<button type="button" class="effort-tick ${i === idx ? "on" : ""} ${i < idx ? "passed" : ""}" data-action="${attrTickAction}" data-arg="${esc(lv)}" aria-pressed="${i === idx}">
+            <i class="tk-dot"></i><span>${esc(effortLabel(lv))}</span>
+          </button>`
+        ).join("")}</div>
+      </div>
+    </div>`;
+  }
 
   const button = (action, arg, label, body, attrs = "") =>
     `<button type="button" class="icon-btn" data-action="${action}" data-arg="${esc(arg)}" aria-label="${esc(label)}" title="${esc(label)}" ${attrs}>${body}</button>`;
@@ -36,32 +91,36 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
       const driver = run?.specs?.find(s => s.id === actor.binding?.specId && s.version === actor.binding?.version)?.driver;
       const kind = driver?.kind || r.driver;
       const prov = driver?.provider || r.provider;
-      const model = actor.pinnedModel?.model || driver?.model || r.model || L("默认模型", "Default model");
+      const rawModel = actor.pinnedModel?.model || driver?.model || r.model || "";
+      const parsed = parseBaseModel(prov, rawModel, actor.pinnedModel?.effort || driver?.effort || r.effort || "");
+      const model = parsed.baseModel || L("默认模型", "Default model");
       const auto = d?.memberAccess?.[r.id]?.choice === "auto";
       if (kind === "api") {
         const prof = profiles.find(m => m.profileId === (actor.pinnedModel?.profileId || driver?.profileId || r.profileId));
         const src = prof?.name || "API";
-        return { theme: "api", bound: true, auto, source: src, model, hue: providerHue(src) };
+        return { theme: "api", bound: true, auto, source: src, model, effort: parsed.effort, hue: providerHue(src) };
       }
-      if (prov === "codex") return { theme: "codex", bound: true, auto, source: "Codex", model, hue: "#10a37f" };
-      if (prov === "antigravity") return { theme: "agy", bound: true, auto, source: "Antigravity", model, hue: "#4a7cf6" };
-      return { theme: "api", bound: true, auto, source: prov || "API", model, hue: "#8a5cf5" };
+      if (prov === "codex") return { theme: "codex", bound: true, auto, source: "Codex", model, effort: parsed.effort, hue: "#10a37f" };
+      if (prov === "antigravity") return { theme: "agy", bound: true, auto, source: "Antigravity", model, effort: parsed.effort, hue: "#4a7cf6" };
+      return { theme: "api", bound: true, auto, source: prov || "API", model, effort: parsed.effort, hue: "#8a5cf5" };
     }
     const access = d?.memberAccess?.[r.id];
     const choice = access?.choice || (r.driver === "api" ? (r.profileId ? "api" : "auto") : r.provider || "auto");
     if (choice === "auto") {
-      return { theme: "auto-unbound", bound: false, auto: true, source: L("自动", "Auto"), model: L("待分配", "Pending"), hue: "var(--ink-3)" };
+      return { theme: "auto-unbound", bound: false, auto: true, source: L("自动", "Auto"), model: L("待分配", "Pending"), effort: "", hue: "var(--ink-3)" };
     }
     if (choice === "codex") {
-      return { theme: "codex", bound: true, auto: false, source: "Codex", model: r.model || L("默认模型", "Default"), hue: "#10a37f" };
+      const parsed = parseBaseModel("codex", r.model, r.effort, choices.get("codex") || []);
+      return { theme: "codex", bound: true, auto: false, source: "Codex", model: parsed.baseModel || L("默认模型", "Default"), effort: parsed.effort, hue: "#10a37f" };
     }
     if (choice === "antigravity") {
-      return { theme: "agy", bound: true, auto: false, source: "Antigravity", model: r.model || L("默认模型", "Default"), hue: "#4a7cf6" };
+      const parsed = parseBaseModel("antigravity", r.model, r.effort, choices.get("antigravity") || []);
+      return { theme: "agy", bound: true, auto: false, source: "Antigravity", model: parsed.baseModel || L("默认模型", "Default"), effort: parsed.effort, hue: "#4a7cf6" };
     }
     const prof = profiles.find(m => m.profileId === r.profileId) || profiles.find(m => m.hasKey !== false);
     const src = prof?.name || "API";
     const mdl = r.model || prof?.model || L("未选择模型", "Select model");
-    return { theme: "api", bound: !!prof, auto: false, source: src, model: mdl, hue: providerHue(src) };
+    return { theme: "api", bound: !!prof, auto: false, source: src, model: mdl, effort: r.effort || "", hue: providerHue(src) };
   }
 
   async function ensureModels(provider, force = false) {
@@ -76,7 +135,18 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
       if (!choices.has(provider)) choices.set(provider, []);
     } finally {
       loadingProviders.delete(provider);
-      if (draft && draft.val.ai === provider) redrawInspector();
+      if (draft && draft.val.ai === provider) {
+        const norm = parseBaseModel(provider, draft.val.model, draft.val.effort, choices.get(provider) || []);
+        if (norm.baseModel && norm.baseModel !== draft.val.model) {
+          draft.val.model = norm.baseModel;
+          if (!draft.val.effort && norm.effort) draft.val.effort = norm.effort;
+          if (draft.mode === "edit" && !draft.dirty) {
+            draft.base.model = draft.val.model;
+            draft.base.effort = draft.val.effort;
+          }
+        }
+        redrawInspector();
+      }
     }
   }
 
@@ -86,10 +156,13 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
     const ai = access.choice || (r.driver === "api" ? (r.profileId ? "api" : "auto") : r.provider || "auto");
     const job = p?.design?.jobs?.find(j => j.role === r.id);
     const reportsTo = p?.design?.delegations?.find(e => e.to === r.id)?.from || "";
+    const parsed = ["codex", "antigravity"].includes(ai)
+      ? parseBaseModel(ai, r.model || "", r.effort || "", choices.get(ai) || [])
+      : { baseModel: ai === "api" ? (r.profileId || "") : "", effort: r.effort || "" };
     return {
       ai,
-      model: ai === "api" ? (r.profileId || "") : (r.model || ""),
-      effort: r.effort || "",
+      model: parsed.baseModel,
+      effort: parsed.effort,
       name: r.name || "",
       duty: r.responsibility || "",
       prompt: r.card?.method || r.responsibility || "",
@@ -113,11 +186,14 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
     const ai = r?.roleDefaults?.ai || (r?.driver && r.driver !== "api" ? r.provider : r?.profileId ? "api" : "auto");
     const profiles = (current().profiles || []).filter(m => m.hasKey !== false);
     const defaultProfileId = current().project?.defaultProfile || profiles[0]?.profileId || "";
-    const model = ai === "api" ? (r?.profileId || defaultProfileId) : (r?.model || "");
+    const parsed = ["codex", "antigravity"].includes(ai)
+      ? parseBaseModel(ai, r?.model || "", r?.effort || "", choices.get(ai) || [])
+      : { baseModel: ai === "api" ? (r?.profileId || defaultProfileId) : "", effort: r?.effort || "" };
+    const defaultSpend = r?.roleDefaults?.spend != null ? r.roleDefaults.spend === true : (ai === "api");
     const val = {
       ai,
-      model,
-      effort: r?.effort || "",
+      model: parsed.baseModel,
+      effort: parsed.effort,
       name: r ? ((CO.lang === "zh" ? r.title || r.name : r.en || r.name) || r.name || "") : "",
       duty: r?.responsibility || "",
       prompt: r?.card?.method || r?.responsibility || "",
@@ -130,7 +206,7 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
         write: false,
         run: false,
         net: false,
-        spend: r?.roleDefaults?.spend === true,
+        spend: defaultSpend,
       },
       _jobCalls: 1,
     };
@@ -146,6 +222,7 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
       base: structuredClone(val),
     };
     advOpen = false;
+    promptOpen = false;
     state.selected = null;
     state.inspector = true;
     state.flyout = false;
@@ -172,6 +249,7 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
       val: snap,
       base: structuredClone(snap),
     };
+    promptOpen = false;
     if (["codex", "antigravity"].includes(snap.ai)) void ensureModels(snap.ai);
   }
 
@@ -208,14 +286,43 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
     return proceed();
   }
 
-  function renderModelField(v, r) {
+  function resolveModelAndEfforts(v) {
+    const d = current(), p = d.project;
+    const profiles = (d.profiles || []).filter(m => m.hasKey !== false);
+    if (v.ai === "api") {
+      const selProf = profiles.find(m => m.profileId === v.model)
+        || profiles.find(m => m.profileId === p?.defaultProfile)
+        || profiles[0]
+        || null;
+      return {
+        profiles,
+        usable: [],
+        levels: selProf?.supportedEfforts || [],
+        defaultEffort: selProf?.defaultEffort || "",
+      };
+    }
+    if (v.ai === "codex" || v.ai === "antigravity") {
+      const raw = choices.get(v.ai) || [];
+      const usable = raw.filter(m => !m.disabled && !m.exhausted && m.efforts?.length);
+      const selSub = (v.model ? usable.find(m => m.model === v.model) : usable[0]) || usable[0] || null;
+      return {
+        profiles,
+        usable,
+        levels: selSub?.efforts || [],
+        defaultEffort: selSub?.efforts?.[0] || "",
+      };
+    }
+    return { profiles, usable: [], levels: [], defaultEffort: "" };
+  }
+
+  function renderModelField(v) {
     const d = current(), p = d.project;
     const profiles = (d.profiles || []).filter(m => m.hasKey !== false);
     if (v.ai === "auto") {
       return `<div class="fld"><label>${L("模型", "Model")}</label>
         <div class="model-auto-card unbound">${ic("spark", 14)}<div class="grow">
-          <b>${L("待分配 · 启动前自动匹配", "Pending · Auto-matched at launch")}</b>
-          <small>${L("订阅优先：符合条件的单文件审阅优先用本机订阅，其余按授权与项目预算选择可用模型。", "Subscription first: eligible reviews prefer local subscriptions; other tasks follow authorization and budget.")}</small>
+          <b>${L("自动分配", "Auto-assigned")}</b>
+          <small>${L("订阅优先：符合条件的审阅优先使用本机订阅，其余按授权与项目预算匹配可用模型。", "Subscription first: eligible reviews prefer local subscriptions; other tasks match authorization and budget.")}</small>
         </div></div></div>`;
     }
     if (v.ai === "api") {
@@ -226,23 +333,22 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
       const defProf = profiles.find(m => m.profileId === p?.defaultProfile) || profiles[0];
       const byAcct = new Map();
       for (const m of profiles) {
-        const grp = m.accountName || m.providerLabel || m.name || "API";
+        const grp = m.accountName || m.providerLabel || m.provider || m.name || "API";
         if (!byAcct.has(grp)) byAcct.set(grp, []);
         byAcct.get(grp).push(m);
       }
-      const defLabel = L(`跟随项目默认（${defProf.name} · ${defProf.model}）`, `Use project default (${defProf.name} · ${defProf.model})`);
+      const defLabel = L(`跟随项目默认（${defProf.name} · ${defProf.model}）`, `Project default (${defProf.name} · ${defProf.model})`);
       const groups = [...byAcct.entries()].map(([grp, list]) =>
         `<optgroup label="${esc(grp)}">${list.map(m =>
           `<option value="${esc(m.profileId)}" ${v.model === m.profileId ? "selected" : ""}>${esc(m.name)} · ${esc(m.model)}</option>`
         ).join("")}</optgroup>`
       ).join("");
-      return `<div class="fld"><label>${L("服务商与模型", "Provider & Model")}<button type="button" class="lnk" data-action="openSettings" data-arg="models">${L("管理 API", "Manage APIs")}</button></label>
+      return `<div class="fld"><label>${L("模型", "Model")}<button type="button" class="lnk" data-action="openSettings" data-arg="models">${L("管理 API", "Manage APIs")}</button></label>
         <select class="inp model-sel" data-draft-select="model">
           <option value="" ${!v.model ? "selected" : ""}>${esc(defLabel)}</option>
           ${groups}
         </select></div>`;
     }
-    // Codex or Antigravity real discovered models
     const provLabel = v.ai === "codex" ? "Codex" : "Antigravity";
     const loading = loadingProviders.has(v.ai);
     const raw = choices.get(v.ai) || [];
@@ -256,7 +362,7 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
       <select class="inp model-sel" data-draft-select="model" ${loading && !usable.length ? "disabled" : ""}>
         <option value="" ${!v.model ? "selected" : ""}>${esc(defText)}</option>
         ${hasCustom ? `<option value="${esc(v.model)}" selected>${esc(provLabel + " · " + v.model)}</option>` : ""}
-        ${usable.map(m => `<option value="${esc(m.model)}" ${v.model === m.model ? "selected" : ""}>${esc(provLabel)} · ${esc(m.model)}${m.pool ? ` (${esc(m.pool)})` : ""}</option>`).join("")}
+        ${usable.map(m => `<option value="${esc(m.model)}" ${v.model === m.model ? "selected" : ""}>${esc(provLabel)} · ${esc(m.model)}</option>`).join("")}
       </select>
       ${!loading && raw.length === 0 ? `<p class="note">${L(`未探测到 ${provLabel} 模型列表，可检查本机连接或稍后重试。`, `No ${provLabel} models discovered yet. Check local connections or retry.`)} <button type="button" class="lnk" data-action="retryModels" data-arg="${esc(v.ai)}">${L("重新检测", "Retry")}</button></p>` : ""}
     </div>`;
@@ -298,7 +404,7 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
     const hints = [];
     const budgetZero = (d.scheduling?.policy?.apiCalls ?? p?.resources?.apiCalls ?? 0) === 0;
     if (v.ai === "api" && !v.perms.spend) {
-      hints.push(L("选择 API 模型不会自动授权付费，启动前需手动开启「动用 API 额度」。", "Choosing an API model does not auto-authorize spend — enable “Spend API credit” manually before launch."));
+      hints.push(L("已关闭「动用 API 额度」，此角色在启动前需开启或切换至本机订阅。", "“Spend API credit” is turned off — enable it or switch to a local subscription before launch."));
     }
     if (v.ai === "api" && budgetZero) {
       hints.push(`${L("当前项目 API 调用预算为 0，启动前需在项目设置中配置预算。", "Project API call budget is 0 — set a budget in Project settings before launch.")} <button type="button" class="lnk" data-action="settings">${L("项目设置", "Project settings")}</button>`);
@@ -307,28 +413,34 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
     if (unsupSelected.length) {
       hints.push(L(`已保留你的权限意图；当前执行环境暂不支持「${unsupSelected.join("、")}」，实际启动前将由权限治理核验。`, `Your permission choices are preserved; the current execution harness does not yet support ${unsupSelected.join(", ")} and will be verified at launch.`));
     }
-    if (v.ai === "api" && v.perms.read) {
-      hints.push(L("API 角色「读取文件」仅校验已授权文件的安全摘要。", "API Read files checks only the selected file's verified digest."));
-    }
 
-    const profiles = (d.profiles || []).filter(m => m.hasKey !== false);
-    const selProf = v.ai === "api" ? (profiles.find(m => m.profileId === v.model) || profiles.find(m => m.profileId === p?.defaultProfile) || profiles[0]) : null;
-    const selSub = ["codex", "antigravity"].includes(v.ai) ? (choices.get(v.ai) || []).find(m => !v.model || m.model === v.model) : null;
-    const efforts = v.ai === "api" ? (selProf?.supportedEfforts || []) : (selSub?.efforts || []);
+    const { levels, defaultEffort } = resolveModelAndEfforts(v);
+    const effortHtml = v.ai !== "auto"
+      ? renderEffortSlider({ levels, value: v.effort, defaultEffort, attrRange: `data-draft-effort="1"`, attrTickAction: "draftEffort" })
+      : "";
+
     const showLayer = state.layout !== "free" && (draft.mode === "create" || d.structureEditable);
     const job = r ? p?.design?.jobs?.find(j => j.role === r.id) : null;
     const canEditReport = draft.mode === "edit" && job && !job.parent && d.structureEditable;
     const fromSet = r ? new Set([job?.parent, ...(p?.design?.delegations || []).filter(e => e.to === r.id).map(e => e.from)]) : new Set();
     const reportNames = (p?.roles || []).filter(x => fromSet.has(x.id)).map(x => x.name);
+    const promptPreview = (v.prompt || "").trim().replace(/\s+/g, " ");
+    const budgetMax = Math.max(12, Number(v.budget) || 6);
 
     return `
       <div class="fld"><label>${L("使用的 AI", "AI")}</label><div class="pills">
         ${aiPills.map(([id, label, hue]) => `<button type="button" class="pill ai-pick ${v.ai === id ? "on" : ""}" data-action="draftAI" data-arg="${id}" aria-pressed="${v.ai === id}">${id === "auto" ? ic("spark", 13) : id === "api" ? ic("key", 12) : `<i class="d" style="background:${hue}"></i>`}${label}</button>`).join("")}
       </div></div>
-      ${renderModelField(v, r)}
+      ${renderModelField(v)}
+      ${effortHtml}
       <div class="fld"><label>${L("角色名称", "Role name")}</label><input class="inp" data-draft="name" value="${esc(v.name)}" maxlength="90" placeholder="${L("例如：前端工程师、独立审计员", "e.g. Frontend Engineer, Auditor")}" spellcheck="false" ${locked ? "readonly" : ""}></div>
       <div class="fld"><label>${L("角色职责", "Responsibility")}</label><textarea data-draft="duty" rows="2" maxlength="300" placeholder="${L("一句话说明这位成员负责什么", "Describe what this member is responsible for")}" ${locked ? "readonly" : ""}>${esc(v.duty)}</textarea></div>
-      <div class="fld"><label>Prompt</label><textarea data-draft="prompt" rows="5" maxlength="420" placeholder="${L("输入工作指令、产出规范与注意事项…", "Work instructions, output format and guardrails…")}" ${locked ? "readonly" : ""}>${esc(v.prompt)}</textarea></div>
+      <div class="fld">
+        <details class="prompt-fold" data-prompt-fold="1" ${promptOpen ? "open" : ""}>
+          <summary><span class="pf-title">${ic("chevr", 12)}<b>Prompt</b></span><small class="pf-prev">${esc(promptPreview ? promptPreview.slice(0, 42) + (promptPreview.length > 42 ? "…" : "") : L("点击展开编辑完整指令", "Expand to edit full prompt"))}</small></summary>
+          <div class="pf-body"><textarea data-draft="prompt" rows="5" maxlength="420" placeholder="${L("输入工作指令、产出规范与注意事项…", "Work instructions, output format and guardrails…")}" ${locked ? "readonly" : ""}>${esc(v.prompt)}</textarea></div>
+        </details>
+      </div>
       <div class="fld"><label>${L("允许它", "Allowed to")}</label><div class="pills">${permissions().map(([k, glyph, lbl]) => {
         const cap = effectiveCapState(v, k, r);
         const on = !!v.perms[k];
@@ -339,15 +451,12 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
       ${hints.length ? `<div class="perm-hints">${hints.map(h => `<p class="perm-hint">${ic("alert", 12)}<span>${h}</span></p>`).join("")}</div>` : ""}</div>
       <button type="button" class="adv-t ${advOpen ? "open" : ""}" data-action="draftAdv" aria-expanded="${advOpen}">${ic("chevr", 13)}${L("高级设置", "Advanced")}</button>
       ${advOpen ? `<div class="adv">
-        ${showLayer ? `<div class="row"><span>${L("所属层级", "Layer")}</span><div class="seg s">${[["L1", L("决策层", "L1")], ["L2", L("协作层", "L2")], ["L3", L("执行层", "L3")]].map(([lv, lb]) => `<button type="button" class="${v.layer === lv ? "on" : ""}" data-action="draftLayer" data-arg="${lv}">${lb}</button>`).join("")}</div></div>` : ""}
-        <div class="row"><span>${L("推理强度", "Reasoning")}</span>${v.ai !== "auto" && efforts.length
-          ? `<select class="sel" data-draft-select="effort"><option value="" ${!v.effort ? "selected" : ""}>${L("默认", "Default")}</option>${efforts.map(lv => `<option value="${esc(lv)}" ${v.effort === lv ? "selected" : ""}>${esc(lv)}</option>`).join("")}</select>`
-          : `<em class="v">${v.ai === "auto" ? L("自动", "Auto") : esc(v.effort || L("默认", "Default"))}</em>`}</div>
-        <div class="row"><span>${L("任务预算", "Task budget")}</span><select class="sel" data-draft-select="budget">${Array.from({ length: Math.max(6, Number(v.budget) || 6) }, (_, i) => i + 1).filter(n => n >= (v._jobCalls || 1)).map(n => `<option value="${n}" ${Number(v.budget) === n ? "selected" : ""}>${n}${L(" 次调用", " calls")}</option>`).join("")}</select></div>
         <div class="row"><span>${L("允许创建子代理", "May spawn subagents")}</span><button type="button" class="switch ${v.sub ? "on" : ""}" data-action="draftSub" role="switch" aria-checked="${!!v.sub}" ${r && p?.design?.jobs?.some(j => j.parent === r.id) ? "disabled" : ""}><i></i></button></div>
-        ${draft.mode === "edit" ? `<div class="row"><span>${L("汇报给", "Reports to")}</span>${canEditReport
+        <div class="row"><span>${L("角色预算上限", "Role call budget")}</span><select class="sel" data-draft-select="budget">${Array.from({ length: budgetMax }, (_, i) => i + 1).filter(n => n >= (v._jobCalls || 1)).map(n => `<option value="${n}" ${Number(v.budget) === n ? "selected" : ""}>${n}${L(" 次调用", " calls")}</option>`).join("")}</select></div>
+        ${draft.mode === "edit" ? `<div class="row"><span>${L("汇报对象", "Reports to")}</span>${canEditReport
           ? `<select class="sel" data-draft-select="reportsTo"><option value="" ${!v.reportsTo ? "selected" : ""}>${L("未指定", "Unassigned")}</option>${(p?.roles || []).filter(x => x.id !== r.id).map(x => `<option value="${esc(x.id)}" ${v.reportsTo === x.id ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select>`
           : `<em class="v">${esc(reportNames.join("、") || L("未指定", "Unassigned"))}</em>`}</div>` : ""}
+        ${showLayer ? `<div class="row"><span>${L("所属层级", "Layer")}</span><div class="seg s">${[["L1", L("决策层", "L1")], ["L2", L("协作层", "L2")], ["L3", L("执行层", "L3")]].map(([lv, lb]) => `<button type="button" class="${v.layer === lv ? "on" : ""}" data-action="draftLayer" data-arg="${lv}">${lb}</button>`).join("")}</div></div>` : ""}
       </div>` : ""}`;
   }
 
@@ -446,26 +555,15 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
       read: !!v.perms.read,
       spend: ["auto", "api"].includes(v.ai) ? !!v.perms.spend : null,
     };
-    const submit = async () => {
-      const res = await save("add", null, {
-        definition: def,
-        source: draft.source || undefined,
-        revision: draft.revision || undefined,
-        layer: state.layout === "free" ? undefined : v.layer,
-        confirm: def.spend === true,
-      }, draft.point);
-      if (res) notify(L("已创建角色并加入画布", "Role created and added to canvas"));
-    };
-    if (def.spend) {
-      return modal(
-        L("允许该角色使用 API 额度？", "Allow API credit for this role?"),
-        note(L("运行时可能产生费用，仍受项目预算限制。", "Runs may incur charges within the project budget.")),
-        async () => { document.getElementById("sheet").close(); await submit(); },
-        "save",
-        { size: "small" }
-      );
-    }
-    return submit();
+    // Atomic single-commit creation; no extra per-item permission popups.
+    const res = await save("add", null, {
+      definition: def,
+      source: draft.source || undefined,
+      revision: draft.revision || undefined,
+      layer: state.layout === "free" ? undefined : v.layer,
+      confirm: true,
+    }, draft.point);
+    if (res) notify(L("已创建角色并加入画布", "Role created and added to canvas"));
   }
 
   async function commitEdit() {
@@ -490,59 +588,51 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
     if (!!v.sub !== !!b.sub) patches.push({ field: "sub", value: !!v.sub });
     if (v.reportsTo !== b.reportsTo) patches.push({ field: "reportsTo", value: v.reportsTo });
 
-    let needsSpendConfirm = false, needsWriteConfirm = false;
     for (const [k] of permissions()) {
       if (!!v.perms[k] !== !!b.perms[k]) {
         const cap = effectiveCapState(v, k, current().project?.roles?.find(x => x.id === draft.roleId));
         if (cap === "unsupported" || cap === "limited") {
-          if (v.perms[k]) return notify(L(`当前执行环境或项目限制暂不支持开启该权限`, `Current harness or project policy does not support enabling this permission`));
+          if (v.perms[k]) return notify(L("当前执行环境或项目限制暂不支持开启该权限", "Current harness or project policy does not support enabling this permission"));
           continue;
         }
-        if (k === "spend" && v.perms[k]) needsSpendConfirm = true;
-        if (k === "write" && v.perms[k]) needsWriteConfirm = true;
         patches.push({ field: "permission", permission: k, value: !!v.perms[k], confirm: true });
       }
     }
     if (!patches.length) { draft.dirty = false; redrawInspector(); return; }
 
-    const apply = async () => {
-      const res = await save("batch", null, { role: draft.roleId, patches });
-      if (res) {
-        draft = null;
-        notify(L("角色修改已保存", "Role changes saved"));
-      }
-    };
-    if (needsSpendConfirm || needsWriteConfirm) {
-      const msg = [
-        needsWriteConfirm ? L("编辑文件仅限另行批准的隔离副本，发布仍需核验。", "File edits apply only to separately approved isolated copies.") : "",
-        needsSpendConfirm ? L("动用 API 额度在运行时可能产生费用，仍受项目预算限制。", "API usage may incur charges within the project budget.") : "",
-      ].filter(Boolean).join(" ");
-      return modal(
-        L("确认权限授权并保存修改？", "Confirm permissions & save changes?"),
-        note(msg),
-        async () => { document.getElementById("sheet").close(); await apply(); },
-        "save",
-        { size: "small" }
-      );
+    // Atomic single-commit save; no extra per-item permission or budget popups.
+    const res = await save("batch", null, { role: draft.roleId, patches });
+    if (res) {
+      draft = null;
+      notify(L("角色修改已保存", "Role changes saved"));
     }
-    return apply();
   }
 
-  async function act(name, arg, r) {
+  async function act(name, arg) {
     switch (name) {
       case "draftAI": {
         if (!draft || draft.val.ai === arg) return;
         draft.val.ai = arg;
         draft.val.effort = "";
-        if (arg === "auto") draft.val.model = "";
-        else if (arg === "api") {
+        if (arg === "auto") {
+          draft.val.model = "";
+        } else if (arg === "api") {
           const profs = (current().profiles || []).filter(m => m.hasKey !== false);
           draft.val.model = current().project?.defaultProfile || profs[0]?.profileId || "";
+          // Explicitly choosing API defaults Spend API credit to ON (user can still turn it off).
+          // Never alters project budget or any other permission.
+          draft.val.perms.spend = true;
         } else {
           draft.val.model = "";
           void ensureModels(arg);
         }
-        // NEVER silently modify draft.val.perms!
+        draft.dirty = computeDirty();
+        redrawInspector();
+        return;
+      }
+      case "draftEffort": {
+        if (!draft || draft.val.ai === "auto") return;
+        draft.val.effort = arg;
         draft.dirty = computeDirty();
         redrawInspector();
         return;
@@ -592,7 +682,12 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
     }
   }
 
-  // Input & select handlers for staged inspector draft (NEVER calls backend IPC on keystroke/select!)
+  document.addEventListener("toggle", event => {
+    const el = event.target;
+    if (el?.matches?.("#insp details[data-prompt-fold]")) promptOpen = el.open;
+  }, true);
+
+  let goalTimer;
   document.addEventListener("input", event => {
     const el = event.target;
     if (el.id === "goalIn2" && !el.readOnly && current().project?.lifecycle === "draft") {
@@ -603,6 +698,16 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
       return;
     }
     if (!draft || !el.closest("#insp")) return;
+    if (el.dataset.draftEffort) {
+      const levels = (el.dataset.levels || "").split(",").filter(Boolean);
+      const next = levels[Number(el.value)] || "";
+      if (next && draft.val.effort !== next) {
+        draft.val.effort = next;
+        draft.dirty = computeDirty();
+        redrawInspector();
+      }
+      return;
+    }
     const k = el.dataset.draft;
     if (!k) return;
     draft.val[k] = el.value;
@@ -610,6 +715,11 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
     draft.dirty = computeDirty();
     const hdr = document.querySelector("#insp .insp-h b");
     if (k === "name" && hdr && draft.mode === "edit") hdr.textContent = el.value || L("未命名角色", "Untitled role");
+    if (k === "prompt") {
+      const prev = document.querySelector("#insp .pf-prev");
+      const clean = el.value.trim().replace(/\s+/g, " ");
+      if (prev) prev.textContent = clean ? clean.slice(0, 42) + (clean.length > 42 ? "…" : "") : L("点击展开编辑完整指令", "Expand to edit full prompt");
+    }
     if (wasDirty !== draft.dirty) {
       const sub = document.querySelector("#insp .insp-mode-sub");
       if (sub && draft.mode === "edit") {
@@ -628,7 +738,6 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
     }
   });
 
-  let goalTimer;
   document.addEventListener("change", event => {
     const el = event.target;
     if (!state.editable) return;
@@ -661,6 +770,9 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
   return {
     inspector,
     defaultPills,
+    renderEffortSlider,
+    effortLabel,
+    parseBaseModel,
     act,
     save,
     openCreate,

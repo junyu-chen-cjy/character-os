@@ -265,7 +265,8 @@ window.createOrganizationUI = function ({
       const doneTasks = (run.tasks || []).filter(x => x.state === "completed").length;
       const totalTasks = (run.tasks || []).length;
       const e = d.execution;
-      const canResume = !readOnly() && e && !e.cancelled && !d.busy &&
+      const canCont = obs ? obs.canContinueMaxRounds(run, d) : false;
+      const canResume = !canCont && !readOnly() && e && !e.cancelled && !d.busy &&
         (d.hybrid ? (e.paused || e.state === "network-interrupted") : (e.paused || e.retryable || e.exit || ["network-interrupted", "external-stopped"].includes(e.state)));
       barInner = `<div class="mission fail">
         <div class="fail-h"><span class="fail-ic">${ic("alert", 15)}</span>
@@ -276,6 +277,7 @@ window.createOrganizationUI = function ({
         </div>
         <p class="fail-desc">${esc(info.desc)}</p>
         <div class="fail-act">
+          ${canCont ? b("continueMaxRounds", L("继续执行 (+2 轮)", "Continue (+2 rounds)"), "", "btn sm pri", "refresh") : ""}
           ${canResume ? b("control", L("恢复执行", "Resume"), "resume", "btn sm pri", "refresh") : ""}
           ${b("editFailed", L("调整团队配置", "Edit team"), whoRoleId, "btn sm")}
           ${(run.events || []).length ? b("dock", L("回放过程", "Replay"), "dock.replay", "btn sm ghost", "history") : ""}

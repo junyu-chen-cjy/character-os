@@ -10,6 +10,7 @@ const { safe, one, flag, integer } = require("./agent-spec");
 const { defaults } = require("./production-library");
 const { validateWorkflow, editableDraft, syncMembers } = require("./studio-operations");
 const { roles } = require("./production-presets");
+const { normalizeProviderModels, resolveUnderlyingModel } = require("./model-effort-catalog");
 
 function uniqueName(name, items) {
   const base = safe(name.trim(),90);
@@ -26,13 +27,14 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
     const choice = prefs?.ai || (api?"api":r.provider);
     const active = toolAccess(p,r).tools;
     const files = !!(r.files.length && p.root);
-    const granted = api ? files && active.includes("file_digest") && !!r.toolBudget && !!p.toolBudget : files;
+    const granted = (api ? files && active.includes("file_digest") && !!r.toolBudget && !!p.toolBudget : files)
+      || prefs?.read === true;
     const readLimited = api && (!p.allowed.includes("file_digest") || !p.toolBudget || r.deny.includes("file_digest"));
     const audit = p.design?.jobs.some(j=>j.role===r.id && j.task?.reviewOf?.length);
-    const write = r.driver==="programmable" && r.sourceWrite;
+    const write = r.driver==="programmable" && (r.sourceWrite || prefs?.write === true);
     const allowApi = choice==="api" ? prefs?.spend!==false : choice==="auto" && prefs?.spend===true;
     return {choice,read:granted?"on":readLimited?"limited":"off",
-      write:write?"on":r.driver!=="programmable"?"unsupported":audit || !files?"limited":"off",
+      write:write?"on":r.driver!=="programmable"?"unsupported":audit?"limited":"off",
       run:"unsupported",net:"unsupported",
       spend:!["auto","api"].includes(choice)?"unsupported":p.resources?.apiCalls===0?"limited":allowApi?"on":"off",
       sub:r.card?.managed>0, budget:r.card?.calls || null};
@@ -92,17 +94,18 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
     if(source)(p.sources??={})[id]={id:source.id,version:source.version};
     if(role.roleDefaults){
       const {ai,spend,read}=role.roleDefaults;
-      if(spend && q.confirm!==true)fail("CONFIRM_REQUIRED");
-      (p.memberChoices??={})[id]={ai,...(spend!=null?{spend}:ai==="api"?{spend:false}:{})};
-      // A definition can request a file on join, never grant one. A cancelled
-      // picker aborts the entire add before this snapshot is committed.
+      const effectiveSpend = spend!=null ? spend : (ai==="api" ? true : undefined);
+      if(effectiveSpend && q.confirm!==true)fail("CONFIRM_REQUIRED");
+      (p.memberChoices??={})[id]={ai,...(effectiveSpend!=null?{spend:effectiveSpend}:{})};
+      // Role-level read capability does not force an immediate file picker; concrete
+      // file scope remains enforced by project authorization & Runtime governance.
       if(read)await edit(p,{role:id,field:"permission",permission:"read",value:true,selectedFile:q.selectedFile});
     }else if(r.driver==="api"&&!r.profileId)(p.memberChoices??={})[id]={ai:"auto"};
   }
 
   const modelCache=new Map();
   const modelInflight=new Map();
-  const MODEL_TTL_MS=20000;
+  const MODEL_TTL_MS=60000;
   async function models(p,provider,opts={}) {
     if(provider==="api")return profiles().filter(m=>m.hasKey!==false);
     const key=one(provider,["codex","antigravity"]);
@@ -110,8 +113,9 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
     if(!opts.force && hit && Date.now()-hit.at<MODEL_TTL_MS)return hit.list;
     if(modelInflight.has(key))return modelInflight.get(key);
     const job=planner.command(p,"planner-options",{provider:key}).then(list=>{
-      modelCache.set(key,{at:Date.now(),list});
-      return list;
+      const normalized=normalizeProviderModels(key,list);
+      modelCache.set(key,{at:Date.now(),list:normalized});
+      return normalized;
     }).finally(()=>{if(modelInflight.get(key)===job)modelInflight.delete(key);});
     modelInflight.set(key,job);
     return job;
@@ -121,8 +125,9 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
     const switching = api !== (r.driver==="api");
     if(switching && (r.sourceWrite || r.proposePatch || r.card?.required.length || r.groups.length || r.skills.length || r.allow.some(k=>k!=="file_digest")))
       fail("BINDING_SCOPE");
-    const changes = switching?{allow:api&&r.files.length?["file_digest"]:[],inherit:false,
-      readOnly:true}:{};
+    const changes = switching
+      ? {allow:api&&r.files.length?["file_digest"]:[],inherit:false,readOnly:provider!=="antigravity"}
+      : (provider==="antigravity" ? {readOnly:false} : (provider==="codex" && !r.sourceWrite ? {readOnly:true} : {}));
     return normalize({...r,...changes,driver:api?"api":r.driver==="native"&&r.provider===provider?"native":"programmable",
       provider,profileId:m?.profileId,model:m?.model,effort:effort||null},r.id);
   }
@@ -145,10 +150,9 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
       if(q.effort && !item.supportedEfforts?.includes(q.effort))fail("MODEL_UNAVAILABLE");
       return withAI(r,ai,item,q.effort);
     }
-    const item=choices.find(m=>(!q.model || m.model===q.model) && !m.disabled && !m.exhausted && m.efforts?.length);
-    if(!item)fail("MODEL_UNAVAILABLE");
-    const effort=q.effort?one(q.effort,item.efforts):item.efforts[0];
-    return withAI(r,ai,item,effort);
+    const resolved=resolveUnderlyingModel(choices,q.model,q.effort);
+    if(!resolved)fail("MODEL_UNAVAILABLE");
+    return withAI(r,ai,{model:resolved.model},resolved.effort);
   }
 
   async function edit(p,q) {
@@ -210,8 +214,9 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
         const effort=q.field==="effort"?q.value:(q.effort||null);
         Object.assign(r,await bind(p,r,ai,{model,effort}));
         prefs.ai=ai;
-        // Preserve explicit user spend intent; never silently enable spend when choosing API.
-        if(ai==="api" && prefs.spend===undefined)prefs.spend=false;
+        // Explicitly choosing API defaults spend to ON (user can still turn it off);
+        // never auto-increases project budget or modifies other permissions.
+        if(ai==="api" && prefs.spend===undefined)prefs.spend=true;
         break;
       }
       case "permission": {
@@ -224,29 +229,35 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
         }
         if(k==="write"){
           if(on && q.confirm!==true)fail("CONFIRM_REQUIRED");
+          prefs.write=on;
           r.sourceWrite=on;
         }
         if(k==="read"){
-          // The IPC host supplies a native user selection, never a renderer path.
           if(on){
-            if(!q.selectedFile)fail("FILE_SCOPE");
-            const file=fs.realpathSync(q.selectedFile);
-            if(!fs.statSync(file).isFile())fail("FILE_SCOPE");
-            if(!p.root){
-              if(hasRuns(p))fail("FILE_SCOPE");
-              p.root=path.dirname(file);
-              if(projects().some(x=>x.id!==p.id&&x.root===p.root))fail("PROJECT_ROOT_IN_USE");
+            prefs.read=true;
+            if(q.selectedFile){
+              // Optional explicit file binding (preserves legacy scoped-file API).
+              const file=fs.realpathSync(q.selectedFile);
+              if(!fs.statSync(file).isFile())fail("FILE_SCOPE");
+              if(!p.root){
+                if(hasRuns(p))fail("FILE_SCOPE");
+                p.root=path.dirname(file);
+                if(projects().some(x=>x.id!==p.id&&x.root===p.root))fail("PROJECT_ROOT_IN_USE");
+              }
+              const rel=path.relative(p.root,file);
+              if(!rel || rel.startsWith("..") || path.isAbsolute(rel))fail("FILE_SCOPE");
+              r.files=[rel];
             }
-            const rel=path.relative(p.root,file);
-            if(!rel || rel.startsWith("..") || path.isAbsolute(rel))fail("FILE_SCOPE");
-            r.files=[rel];
             if(r.driver==="api"){
-              r.allow=[...new Set([...r.allow,"file_digest"])];
-              if(!r.toolBudget)r.toolBudget=1;
-              if(!toolAccess(p,r).tools.includes("file_digest"))fail("PERMISSION_SCOPE");
+              if(p.allowed.includes("file_digest")){
+                r.allow=[...new Set([...r.allow,"file_digest"])];
+                if(!r.toolBudget && p.toolBudget)r.toolBudget=1;
+                if(!toolAccess(p,r).tools.includes("file_digest"))fail("PERMISSION_SCOPE");
+              }
             }
           } else {
             if(r.sourceWrite || r.proposePatch || r.card?.required.includes("file_digest"))fail("PERMISSION_SCOPE");
+            prefs.read=false;
             r.files=[];
             r.allow=r.allow.filter(x=>x!=="file_digest");
           }
@@ -289,7 +300,9 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
           Number(b.model===r.model)-Number(a.model===r.model)||b.remaining-a.remaining);
         for(const m of candidates){
           if(!(m.remaining>0) || !m.efforts?.length)continue;
-          const candidate=withAI(r,provider,m,m.efforts.includes(r.effort)?r.effort:m.efforts[0]);
+          const eff=m.efforts.includes(r.effort)?r.effort:m.efforts[0];
+          const underlyingModel=m.effortModelMap?.[eff] || m.model;
+          const candidate=withAI(r,provider,{model:underlyingModel},eff);
           if(eligible(p,candidate,provider,m)){selected=candidate;break;}
         }
         if(selected)break;
@@ -333,7 +346,7 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
     else if(q.field==="projectBudget"){
       // Updating the ceiling must not re-pin previously approved alternatives.
       if(q.confirm!==true)fail("CONFIRM_REQUIRED");
-      p.resources={...(p.resources||scheduler.policy(p,{})),apiCalls:integer(q.value,6)};
+      p.resources={...(p.resources||scheduler.policy(p,{})),apiCalls:integer(q.value,64)};
     } else if(q.field==="goal"){
       if(p.design && p.mode!=="manual" && !p.production?.canvasDraft)fail("LOCKED_TEMPLATE");
       p.goal=p.lifecycle==="draft"&&!q.value.trim()?"":safe(q.value.trim(),600);

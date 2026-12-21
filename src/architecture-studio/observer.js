@@ -426,26 +426,146 @@ window.createStudioObserver = function ({ sheet, state, current, t, L, ic, b, es
     return tab === "activity" ? renderActivity(replay) : renderTeamChat(replay);
   }
 
+  function canContinueMaxRounds(r = run(), d = current()) {
+    if (!r || readOnly() || d.busy) return false;
+    if (r.state !== "failed") return false;
+    const failed = (r.tasks || []).filter(x => x.state === "failed");
+    if (!failed.length || !failed.every(x => x.failure === "MAX_AGENT_ROUNDS" && x.harness)) return false;
+    return failed.every(x => !(x.harness.toolExecutions || []).some(e =>
+      e.status === "dispatched" || e.status === "pending-approval" ||
+      (e.sideEffect && e.sideEffect !== "read-only" && e.sideEffect !== "idempotent")
+    ));
+  }
+
+  function buildDiagnosisFacts(r, d) {
+    const failCode = d.error || r.failure || (r.tasks || []).find(x => x.failure)?.failure || (r.state === "budget-exhausted" ? "BUDGET_EXHAUSTED" : "RUN_ERROR");
+    const info = humanFailure(failCode);
+    const allTasks = r.tasks || [];
+    const completed = allTasks.filter(x => x.state === "completed");
+    const failed = allTasks.filter(x => x.state === "failed");
+    const blocked = allTasks.filter(x => x.state === "blocked");
+    const pending = allTasks.filter(x => ["pending", "running", "awaiting-approval", "awaiting-native"].includes(x.state));
+
+    const reasons = [];
+    for (const ft of failed) {
+      const who = nameOfActor(ft.recipient);
+      const h = ft.harness;
+      if (ft.failure === "MAX_AGENT_ROUNDS" && h) {
+        const tools = h.toolExecutions || [];
+        const toolCounts = new Map();
+        for (const te of tools) toolCounts.set(te.toolId, (toolCounts.get(te.toolId) || 0) + 1);
+        const toolList = [...toolCounts.entries()].map(([k, n]) => `${k}${n > 1 ? ` × ${n}` : ""}`).join("、");
+        const roundUsed = h.round ?? h.usage?.modelCalls ?? 0;
+        const maxR = h.config?.maxRounds;
+        reasons.push(toolList
+          ? L(`「${who}」在第 ${roundUsed} 轮调用了工具（${toolList}），达到任务轮次上限（${maxR ?? roundUsed} 轮），未能进入下一轮整理最终结果。`,
+              `“${who}” invoked tools (${toolList}) on round ${roundUsed} and reached the round limit (${maxR ?? roundUsed}) before synthesizing a final answer.`)
+          : L(`「${who}」已执行 ${roundUsed} 轮推理，达到当前任务的轮次上限（${maxR ?? roundUsed} 轮）。`,
+              `“${who}” completed ${roundUsed} round(s) and reached the configured limit (${maxR ?? roundUsed}).`));
+      } else if (ft.failure) {
+        const fi = humanFailure(ft.failure);
+        reasons.push(L(`「${who}」在执行「${ft.name || "任务"}」时中止：${fi.title}。`,
+          `“${who}” stopped during “${ft.name || "task"}”: ${fi.title}.`));
+      } else {
+        reasons.push(L(`「${who}」未能完成任务（底层未上报更细原因）。`, `“${who}” did not complete the task (no further cause reported).`));
+      }
+    }
+    if (blocked.length) {
+      const depBlocked = blocked.filter(x => x.failure === "DEPENDENCY_FAILED");
+      if (depBlocked.length) {
+        const names = depBlocked.map(x => nameOfActor(x.recipient)).join("、");
+        reasons.push(L(`因前置成员未完成，依赖其结果的 ${depBlocked.length} 项后续任务（${names}）被自动阻断，尚未开始执行。`,
+          `${depBlocked.length} downstream task(s) (${names}) were blocked waiting on the failed predecessor and did not execute.`));
+      }
+    }
+    if (!reasons.length) {
+      reasons.push(L("当前只能确认运行已中止，未记录更具体的任务级错误详情；可展开下方技术详情查看原始事件。",
+        "Only run termination is recorded without a specific task-level error; expand Technical details below for raw events."));
+    }
+
+    const preserved = completed.length > 0 || (r.results || []).length > 0 || (r.artifacts || []).length > 0;
+    const progressText = preserved
+      ? L(`已完成 ${completed.length} / ${allTasks.length} 项任务，已有阶段成果与检查点均已安全保留在本地，不会丢失。`,
+          `${completed.length} / ${allTasks.length} tasks completed. All committed results and checkpoints are preserved locally.`)
+      : L(`尚无任务完成（0 / ${allTasks.length}），此次运行记录与检查点已保留供排查。`,
+          `0 / ${allTasks.length} tasks completed. Run records and checkpoints are preserved for inspection.`);
+
+    return { failCode, info, allTasks, completed, failed, blocked, pending, reasons, progressText };
+  }
+
   function diagnosticsModal() {
     const r = run(), d = current();
     if (!r) return;
-    const failedTasks = (r.tasks || []).filter(x => x.state === "failed" || x.failure).map(x => ({
-      taskId: x.taskId, name: x.name, member: nameOfActor(x.recipient), state: x.state, failure: x.failure, nativeReason: x.nativeReason || null,
-    }));
+    const diag = buildDiagnosisFacts(r, d);
+    const canCont = canContinueMaxRounds(r, d);
+    const e = d.execution;
+    const canResume = !canCont && !readOnly() && e && !e.cancelled && !d.busy &&
+      (d.hybrid ? (e.paused || e.state === "network-interrupted") : (e.paused || e.retryable || e.exit || ["network-interrupted", "external-stopped"].includes(e.state)));
+    const firstFailed = diag.failed[0];
+    const whoRoleId = firstFailed ? (r.instances?.find(a => a.id === firstFailed.recipient)?.binding?.key || "") : "";
+
+    const renderTaskItem = (tk, badge, cls) => `<li class="diag-task ${cls}">
+      <span class="dt-dot"></span>
+      <div class="grow"><b>${esc(nameOfActor(tk.recipient))}</b><small>${esc(tk.name || short(tk.taskId))}</small></div>
+      <span class="dt-st">${esc(badge)}</span>
+    </li>`;
+
+    const taskListHtml = [
+      ...diag.completed.map(tk => renderTaskItem(tk, L("已完成", "Completed"), "ok")),
+      ...diag.failed.map(tk => renderTaskItem(tk, tk.failure ? humanFailure(tk.failure).title : L("失败", "Failed"), "err")),
+      ...diag.blocked.map(tk => renderTaskItem(tk, tk.failure === "DEPENDENCY_FAILED" ? L("前置未完成", "Waiting on failed task") : L("已阻断", "Blocked"), "warn")),
+      ...diag.pending.map(tk => renderTaskItem(tk, statusText(tk.state) || tk.state, "idle")),
+    ].join("");
+
+    const nextSteps = [];
+    if (canCont) nextSteps.push(L("点击下方「继续执行 (+2 轮)」，从已保存的检查点直接续跑受阻成员，不会重复已完成任务。", "Click “Continue (+2 rounds)” below to resume safely from the saved checkpoint without re-running completed tasks."));
+    else if (canResume) nextSteps.push(L("点击下方「恢复执行」，从最近安全检查点继续。", "Click “Resume” below to continue from the latest safe checkpoint."));
+    nextSteps.push(L("也可进入「调整团队配置」检查成员模型、Prompt 或预算后重新运行。", "Or open “Edit team” to adjust member models, prompts, or budgets before re-running."));
+
     const payload = {
       runId: r.runId,
       state: r.state,
       error: d.error || r.failure || null,
-      failedTasks,
+      failedTasks: diag.failed.map(x => ({
+        taskId: x.taskId, name: x.name, member: nameOfActor(x.recipient), state: x.state, failure: x.failure,
+        round: x.harness?.round ?? null, maxRounds: x.harness?.config?.maxRounds ?? null,
+        tools: (x.harness?.toolExecutions || []).map(te => ({ tool: te.toolId, status: te.status, sideEffect: te.sideEffect })),
+        nativeReason: x.nativeReason || null,
+      })),
       eventCount: r.events?.length || 0,
-      recentEvents: (r.events || []).slice(-12).map(e => ({ seq: e.sequence, type: e.type, at: e.at, agentId: e.agentId, taskId: e.taskId, failure: e.failure })),
+      recentEvents: (r.events || []).slice(-12).map(ev => ({ seq: ev.sequence, type: ev.type, at: ev.at, agentId: ev.agentId, taskId: ev.taskId, failure: ev.failure })),
     };
-    modal(
-      L("技术诊断与原始事件", "Technical diagnostics & raw events"),
-      `<p class="note">${L("仅用于排查问题，常规协作界面已隐藏内部错误码、事件序号与原始字段。", "For troubleshooting only — internal codes, sequence numbers, and raw payloads are hidden from the main workspace.")}</p>` +
-      `<pre class="diag-pre">${esc(JSON.stringify(payload, null, 2))}</pre>`,
-      null, "close", { size: "default" }
-    );
+
+    const bodyHtml = `<div class="diag-view">
+      <div class="diag-hero">
+        <span class="fail-ic">${ic("alert", 16)}</span>
+        <div class="grow"><b>${esc(diag.info.title)}</b><p>${esc(diag.progressText)}</p></div>
+      </div>
+      <section class="diag-sec">
+        <h4>${L("发生了什么与失败原因", "What happened & why it stopped")}</h4>
+        <ul class="diag-reasons">${diag.reasons.map(tx => `<li>${esc(tx)}</li>`).join("")}</ul>
+      </section>
+      ${diag.allTasks.length ? `<section class="diag-sec">
+        <h4>${L("各成员任务状态", "Member task status")}</h4>
+        <ul class="diag-tasks">${taskListHtml}</ul>
+      </section>` : ""}
+      <section class="diag-sec">
+        <h4>${L("建议操作", "What you can do next")}</h4>
+        <ul class="diag-reasons">${nextSteps.map(tx => `<li>${esc(tx)}</li>`).join("")}</ul>
+        <div class="diag-actions">
+          ${canCont ? b("continueMaxRounds", L("继续执行 (+2 轮)", "Continue (+2 rounds)"), "", "btn sm pri", "refresh") : ""}
+          ${canResume ? b("control", L("恢复执行", "Resume"), "resume", "btn sm pri", "refresh") : ""}
+          ${b("editFailed", L("调整团队配置", "Edit team"), whoRoleId, "btn sm")}
+          ${(r.events || []).length ? b("dock", L("查看过程回放", "View replay"), "dock.replay", "btn sm ghost", "history") : ""}
+        </div>
+      </section>
+      <details class="diag-tech">
+        <summary>${ic("chevr", 13)}<span>${L("技术详情（原始错误码、事件与 JSON）", "Technical details (raw error codes, events & JSON)")}</span></summary>
+        <div class="diag-tech-b"><pre class="diag-pre">${esc(JSON.stringify(payload, null, 2))}</pre></div>
+      </details>
+    </div>`;
+
+    modal(L("运行诊断", "Run diagnostics"), bodyHtml, null, "close", { size: "default" });
   }
 
   function mount() {}
@@ -488,5 +608,5 @@ window.createStudioObserver = function ({ sheet, state, current, t, L, ic, b, es
       f => preview({ action: "duplicate", role: r.id, name: f.get("name") }), "preview");
   }
 
-  return { planned, node, frame, primary, controls, inspect, usage, feed, action, mount, describeEvent, humanFailure, nameOfActor, collectComms, diagnosticsModal };
+  return { planned, node, frame, primary, controls, inspect, usage, feed, action, mount, describeEvent, humanFailure, nameOfActor, canContinueMaxRounds, collectComms, diagnosticsModal };
 };

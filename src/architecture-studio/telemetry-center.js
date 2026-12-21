@@ -19,8 +19,12 @@ window.createTelemetryCenter = function ({ call, current, ic, esc, L, notify }) 
   let pollTimer = null;
 
   const unk = () => L("未知", "Unknown");
-  const num = n => n == null || !Number.isFinite(n) ? unk() : n >= 1e6 ? (n / 1e6).toFixed(2) + "M" : n >= 1000 ? (n / 1000).toFixed(1) + "k" : n.toLocaleString();
-  const axisNum = n => n == null || !Number.isFinite(n) ? "—" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1000 ? (n / 1000).toFixed(1) + "k" : String(Math.round(n));
+  const num = n => n == null || !Number.isFinite(n) ? unk() : Math.round(n).toLocaleString("en-US");
+  const axisNum = n => n == null || !Number.isFinite(n) ? "—"
+    : n >= 1e9 ? (n / 1e9).toFixed(1) + "B"
+    : n >= 1e6 ? (n / 1e6).toFixed(1) + "M"
+    : n >= 1000 ? (n / 1000).toFixed(1) + "k"
+    : String(Math.round(n));
 
   function fmtReset(resetAt) {
     if (!Number.isFinite(resetAt)) return unk();
@@ -110,7 +114,7 @@ window.createTelemetryCenter = function ({ call, current, ic, esc, L, notify }) 
     const path = pathPts.length ? "M" + pathPts.map(p => `${p[0]},${p[1]}`).join(" L") : "";
     const tickCount = Math.min(nPts, nPts <= 7 ? nPts : 6);
     const tickIdx = Array.from({ length: tickCount }, (_, i) => tickCount <= 1 ? 0 : Math.round(i * (nPts - 1) / (tickCount - 1)));
-    const fmtTip = v => v == null ? unk() : isSpeed ? `${Number(v).toFixed(1)} tok/s` : Math.round(v).toLocaleString();
+    const fmtTip = v => v == null ? unk() : isSpeed ? `${Number(v).toFixed(1)} tok/s` : Math.round(v).toLocaleString("en-US");
 
     const modeSeg = isSpeed
       ? `<span class="trend-tag">${esc(speedInfo.tag || L("近 60 秒实时流", "Live 60s stream"))}</span>`

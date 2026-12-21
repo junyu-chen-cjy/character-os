@@ -705,7 +705,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       input: JSON.stringify(input.tool === "text_digest" ? { text: safe(input.text, 1800) } : { file: safe(input.file) }) }
       : program ? { binding: selected.id, file: input.file, goal, instruction, sourcePaths:input.delivery?.paths, review:input.type==="review",name:role.name }
       : { agents: roles.map(r => ({ key: r.id, binding: r.id, goal })), links: edges.map(e => [e.from, e.to]),
-        tasks: roles.map(r => ({ agent: r.id, name: r.name, input: instruction, harness: { maxRounds: planned?.calls || 6, autoPublishResult: true } })) };
+        tasks: roles.map(r => ({ agent: r.id, name: r.name, input: instruction, harness: { maxRounds: Math.max(planned?.calls || 6, 4), autoPublishResult: true } })) };
     const id = runtime.create({ projectId: scope(p), caseId: p.id + ":" + p.version, permissions,
       model: program || direct ? local : catalog().defaultSelection, plan: { id: tpl.id, version: 1, mode: p.mode==="automatic"?"template":p.mode },
       limits: decision ? { ...limits, concurrency: decision.concurrency, calls: program ? limits.calls : decision.calls } : limits, objective: goal, criteria:input.criteria, mode: roles.length === 1 ? "single-agent" : "independent-ensemble", recipe, input: args });
@@ -1061,7 +1061,14 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       else if (op==="approve" && !checkpoint.durable.pause && !durable.held(find(checkpoint.graph.tasks,q.taskId))) {
         governor.context(checkpoint);
         runtime.approveToolCall(id,q.taskId,q.executionId,{approved:flag(q.approved)});
-      } else if (op!=="recover") fail("INVALID_CONTROL");
+      } else if (op==="recover") {
+        if (checkpoint.state==="failed" && checkpoint.failure==="MAX_AGENT_ROUNDS" && q.confirm===true) {
+          governor.context(checkpoint);
+          const rep = await runtime.recoverHarness(id, { allowMaxRoundsExtension: true });
+          if (!rep.recoveredTasks.length) fail("RUN_INACTIVE");
+          scheduler.settled(id);
+        }
+      } else fail("INVALID_CONTROL");
       if (TERMINAL.has(store.get(id).state)) scheduler.settled(id);
       else wake(id,true);
       return;

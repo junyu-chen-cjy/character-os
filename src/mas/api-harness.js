@@ -1228,6 +1228,18 @@ function createApiHarnessController({
         spec: currentSpec,
       }).map(buildOpenAiToolDefinition);
       const allToolSchemas = capabilities?.tools === false ? [] : [...domainToolDefs, ...runtimeToolDefs];
+      const isFinalRound = nextRound >= currentHarness.config.maxRounds;
+      const missingRequiredTools = (currentHarness.config.requireTools || []).some(
+        (reqId) => !currentHarness.toolExecutions.some((e) => e.toolId === reqId && e.status === "completed")
+      );
+      // On the final allowed reasoning round (when no required tools remain unexecuted),
+      // withhold optional tool schemas so the model synthesizes its final response cleanly
+      // instead of invoking another tool and terminating with MAX_AGENT_ROUNDS.
+      const roundToolSchemas = isFinalRound && !missingRequiredTools ? [] : allToolSchemas;
+      const effectivePendingNote = isFinalRound && !missingRequiredTools && currentHarness.round > 0
+        ? [currentHarness.pendingPromptNote, "Final reasoning round: synthesize your findings and provide your complete final answer now without calling additional tools."]
+            .filter(Boolean).join("\n")
+        : currentHarness.pendingPromptNote;
 
       const inboxMessages = availableInbox(currentSnap, currentTask);
       const remainingCap = remainingAllocation(currentSnap, currentAgent);
@@ -1298,13 +1310,14 @@ function createApiHarnessController({
           definition: snapDef,
           harness: {
             ...currentHarness,
+            pendingPromptNote: effectivePendingNote,
             maxContextTokens: currentHarness.config.maxContextTokens,
             compactionMode: currentHarness.config.compactionMode,
           },
           workingMemory,
           inboxMessages,
-          toolSchemas: allToolSchemas,
-          effectiveTools: [...effectiveToolIds, ...runtimeToolDefs.map((d) => d.function.name)],
+          toolSchemas: roundToolSchemas,
+          effectiveTools: roundToolSchemas.map((d) => d.function.name),
           capabilities,
           maxOutputTokens: currentSnap.budget.outputTokens,
           remainingBudget: remainingCap,
@@ -1403,7 +1416,7 @@ function createApiHarnessController({
               system: redact(builtContext.messages[0].content),
               pinnedTask: builtContext.pinnedState.originalTask,
               effectivePermissions: builtContext.pinnedState.effectivePermissions,
-              toolNames: allToolSchemas.map((d) => d.function.name),
+              toolNames: roundToolSchemas.map((d) => d.function.name),
               messageCount: builtContext.messages.length,
             },
           });
@@ -1428,7 +1441,7 @@ function createApiHarnessController({
         modelRes = await model({
           selection,
           messages: builtContext.messages,
-          ...(allToolSchemas.length ? { tools: allToolSchemas } : {}),
+          ...(roundToolSchemas.length ? { tools: roundToolSchemas } : {}),
           signal,
           maxOutputTokens: builtContext.metrics.reservedOutputTokens,
           projectId: currentSnap.projectId,
@@ -1829,7 +1842,7 @@ function createApiHarnessController({
   // Recover an interrupted/restarted API Harness run: identifies exact interrupted super-steps,
   // reconciles tool side effects safely (never re-running completed or uncertain side effects),
   // preserves still-running external Native tasks fenced, and wakes resumable API Harness tasks.
-  async function recoverRun(runId) {
+  async function recoverRun(runId, opts = {}) {
     const snap = store.get(runId);
     const harnessTasks = snap.graph.tasks.filter((t) => Boolean(t.harness));
     const report = {
@@ -1842,18 +1855,28 @@ function createApiHarnessController({
         .map((t) => ({ taskId: t.id, stage: t.native?.stage ?? "unknown", client: t.native?.client })),
     };
 
+    const safeMaxRoundsExtend = (ht) => opts.allowMaxRoundsExtension === true
+      && ht.state === "failed"
+      && ht.failure === "MAX_AGENT_ROUNDS"
+      && ht.harness.config.maxRounds < MAX_HARNESS_ROUNDS
+      && !(ht.harness.toolExecutions || []).some(e =>
+        e.status === "dispatched" || e.status === "pending-approval" ||
+        (e.sideEffect && e.sideEffect !== "read-only" && e.sideEffect !== "idempotent")
+      );
+
     for (const ht of harnessTasks) {
-      if (snap.hybrid && ht.state==="failed") continue;
+      const canExtendRounds = safeMaxRoundsExtend(ht);
+      if (snap.hybrid && ht.state==="failed" && !canExtendRounds) continue;
       if (snap.durable && (ht.stop || ht.holds?.length || ht.waitReason)) continue;
       if (ht.state === "pending" && ht.harness.toolExecutions.some(e => e.status === "dispatched")) {
         const rec = await recoverTaskIfNeeded(runId,ht.id);
         if (rec.blocked) report.blockedTasks.push({taskId:ht.id,reason:rec.reason});
         continue;
       }
-      if (["running", "failed"].includes(ht.state) && (
+      if (canExtendRounds || (["running", "failed"].includes(ht.state) && (
         ht.state === "running"
         || ["NETWORK_ERROR", "STREAM_INTERRUPTED", "MODEL_PROVIDER_FAULT", "CALL_TIMEOUT", "UNCERTAIN_ATTEMPT"].includes(ht.failure)
-      )) {
+      ))) {
         const rec = await recoverTaskIfNeeded(runId, ht.id);
         if (rec.blocked) {
           report.blockedTasks.push({ taskId: ht.id, reason: rec.reason });
@@ -1862,19 +1885,39 @@ function createApiHarnessController({
         mutate(runId, (run, emit, at) => {
           const t = find(run.graph.tasks, ht.id);
           if (t.state === "blocked") return;
+          if (canExtendRounds) {
+            t.harness.config.maxRounds = Math.min(MAX_HARNESS_ROUNDS, t.harness.config.maxRounds + 2);
+            const ag = find(run.agents, t.agentId);
+            if (ag?.allocation && Number.isSafeInteger(ag.allocation.calls)) {
+              ag.allocation.calls = Math.max(ag.allocation.calls, (ag.spent?.calls || 0) + 2);
+            }
+          }
           t.claim = null;
           t.failure = null;
           t.state = "pending";
           t.harness.status = "ready";
           t.harness.inFlightAttemptId = null;
           t.harness.inFlightRound = null;
+          if (t.branch) t.branch.endedAt = null;
           t.harness.recoveryHistory.push({
             at,
-            kind: "checkpoint-resume",
+            kind: canExtendRounds ? "max-rounds-continuation" : "checkpoint-resume",
             fromRound: t.harness.round,
             hasPendingToolRound: Boolean(t.harness.pendingRound),
           });
-          if (run.state === "failed" && ["NETWORK_ERROR", "STREAM_INTERRUPTED", "MODEL_PROVIDER_FAULT", "CALL_TIMEOUT", "UNCERTAIN_ATTEMPT"].includes(run.failure)) {
+          if (canExtendRounds) {
+            // Unblock downstream tasks that never started and were only blocked by DEPENDENCY_FAILED.
+            for (const dep of run.graph.tasks) {
+              if (dep.state === "blocked" && dep.failure === "DEPENDENCY_FAILED"
+                && !dep.dispatch && !dep.program && (!dep.harness || dep.harness.round === 0)) {
+                dep.state = "pending";
+                dep.failure = null;
+                if (dep.harness) dep.harness.status = "ready";
+                if (dep.branch) dep.branch.endedAt = null;
+              }
+            }
+          }
+          if (run.state === "failed" && (canExtendRounds || ["NETWORK_ERROR", "STREAM_INTERRUPTED", "MODEL_PROVIDER_FAULT", "CALL_TIMEOUT", "UNCERTAIN_ATTEMPT"].includes(run.failure))) {
             run.state = "running";
             run.failure = null;
             run.endedAt = null;
@@ -1884,6 +1927,7 @@ function createApiHarnessController({
             agentId: t.agentId,
             round: t.harness.round,
             hasPendingToolRound: Boolean(t.harness.pendingRound),
+            ...(canExtendRounds ? { extendedMaxRounds: t.harness.config.maxRounds } : {}),
           });
         });
         report.recoveredTasks.push({

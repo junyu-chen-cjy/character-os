@@ -11,7 +11,7 @@ const { fail, find, TERMINAL } = require("./domain");
 const hybrid = require("./hybrid-organization");
 const durable = require("./durable-execution");
 const defaults = Object.freeze({ preferred: "", alternatives: [], auto: false, waitFirst: true,
-  takeover: "off", successors: [], auditAfter: false, paidFallback: false, apiCalls: 6, totalCalls: null, concurrency: 3 });
+  takeover: "off", successors: [], auditAfter: false, paidFallback: false, apiCalls: 18, totalCalls: null, concurrency: 3 });
 const active = new Set(["reserved", "running", "unknown"]);
 const blocked = new Set([...active, "waiting", "paused"]);
 
@@ -60,7 +60,7 @@ function policyFor(value, resources) {
   }
   return { alternatives, preferred, pins, successors, auditAfter: flag(value.auditAfter),
     takeover: one(value.takeover || "off", ["off","wait","available","cost","quality","order"]), auto: flag(value.auto), waitFirst: flag(value.waitFirst, true),
-    paidFallback: flag(value.paidFallback), apiCalls: integer(value.apiCalls ?? 6, 6),
+    paidFallback: flag(value.paidFallback), apiCalls: integer(value.apiCalls ?? 18, 64),
     totalCalls: value.totalCalls == null ? null : integer(value.totalCalls, 1000000),
     concurrency: integer(value.concurrency ?? 3, 3, 1) };
 }

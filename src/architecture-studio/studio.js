@@ -253,7 +253,7 @@
     const queue=ticket && ["waiting","paused"].includes(ticket.state)
       ?row(b("schedule",t(ticket.state==="paused"?"resume":"pause"),ticket.state==="paused"?"resume":"pause"),b("schedule",t("cancel"),"cancel")):"";
     modal(p.name,queue+`<label class="fld-lbl">${L("项目 API 调用预算","Project API call budget")}
-      <input type="number" name="calls" required min="0" max="6" value="${esc(policy.apiCalls)}"></label>`,
+      <input type="number" name="calls" required min="0" max="64" value="${esc(policy.apiCalls)}"></label>`,
       async f=>{
         const limit=Number(f.get("calls"));
         if(limit!==policy.apiCalls)await members.save("projectBudget",limit,{confirm:true});
@@ -564,26 +564,32 @@
       ["spend", L("动用 API 额度", "API credit")],
     ].filter(([k]) => access[k] === "on").map(([, lbl]) => lbl);
 
-    // ---- READ-ONLY RUN / REPLAY INSPECTOR (matches prototype renderWork) ----
+    // ---- UNIFIED READ-ONLY RUN / REPLAY INSPECTOR ----
     let liveBody = "";
     let directGuide = "";
-    const effort = actor?.pinnedModel?.effort || r.effort || "";
+    const effort = vis.effort || actor?.pinnedModel?.effort || r.effort || "";
     const aiDot = vis.theme === "api"
       ? `<span class="ai-dot api" style="--c:${esc(vis.hue)}">${ic("key", 11)}</span>`
       : `<span class="ai-dot ${esc(vis.theme)}" style="--c:${esc(vis.hue)}">${vis.theme === "codex" ? "C" : "A"}</span>`;
     liveBody += `<div class="ro-ai-card ai-${esc(vis.theme)}" ${vis.theme === "api" ? `style="--api-hue:${esc(vis.hue)}"` : ""}>
       ${aiDot}
       <div class="grow"><b>${esc(vis.source)} · ${esc(vis.model)}</b>
-        <small>${effort ? L(`推理强度：${effort}`, `Reasoning: ${effort}`) : L("实际执行绑定", "Bound execution model")}${vis.auto ? ` · ${L("自动分配", "Auto-assigned")}` : ""}</small>
+        <small>${effort ? L(`推理强度：${members.effortLabel(effort)}`, `Reasoning: ${members.effortLabel(effort)}`) : L("实际执行绑定", "Bound execution model")}${vis.auto ? ` · ${L("自动分配", "Auto-assigned")}` : ""}</small>
       </div>
     </div>`;
 
-    liveBody += `<details class="ro-prompt"><summary>${L("角色职责、Prompt 与权限", "Duties, Prompt & Permissions")}</summary>
-      <div class="ro-prompt-b">
-        ${r.responsibility ? `<div class="ro-duty">${esc(r.responsibility)}</div>` : ""}
-        ${r.card?.method ? `<pre class="ro-prompt-txt">${esc(r.card.method)}</pre>` : ""}
-        <div class="ro-perms">${permNames.length ? permNames.map(lbl => `<span class="ro-perm">${esc(lbl)}</span>`).join("") : `<span class="ro-perm">${L("仅默认只读协作", "Default read-only")}</span>`}</div>
-      </div></details>`;
+    if (r.responsibility) {
+      liveBody += `<div class="fld"><label>${L("角色职责", "Responsibility")}</label><div class="ro-duty">${esc(r.responsibility)}</div></div>`;
+    }
+    const roPrompt = (r.card?.method || "").trim();
+    if (roPrompt) {
+      const prev = roPrompt.replace(/\s+/g, " ");
+      liveBody += `<div class="fld"><details class="prompt-fold">
+        <summary><span class="pf-title">${ic("chevr", 12)}<b>Prompt</b></span><small class="pf-prev">${esc(prev.slice(0, 40) + (prev.length > 40 ? "…" : ""))}</small></summary>
+        <div class="pf-body"><pre class="ro-prompt-txt">${esc(roPrompt)}</pre></div>
+      </details></div>`;
+    }
+    liveBody += `<div class="fld"><label>${L("允许它", "Allowed to")}</label><div class="ro-perms">${permNames.length ? permNames.map(lbl => `<span class="ro-perm on">${esc(lbl)}</span>`).join("") : `<span class="ro-perm">${L("仅默认只读协作", "Default read-only")}</span>`}</div></div>`;
 
     if (actor) {
       const model = actualAI(actor, r);
@@ -915,7 +921,7 @@
           render();
         });
 
-      case "draftAI": case "draftPerm": case "draftAdv": case "draftLayer": case "draftSub":
+      case "draftAI": case "draftEffort": case "draftPerm": case "draftAdv": case "draftLayer": case "draftSub":
       case "resetDraft": case "cancelDraft": case "commitCreate": case "commitEdit": case "retryModels":
         if (state.editable) return members.act(name, arg, r);
         return;
@@ -975,6 +981,11 @@
         const apply = async () => { await call("control", { runId: run.runId, action: act, ...target }); if (sheet.open) sheet.close(); await refresh(); };
         return act === "resume" ? modal(t("resume"), note(t("continueHelp")), apply, "resume", { size: "small" }) : apply();
       }
+      case "continueMaxRounds":
+        if (sheet.open) sheet.close();
+        await call("recover", { runId: run.runId, confirm: true });
+        notify(L("已从检查点继续执行 (+2 轮)", "Continuing from checkpoint (+2 rounds)"));
+        return refresh();
       case "recover": return modal(t(data.execution?.pending ? "reconcile" : "recover"), note(t(data.execution?.pending ? "hResume" : "recovery")), async () => {
         await call("recover", { runId: run.runId, confirm: true }); sheet.close(); await refresh();
       }, data.execution?.pending ? "reconcile" : "recover", { size: "small" });

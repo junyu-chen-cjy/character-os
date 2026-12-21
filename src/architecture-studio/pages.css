@@ -27,7 +27,7 @@
 .stats{padding:20px 24px}
 .stats-row{grid-template-columns:repeat(5,minmax(0,1fr));padding-bottom:18px;border-bottom:1px solid var(--line)}
 .stats-row>div+div{border-left:1px solid var(--line);padding-left:20px}
-.stats-row strong{font-size:22px;font-weight:620;display:block;letter-spacing:-.035em;margin-top:3px}
+.stats-row strong{font-size:clamp(16px,1.75vw,21px);font-weight:620;display:block;letter-spacing:-.03em;margin-top:3px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .stats-row small,.pools small{letter-spacing:.01em}
 .stats-body{grid-template-columns:minmax(0,2.5fr) minmax(210px,1fr);margin-top:16px;gap:28px}
 .plot{display:grid;grid-template-columns:44px 1fr;align-items:stretch}

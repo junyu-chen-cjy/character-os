@@ -357,3 +357,65 @@ g:hover>.edge{stroke-width:2.2;opacity:1}
 .gen-progress .gs span{width:18px;height:18px;border-radius:50%;border:1.5px solid var(--line-strong);display:grid;place-items:center;flex:none}
 .gen-progress .gs.cur{color:var(--ink);font-weight:550}.gen-progress .gs.cur span{border-color:var(--accent)}
 .gen-progress .gs.done{color:var(--ink-2)}.gen-progress .gs.done span{background:var(--ok);border-color:var(--ok);color:#fff}
+
+/* Phase 11.3.6 — Refined Model Selector, Discrete Reasoning Effort Slider, Collapsible Prompt & 3-Layer Diagnostics */
+.model-sel{width:100%;height:34px;font-size:12.5px;font-weight:500;cursor:pointer;background:var(--surface);color:var(--ink);border:1px solid var(--line-strong);border-radius:10px;padding:0 10px;box-shadow:var(--e1);transition:border-color .15s,box-shadow .15s}
+.model-sel:hover{border-color:color-mix(in srgb,var(--accent) 45%,var(--line-strong))}
+.model-sel:focus-visible{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.effort-fld{margin-top:2px}
+.effort-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
+.effort-head label{margin:0}
+.effort-val{font-size:11.5px;font-weight:600;color:var(--accent);background:var(--accent-soft);padding:1px 8px;border-radius:999px;line-height:1.6}
+.effort-val small{font-weight:450;color:var(--ink-3)}
+.effort-slider{position:relative;padding:6px 2px 2px}
+.effort-track{position:relative;height:4px;border-radius:999px;background:var(--surface-3);margin:6px 8px 0}
+.effort-fill{display:block;height:100%;width:var(--pct,0%);border-radius:999px;background:var(--accent);transition:width .16s var(--ease)}
+.effort-range{position:absolute;left:0;top:2px;width:100%;height:24px;margin:0;opacity:0;cursor:pointer;z-index:2}
+.effort-ticks{display:flex;justify-content:space-between;align-items:flex-start;margin-top:-11px;position:relative;z-index:3;pointer-events:none}
+.effort-tick{display:flex;flex-direction:column;align-items:center;gap:5px;padding:2px 4px;border:0;background:none;cursor:pointer;pointer-events:auto;color:var(--ink-3);font-size:11px;transition:color .14s}
+.effort-tick .tk-dot{width:10px;height:10px;border-radius:50%;background:var(--surface);border:2px solid var(--line-strong);transition:all .16s var(--ease);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.effort-tick.passed .tk-dot{background:var(--accent);border-color:var(--accent)}
+.effort-tick.on .tk-dot{width:14px;height:14px;margin-top:-2px;background:var(--surface);border:3px solid var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.effort-tick.on{color:var(--ink);font-weight:600}
+.effort-tick:hover{color:var(--ink)}
+.effort-tick:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+
+.prompt-fold{border:1px solid var(--line);border-radius:10px;background:var(--surface-2);overflow:hidden}
+.prompt-fold summary{display:flex;align-items:center;gap:8px;padding:7px 10px;cursor:pointer;list-style:none;user-select:none}
+.prompt-fold summary::-webkit-details-marker{display:none}
+.prompt-fold .pf-title{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--ink);flex:none}
+.prompt-fold .pf-title .ic{transition:transform .16s var(--ease);color:var(--ink-3)}
+.prompt-fold[open] .pf-title .ic{transform:rotate(90deg)}
+.prompt-fold .pf-prev{flex:1;min-width:0;font-size:11.5px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}
+.prompt-fold[open] .pf-prev{display:none}
+.prompt-fold .pf-body{padding:0 10px 10px}
+.prompt-fold .pf-body textarea{width:100%;min-height:92px}
+.ro-perm.on{background:var(--accent-soft);border-color:var(--accent-ring);color:var(--accent);font-weight:550}
+
+/* 3-Layer Human-Readable Diagnostics Modal */
+.diag-view{display:flex;flex-direction:column;gap:14px}
+.diag-hero{display:flex;align-items:flex-start;gap:10px;padding:12px 14px;border-radius:12px;background:color-mix(in srgb,var(--danger) 6%,var(--surface));border:1px solid color-mix(in srgb,var(--danger) 24%,var(--line))}
+.diag-hero b{display:block;font-size:13.5px;font-weight:640;color:var(--ink);margin-bottom:3px}
+.diag-hero p{font-size:12.5px;color:var(--ink-2);line-height:1.45;margin:0}
+.diag-sec h4{font-size:12px;font-weight:620;color:var(--ink-3);text-transform:uppercase;letter-spacing:.03em;margin:0 0 7px}
+.diag-reasons{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;font-size:12.5px;line-height:1.5;color:var(--ink)}
+.diag-tasks{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.diag-task{display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:10px;background:var(--surface-2);border:1px solid var(--line)}
+.diag-task .dt-dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--ink-3)}
+.diag-task.ok .dt-dot{background:var(--ok)}
+.diag-task.err .dt-dot{background:var(--danger)}
+.diag-task.warn .dt-dot{background:var(--warn)}
+.diag-task b{display:block;font-size:12.5px;font-weight:600;color:var(--ink)}
+.diag-task small{display:block;font-size:11px;color:var(--ink-3)}
+.diag-task .dt-st{font-size:11.5px;font-weight:550;color:var(--ink-2);flex:none;max-width:52%;text-align:right}
+.diag-task.err .dt-st{color:var(--danger)}
+.diag-task.ok .dt-st{color:var(--ok)}
+.diag-task.warn .dt-st{color:var(--warn)}
+.diag-actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}
+.diag-tech{border:1px solid var(--line);border-radius:10px;background:var(--surface-2);overflow:hidden}
+.diag-tech summary{display:flex;align-items:center;gap:6px;padding:8px 11px;cursor:pointer;font-size:12px;font-weight:550;color:var(--ink-2);list-style:none;user-select:none}
+.diag-tech summary::-webkit-details-marker{display:none}
+.diag-tech summary .ic{transition:transform .16s var(--ease);color:var(--ink-3)}
+.diag-tech[open] summary .ic{transform:rotate(90deg)}
+.diag-tech-b{padding:0 11px 11px}
+.diag-tech .diag-pre{max-height:220px}

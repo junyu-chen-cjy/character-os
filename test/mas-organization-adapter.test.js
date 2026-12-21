@@ -113,8 +113,12 @@ test("saved roles carry preferences but no project file grants, identities or re
   const other=await call("draft",{name:"Target",mode:"manual"});
   const spec={source:role.id,revision:role.version};
   await assert.rejects(patch(other,"add",null,spec),/CONFIRM_REQUIRED/);
-  await assert.rejects(patch(other,"add",null,{...spec,confirm:true}),/FILE_SCOPE/);
-  assert.deepEqual((await call("snapshot",{id:other.id})).project,other);
+  // Phase 11.3.6: joining a role with read capability succeeds without an immediate file picker,
+  // and never leaks file paths from the source project.
+  const joined=await patch(other,"add",null,{...spec,confirm:true});
+  assert.equal(joined.roles.length,1);
+  assert.deepEqual(joined.roles[0].files,[]);
+  assert.equal((await call("snapshot",{id:other.id})).memberAccess[joined.roles[0].id].read,"on");
   const doc=await call("library-export",{kind:"role",item:role.id,revision:role.version});
   assert.equal(doc.value.roleDefaults,undefined);
 });
@@ -195,4 +199,109 @@ test("atomic batch member edit updates multiple fields in a single revision and 
   assert.equal(snap.project.version,p.version);
   assert.equal(snap.project.roles[0].name,"Tech Lead");
   assert.equal(snap.draft.count,1);
+});
+
+test("Phase 11.3.6: model & reasoning effort separation groups variants without merging distinct versions and maps back to exact CLI ID",async t=>{
+  const profile={profileId:"isolated",model:"deepseek-chat",name:"DeepSeek",provider:"deepseek",identity:"controlled",
+    supportedEfforts:[],hasKey:true,capabilities:{tools:true}};
+  const catalog=()=>({listProfiles:()=>[profile],resolveRoleBinding:()=>profile,capabilitiesFor:()=>profile.capabilities,
+    model:()=>assert.fail("draft must not dispatch")});
+  const studio=createStudioControl({filename:":memory:",catalog,scheduling:{interval:0},adapters:{
+    antigravity:{discover:async()=>({
+      models:[
+        {model:"gemini-4-neon-high",efforts:["high"]},
+        {model:"gemini-4-neon-low",efforts:["low"]},
+        {model:"gemini-4-neon-xhigh",efforts:["xhigh"]},
+        {model:"gemini-4-neon-medium",efforts:["medium"]},
+        {model:"gemini-4-carbon-low",efforts:["low"]},
+        {model:"gemini-4-carbon-high",efforts:["high"]},
+      ],
+      quota:{g:{groupLabel:"Gemini",usedPercent:20}}
+    })},
+  }});
+  t.after(()=>studio.close());
+  let p=await studio.command("draft",{name:"ModelSep",mode:"manual",goal:"Check effort mapping"});
+  p=await studio.command("member-change",{id:p.id,version:p.version,field:"add",name:"Dev"});
+  const listed=await studio.command("member-models",{id:p.id,version:p.version,provider:"antigravity"});
+  assert.equal(listed.length,2);
+  assert.equal(listed[0].model,"gemini-4-neon");
+  assert.deepEqual(listed[0].efforts,["low","medium","high","xhigh"]);
+  assert.equal(listed[1].model,"gemini-4-carbon");
+  assert.deepEqual(listed[1].efforts,["low","high"]);
+  // Bind base model + effort -> resolves to exact underlying CLI model ID!
+  p=await studio.command("member-change",{id:p.id,version:p.version,role:p.roles[0].id,field:"ai",value:"antigravity",model:"gemini-4-neon",effort:"xhigh"});
+  assert.equal(p.roles[0].model,"gemini-4-neon-xhigh");
+  assert.equal(p.roles[0].effort,"xhigh");
+});
+
+test("Phase 11.3.6: choosing API defaults spend ON without changing project budget, and toggling read requires no file picker",async t=>{
+  const {call,patch}=fixture(t);
+  let p=await call("draft",{name:"PermTest",mode:"manual",goal:"Verify permissions"});
+  p=await patch(p,"add",null,{name:"Worker"});
+  const budgetBefore=(await call("snapshot",{id:p.id})).scheduling.policy.apiCalls;
+  // Auto mode does NOT default-enable spend
+  assert.equal((await call("snapshot",{id:p.id})).memberAccess[p.roles[0].id].spend,"off");
+  // Toggling read ON without selectedFile works cleanly (no FILE_SCOPE error / no file picker)
+  p=await patch(p,"permission",true,{permission:"read"});
+  assert.equal((await call("snapshot",{id:p.id})).memberAccess[p.roles[0].id].read,"on");
+  assert.deepEqual(p.roles[0].files,[]);
+  // Switching to API defaults spend ON, preserves read ON, and does NOT alter project budget
+  p=await patch(p,"ai","api");
+  const snap=await call("snapshot",{id:p.id});
+  assert.equal(snap.memberAccess[p.roles[0].id].spend,"on");
+  assert.equal(snap.memberAccess[p.roles[0].id].read,"on");
+  assert.equal(snap.scheduling.policy.apiCalls,budgetBefore);
+  // User can still turn spend OFF explicitly
+  p=await patch(p,"permission",false,{permission:"spend"});
+  assert.equal((await call("snapshot",{id:p.id})).memberAccess[p.roles[0].id].spend,"off");
+});
+
+test("Phase 11.3.6: preset Supervisor template with Round-1 mas_working_memory tool calls completes cleanly (no MAX_AGENT_ROUNDS) and safe continuation works",async t=>{
+  const profile={profileId:"api1",model:"controlled-deepseek",name:"DeepSeek",provider:"deepseek",identity:"ctrl-id",
+    supportedEfforts:[],hasKey:true,capabilities:{tools:true}};
+  const callsByAgent=new Map();
+  let forceExhaust=false;
+  const catalog=()=>({
+    listProfiles:()=>[profile],
+    resolveRoleBinding:()=>profile,
+    capabilitiesFor:()=>profile.capabilities,
+    async model({agentId,tools}){
+      const n=(callsByAgent.get(agentId)||0)+1;
+      callsByAgent.set(agentId,n);
+      if (forceExhaust && n<=4) {
+        return {content:"",toolCalls:[{id:`tc_${n}`,name:"mas_working_memory",arguments:JSON.stringify({action:"search",query:"check "+n})}],usage:{input:50,output:20,total:70}};
+      }
+      if (n===1 && tools?.some(x=>x.function?.name==="mas_working_memory")) {
+        return {content:"",toolCalls:[{id:"tc_1",name:"mas_working_memory",arguments:JSON.stringify({action:"search",query:"notes"})}],usage:{input:50,output:20,total:70}};
+      }
+      return {content:`Completed cleanly on round ${n}.`,toolCalls:[],usage:{input:60,output:30,total:90}};
+    },
+  });
+  const studio=createStudioControl({filename:":memory:",catalog,scheduling:{interval:0}});
+  t.after(()=>studio.close());
+
+  // 1. Reproduce exact user scenario: Supervisor preset + simple test goal + Round-1 working memory tool call
+  let p=await studio.command("draft",{source:"preset-supervisor",revision:1,goal:"用于测试 什么都不要做"});
+  p=await studio.command("member-change",{id:p.id,version:p.version,field:"prepare",grantApi:true});
+  const runId=await studio.command("start",{id:p.id,version:p.version,type:"hybrid",confirm:true,grantApi:true,requestId:"req-simple"});
+  await studio.settled(runId);
+  const snap1=await studio.command("snapshot",{id:p.id,runId});
+  assert.equal(snap1.run.state,"completed",`Expected completed, got ${snap1.run.state} (${snap1.run.failure})`);
+  assert.equal(snap1.run.tasks.every(x=>x.state==="completed"),true);
+
+  // 2. Verify safe bounded continuation when a task explicitly hits MAX_AGENT_ROUNDS
+  callsByAgent.clear();
+  forceExhaust=true;
+  const runId2=await studio.command("start",{id:p.id,version:p.version,type:"hybrid",confirm:true,grantApi:true,requestId:"req-exhaust"});
+  await studio.settled(runId2);
+  const snap2=await studio.command("snapshot",{id:p.id,runId:runId2});
+  assert.equal(snap2.run.state,"failed");
+  assert.equal(snap2.run.failure,"MAX_AGENT_ROUNDS");
+  // Now let the model finish on the continued rounds and trigger safe checkpoint continuation
+  forceExhaust=false;
+  await studio.command("recover",{id:p.id,version:p.version,runId:runId2,confirm:true});
+  await studio.settled(runId2);
+  const snap3=await studio.command("snapshot",{id:p.id,runId:runId2});
+  assert.equal(snap3.run.state,"completed",`Expected continued run to complete, got ${snap3.run.state} (${snap3.run.failure})`);
+  assert.equal(snap3.run.tasks.every(x=>x.state==="completed"),true);
 });

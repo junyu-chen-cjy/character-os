@@ -20,7 +20,7 @@ const active=t=>t.state==="running" || durable.unresolved(t) ||
   t.state==="awaiting-native" && (!durable.attempt(t)?.receipt || (t.edit && t.write?.state!=="verified")) && !t.waitReason && !t.holds?.length && !t.stop;
 const lease=t=>!!t.branch && (active(t) || durable.uncertainTool(t));
 const bound=(r,k)=>r.agents.find(a=>a.binding.key===k);
-const policyOf=p=>p.resources || {concurrency:3,apiCalls:6,successors:[],takeover:"off"};
+const policyOf=p=>p.resources || {concurrency:3,apiCalls:18,successors:[],takeover:"off"};
 // Only an unsent assignment or an explicit rejection before streaming is
 // portable. Completed read-only results may cross the boundary, never memory.
 function portable(t) {
@@ -143,7 +143,8 @@ function compileTopology(p,jobs,specs) {
     if (card && (children.length>card.managed || j.calls>card.calls)) fail("ROLE_BUDGET");
     if (children.length && (j.external || j.standby)) fail("MANAGED_DENIED");
     j.units=1+(j.continuation?1:0)+(j.audit?j.audit.maxRework*2:0);
-    j.callAllocation=j.calls || j.units*4;
+    // Do not strangle multi-round API Harness tasks to 1 call when template slots declare calls=1.
+    j.callAllocation=j.external ? (j.calls || 1) : Math.max(j.calls || 0, j.units*4);
     const s=specs.get(j.id);
     const grants=new Set(s.permissionPolicy.grants);
     const route=p.design?.delegations.some(e=>e.from===j.id && specs.has(e.to));
@@ -194,7 +195,7 @@ const recipe={
         ...(job.isSource ? {kind:"native",native:{protocol:"mas.v1",purpose:"source",paths:delivery.paths}}
           : job.isTool ? {kind:"tool",tool:job.tool}
           : job.external ? {kind:"native",native:{protocol:"mas.v1",purpose:"review",paths:[job.file]}}
-          : {harness:{maxRounds:job.calls || 4,autoPublishResult:true}})});
+          : {harness:{maxRounds:Math.max(job.calls || 4, 4),autoPublishResult:true}})});
       entryTasks.set(job.id,id);
       let terminalId=id;
       if (job.continuation) {

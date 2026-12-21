@@ -220,7 +220,7 @@ function makeLibrary({store,space,normalize,compile,scheduler,profiles,catalog,m
     const next={...p,goal,version:p.version+1,mode:"template",blueprint:saved.id,sources,roles,design,
       production:{id:saved.id,version:saved.version,scope:adapt,concurrency:v.concurrency},edges:edges.filter(x=>x.type==="communicates")};
     delete next.evolution;delete next.evolutionPins;
-    next.resources=scheduler.policy(next,{apiCalls:p.resources?.apiCalls??6,totalCalls:p.resources?.totalCalls,
+    next.resources=scheduler.policy(next,{apiCalls:p.resources?.apiCalls??18,totalCalls:p.resources?.totalCalls,
       concurrency:p.resources?.concurrency??3});
     if (!draft && jobs.reduce((n,j,i)=>n+(roles[i].driver==="api"?j.calls:0),0)>next.resources.apiCalls) fail("PROJECT_BUDGET");
     const specs=new Map(roles.map(r=>[r.id,compile(next,r)]));
