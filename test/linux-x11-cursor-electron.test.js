@@ -6,6 +6,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
+const { ELECTRON_MOCK_KEYCHAIN_FLAG } = require("./helpers/electron-mock-keychain");
 
 // Plain Node resolves libc.so.6 free() and the process-wide free() to the same
 // glibc function, so only Electron, with Chromium's allocator shim, can tell a
@@ -19,6 +20,7 @@ test("live X11 cursor queries free replies and errors without crashing Electron"
   delete env.ELECTRON_RUN_AS_NODE;
   const args = [
     path.join(__dirname, "fixtures", "linux-x11-cursor-electron.js"),
+    ELECTRON_MOCK_KEYCHAIN_FLAG,
     `--user-data-dir=${root}`,
     "--ozone-platform=x11",
     // Match the other Electron fixtures on Ubuntu CI, where the workspace's

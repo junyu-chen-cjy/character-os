@@ -8,6 +8,7 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
 const { shouldSkipMacGuiFixture } = require("./helpers/mac-gui-fixture");
+const { ELECTRON_MOCK_KEYCHAIN_FLAG } = require("./helpers/electron-mock-keychain");
 
 test("untitled HUD tags remain contained at large text sizes with long elapsed labels", { timeout: 60_000 }, (t) => {
   if (shouldSkipMacGuiFixture()) return t.skip("macOS GUI fixture requires npm run test:mac-gui from a desktop terminal");
@@ -21,7 +22,7 @@ test("untitled HUD tags remain contained at large text sizes with long elapsed l
   const profile = fs.mkdtempSync(path.join(tempRoot, "clawd-hud-fallback-layout-"));
   const env = { ...process.env, CLAWD_HUD_LAYOUT_PROFILE: profile };
   delete env.ELECTRON_RUN_AS_NODE;
-  const args = ["--disable-gpu"];
+  const args = [ELECTRON_MOCK_KEYCHAIN_FLAG, "--disable-gpu"];
   if (process.platform === "win32") args.push("--force-device-scale-factor=1.25");
   if (process.platform === "linux") args.push("--no-sandbox");
   args.push(path.join(__dirname, "fixtures", "session-hud-fallback-layout-electron.js"));

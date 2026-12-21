@@ -4,6 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
+const { ELECTRON_MOCK_KEYCHAIN_FLAG } = require("./helpers/electron-mock-keychain");
 
 function electronExecutable() {
   try {
@@ -27,7 +28,7 @@ test("expanded Ask progress stays after overflowing form content", { timeout: 30
   const fixture = path.join(__dirname, "fixtures", "bubble-elicitation-layout-electron.js");
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
-  const args = ["--disable-gpu"];
+  const args = [ELECTRON_MOCK_KEYCHAIN_FLAG, "--disable-gpu"];
   if (process.platform === "win32") args.push("--force-device-scale-factor=1.25");
   if (process.platform === "linux") args.push("--no-sandbox");
   args.push(fixture);

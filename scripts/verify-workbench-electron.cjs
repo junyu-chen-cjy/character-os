@@ -2,6 +2,8 @@
 
 // Run with Electron, not Node. No desktop integration, model calls or user profile.
 const { app, ipcMain, BrowserWindow, BaseWindow, nativeTheme, screen, dialog } = require("electron");
+const { enableTestMockKeychain } = require("../test/helpers/electron-mock-keychain");
+enableTestMockKeychain(app);
 const fs = require("node:fs");
 const path = require("node:path");
 const assert = require("node:assert/strict");

@@ -8,6 +8,7 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
 const { shouldSkipMacGuiFixture } = require("./helpers/mac-gui-fixture");
+const { ELECTRON_MOCK_KEYCHAIN_FLAG } = require("./helpers/electron-mock-keychain");
 
 test("browser permission POST has no approval UI; native A/B decisions stay separate", { timeout: 35000 }, (t) => {
   if (shouldSkipMacGuiFixture()) return t.skip("macOS GUI fixture requires npm run test:mac-gui from a desktop terminal");
@@ -21,6 +22,7 @@ test("browser permission POST has no approval UI; native A/B decisions stay sepa
   delete env.CLAWD_INGRESS_EVIDENCE_DIR;
   const args = [
     path.join(__dirname, "fixtures", "permission-ingress-electron.js"),
+    ELECTRON_MOCK_KEYCHAIN_FLAG,
     `--user-data-dir=${root}`,
   ];
   // Match the other Electron fixtures on Ubuntu CI, where the workspace's

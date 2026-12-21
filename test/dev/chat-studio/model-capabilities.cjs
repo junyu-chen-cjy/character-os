@@ -2,6 +2,8 @@
 
 // Run with Electron. No desktop client, credential store or real model requests.
 const { app, BrowserWindow, ipcMain, nativeTheme, screen } = require("electron");
+const { enableTestMockKeychain } = require("../../helpers/electron-mock-keychain");
+enableTestMockKeychain(app);
 const assert = require("node:assert/strict");
 const { once } = require("node:events");
 const fs = require("node:fs");

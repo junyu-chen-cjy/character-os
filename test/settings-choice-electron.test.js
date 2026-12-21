@@ -8,6 +8,7 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
 const { shouldSkipMacGuiFixture } = require("./helpers/mac-gui-fixture");
+const { ELECTRON_MOCK_KEYCHAIN_FLAG } = require("./helpers/electron-mock-keychain");
 
 test("Settings choices preserve native keyboard activation, focus and accessibility roles", { timeout: 45_000 }, (t) => {
   if (shouldSkipMacGuiFixture()) return t.skip("macOS GUI fixture requires npm run test:mac-gui from a desktop terminal");
@@ -21,7 +22,7 @@ test("Settings choices preserve native keyboard activation, focus and accessibil
   const profile = fs.mkdtempSync(path.join(tempRoot, "clawd-choice-test-"));
   const env = { ...process.env, CLAWD_CHOICE_TEST_PROFILE: profile };
   delete env.ELECTRON_RUN_AS_NODE;
-  const args = ["--disable-gpu"];
+  const args = [ELECTRON_MOCK_KEYCHAIN_FLAG, "--disable-gpu"];
   if (process.platform === "linux") args.push("--no-sandbox");
   args.push(path.join(__dirname, "fixtures", "settings-choice-electron.js"));
   let result;

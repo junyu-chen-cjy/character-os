@@ -5092,16 +5092,7 @@ const architectureWindow = require("./architecture-window").createArchitectureWi
         integrationInstalled: _runtimeAgentGate.isAgentIntegrationInstalled(a.id),
         permissionMode: snapshot?.agents?.[a.id]?.permissionMode || "auto",
       }));
-      let models = { list: [], defaultId: null, selectedId: null, keyStorageAvailable: typeof safeStorage?.isEncryptionAvailable === "function" };
-      try {
-        const st = chatService.buildCompanionSnapshot({});
-        models = {
-          list: Array.isArray(st?.models) ? st.models : [],
-          defaultId: st?.defaultModelId || null,
-          selectedId: st?.model?.id || null,
-          keyStorageAvailable: typeof safeStorage?.isEncryptionAvailable === "function",
-        };
-      } catch {}
+      const models = require("./settings-models-bundle").readSettingsModelsBundle({ chatService, safeStorage });
       let memory = null;
       try {
         if (memoryCore) {

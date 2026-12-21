@@ -8,6 +8,7 @@ const os = require("node:os");
 const { spawnSync } = require("node:child_process");
 
 const { shouldSkipMacGuiFixture } = require("./helpers/mac-gui-fixture");
+const { ELECTRON_MOCK_KEYCHAIN_FLAG } = require("./helpers/electron-mock-keychain");
 
 test("theme pickers stay anchored and bounded under real Settings CSS zoom", { timeout: 45_000 }, (t) => {
   if (shouldSkipMacGuiFixture()) return t.skip("macOS GUI fixture requires npm run test:mac-gui from a desktop terminal");
@@ -19,7 +20,7 @@ test("theme pickers stay anchored and bounded under real Settings CSS zoom", { t
   }
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
-  const args = ["--disable-gpu"];
+  const args = [ELECTRON_MOCK_KEYCHAIN_FLAG, "--disable-gpu"];
   if (process.platform === "win32") args.push("--force-device-scale-factor=1.25");
   if (process.platform === "linux") args.push("--no-sandbox");
   const tempRoot = path.resolve(os.tmpdir());

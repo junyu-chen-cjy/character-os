@@ -12,6 +12,9 @@ let app;
 let nativeImage;
 try {
   ({ app, nativeImage } = require("electron"));
+  if (app?.commandLine && typeof app.commandLine.appendSwitch === "function") {
+    app.commandLine.appendSwitch("use-mock-keychain");
+  }
 } catch {
   app = null;
   nativeImage = null;
@@ -650,7 +653,7 @@ function runInElectron() {
     ].join("\n")
   );
 
-  const result = spawnSync(electronBin, [tempDir, ...process.argv.slice(2)], {
+  const result = spawnSync(electronBin, ["--use-mock-keychain", tempDir, ...process.argv.slice(2)], {
     cwd: path.join(__dirname, ".."),
     env: { ...process.env, [EXPORTER_ENV]: "1" },
     shell: false,

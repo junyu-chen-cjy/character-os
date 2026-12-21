@@ -6,6 +6,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
+const { ELECTRON_MOCK_KEYCHAIN_FLAG } = require("./helpers/electron-mock-keychain");
 
 function electronExecutable() {
   try {
@@ -32,7 +33,7 @@ test("display scale compositor: production SVG zoom, sampling and accessory geom
     const profile = fs.mkdtempSync(path.join(os.tmpdir(), "clawd-display-scale-electron-"));
     const env = { ...process.env, CLAWD_ELECTRON_AUDIT_SCALE: String(scale) };
     delete env.ELECTRON_RUN_AS_NODE;
-    const args = [`--force-device-scale-factor=${scale}`, `--user-data-dir=${profile}`];
+    const args = [ELECTRON_MOCK_KEYCHAIN_FLAG, `--force-device-scale-factor=${scale}`, `--user-data-dir=${profile}`];
     if (process.platform === "linux") args.push("--no-sandbox");
     args.push(fixture);
     let result;

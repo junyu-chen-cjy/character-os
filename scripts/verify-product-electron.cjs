@@ -2,6 +2,8 @@
 
 // Run as an Electron entry point. Only a fresh throwaway HOME may host the real main process.
 const { app, webContents, dialog } = require("electron");
+const { enableTestMockKeychain } = require("../test/helpers/electron-mock-keychain");
+enableTestMockKeychain(app);
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");

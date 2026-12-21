@@ -8,6 +8,7 @@ const os = require("node:os");
 const { spawnSync } = require("node:child_process");
 
 const { shouldSkipMacGuiFixture } = require("./helpers/mac-gui-fixture");
+const { ELECTRON_MOCK_KEYCHAIN_FLAG } = require("./helpers/electron-mock-keychain");
 
 test("detail polish stays centred and unbroken under real Settings layout", { timeout: 45_000 }, (t) => {
   if (shouldSkipMacGuiFixture()) return t.skip("macOS GUI fixture requires npm run test:mac-gui from a desktop terminal");
@@ -21,7 +22,7 @@ test("detail polish stays centred and unbroken under real Settings layout", { ti
   // The host harness may run every child as Node; a real Electron main process
   // must not inherit that.
   delete env.ELECTRON_RUN_AS_NODE;
-  const args = ["--disable-gpu"];
+  const args = [ELECTRON_MOCK_KEYCHAIN_FLAG, "--disable-gpu"];
   if (process.platform === "win32") args.push("--force-device-scale-factor=1.25");
   if (process.platform === "linux") args.push("--no-sandbox");
   const tempRoot = path.resolve(os.tmpdir());

@@ -301,6 +301,7 @@ Copilot CLI 同步走 `<COPILOT_HOME 或 ~/.copilot>/hooks/hooks.json`，marker-
 - Windows 不要把完整主题配置塞进 renderer 进程命令行（命令行上限约 32,767 字符）；使用 `src/renderer-config-channel.js` 的同步 IPC，在创建窗口前设置，并在每次运行时 push 配置前也先 set
 
 - Codex official hook 的可选 `codex_client_ephemeral` 是导航约束，映射为 `codexClientEphemeral`，本身不授予隐藏或审批决定。只接受本机 official Codex typed bool；省略不清旧 true，false 须有同线程有效 official transcript 证据。已知临时线程默认保留 HUD（仅显式收起偏好可改变呈现），禁止恢复 URI 与 queue；`codex-app` 只走 Windows/macOS 已验证源映像/GUI 父链的 app-only activation，未知布局和 Linux 不可用，不运行 CLI/CMD、不按目录/标题/缓存猜窗口。live 事实优先于旧 fallback，不能因 app-only target 放开 Desktop 自动粘贴。未知旧记录保留既有首次持久会话导航；没有 transcript 不足以在消费者侧自行推断。见 `src/codex-session-persistence.js` / `src/process-app-focus.js`。
+- **隔离 Electron 测试的钥匙串安全边界（macOS）**：任何使用临时 `HOME` 或独立 `userData` 启动 Electron 的测试、脚本或审计入口（如 `scripts/verify-*.cjs`、`test/*-electron.test.js`、`test/dev/**` 或一次性 `/tmp` 验证脚本），**必须**通过 `test/helpers/electron-mock-keychain.js` 启用 `--use-mock-keychain`（独立入口在 `app.whenReady()` 前调用 `enableTestMockKeychain(app)`，子进程测试传 `ELECTRON_MOCK_KEYCHAIN_FLAG`）。未启用时，macOS `safeStorage` 会在空临时 `HOME` 下因找不到 `$HOME/Library/Keychains/login.keychain-db` 抛出 `-25307` 并拉起 `SecurityAgent`「找不到钥匙串」系统弹窗阻塞主进程。**严禁**在 `src/`、`hooks/`、`agents/`、`extensions/` 等正式代码引入 `use-mock-keychain`，也不得降低正式 `safeStorage` 凭据加密与缓存校验；设置/列表只读快照一律不得调用 `safeStorage`（模型列表只读走 `readSettingsModelsBundle` → `chatService.coreModels()` + `activeProfile()`）。详见 `docs/project/macos-stability.md` 与 `test/settings-models-bundle.test.js`。
 
 ## Do Not Revisit
 

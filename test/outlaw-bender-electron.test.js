@@ -6,6 +6,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
+const { ELECTRON_MOCK_KEYCHAIN_FLAG } = require("./helpers/electron-mock-keychain");
 
 function electronExecutable() {
   try {
@@ -30,7 +31,7 @@ test("outlaw bender completes and restarts in Electron's production object SVG c
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "clawd-bender-electron-"));
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
-  const args = ["--disable-gpu"];
+  const args = [ELECTRON_MOCK_KEYCHAIN_FLAG, "--disable-gpu"];
   args.push(`--user-data-dir=${profile}`);
   if (process.platform === "linux") args.push("--no-sandbox");
   args.push(fixture);

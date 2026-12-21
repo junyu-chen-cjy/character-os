@@ -24,7 +24,7 @@
 2. **角色 5 项权限胶囊**：`读取文件`、`编辑文件`、`运行命令`、`联网`、`动用 API 额度` 严格映射到真实底层能力（如 API 角色强制无 Shell 与无联网、副作用工具受只读/审批约束；外部客户端能力受限于厂商沙箱，无法由提示词强制执行）。不支持的项置灰并说明边界，不伪装成已强制生效开关。
 3. **项目 API 预算语义**：后端执行的是按次调用上限（单次运行 0–6 次、项目累计调用上限），未替换为虚假的美元金额或模拟 Token 滑块。
 4. **独立设置窗口兼容**：`src/settings.html` 继续保留以兼容工作台直接模块入口及既有验证；Organization Studio 默认全部走统一设置中心，不离开组织画布。
-5. **macOS Keychain 与 AX 防阻塞修复**：`settingsHost.bundle()` 读取已配置模型改走 `chatService.buildCompanionSnapshot({})` 且不在读阶段触发 `safeStorage.isEncryptionAvailable()` 钥匙串弹窗（写入/解密仍严格走 `requireSecureStorage()`）；`localConnections` 按需触发并加 4 秒超时回退缓存，避免冷启动或快速退出时 macOS Accessibility Worker 竞态。
+5. **macOS Keychain 与 AX 防阻塞修复（含 11.3.1 补丁）**：`settingsHost.bundle()` 改走 [settings-models-bundle.js](../../src/settings-models-bundle.js)（内部调用 `chatService.coreModels()` + `chatService.activeProfile()`），既避免读取阶段触发 `safeStorage.isEncryptionAvailable()` 钥匙串弹窗，也避免在存在非空聊天历史时因未传 `renderedCache` 导致模型列表回落为空（写入/解密仍严格走 `requireSecureStorage()`）；所有隔离 Electron 测试入口与子进程统一通过 `test/helpers/electron-mock-keychain.js` 启用 `--use-mock-keychain`（严禁进入正式 `src/`）；`localConnections` 按需触发并加 4 秒超时回退缓存，避免冷启动或快速退出时 macOS Accessibility Worker 竞态。
 
 ## 3. 验证与部署记录
 

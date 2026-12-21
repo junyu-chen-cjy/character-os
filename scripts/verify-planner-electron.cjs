@@ -1,6 +1,8 @@
 "use strict";
 // Isolated Studio with the production IPC boundary. Only --subscription permits one Codex turn.
 const {app,BrowserWindow,ipcMain,dialog}=require("electron");
+const { enableTestMockKeychain } = require("../test/helpers/electron-mock-keychain");
+enableTestMockKeychain(app);
 const assert=require("node:assert/strict");
 const fs=require("node:fs"),path=require("node:path");
 const {createArchitectureWindow}=require("../src/architecture-window");

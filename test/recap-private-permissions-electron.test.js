@@ -6,6 +6,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
+const { ELECTRON_MOCK_KEYCHAIN_FLAG } = require("./helpers/electron-mock-keychain");
 
 test("Electron main can load Koffi and harden a Windows recap root", {
   skip: process.platform !== "win32",
@@ -17,7 +18,7 @@ test("Electron main can load Koffi and harden a Windows recap root", {
   t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
   const electron = require("electron");
   const fixture = path.join(__dirname, "fixtures", "recap-private-permissions-electron.js");
-  const result = spawnSync(electron, [fixture, `--user-data-dir=${userData}`], {
+  const result = spawnSync(electron, [fixture, ELECTRON_MOCK_KEYCHAIN_FLAG, `--user-data-dir=${userData}`], {
     encoding: "utf8",
     env: {
       ...process.env,

@@ -9,6 +9,7 @@ const { spawn } = require("node:child_process");
 const { once } = require("node:events");
 const { createInterface } = require("node:readline");
 const { DSH_CMD_TEMPLATE } = require("./dsh-desktop-fixtures");
+const { ELECTRON_MOCK_KEYCHAIN_FLAG } = require("./helpers/electron-mock-keychain");
 
 const discoveryFixture = path.join(__dirname, "fixtures", "dsh-desktop-discovery.js");
 
@@ -65,6 +66,7 @@ test("Windows desktop discovery leaves the ASAR replaceable while Node and Elect
       fs.copyFileSync(sourceArchive, archive);
       const child = spawn(executable, [
         discoveryFixture,
+        ...(executable === electronExecutable ? [ELECTRON_MOCK_KEYCHAIN_FLAG] : []),
         `--user-data-dir=${path.join(root, "electron-user-data")}`,
       ], {
         env: {

@@ -41,4 +41,12 @@ Electron 41's fullscreen-auxiliary fallback calls `DockHide` unless `skipTransfo
 
 The previous chat snapshot synchronously decrypted every stored API key on every publish, including the 80 ms streaming flush and opening Model Settings. Under a Keychain prompt this blocked the Electron main thread. Snapshot reads now use encrypted-key presence and any failure from an explicit credential action. Send and explicit model operations still use the existing system keychain.
 
+## Isolated Electron test Keychain guard
+
+When an isolated Electron verification script runs on macOS with a throwaway `HOME` (where `$HOME/Library/Keychains/login.keychain-db` does not exist), any `safeStorage` call (`isEncryptionAvailable`, `encryptString`, `decryptString`) hits `errSecNoDefaultKeychain (-25307)`, blocks the Electron main thread, and triggers macOS `SecurityAgent` ("找不到钥匙串" / reset prompt).
+
+- Every isolated Electron test entrypoint and spawner (`scripts/verify-*.cjs`, `scripts/export-agent-icons.js`, `test/dev/chat-studio/model-capabilities.cjs`, and `test/*-electron.test.js`) **must** enable `--use-mock-keychain` via `test/helpers/electron-mock-keychain.js` (`enableTestMockKeychain(app)` before `app.whenReady()`, or `ELECTRON_MOCK_KEYCHAIN_FLAG` in spawn args).
+- Production code under `src/`, `hooks/`, `agents/`, and `extensions/` **must never** enable `use-mock-keychain` or relax `safeStorage` checks.
+- Read-only settings snapshots (such as the Unified Settings Center model list) must never call `safeStorage` or render chat history; `settingsHost.bundle()` reads configured models via `src/settings-models-bundle.js` (`chatService.coreModels()` + `chatService.activeProfile()`). These invariants are enforced by `test/settings-models-bundle.test.js`.
+
 The stream handles UTF-8 and SSE boundaries, metadata-only usage frames, visible text deltas and final JSON/message payloads. A rejection explicitly naming OpenAI's optional streaming-usage parameter can retry once before generation. Compatible gateways otherwise keep their existing request shape. DeepSeek reasoning is kept apart from displayed text, history and speed samples. For tool rounds its reasoning field can be passed back to the same provider in the in-flight turn. [OpenAI streaming fields](https://developers.openai.com/api/reference/resources/chat/subresources/completions/streaming-events/), [DeepSeek Thinking Mode](https://api-docs.deepseek.com/guides/thinking_mode/).
