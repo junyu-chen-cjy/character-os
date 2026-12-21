@@ -455,7 +455,7 @@ function createWorkbenchWindow(options = {}) {
     if (isMac) {
       clearTimeout(pendingShows.get(targetWin));
       applyOrdinaryMacWindowBehavior(targetWin);
-      const promoted = typeof onOrdinaryShow === "function" ? onOrdinaryShow(targetWin) : null;
+      const promoted = typeof onOrdinaryShow === "function" ? onOrdinaryShow(targetWin, () => parked.has(targetWin) && !targetWin.isFullScreen()) : null;
       const settleMs = Number.isFinite(promoted?.settleMs) && promoted.settleMs > 0 ? promoted.settleMs : 0;
       const runReveal = () => {
         if (!isLive(targetWin) || parked.has(targetWin) || isAppQuitting()) return;

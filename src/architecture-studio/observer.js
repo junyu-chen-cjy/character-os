@@ -139,8 +139,6 @@ window.createStudioObserver=function({sheet,state,current,t,b,esc,field,select,c
     const quota=!readOnly() && pool && d.scheduling.pools?.find(x=>x.pool===pool);
     return (readOnly()?note(t("obsSnapshot")):"")+line("project",rev.name+" · v"+rev.version)+line("obsGroup",r.groupId)+
       line("obsRoleState",statusText(actor.state))+line("obsRoot",rev.root || t("local"))+
-      details(t("obsBinding"),{project:rev.id,revision:rev.version,template:rev.production,organization:r.groupId,run:r.runId,
-        live:r.events[state.replayIndex]?.liveVersion??d.evolution?.version??1,delegations:rev.design?.delegations?.filter(e=>[e.from,e.to].includes(binding.key)),role:binding.key,source:rev.sources?.[binding.key],instance:actor.id,spec,tools:binding.tools,pinned:actor.pinnedModel})+
       fold(t("resources"),usage(bucket?.own,spec?.driver.kind!=="api")+line("obsPool",pool)+
         line("obsQuota",quota && quota.remaining!=null?quota.remaining+"% · "+statusText(quota.source):null)+
         details(t("budget"),{role:spec?.resourceBudget,allocated:bucket?.allocatedBudget,spent:actor.spent,measurements}))+
@@ -206,30 +204,7 @@ window.createStudioObserver=function({sheet,state,current,t,b,esc,field,select,c
       render();
     };
   }
-  function mcpDialog() {
-    const p=current().project;
-    modal("MCP",note(t("obsMcpNote"))+note(p.root||t("local"))+
-      (p.root?b("obsMcpConnect",t("obsConnect")):"")+current().mcp.map(s=>{
-        const status=note(s.executable+" · "+s.status+" · v"+s.revision);
-        if (s.status!=="ready") return status;
-        return status+note(new Date(s.expiresAt).toLocaleString())+row(b("obsMcpRefresh",t("obsRefresh"),s.id),
-          b("obsMcpDisconnect",t("obsDisconnect"),s.id))+s.items.map((x,i)=>details(x.type+" · "+x.name,x)+
-          (x.type==="mcp" && !s.expired?b("obsMcpBind",t("obsBind")+" · "+x.name,[s.id,i].join("|")):"")).join("");
-      }).join("")+b("settings",t("config")));
-  }
   async function action(name,arg) {
-    if (name.startsWith("obsMcp") && !readOnly()) {
-      const [server,i]=arg.split("|"),s=current().mcp.find(x=>x.id===server);
-      if (name==="obsMcpBind") {
-        const item=s.items[Number(i)];
-        return modal(t("obsBind"),note(t("obsMcpNote"))+details(item.name,item).replace("<details ","<details open "),async()=>{
-          await call("mcp-bind",{server,revision:s.revision,name:item.name,confirm:true});
-          await refresh();mcpDialog();
-        },"obsBind");
-      }
-      if (name!=="obsMcp") await call("mcp-"+name.slice(6).toLowerCase(),{server,confirm:true});
-      await refresh();return mcpDialog();
-    }
     if (name==="obsTrace") {
       const r=run();
       state.query={run:r.runId,...(arg.startsWith("@")?{actor:arg.slice(1)}:{task:arg})};
@@ -250,7 +225,7 @@ window.createStudioObserver=function({sheet,state,current,t,b,esc,field,select,c
       const diffSummary=diffItems.length?'<div class="diff-list">'+diffItems.map(it=>'<div class="diff-item"><b>'+esc(it.title)+'</b><span>'+esc(it.detail)+'</span></div>').join("")+'</div>':note(t("empty"));
       return modal(p.name+" · v"+v,topoHtml+
         '<div class="frow"><small style="color:var(--ink-2)">'+esc(date(revision.at))+' · '+revision.roles.length+' '+(CO.lang==="zh"?"位成员":"members")+'</small><div class="row">'+(v>1?jump(v-1):"")+(v<p.version?jump(v+1):"")+'</div></div>'+
-        diffSummary+details(t("diff"),diff)+details(t("config"),revision),null,"close",{size:"default"});
+        diffSummary+`<details class="fold"><summary>${esc(t("config"))}</summary>${revision.roles.map(r=>note(r.name+" · "+r.responsibility)).join("")}</details>`,null,"close",{size:"default"});
     }
     if (readOnly()) return;
     if (name==="obsAdvise") {

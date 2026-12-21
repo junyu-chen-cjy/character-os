@@ -192,6 +192,7 @@ scripts/manual/reasonix-hook-budget/*
 !scripts/product-notices.js
 !docs/project/product-independence.md
 !docs/project/mas-runtime-phase-11-3.md
+!docs/project/mas-runtime-phase-11-3-2.md
 !scripts/audit-repository-assets.js
 !scripts/audit-pr-history-assets.js
 !scripts/assert-no-retired-telegram-sidecar.js

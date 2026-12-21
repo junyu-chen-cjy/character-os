@@ -60,33 +60,31 @@ async function main() {
     window.submit=()=>el("dialog form").requestSubmit();window.setField=(k,v)=>{
       const e=el("dialog form").elements[k];e.value=v;e.dispatchEvent(new Event("change"));};void 0;`);
   await until('el("[data-action=new]")!==null');
-  await js('click("[data-action=new]");setField("name","Isolated");setField("mode","manual");submit()');
+  await js('el("#homeGoal").value="Check 2 + 2";click("[data-action=new][data-arg=manual]")');
   await until('!!el("#cv .world")');
   if (observer) {
     const selectNode=async i=>{
       const rect=await js(`(()=>{const n=document.querySelectorAll(".node")[${i}].getBoundingClientRect();return {x:Math.round(n.x+n.width/2),y:Math.round(n.y+n.height/2)}})()`);
       for(const type of ["mouseDown","mouseUp"]) wc.sendInputEvent({type,button:"left",clickCount:1,...rect});
     };
-    const apply=async()=>{
-      await until('el("dialog[open] h2")?.textContent.includes("v") && !!el("dialog pre")');
-      await js("submit()");
-      await until('!el("dialog").open');
-    };
     await js(`window.snap=()=>architecture.command("snapshot",{id:localStorage.getItem("as-project")}).then(x=>x.value);
-      click("[data-action=add]");setField("name","Source");setField("responsibility","Provide values");
-      setField("profile","isolated");setField("layer","L1");click("dialog [name=useContract]");setField("managed","1");submit()`);
-    await apply();
-    await js('click("[data-action=obsCopy]");setField("name","Reader");submit()');
-    await apply();
-    await js('click("[data-action=layer][data-arg=L2]")');
-    await apply();
-    await js('click("[data-action=obsWorkflow]");setField("work","Read the value");setField("criteria","Give a result");click("dialog [name=after]");click("dialog [name=communicates]");submit()');
-    await apply();
+      (async()=>{
+        let p=(await snap()).project;
+        const apply=async change=>{
+          const call=async(op,args)=>{const res=await architecture.command(op,{id:p.id,version:p.version,change,...args});
+            if(res.error)throw Error(res.error);return res.value;};
+          p=await call("apply",{hash:(await call("preview")).hash});
+        };
+        for(const name of ["Source","Reader"])await apply({action:"role",value:{name,layer:name==="Source"?"L1":"L2",responsibility:"Provide values",profileId:"isolated",model:"controlled",effort:"low",inherit:false}});
+        await apply({action:"workflow",role:p.roles[1].id,work:"Read the value",criteria:"Give a result",after:[p.roles[0].id],communicates:[p.roles[0].id],delegates:[]});
+        click("[data-action=tab][data-arg=planned]");
+      })()`);
+    await until('document.querySelectorAll(".node").length===2');
     await js('click("#projectMenu");click("[data-action=versionHistory]")');
     await until('!!el("dialog[open] [data-action=obsRevision]")');
     await js('click("dialog[open] [data-action=obsRevision]")');
     await until('!!el("dialog[open] details")');
-    await js('click("dialog [data-action=close]");click("[data-action=launch]");setField("goal","Check 2 + 2");submit()');
+    await js('click("dialog [data-action=close]");click("[data-action=launch]");submit()');
     await until('!el("dialog").open && !!el("[data-query=actor]")');
     await new Promise(r=>setTimeout(r,420));
     await selectNode(1);
@@ -112,58 +110,41 @@ async function main() {
     assert.equal(calls,2);
     assert.equal(instructions[0].includes("Observe marker X42"),false);
     assert.ok(instructions[1].includes("Observe marker X42"));
-    console.log("Studio: create, duplicate, layer, workflow, revision, live pointer, advice, filtered read-only replay; controlled turns",calls);
+    console.log("Studio: scoped workflow, revision, live pointer, advice, filtered read-only replay; controlled turns",calls);
     return;
   }
-  if (library) {
+  if(library){
     await js(`window.snap=()=>architecture.command("snapshot",{id:localStorage.getItem("as-project")}).then(x=>x.value);
-      click('[data-action=page][data-arg="nav.library"]')`);
-    await until('document.querySelectorAll("[data-lib]").length===18');
-    await js('click("[data-lib]")');
-    await until('!!el(".modal.role-edit [data-action=libCopy]")');
-    await js('click(".modal.role-edit [data-action=libCopy]")');
-    await until('!!el(".modal.role-edit [data-action=libDraftSave]")');
-    await js('const inp=el(".modal.role-edit [data-ld=name]");inp.value="Team lead";inp.dispatchEvent(new Event("input",{bubbles:true}));click("[data-action=libDraftSave]")');
-    await until('!!el(".modal.role-edit [data-action=libUse]")');
-    await js('click("[data-action=page][data-arg=\'nav.library\']")');
-    await until('document.querySelectorAll("[data-lib]").length===19');
-    await js('click(\'[data-lib^="libUser"]\')');
-    await until('!!el(".modal.role-edit [data-action=libUse]")');
-    await js('click(".modal.role-edit [data-action=libUse]")');
-    await until('!!el("dialog[open] [name=profile]")');
-    await js("submit()");
-    await until('!!el("dialog[open] pre") && !el("[name=profile]")');
-    await js("submit()");
-    await until('!el("dialog").open && document.querySelectorAll(".node").length===1');
+      click("[data-action=pull]")`);
+    await until('!!el("[data-action=saveMember]")');
+    await js('click("[data-action=memberAI][data-arg=api]")');
+    await until('!!el("[data-action=memberAI][data-arg=api].on")');
+    await js('click("[data-action=memberPanel][data-arg=adv]")');
+    assert.equal(await js('el("[data-member=model]").value'),"isolated");
+    await js('const effort=el("[data-member=effort]");effort.value="low";effort.dispatchEvent(new Event("change",{bubbles:true}))');
+    await until('snap().then(s=>s.project.roles[0].effort==="low")');
+    await js('click("[data-action=saveMember]")');
+    await until('snap().then(s=>s.library.length===1)');
     await js(`click('[data-action=page][data-arg="nav.lab"]')`);
-    await until('document.querySelectorAll("[data-lib]").length===6');
-    await js(`click('[data-action=libOpen][data-arg*="preset-factory"]')`);
-    await until('!!el(".tpl-detail-body") && !!el("[data-action=libCopy]")');
-    await js('click("[data-action=libCopy]")');
-    await until('!!el("dialog[open] #libSlot")');
-    await js('setField("name","My factory");submit()');
-    await until('!el("dialog").open && !!el(".tpl-detail-body")');
-    await js('click("[data-action=page][data-arg=\'nav.lab\']")');
-    await until('document.querySelectorAll("[data-lib]").length===7');
-    await js('click(\'[data-lib^="libUser"]\')');
-    await until('!!el(".tpl-detail-body") && !!el("[data-action=libUse]")');
-    await js('click("[data-action=libUse]")');
-    await until('!!el("dialog[open] [name=goal]")');
-    await js('setField("goal","Test delivery");submit()');
-    await until('!!el("dialog[open] pre") && !el("[name=goal]")');
-    await js("submit()");
-    await until('!el("dialog").open && document.querySelectorAll(".node").length===6');
+    await until('document.querySelectorAll(".tpl").length===6');
+    await js(`click('[data-action=libTemplate][data-arg*="preset-factory"]')`);
+    await until('document.querySelectorAll(".node").length===6 && !el("dialog").open');
     assert.equal(calls,0);
-    await js('click("#projectMenu");click("[data-action=moreProjectActions]")');
-    await until('!!el("dialog[open] [data-action=tab][data-arg=template]")');
-    await js('click("dialog[open] [data-action=tab][data-arg=template]");el("dialog").close()');
-    await until('!el("[data-action=launch]") && document.querySelectorAll(".node").length===6 && !el("[data-action=fly]")');
-    await js('click("[data-action=tab][data-arg=planned]")');
-    await until('!!el("[data-action=launch]:not(:disabled)")');
-    await js('click("[data-action=launch]");submit()');
+    await js('click("#projectMenu");click("[data-action=blueprint]")');
+    await until('!!el("dialog[open] [name=name]")');
+    await js('setField("name","Personal team");submit()');
+    await until('!el("dialog").open');
+    await js(`click('[data-action=page][data-arg="nav.lab"]')`);
+    await until('document.querySelectorAll(".tpl").length===7');
+    await js('click(".tpl")');
+    await until('!el(".tpl")&&document.activeElement===el("#goalIn2")');
+    assert.equal(calls,0);
+    await js('el("#goalIn2").value="Test delivery";el("#goalIn2").dispatchEvent(new Event("input",{bubbles:true}));el("#goalIn2").dispatchEvent(new Event("change",{bubbles:true}));click("[data-action=launch]")');
+    await until('!!el("dialog[open] [type=submit]")');
+    await js("submit()");
     await until('snap().then(s=>s.run?.state==="completed")');
     assert.equal(calls,6);
-    console.log("Studio library: 18 + custom, manual pull, 6 + custom, controlled Hybrid receipt",
+    console.log("Studio library: manual pull, capture, direct draft, controlled Hybrid receipt",
       await js("snap().then(s=>s.hybrid.receipt.tasks.length)"));
     return;
   }
@@ -184,7 +165,7 @@ async function main() {
     await js('click("#projectMenu");click("[data-action=moreProjectActions]")');
     await until('!!el("dialog[open] [data-action=evPolicy]")');
     await js('click("dialog[open] [data-action=evPolicy]");setField("mode","review");["proposers","targets","sources"].forEach(k=>click("dialog [name="+k+"]"));click("dialog [name=layers][value=L2]");submit()');
-    await until('!!el("dialog pre")');
+    await until('!!el("dialog[open] [type=submit]")&&!el("[name=proposers]")');
     await js("submit()");
     await until('!el("dialog").open');
     await js(`cmd("snapshot").then(({project:p})=>cmd("start",{version:p.version,type:"hybrid",goal:"Evaluate 2 + 2",criteria:["Answer 4"],
@@ -224,26 +205,9 @@ async function main() {
     assert.equal(calls,2);
     console.log({result,rejected:true});return;
   }
-  await js('click("[data-action=add]");setField("name","Reviewer");submit()');
-  await until('!!el("dialog pre")');
-  await js('submit()');
-  await until('!!el(".node") && !el("dialog").open');
-  await js('click("#projectMenu");click("[data-action=blueprint]");submit()');
-  await until('!el("dialog").open');
-  await js('click("#projectMenu");click("[data-action=moreProjectActions]")');
-  await until('!!el("dialog[open] [data-action=planner]")');
-  await js('click("dialog[open] [data-action=planner]")');
-  await until('!!el("[data-action=planTemplates]")');
-  await js('click("[data-action=planTemplates]");click("dialog [data-action=load]");submit()');
-  await until('!!el("dialog pre")');
-  await js("submit()");
-  await until('!el("dialog").open');
-  await js('click("#projectMenu");click("[data-action=moreProjectActions]")');
-  await until('el("dialog[open] [data-action=planner]")?.textContent.match(/Template|模板/)');
-  assert.equal(calls,0);
   await js('el("dialog").close();click("[data-action=newSpace]")');
   await until('!!el("[data-action=new]")');
-  await js('click("[data-action=new]");setField("name","Design");setField("goal","Identify a minimal fix and regression check for this bug: twice(x) returns x + 1 instead of x * 2. Deliver a short written recommendation only. No file changes.");setField("mode","automatic");submit()');
+  await js('el("#homeGoal").value="Identify a minimal fix and regression check for this bug: twice(x) returns x + 1 instead of x * 2. Deliver a short written recommendation only. No file changes.";click("[data-action=new][data-arg=automatic]")');
   await until('!!el("dialog [name=primary]")');
   if (subscription) {
     await until('!!el("[name=primaryModel]")',35000);

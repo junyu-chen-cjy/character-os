@@ -15,14 +15,8 @@ module.exports = async function verifyOrganization({studio, shell, active, find,
     window.snap=()=>architecture.command("snapshot",{id:localStorage.getItem("as-project")}).then(x=>x.value); void 0`);
   const create = async name=>{
     await wait('!!el("[data-action=new][data-arg=manual]")');
-    await js(`click("[data-action=new][data-arg=manual]");set("name","${name}");set("goal","Check output");submit()`);
-    await wait(`el("#projectMenu b")?.textContent==="${name}"`);
-  };
-  const edit=async code=>{
-    await js(code+";submit()");
-    await wait('!!el("dialog[open] pre")');
-    await js('submit()');
-    await wait('!el("dialog").open');
+    await js(`el("#homeGoal").value="${name}";click("[data-action=new][data-arg=manual]")`);
+    await wait(`el("#projectMenu b")?.textContent==="${name}"&&!!el("[data-action=add]")`);
   };
   const structure=()=>js(`snap().then(({project:p,projects})=>({id:p.id,name:p.name,version:p.version,
     roles:p.roles,edges:p.edges,goal:p.goal,projects:projects.map(q=>[q.id,q.name,q.archived]).sort()}))`);
@@ -33,17 +27,40 @@ module.exports = async function verifyOrganization({studio, shell, active, find,
     await wait('!!el("dialog[open] [data-action=obsRevision]")');
     await js('click("dialog[open] [data-action=obsRevision]")');
     await wait('!!el("dialog[open] details")');
+    // Allow the main process startup probes to finish before tearing down native workers.
+    await delay(2200);
     console.log("PASS cold restart, last project, two roles, relationship and architecture history");
     return;
   }
   await create("Alpha");
-  await edit('click("[data-action=add]");set("name","Lead");set("layer","L1");set("responsibility","Coordinate delivery")');
-  await edit('click("[data-action=obsCopy]");set("name","Engineer")');
-  await js('click("[data-action=layer][data-arg=L2]")');
-  await wait('!!el("dialog[open] pre")');
-  await js('submit()');
-  await wait('!el("dialog").open');
-  await edit('click("[data-action=obsWorkflow]");set("work","Review");set("criteria","Reviewed");click("dialog [name=after]");click("dialog [name=communicates]")');
+  const {dialog}=require("electron");
+  const selected=receipt+".txt";
+  fs.writeFileSync(selected,"Test file");
+  const picker=dialog.showOpenDialog;
+  dialog.showOpenDialog=async()=>({canceled:false,filePaths:[selected]});
+  await js('click("[data-action=add]")');
+  await wait('!!el("#insp .perm")');
+  fs.writeFileSync(receipt+".member.png",(await studio.capturePage()).toPNG());
+  const before=await structure();
+  assert.equal(await js('document.querySelectorAll("#insp .perm").length'),5);
+  assert.equal(await js('document.querySelectorAll("[data-action=memberAI]").length'),4);
+  await js('el(".perm[data-arg=net]").click();el(".perm[data-arg=run]").click()');
+  assert.equal(await js('document.querySelectorAll(".toast").length'),0);
+  assert.deepEqual(await structure(),before);
+  await js('click(".perm[data-arg=read]")');
+  await wait('el(".perm[data-arg=read]").dataset.state==="on"');
+  dialog.showOpenDialog=picker;
+  await js(`window.edit=(key,val)=>{const n=el("[data-bind="+key+"]");n.value=val;n.dispatchEvent(new Event("change",{bubbles:true}))};
+    edit("name","Lead");edit("duty","Coordinate delivery")`);
+  await wait('el(".node").textContent.includes("Lead")');
+  assert.equal((await structure()).roles[0].responsibility,"Coordinate delivery");
+  await js('click("[data-action=memberPanel][data-arg=adv]")');
+  assert.equal(await js('!!el(".adv")&&!el("dialog").open&&!el("#insp pre")'),true);
+  await js('click("[data-action=duplicateMember]")');
+  await wait('document.querySelectorAll(".node").length===2');
+  await js('click("[data-action=connect]");click(".node")');
+  await wait('!!el(".edge")');
+  console.log("PASS five permissions, scoped read, disabled network/shell, queued edits, copy and direct link");
   const initial=await structure();
   assert.equal(initial.edges.length,1);
   await js('click("[data-action=newSpace]")');
@@ -127,8 +144,7 @@ module.exports = async function verifyOrganization({studio, shell, active, find,
   await wait('el("#settingsOverlay")?.classList.contains("open") && !!el("[data-sc=model-new]")');
   await js('click("[data-sc=model-new]")');
   await wait('!!el("[data-sc=model-save]")');
-  await js('click("[data-sc=tab][data-v=tools]")');
-  await wait('document.querySelectorAll(".tool-card").length>=3');
+  assert.equal(await js('!!el("[data-sc=tab][data-v=tools]")'),false);
   await js('click("[data-sc=close]")');
   await wait('!el("#settingsOverlay")?.classList.contains("open")');
   await stable();
@@ -137,6 +153,22 @@ module.exports = async function verifyOrganization({studio, shell, active, find,
   await until(()=>find("studio/studio.html").executeJavaScript('!!document.querySelector("#btn-model-trigger")'));
   await back();
   assert.deepEqual(await structure(),saved);
+  for(let i=0;i<2;i++){
+    await js(`click('[data-action=page][data-arg="nav.lab"]')`);
+    await wait('!!el(".tpl")');
+    await js('click(".tpl")');
+    await wait('!el(".tpl")&&!el("dialog").open&&document.activeElement===el("#goalIn2")&&!!el(".node")');
+    const draft=await structure();
+    assert.equal(draft.projects.length,3+i);
+    assert.equal(draft.goal||"","");
+    assert.notEqual(draft.id,saved.id);
+    assert.equal(new Set(draft.projects.map(q=>q[1])).size,3+i);
+  }
+  await js(`if(el("#side").inert)click("#sideBtn");click('[data-action=project][data-arg="${saved.id}"]')`);
+  await wait('el("#projectMenu b")?.textContent==="Alpha"');
+  saved.projects=(await structure()).projects;
+  assert.deepEqual(await structure(),saved);
+  console.log("PASS direct template drafts, unique names, focused goal, no project overwrite");
   fs.writeFileSync(receipt,JSON.stringify(saved));
   console.log("PASS AI connections, telemetry, quotas, sessions, models, personal agent and return");
 };

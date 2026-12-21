@@ -188,6 +188,15 @@ function createArchitectureWindow({
         if (!dest.canceled) await require("node:fs").promises.writeFile(dest.filePath,JSON.stringify(doc,null,2),{flag:"wx",mode:0o600});
         return {value:!dest.canceled};
       }
+      if (op==="member-change") {
+        args={...args,selectedFile:null};
+        if(args.field==="permission" && args.permission==="read" && args.value===true){
+          const parent=hostWin && !hostWin.isDestroyed?.()?hostWin:win;
+          const selection=await dialog.showOpenDialog(...(parent?[parent]:[]),{properties:["openFile"]});
+          if(selection.canceled)return {value:null};
+          args.selectedFile=selection.filePaths[0];
+        }
+      }
       if (op === "create") {
         let root = null;
         if (args.choose) {

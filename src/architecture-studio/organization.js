@@ -197,12 +197,12 @@ window.createOrganizationUI = function ({
 
   function mission(edit, count) {
     const { project: p, run, busy, scheduling } = current();
-    const frozen = !edit || !!p.design || !!p.production;
+    const frozen = !edit || (!!p.design && p.mode!=="manual" && !p.production?.canvasDraft);
     const goal = frozen ? plan()?.goal || p.goal || p.name : state.goalDraft ?? p.goal ?? "";
     const locked = busy || ["queued", "running", "paused"].includes(run?.state) ||
       ["waiting", "paused", "unknown", "reserved", "running"].includes(scheduling?.jobs[0]?.state);
     const main = edit
-      ? button("launch", "play", L("启动", "Start"), "", "btn pri", true, locked || !count ? "disabled" : "")
+      ? button("launch", "play", L("启动", "Start"), "", "btn pri", true, locked || (!count && p.mode!=="automatic") ? "disabled" : "")
       : !isLive()
         ? b("tab", L("返回编辑", "Back to edit"), "planned", "btn pri")
         : button("toggle", "activity", L("运行记录", "Run log"), "", "btn", true);
@@ -422,49 +422,15 @@ window.createOrganizationUI = function ({
           ${ic("chevr", 14)}
         </button>`;
       modal(L("更多操作", "More actions"), `<div style="display:flex;flex-direction:column;gap:8px">
-        ${actRow("title", "edit", L("编辑名称与目标", "Edit name & goal"), L("修改项目标题与最终目标（生成修订差异）", "Update project title and goal with diff confirmation"))}
         ${actRow("planner", "spark", L("架构规划器", "Architecture Planner"), L("在授权范围内生成、调整或评审组织架构提案", "Generate or review scoped architecture proposals"), "", modeBadge)}
-        ${actRow("change", "bolt", L("自然语言调整架构", "Adjust architecture"), L("用受支持的简短指令快速增删角色、连线或调档位", "Apply supported shorthand instructions with diff preview"))}
         ${isLive() && evolution
           ? actRow("evShow", "layers", L("运行期架构演化", "Live evolution") + (pendingEv ? " •" : ""), L("查看或审批本次运行中的动态架构调整提案", "Review or approve live evolution requests"), "", pendingEv ? L("待审批", "Pending") : "")
           : actRow("evPolicy", "layers", L("运行期演化策略", "Evolution policy"), L("配置混合运行期间是否允许动态调整组织结构", "Configure runtime architecture evolution rules"))}
         ${p.blueprint ? actRow("tab", "grid", L("查看模板基线", "View template baseline"), L("以只读方式对照最初套用的团队模板基线", "Inspect the original applied template baseline read-only"), "template") : ""}
-        ${p.roles.length ? actRow("libCapture", "bookmark", L("另存为模板库模板", "Save to Template Library"), L("将当前画布保存为可编辑的全局团队模板", "Capture this graph as an editable global team template"), "template") : ""}
-        ${actRow("libImport", "folder", L("导入团队模板 (JSON)", "Import team template (JSON)"), L("从本地 JSON 文件导入团队模板定义", "Import a team template definition from JSON"), "template")}
       </div>`, null, "close", { size: "small", subtitle: p.name });
     },
 
-    title() {
-      const p = current().project;
-      modal(L("项目名称与目标", "Name and goal"),
-        `<label class="fld-lbl">${t("name")}<input name="name" required maxlength="90" value="${esc(p.name)}" autofocus></label>
-         <label class="fld-lbl">${t("task")}<textarea name="goal" rows="3" maxlength="600" ${p.design || p.production ? "disabled" : ""}>${esc(state.goalDraft ?? p.goal)}</textarea></label>
-         ${p.design || p.production ? `<p class="note">${L("当前项目目标已与规划或生产模板绑定，如需调整请通过架构规划器修改。", "Goal is bound to the active plan/template; update via Architecture Planner.")}</p>` : ""}`,
-        f => preview({ action: "title", name: f.get("name"), goal: f.get("goal")?.trim() || undefined }), "preview", { size: "small" });
-    },
-
-    launch() {
-      const p = current().project;
-      if (state.goalDraft?.trim() && state.goalDraft.trim() !== p.goal) return actions.title();
-      if (p.mode === "automatic" && !p.design) return request("planner");
-      if (p.roles.length === 1 && !p.design) {
-        const r = p.roles[0];
-        state.selected = r.id;
-        if (r.driver !== "api") {
-          if (p.root && r.files.length && (r.driver === "programmable" || r.provider === "codex" && r.model && r.readOnly))
-            return request("start", r.driver === "programmable" && r.provider === "codex" ? "guidance" : "review");
-          notify(t("externalPlan"));
-          return request("node", r.id);
-        }
-        if (!current().profiles.length) {
-          notify(t("noModel"));
-          return openSettings("models");
-        }
-        return request("start", "api");
-      }
-      return request("start", "hybrid");
-    },
-
+    launch(){return request("launchTeam");},
     layoutMenu() {
       const cur = state.layout;
       const opt = (v, glyph, label) =>
@@ -519,7 +485,6 @@ window.createOrganizationUI = function ({
           ${item("openSettings", "settings", L("通用设置", "General settings"), "general")}
           ${item("openSettings", "memory", L("个人记忆", "Personal memory"), "memory")}
           ${item("openSettings", "pet", L("桌面伙伴", "Companion"), "companion")}
-          ${item("openSettings", "shield", L("工具与 MCP", "Tools & MCP"), "tools")}
           ${item("openSettings", "monitor", L("设备与远程连接", "Devices & remote"), "network")}
           ${sep}
           ${item("theme", document.documentElement.dataset.theme === "dark" ? "sun" : "moon", L("切换外观", "Toggle theme"))}

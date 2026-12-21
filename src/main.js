@@ -5417,7 +5417,7 @@ const workbench = require("./workbench-window").createWorkbenchWindow({
   setLang: value => _settingsController.applyUpdate("lang", value),
   isAppQuitting: () => isQuitting,
   onBeforeStandardCreate: () => { if (isMac) _menu.prepareStandardWindow(); },
-  onOrdinaryShow: window => _menu.registerStandardWindow(window, { releaseOnHide: true }),
+  onOrdinaryShow: (window, isParked) => _menu.registerStandardWindow(window, { releaseOnHide: true, isParked }),
   iconPath: settingsWindowRuntime.getIconPath(),
   getWorkspaceView: () => workspaceUiState.get().view,
   providers: {

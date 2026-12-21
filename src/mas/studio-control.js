@@ -222,15 +222,41 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     return spec;
   }
 
-  function create(name, root = null, mode = "manual", goal) {
+  const {createOrganizationAdapter,uniqueName}=require("./organization-adapter");
+  const organization=createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,scheduler,planner,projects,project,
+    hasRuns:p=>store.history(scope(p)).length>0,
+    assertIdle(p){
+      if (store.history(scope(p)).some(h=>!TERMINAL.has(h.state)) ||
+        ["waiting","paused","reserved","running","unknown"].includes(scheduler.current(p.id)?.state) ||
+        ["planning","discovering","waiting"].includes(planner.status(p)?.state))fail("PROJECT_BUSY");
+    },
+    commit(p){
+      return visibleProject(store.save(space,"project",p.id,p.version,{...p,version:p.version+1,at:Date.now(),by:"human"}));
+    }
+  });
+  function create(name, root = null, mode = "manual", goal, draft) {
     const id = randomUUID();
     if (root) {
       root = fs.realpathSync(root);
       if (!fs.statSync(root).isDirectory() || projects().some(p => p.root === root)) fail("PROJECT_ROOT_IN_USE");
     }
-    return store.save(space, "project", id, 0, { id, name: safe(name.trim(), 90), root, version: 1,
+    const initial={ id, name: safe(name.trim(), 90), root, version: 1,
       roles: [], edges: [], mode: one(mode,["manual","automatic","template"]), ...(goal?{goal:safe(goal,600)}:{}), at: Date.now(), by: "human", defaults: ["text_digest"], allowed: ["text_digest"],
-      fingerprints: fingerprints(id), toolBudget: 12, share: false });
+      fingerprints: fingerprints(id), toolBudget: 12, share: false };
+    if(draft){
+      initial.name=uniqueName(name,projects());
+      initial.allowed.push("file_digest");
+      if(draft.source){
+        // Build and validate the complete copy before the only write. No
+        // placeholder project, provider discovery, workspace grant or dispatch.
+        const next=shelf.instantiate({...initial,version:0},draft,{draft:true});
+        next.templateRevision=1;
+        next.production.canvasDraft=true;
+        next.memberChoices=Object.fromEntries(next.roles.filter(r=>r.driver==="api"&&!r.profileId).map(r=>[r.id,{ai:"auto"}]));
+        return visibleProject(store.save(space,"project",id,0,next));
+      }
+    }
+    return store.save(space,"project",id,0,initial);
   }
   function evolutionPins(p) {
     const resources=scheduler.resources(p);
@@ -361,6 +387,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     } else if (action === "remove") {
       find(next.roles, change.id);
       if (next.sources) delete next.sources[change.id];
+      if(next.memberChoices)delete next.memberChoices[change.id];
       next.roles = next.roles.filter(r => r.id !== change.id);
       next.edges = next.edges.filter(e => e.from !== change.id && e.to !== change.id);
     } else fail("INVALID_CHANGE");
@@ -437,6 +464,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     }),
       planner: p ? visiblePlanner(planner.status(p)) : null,plannerTools:p?planner.toolsFor(p).filter(x=>x.selectable):[],
       blueprints: p ? [...store.list(p.id,"blueprint"), ...store.list(space,"portable").filter(r=>r.project!==p.id)] : [], library: library(), profiles: profiles(), capabilities: capabilities(p),mcp:p?mcp.catalog(p):[], project: visibleProject(p),
+      memberAccess:p?organization.snapshot(p):{},
       effective: p ? Object.fromEntries(p.roles.map(r => [r.id, toolAccess(p, r).tools])) : {},
       scheduling: p ? scheduler.describe(p) : null,
       writes: active ? store.get(active).graph.tasks.filter(t=>t.edit).map(t=>({taskId:t.id,stage:t.edit.stage,
@@ -808,8 +836,15 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     if (op === "snapshot") return snapshot(q.id, q.runId);
     if (op.startsWith("library-") && op!=="library-capture") return shelf.command(op,q);
     if (op === "create") return create(q.name, q.root, q.mode, q.goal);
+    if (op==="draft") {
+      const template=q.source && shelf.lookup("template",q.source,q.revision);
+      return create(template?.name || q.name,null,template?"template":one(q.mode,["manual","automatic"]),q.goal,
+        {source:template?.id,revision:template?.version,goal:q.goal});
+    }
     const p = project(q.id);
     if (p.version !== q.version) fail("VERSION_CONFLICT");
+    if(op==="member-change")return organization.change(p,q);
+    if(op==="member-models")return organization.models(p,q.provider);
     if (op==="archive") {
       // Listing metadata is independent of immutable run and architecture revisions.
       const archived=flag(q.archived);
@@ -855,6 +890,10 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
         return result;
       }
       if (q.hash !== result.hash) fail("STALE_DIFF");
+      if(q.change.action==="duplicate" && p.memberChoices?.[q.change.role]){
+        // A copy inherits the selection but no new spending authorization.
+        next.memberChoices[next.roles.at(-1).id]={ai:p.memberChoices[q.change.role].ai,spend:false};
+      }
       return visibleProject(store.save(space, "project", p.id, p.version, { ...next, at: Date.now(), by: "human" }));
     }
     if (op === "blueprint") {
@@ -866,7 +905,16 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       return bp;
     }
     if (op === "publish") return publish(p, q.role, q.expected);
-    if (op === "start") return start(p, q);
+    if (op === "start") {
+      if(q.type!=="integrity" && p.memberChoices){
+        for(const r of p.roles){
+          const pref=p.memberChoices[r.id];
+          if(r.driver==="api" && pref && (pref.spend===false ||
+            (pref.ai==="auto" && !pref.spend && q.grantApi!==true)))fail("API_DISABLED");
+        }
+      }
+      return start(p, q);
+    }
     if (op === "confirm-recharge" && q.confirm === true) return scheduler.acknowledge(p, q.pool, q.at);
     if (op === "schedule") {
       const row = scheduler.current(p.id);

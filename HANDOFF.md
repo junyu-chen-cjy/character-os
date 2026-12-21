@@ -1,5 +1,14 @@
 # Character OS · 开发交接
 
+## Phase 11.3.2 · 以 Claude 原型确定默认操作
+
+从 `f8e62f07` 继续开发。见 [迁移、能力边界及验收](docs/project/mas-runtime-phase-11-3-2.md)。旧版 11.3.1 的工具面板、模板详情和成员修订表单已退出默认流程。
+
+- `src/architecture-studio/member.js` 与 `library.js` 承接原型成员检查器、角色卡片与模板拾取。角色编辑按字段保存，团队卡片直接创建独立草稿并聚焦目标。统一设置中心 A 和既有真实服务保留。
+- `src/mas/organization-adapter.js` 复用 Studio 版本、任务图、能力与调度校验。五个胶囊仅表达实际授权。模板无法提供的硬限制不降级，订阅优先仅覆盖符合要求的任务。执行前仍需授权。
+- 修复 AppKit 空间切换时普通窗口被误释放，以及不支持的权限触发空 toast 和错误脏状态。94 个定向测试通过，隔离 Electron 验证原生 Space 往返、桌面伙伴、重启、浮层零位移、六成员受控交付和定向指导。
+- `npm run deploy:mac` 沿用 Character OS Local Development 签名安装至 `/Applications/Character OS.app`。四个 Helper 与主包验证通过。签名要求、模型与历史文件摘要不变，17 个改动运行文件逐字节一致，正式脚本没有 mock keychain 开关。安装版已从既有项目打开检查器和模板库，并验证原生全屏进出。未运行付费模型。
+
 ## Phase 11.3.1 · Organization Studio 完整前端迁移与视觉验收纠偏
 
 基于 `b0921e99`（回滚基线保持 `8742845d`），分支 `feature/character-mas-runtime-v1`。见 [Phase 11.3.1 迁移与验收说明](docs/project/mas-runtime-phase-11-3-1.md)。

@@ -1,0 +1,251 @@
+"use strict";
+
+// Translate the five user decisions into the existing, versioned Studio contract.
+// No runtime, credentials or persistent storage of its own.
+const fs = require("node:fs");
+const path = require("node:path");
+const { randomUUID } = require("node:crypto");
+const { fail, find } = require("./domain");
+const { safe, one, flag, integer } = require("./agent-spec");
+const { defaults } = require("./production-library");
+const { validateWorkflow } = require("./studio-operations");
+const { roles } = require("./production-presets");
+
+function uniqueName(name, items) {
+  const base = safe(name.trim(),90);
+  let candidate = base;
+  for (let n=2;items.some(x=>x.name===candidate);n++)
+    candidate = base.slice(0,80)+" "+n;
+  return candidate;
+}
+
+function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,scheduler,planner,projects,project,commit,assertIdle,hasRuns}) {
+  function permissions(p,r) {
+    const api = r.driver==="api";
+    const prefs = p.memberChoices?.[r.id];
+    const choice = prefs?.ai || (api?"api":r.provider);
+    const active = toolAccess(p,r).tools;
+    const files = !!(r.files.length && p.root);
+    const granted = api ? files && active.includes("file_digest") && !!r.toolBudget && !!p.toolBudget : files;
+    const readLimited = api && (!p.allowed.includes("file_digest") || !p.toolBudget || r.deny.includes("file_digest"));
+    const audit = p.design?.jobs.some(j=>j.role===r.id && j.task?.reviewOf?.length);
+    const write = r.driver==="programmable" && r.sourceWrite;
+    const allowApi = choice==="api" ? prefs?.spend!==false : choice==="auto" && prefs?.spend===true;
+    return {choice,read:granted?"on":readLimited?"limited":"off",
+      write:write?"on":r.driver!=="programmable"?"unsupported":audit || !files?"limited":"off",
+      run:"unsupported",net:"unsupported",
+      spend:!["auto","api"].includes(choice)?"unsupported":p.resources?.apiCalls===0?"limited":allowApi?"on":"off",
+      sub:r.card?.managed>0, budget:r.card?.calls || null};
+  }
+
+  function snapshot(p) {
+    return Object.fromEntries(p.roles.map(r=>[r.id,permissions(p,r)]));
+  }
+  function add(p,q) {
+    if (p.production || p.mode!=="manual" || p.design?.locks?.length || p.roles.length>=12) fail("LOCKED_TEMPLATE");
+    const source=q.source?shelf.lookup("role",q.source,q.revision):null;
+    const role=source || {...roles.find(x=>x.id==="builtin-executor"),name:q.name,responsibility:""};
+    const id=randomUUID(),name=uniqueName(role.name,p.roles);
+    const r=normalize({...role,name,files:[],origins:[],sourceWrite:false,proposePatch:false,
+      // A new blank member has no user-imposed vendor policy. API execution
+      // still hard-blocks native children. Imported/template restrictions survive.
+      card:{...(role.card||defaults(role)),identity:name,native:source?(role.card?.native||"block"):"provider"}},id);
+    compile(p,r);
+    p.roles.push(r);
+    if(p.design)p.design.jobs.push({role:id,after:[],parent:null});
+    if(source)(p.sources??={})[id]={id:source.id,version:source.version};
+    if(r.driver==="api"&&!r.profileId)(p.memberChoices??={})[id]={ai:"auto"};
+  }
+
+  async function models(p,provider) {
+    if(provider==="api")return profiles().filter(m=>m.hasKey!==false);
+    return planner.command(p,"planner-options",{provider:one(provider,["codex","antigravity"])});
+  }
+  function withAI(r,provider,m,effort) {
+    const api=provider==="api";
+    const switching = api !== (r.driver==="api");
+    if(switching && (r.sourceWrite || r.proposePatch || r.card?.required.length || r.groups.length || r.skills.length || r.allow.some(k=>k!=="file_digest")))
+      fail("BINDING_SCOPE");
+    const changes = switching?{allow:api&&r.files.length?["file_digest"]:[],inherit:false,
+      readOnly:true}:{};
+    return normalize({...r,...changes,driver:api?"api":r.driver==="native"&&r.provider===provider?"native":"programmable",
+      provider,profileId:m?.profileId,model:m?.model,effort:effort||null},r.id);
+  }
+  function eligible(p,r,provider,m) {
+    if (m.disabled || m.exhausted || m.remaining===0) return false;
+    try {compile(p,r);} catch(err) {
+      if(err.code?.startsWith("HARD_REQUIREMENT:")||err.code==="DRIVER_SCOPE")return false;
+      throw err;
+    }
+    const [res]=scheduler.resources({...p,roles:[r]});
+    const pool=scheduler.pools().get(res.pool);
+    return !res.issue && !pool?.reason && pool?.remaining!==0 &&
+      (provider!=="api" || !res.tools.length || res.supportsTools);
+  }
+  async function bind(p,r,ai,q) {
+    const choices=await models(p,ai);
+    if(ai==="api"){
+      const item=q.model?choices.find(m=>m.profileId===q.model):choices.find(m=>m.profileId===p.defaultProfile)||choices[0];
+      if(!item)fail("PROFILE_REQUIRED");
+      if(q.effort && !item.supportedEfforts?.includes(q.effort))fail("MODEL_UNAVAILABLE");
+      return withAI(r,ai,item,q.effort);
+    }
+    const item=choices.find(m=>(!q.model || m.model===q.model) && !m.disabled && !m.exhausted && m.efforts?.length);
+    if(!item)fail("MODEL_UNAVAILABLE");
+    const effort=q.effort?one(q.effort,item.efforts):item.efforts[0];
+    return withAI(r,ai,item,effort);
+  }
+
+  async function edit(p,q) {
+    const r=find(p.roles,q.role), access=permissions(p,r);
+    const prefs=(p.memberChoices??={})[r.id]??={ai:access.choice};
+    const job=p.design?.jobs.find(j=>j.role===r.id);
+    const oldName=r.name;
+    if(p.production?.reserves?.[r.id] || Object.values(p.production?.reserves||{}).includes(r.id))fail("CLEAR_STANDBYS");
+    if(["name","prompt","duty"].includes(q.field) && p.production && !p.production.canvasDraft && !p.production.scope.includes("duties"))fail("LOCKED_TEMPLATE");
+    switch(q.field){
+      case "name":
+        r.name=safe(q.value.trim(),90);
+        if(p.roles.some(x=>x!==r&&x.name===r.name))fail("INVALID_ROLE");
+        if(r.card?.identity===oldName)r.card.identity=r.name;
+        break;
+      case "duty": r.responsibility=q.value?safe(q.value.trim(),300):"";break;
+      case "prompt":
+      case "sub":
+      case "budget": {
+        r.card??=defaults(r);
+        if(q.field==="prompt")r.card.method=safe(q.value.trim(),420);
+        if(q.field==="budget"){
+          const calls=integer(q.value,Math.max(6,r.card.calls),1);
+          if(calls<(job?.calls||1))fail("ROLE_BUDGET");
+          r.card.calls=calls;
+        }
+        if(q.field==="sub"){
+          if(!q.value && p.design?.jobs.some(j=>j.parent===r.id))fail("ROLE_BUDGET");
+          r.card.managed=flag(q.value)?Math.max(1,r.card.managed):0;
+        }
+        break;
+      }
+      case "ai":
+      case "model":
+      case "effort": {
+        const ai=q.field==="ai"?one(q.value,["auto","api","codex","antigravity"]):access.choice;
+        if(ai==="auto"){
+          if(q.field!=="ai")fail("MODEL_UNAVAILABLE");
+          if(r.sourceWrite || r.proposePatch)fail("BINDING_SCOPE");
+          if(access.choice!=="auto")prefs.spend=false;
+          prefs.ai="auto";
+          break;
+        }
+        const model=q.field==="effort"?r.profileId||r.model:q.field==="model"?q.value:null;
+        Object.assign(r,await bind(p,r,ai,{model,effort:q.field==="effort"?q.value:null}));
+        prefs.ai=ai;
+        if(ai!=="api" || access.choice!=="api")prefs.spend=false;
+        break;
+      }
+      case "permission": {
+        const k=one(q.permission,["read","write","spend","net","run"]);
+        if(!["on","off"].includes(access[k]))fail("PERMISSION_SCOPE");
+        const on=flag(q.value);
+        if(k==="spend"){
+          if(on&&q.confirm!==true)fail("CONFIRM_REQUIRED");
+          prefs.spend=on;
+        }
+        if(k==="write"){
+          if(on && q.confirm!==true)fail("CONFIRM_REQUIRED");
+          r.sourceWrite=on;
+        }
+        if(k==="read"){
+          // The IPC host supplies a native user selection, never a renderer path.
+          if(on){
+            if(!q.selectedFile)fail("FILE_SCOPE");
+            const file=fs.realpathSync(q.selectedFile);
+            if(!fs.statSync(file).isFile())fail("FILE_SCOPE");
+            if(!p.root){
+              if(hasRuns(p))fail("FILE_SCOPE");
+              p.root=path.dirname(file);
+              if(projects().some(x=>x.id!==p.id&&x.root===p.root))fail("PROJECT_ROOT_IN_USE");
+            }
+            const rel=path.relative(p.root,file);
+            if(!rel || rel.startsWith("..") || path.isAbsolute(rel))fail("FILE_SCOPE");
+            r.files=[rel];
+            if(r.driver==="api"){
+              r.allow=[...new Set([...r.allow,"file_digest"])];
+              if(!r.toolBudget)r.toolBudget=1;
+              if(!toolAccess(p,r).tools.includes("file_digest"))fail("PERMISSION_SCOPE");
+            }
+          } else {
+            if(r.sourceWrite || r.proposePatch || r.card?.required.includes("file_digest"))fail("PERMISSION_SCOPE");
+            r.files=[];
+            r.allow=r.allow.filter(x=>x!=="file_digest");
+          }
+        }
+        break;
+      }
+      default:fail("INVALID_CONTROL");
+    }
+    const normalized=normalize(r,r.id);
+    compile(p,normalized);
+    p.roles[p.roles.indexOf(r)]=normalized;
+  }
+
+  async function prepare(p,q) {
+    if(!p.goal?.trim() || !p.roles.length) fail("EMPTY_PLAN");
+    const discovered=new Map();
+    for(const [i,r] of p.roles.entries()){
+      const prefs=p.memberChoices?.[r.id];
+      if(prefs?.ai!=="auto")continue;
+      const job=p.design?.jobs.find(j=>j.role===r.id);
+      // The existing subscription driver supports scoped reviews only. It
+      // cannot stand in for a coordinator, an owner or a tool-using API role.
+      const review=!r.sourceWrite && !r.proposePatch && !r.skills.length && !r.groups.length && !r.allow.some(k=>k!=="file_digest") && !!p.root && r.files.length===1 && !r.card?.required.length &&
+        !p.design?.jobs.some(j=>j.parent===r.id) && (job?.calls||1)===1 &&
+        (job?.task?.reviewOf?.length || r.card?.recommended.includes("file_digest") || p.roles.length===1);
+      let selected;
+      if(review)for(const provider of ["codex","antigravity"]){
+        if(!discovered.has(provider))discovered.set(provider,await models(p,provider).catch(()=>[]));
+        for(const m of discovered.get(provider)){
+          if(m.remaining==null || !m.efforts?.length)continue;
+          const candidate=withAI(r,provider,m,m.efforts[0]);
+          if(eligible(p,candidate,provider,m)){selected=candidate;break;}
+        }
+        if(selected)break;
+      }
+      if(!selected){
+        if(prefs.spend===false || p.resources?.apiCalls===0)fail("API_DISABLED");
+        if(!prefs.spend && q.grantApi!==true)fail("API_AUTH_REQUIRED");
+        const base=withAI(r,"api",null,null);
+        selected=shelf.select(p,base,"match");
+        if(!eligible(p,selected,"api",{}))fail("PROFILE_REQUIRED");
+      }
+      p.roles[i]=selected;
+    }
+    for(const r of p.roles){
+      if(r.driver==="api"&&p.memberChoices?.[r.id]?.spend===false)fail("API_DISABLED");
+      compile(p,r);
+    }
+  }
+
+  async function change(original,q){
+    assertIdle(original);
+    const p=structuredClone(original);
+    if(q.field==="add")add(p,q);
+    else if(q.field==="prepare")await prepare(p,q);
+    else if(q.field==="projectBudget"){
+      // Updating the ceiling must not re-pin previously approved alternatives.
+      if(q.confirm!==true)fail("CONFIRM_REQUIRED");
+      p.resources={...(p.resources||scheduler.policy(p,{})),apiCalls:integer(q.value,6)};
+    } else if(q.field==="goal"){
+      if(p.design && p.mode!=="manual" && !p.production?.canvasDraft)fail("LOCKED_TEMPLATE");
+      p.goal=safe(q.value.trim(),600);
+      if(p.design)p.design.goal=p.goal;
+    } else await edit(p,q);
+    if(p.design&&!Object.keys(p.production?.reserves||{}).length)validateWorkflow(p,compile);
+    const current=project(p.id);
+    if(current.version!==p.version)fail("VERSION_CONFLICT");
+    assertIdle(current);
+    return commit(p);
+  }
+  return {snapshot,change,models};
+}
+module.exports={createOrganizationAdapter,uniqueName};

@@ -138,7 +138,7 @@ function createMacDockVisibilityCoordinator(options = {}) {
 
   // Reserve ordinary activation before showing a native window. A minimized
   // window stays registered so the Dock and Window menu can restore it.
-  function registerStandardWindow(win, { releaseOnHide = false } = {}) {
+  function registerStandardWindow(win, { releaseOnHide = false, isParked } = {}) {
     if (disposed || !win) return { transitioned: false, settleMs: 0 };
     const isNew = !standardWindows.has(win);
     standardWindows.add(win);
@@ -147,7 +147,9 @@ function createMacDockVisibilityCoordinator(options = {}) {
       if (typeof win.on === "function") {
         // Workbench hosts keep their page alive after a user closes the window.
         if (releaseOnHide) win.on("hide", () => {
-          if (disposed || win.isMinimized?.() || !standardWindows.delete(win)) return;
+          // AppKit orders windows out temporarily while entering fullscreen and
+          // switching Spaces. Only the host knows when a retained window closed.
+          if (disposed || win.isMinimized?.() || (isParked && !isParked()) || !standardWindows.delete(win)) return;
           needsDrain = true;
           void scheduleDrain();
         });

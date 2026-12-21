@@ -1,8 +1,8 @@
 "use strict";
 window.createPlannerPanel=function({sheet,t,b,esc,field,select,check,note,row,details,modal,call,refresh,showProject,current}) {
-  const scopes=["roles","duties","layers","models","tools","links","ownership","dependencies","strategy"];
+  const scopes=["roles","duties","layers","models","links","ownership","dependencies","strategy"];
   const selector=(name,label,settings)=>{
-    const choices=[["codex","Programmable · Codex"],["antigravity","Programmable · Antigravity"],["api","API"]];
+    const choices=[["codex","Codex"],["antigravity","Antigravity"],["api","API"]];
     if (name==="alternate") choices.unshift(["","—"]);
     return select(name,label,choices,settings?.driver==="api"?"api":settings?.provider)+
       '<div id="'+name+'Binding"></div>';
@@ -34,27 +34,12 @@ window.createPlannerPanel=function({sheet,t,b,esc,field,select,check,note,row,de
   }
   function configurePanel(mode,goal) {
     const {project:p,planner:d,...data}=current();
-    const c=d?.request.config || {}, blank=mode==="automatic" && !p.roles.length;
-    const number=(k,label,value,min,max)=>field(k,label,c[k]??value,'type="number" required min="'+min+'" max="'+max+'"');
-    const fold=(title,body,open=false)=>'<details class="fold" '+(open?'open':'')+'><summary>'+esc(t(title))+'</summary><div class="fold-body">'+body+'</div></details>';
-    const formBody=field("goal","task",goal || d?.request.goal || p.goal || "","required maxlength=600")+
-      field("constraints","designLimits",d?.request.constraints || "","maxlength=300")+
-      selector("primary","driver",c.primary)+note(t("nativeOff"))+
-      fold("plannerBudget",selector("alternate","fallbackPlan",c.alternate)+
-        row(number("calls","planCalls",1,1,3),number("timeout","planTimeout",90,5,120))+
-        row(number("tokens","planTokens",32000,512,1000000),number("cost","planCost",32000,512,1000000))+
-        select("failure","onFailure",[["stop",t("stopPlan")],["format",t("retryPlan")],["repair",t("repairPlan")]],c.failure)+
-        check("wait",t("waitPlan"),false)+note(t("budgetNote"))) +
-      fold("editScope",note(t("scopeNote"))+scopes.filter(k=>!p.production || p.production.scope.includes(k)).map(k=>check("scope",t("allow_"+k),blank && k!=="tools",k)).join("")+
-        (p.roles.length?note(t("lockPlan"))+p.roles.map(r=>check("locked",r.name,false,r.id)).join(""):"")+
-        (data.plannerTools || []).map(x=>check("tools",t("allow_tools")+" · "+(window.OrgCatalog?window.OrgCatalog.humanToolName(x.id,x):x.id),false,x.id)).join("")+
-        check("varyEffort",t("varyPlan"),false)+check("templates",t("templatesPlan"),false)+
-        check("library",t("libraryPlan"),false)+
-        (data.profiles.length?note(t("bindingPlan"))+data.profiles.filter(m=>m.hasKey!==false).map(m=>check("profiles",m.name+" · "+m.model,false,m.profileId)).join(""):""),!blank)+
-      '<div id="consent"></div>'+note(t("dataPlan"));
+    const c=d?.request.config||{};
+    const formBody=field("goal","task",goal||d?.request.goal||p.goal||"","required maxlength=600")+
+      selector("primary","driver",c.primary)+'<div id="consent"></div>'+note(t("dataPlan"));
     modal(t("planner")+" · "+t("mode."+mode),formBody,async f=>{
       const config={};
-      for (const name of ["primary","alternate"]) {
+      for (const name of ["primary"]) {
         const provider=f.get(name);
         if (!provider) continue;
         const el=form.elements[name+"Model"];
@@ -62,12 +47,11 @@ window.createPlannerPanel=function({sheet,t,b,esc,field,select,check,note,row,de
         config[name]={model:el.dataset.model,effort:f.get(name+"Effort") || null,
           ...(provider==="api"?{driver:"api",profileId:el.value}:{driver:"programmable",provider,pool:el.dataset.pool})};
       }
-      for (const k of ["calls","timeout","tokens","cost"]) config[k]=Number(f.get(k));
-      for (const k of ["scope","locked","tools","profiles"]) config[k]=f.getAll(k);
-      for (const k of ["digestTool","library","wait","varyEffort","templates"]) config[k]=f.has(k);
-      config.failure=f.get("failure");
+      Object.assign(config,{calls:1,timeout:90,tokens:32000,cost:32000,failure:"stop",
+        scope:scopes.filter(k=>!p.production||p.production.scope.includes(k)),locked:[],tools:[],profiles:[],
+        digestTool:false,library:false,wait:false,varyEffort:false,templates:false});
       if (!config.scope.length) throw Error(t("scopeNote"));
-      const q={requestId:crypto.randomUUID(),mode,goal:f.get("goal"),constraints:f.get("constraints"),config,
+      const q={requestId:crypto.randomUUID(),mode,goal:f.get("goal"),constraints:d?.request.constraints||"",config,
         allowApi:f.has("allowApi"),restricted:f.has("restricted"),confirm:true,revision:d?.revision || 0};
       const job=call("planner-request",q);
       modal(t("planner"),note(t("planning"))+note(t("noRetry")));
@@ -82,11 +66,11 @@ window.createPlannerPanel=function({sheet,t,b,esc,field,select,check,note,row,de
     },"requestPlan");
     const form=sheet.querySelector("form");
     const consent=()=>{
-      const providers=[form.elements.primary.value,form.elements.alternate.value];
-      form.querySelector("#consent").innerHTML=(providers.includes("api")?check("allowApi",t("apiPlan"),false)+(p.allowed.includes("text_digest")?check("digestTool",t("plannerDigest"),false):""):"")+
+      const providers=[form.elements.primary.value];
+      form.querySelector("#consent").innerHTML=(providers.includes("api")?check("allowApi",t("apiPlan"),false):"")+
         (providers.includes("antigravity")?check("restricted",t("hybridRestricted"),false):"");
     };
-    for (const k of ["primary","alternate"]) {
+    for (const k of ["primary"]) {
       form.elements[k].onchange=()=>{consent();void configure(k,null,data);};
       void configure(k,c[k],data);
     }
@@ -103,8 +87,7 @@ window.createPlannerPanel=function({sheet,t,b,esc,field,select,check,note,row,de
         note(r.responsibility)+note(task.work)+note(task.inputs.join(", ")+" → "+task.outputs.join(", "))+
         line("hybridAfter",r.after.map(name))+line("reviewTargets",task.reviewOf.map(name))+
         line("criteriaH",[task.acceptance])+note(task.reason)+
-        note([m.provider,m.pool,m.effort,m.calls+" × "+t("planCalls"),...m.tools.map(id=>window.OrgCatalog?window.OrgCatalog.humanToolName(id):id)].filter(Boolean).join(" · "))+
-        details(t("planAllocation"),m)+'</div></details>';
+        note([m.provider,m.effort].filter(Boolean).join(" · "))+'</div></details>';
     }).join("");
     const warnings=new Map();
     for (const w of d.warnings) {
@@ -126,15 +109,13 @@ window.createPlannerPanel=function({sheet,t,b,esc,field,select,check,note,row,de
     let body=note(t("auto"));
     if (d) body+=note(status(d.state)+" · v"+d.version+" · "+d.calls+" "+t("planCalls"))+
       (d.error?note(d.error):"")+(d.stale?note(t("planStale")):"")+
-      details(t("planner"),{...d.request,selected:d.selected,reason:d.reason,receipts:d.receipts});
-    if (d?.diagnostics?.length) body+=details(t("planDiagnostics"),d.diagnostics);
+      (d.reason?note(d.reason):"");
     if (d?.conflict) body+=d.conflict.issues.map(note).join("")+d.conflict.alternatives.map(x=>
       note(["KEEP_TEMPLATE","REVIEW_SCOPE"].includes(x)?t(x):x)).join("");
     if (d?.proposal) {
       const v=d.proposal;
       body+=note(v.rationale)+(v.analysis?assessment(d):v.roles.map(r=>note([r.layer,r.name,r.binding,r.responsibility].join(" · "))).join(""))+
-        note(v.criteria.join(" · "))+note(v.supervision)+v.risks.map(note).join("")+
-        details(t("details"),v)+details(t("diff"),d.diff);
+        note(v.criteria.join(" · "))+note(v.supervision)+v.risks.map(note).join("");
     }
     if (pending) body+=row(b("planEdit",t("edit")),b("planReject",t("reject")));
     else if (d?.state==="waiting") body+=note(d.reason)+row(b("planner",t("state")),b("planCancelWait",t("cancel")));
@@ -157,21 +138,10 @@ window.createPlannerPanel=function({sheet,t,b,esc,field,select,check,note,row,de
     }
     if (name==="planEdit") {
       const proposal=structuredClone(d.proposal);
-      const taskFields=(task,i)=>task?field("task"+i,"task",task.work,"required maxlength=300")+
-        field("check"+i,"criteriaH",task.acceptance,"required maxlength=200")+
-        field("calls"+i,"planCalls",task.calls,'type="number" required min="1" max="4"'):"";
       const html=proposal.roles.map((r,i)=>field("name"+i,"name",r.name,"required maxlength=90")+
-        field("work"+i,"planDuty",r.responsibility,"maxlength=300")+
-        taskFields(proposal.tasks?.find(x=>x.role===r.id),i)+
-        select("layer"+i,"layer",["L1","L2","L3"].map(l=>[l,l]),r.layer)).join("")+
-        proposal.criteria.map((v,i)=>field("criteria"+i,"criteriaH",v,"required maxlength=240"));
+        field("work"+i,"planDuty",r.responsibility,"maxlength=300")).join("");
       modal(t("edit"),html,async f=>{
-        proposal.roles.forEach((r,i)=>Object.assign(r,{name:f.get("name"+i),layer:f.get("layer"+i),responsibility:f.get("work"+i)}));
-        for (const task of proposal.tasks || []) {
-          const i=proposal.roles.findIndex(r=>r.id===task.role);
-          Object.assign(task,{work:f.get("task"+i),acceptance:f.get("check"+i),calls:Number(f.get("calls"+i))});
-        }
-        proposal.criteria=proposal.criteria.map((_,i)=>f.get("criteria"+i));
+        proposal.roles.forEach((r,i)=>Object.assign(r,{name:f.get("name"+i),responsibility:f.get("work"+i)}));
         await call("planner-revise",{requestId:d.id,revision:d.revision,proposal});
         await refresh();panel();
       },"preview");

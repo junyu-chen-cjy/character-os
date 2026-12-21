@@ -287,58 +287,6 @@ window.OrgCatalog = (() => {
     })[p] || p || "Character OS";
   }
 
-  // Truthful mapping of Claude's 5 permission pills onto real MAS role capabilities.
-  // NEVER fakes enforcement or claims capabilities the backend does not possess.
-  function rolePermissions(role, project) {
-    const driver = role.driver || "api";
-    const isApi = driver === "api";
-    const isProg = driver === "programmable";
-    const allow = Array.isArray(role.allow) ? role.allow : [];
-    const hasFiles = Array.isArray(role.files) && role.files.length > 0;
-    const apiCanFile = isApi && (allow.includes("file_digest") || allow.includes("source_verify") || hasFiles);
-    const readOn = isApi ? apiCanFile : hasFiles;
-    const writeOn = isApi ? role.readOnly === false : (isProg ? Boolean(role.sourceWrite || role.proposePatch) : false);
-    const runSupported = isProg && role.provider === "codex" && Boolean(role.sourceWrite);
-    const spendOn = isApi;
-    return [
-      {
-        key: "read", icon: "file", label: L("读取文件", "Read files"),
-        on: readOn, supported: true,
-        tip: isApi
-          ? L("启用项目文件校验工具（需在项目工具上限与允许文件范围内）", "Enables file_digest within project tool ceiling & permitted files")
-          : L("允许复核指定的相对路径项目文件（需配置允许文件列表）", "Allows reviewing permitted relative project files"),
-      },
-      {
-        key: "write", icon: "edit", label: L("编辑文件", "Edit files"),
-        on: writeOn, supported: isApi || isProg,
-        tip: isApi
-          ? L("关闭严格只读以允许经审批的外部/MCP 工具；API 角色默认不直接写本地文件", "Disables strict read-only for approval-gated MCP tools; API has no ambient local write")
-          : isProg
-            ? L("允许在隔离副本中使用编程写入工具（多文件工程接续需项目交接授权）", "Allows coding writes in isolated workspace copies (requires handoff authorization)")
-            : L("原生客户端编辑不由宿主强制管控", "Native desktop client edits are not host-enforced"),
-      },
-      {
-        key: "run", icon: "terminal", label: L("运行命令", "Run commands"),
-        on: runSupported, supported: false,
-        tip: isProg && role.provider === "codex"
-          ? L("仅在「编辑文件（隔离源码副本）」启用时由 Codex 沙箱执行构建与测试，无法单独开放终端", "Sandboxed build/test only when isolated module edits are enabled; arbitrary shell is off")
-          : L("当前驱动未开放通用本机终端命令权限", "Arbitrary shell commands are disabled for this driver"),
-      },
-      {
-        key: "net", icon: "globe", label: L("联网", "Use internet"),
-        on: false, supported: false,
-        tip: L("网络访问默认关闭；仅受宿主显式 HTTPS 来源策略约束", "Network access is off by default; governed only by explicit host HTTPS origin policy"),
-      },
-      {
-        key: "spend", icon: "bolt", label: L("动用 API 额度", "Spend API credit"),
-        on: spendOn, supported: true,
-        tip: isApi
-          ? L("此角色使用已配置的计费 API 模型（受项目 API 调用上限约束）", "Uses configured API model profile (governed by project API call cap)")
-          : L("此角色使用订阅客户端；如需切换为 API 请在上方切换执行方式", "Uses subscription client; switch AI mode above to use API"),
-      },
-    ];
-  }
-
   // Dynamic SVG topology generator from REAL template slots/links OR project roles/edges!
   function miniTopoSvg(items, links, opts = {}) {
     const W = opts.w || 236, H = opts.h || 100;
@@ -465,6 +413,6 @@ window.OrgCatalog = (() => {
   return {
     hueFor, initials, avatarHtml, layerLabel,
     humanToolName, humanToolDesc, humanReadinessIssue, capabilityGroup, sideEffectLabel, verificationBadge, providerLabel,
-    rolePermissions, miniTopoSvg, templateTopo, projectTopo, summarizeDiff,
+    miniTopoSvg, templateTopo, projectTopo, summarizeDiff,
   };
 })();

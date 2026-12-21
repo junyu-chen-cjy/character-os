@@ -7,6 +7,21 @@ const { EventEmitter } = require("node:events");
 const { createMacDockVisibilityCoordinator } = require("../src/mac-dock-visibility");
 
 describe("macOS Dock visibility coordinator", () => {
+  it("ignores AppKit order-out during a Space transition but releases parked windows", async () => {
+    const controller=createMacDockVisibilityCoordinator({app:{setActivationPolicy(){}}});
+    const win=new EventEmitter();
+    let parked=false;
+    await controller.apply(false);
+    controller.registerStandardWindow(win,{releaseOnHide:true,isParked:()=>parked});
+    win.emit("hide");
+    await controller.apply(false);
+    assert.equal(controller.isRegularActive(),true);
+    parked=true;
+    win.emit("hide");
+    await controller.apply(false);
+    assert.equal(controller.isRegularActive(),false);
+  });
+
   it("releases hidden workbench hosts and reuses their listeners on reopen", async () => {
     const controller = createMacDockVisibilityCoordinator({ app: { setActivationPolicy() {} } });
     const win = new EventEmitter();

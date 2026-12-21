@@ -70,13 +70,22 @@ async function checkWindows({ shell, studio, health }) {
   }
   observe(main,"main");
   app.on("activate",(_,visible)=>events.push("activate:"+visible));
+  const cls=objc.func("void *objc_getClass(const char *)");
+  const ns=get(cls("NSApplication"),selector("sharedApplication"));
+  const number=objc.func("objc_msgSend","long",["void *","void *"]);
   async function fullscreen(win,on) {
     assert.equal(win.isFullScreen(),!on);
     const done = new Promise(resolve=>win.once(on?"enter-full-screen":"leave-full-screen",resolve));
+    console.log("Full screen",on,nativeState(win),events.slice(-5));
     win.setFullScreen(on);
-    await done;
-    await delay(360);
+    await Promise.race([done,delay(5000).then(()=>{throw Error("No native fullscreen event: "+on);})]);
+    await delay(850);
     assert.equal(win.isFullScreen(),on);
+    assert.equal(win.isSimpleFullScreen(),false);
+    assert.equal(Number(number(ns,selector("activationPolicy"))),0);
+    const native=get(win.getNativeWindowHandle().readBigUInt64LE(),selector("window"));
+    assert.equal(Boolean(Number(number(native,selector("styleMask"))) & 16384),on);
+    if(on)assert.ok(Number(number(ns,selector("currentSystemPresentationOptions"))) & 1024);
     assert.ok(win.isVisible());
   }
   async function close(win) {
@@ -90,10 +99,43 @@ async function checkWindows({ shell, studio, health }) {
   }
   try {
     await until(()=>main.isVisible());
+    await shell.executeJavaScript('document.querySelector("[data-module=settings]").click()');
+    await until(()=>find("settings.html"));
+    const settings=find("settings.html");
+    await until(()=>settings.executeJavaScript('!!window.settingsAPI'));
+    await shell.executeJavaScript('document.querySelector("[data-module=architecture]").click()');
+    const pet=async enabled=>{
+      assert.equal((await settings.executeJavaScript(`settingsAPI.update("desktopCompanion",${enabled})`)).status,"ok");
+      await until(()=>Boolean(find("hit.html"))===enabled);
+    };
+    await pet(true);
+    await fullscreen(main,true);
+    await pet(false);
+    await delay(600);
+    assert.equal(main.isFullScreen(),true);
+    await fullscreen(main,false);
+    console.log("PASS native style, presentation, Dock activation and companion on/off");
     await fullscreen(main,true);
     await fullscreen(main,false);
     assert.equal(main.contentView.children[1].webContents,studio);
     await fullscreen(main,true);
+    // Move between two real full-screen Spaces, without keyboard shortcuts
+    // or switching to any other user application.
+    const other=new (require("electron").BrowserWindow)({width:560,height:400,show:false});
+    await other.loadURL("about:blank");
+    other.show();
+    await delay(900);
+    await fullscreen(other,true);
+    await until(()=>!nativeState(main).space&&nativeState(other).space);
+    assert.ok(main.isFullScreen());
+    main.focus();
+    await until(()=>nativeState(main).space&&!nativeState(other).space);
+    await delay(850);
+    assert.ok(main.isFullScreen());
+    assert.equal(Number(number(ns,selector("activationPolicy"))),0);
+    console.log("PASS switched native Spaces and returned to full-screen Studio");
+    other.destroy();
+    await delay(850);
     const pop=workbench.popOutModule("architecture");
     observe(pop,"pop");
     await until(()=>pop.isVisible());
@@ -170,7 +212,6 @@ async function verify() {
   }
   await until(() => studio.executeJavaScript('!!document.querySelector("[data-action=new]")'));
   await studio.executeJavaScript('document.querySelector("[data-action=new][data-arg=manual]").click()');
-  await studio.executeJavaScript('document.querySelector("#sheet input[name=name]").value="Isolated product check"; document.querySelector("#sheet form").requestSubmit()');
   await until(() => studio.executeJavaScript('!!document.querySelector("#cv .world")'));
   const project = await studio.executeJavaScript('localStorage.getItem("as-project")');
   assert.ok(project);
@@ -216,7 +257,7 @@ async function verify() {
   console.log("PASS Settings, two mount/unmount cycles, listener, standalone notification and chosen startup module");
   app.quit();
 }
-setTimeout(() => fail("Timeout"),60000).unref();
+setTimeout(() => fail("Timeout"),90000).unref();
 // Capture the real instance to inject a local read-only notification, with no CLI call.
 let permission;
 const init = require("../src/permission");

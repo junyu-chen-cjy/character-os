@@ -204,81 +204,51 @@ async function check() {
       }`);
       await delay(240);
       await js(wc, `{
+        document.querySelector("#homeGoal").value="Workbench-91";
         document.querySelector('[data-action="new"][data-arg="manual"]').click();
-        const input = document.querySelector('dialog input[name="name"]');
-        input.value = "Workbench-91";
-        input.form.requestSubmit();
       }`);
       await delay(280);
-      assert.equal(await js(wc, 'document.querySelector("#toolbar").innerText.includes("Workbench-91")'), true);
-      const resources = async (tab = "sched") => {
-        await js(wc, `document.querySelector("#projectMenu").click();document.querySelector("[data-action=settings]").click()`);
+      assert.equal(await js(wc, 'document.querySelector("#toolbar").innerText.includes("Workbench-91")'),true);
+      const resources=async()=>{
+        await js(wc, 'document.querySelector("#projectMenu").click();document.querySelector("[data-action=settings]").click()');
         await delay(180);
-        if (tab !== "basic") {
-          await js(wc, `document.querySelector("dialog[open] [data-action=psTab][data-arg=${tab}]").click()`);
-          await delay(140);
-        }
-        if (tab === "sched") assert.ok(await js(wc, 'document.querySelector("dialog[open]").innerText.includes("共享额度池耗尽")'));
       };
-      await resources("sched");
-      assert.equal(await js(wc,'document.querySelector("select[name=takeover]").selectedOptions[0].text'),"禁止自动交接");
-      await js(wc, 'document.querySelector("dialog[open] [data-action=psTab][data-arg=basic]").click()');
-      await delay(140);
-      await js(wc, '{const form=document.querySelector("dialog form");form.elements.calls.value="3";form.requestSubmit();}');
-      await delay(180);
-      await js(wc, 'document.querySelector("dialog form").requestSubmit()');
+      await resources();
+      await js(wc,'const form=document.querySelector("dialog form");form.elements.calls.value="3";form.requestSubmit()');
       await delay(240);
-      await resources("basic");
-      assert.equal(await js(wc, 'document.querySelector("dialog form").elements.calls.value'), "3");
-      await js(wc, 'document.querySelector("dialog [data-action=close]").click()');
-      await js(wc, `{
-        if (!document.querySelector("[data-action=add]")) document.querySelector("[data-action=fly]").click();
-        document.querySelector("[data-action=add]").click();
-        const form = document.querySelector("dialog form");
-        form.elements.namedItem("name").value="Review";
-        form.elements.profile.value="local";
-        form.requestSubmit();
-      }`);
-      await delay(180);
-      await js(wc, 'document.querySelector("dialog form").requestSubmit()');
-      await delay(240);
-      await js(wc, `{
-        if (!document.querySelector("[data-action=start][data-arg=api]")) document.querySelector("#ibody [data-action=inspAdv]").click();
-        document.querySelector("[data-action=start][data-arg=api]").click();
-        const form = document.querySelector("dialog form");
-        form.elements.goal.value="Controlled wait";
-        form.requestSubmit();
-      }`);
-      await delay(250);
+      await resources();
+      assert.equal(await js(wc,'document.querySelector("dialog form").elements.calls.value'),"3");
+      await js(wc,'document.querySelector("dialog").close()');
+      // Seed older explicit bindings via supported IPC. Single-agent dispatch
+      // remains a service capability, not an inspector debugging button.
+      await js(wc,`window.command=async(op,q={})=>{
+        const id=localStorage.getItem("as-project");
+        const {value:s}=await architecture.command("snapshot",{id});
+        const result=await architecture.command(op,{id,version:s.project.version,...q});
+        if(result.error)throw Error(result.error);return result.value;
+      };
+      window.applyChange=async change=>command("apply",{change,hash:(await command("preview",{change})).hash});
+      window.addMember=name=>applyChange({action:"role",value:{name,layer:"L2",driver:"api",profileId:"local",model:"controlled"}});
+      window.launchReview=async goal=>command("start",{type:"api",role:(await command("snapshot")).project.roles[0].id,goal,confirm:true});
+      addMember("Review")`);
+      await js(wc,'document.querySelector("[data-action=tab][data-arg=planned]").click()');
+      await delay(280);
+      await js(wc,'document.querySelector("[data-action=launch]").click();document.querySelector("dialog form").requestSubmit()');
+      await delay(280);
       for (const action of ["pause","resume","cancel"]) {
-        if (action !== "pause") await resources();
-        assert.ok(await js(wc, 'document.querySelector("dialog[open]").innerText.includes("Review")'));
+        await resources();
+
         await js(wc, `document.querySelector("dialog [data-action=schedule][data-arg=${action}]").click()`);
         await delay(160);
       }
       assert.equal(architecture.resourceReport().jobs.find(job=>job.name==="Workbench-91").state,"cancelled");
-      await js(wc, `{
-        if (!document.querySelector("[data-action=add]")) document.querySelector("[data-action=fly]").click();
-        document.querySelector("[data-action=add]").click();
-        const form = document.querySelector("dialog form");
-        form.elements.namedItem("name").value="Receiver";
-        form.elements.profile.value="local";
-        form.requestSubmit();
-      }`);
-      await delay(180);
-      await js(wc, 'document.querySelector("dialog form").requestSubmit()');
-      await delay(240);
-      await js(wc,'document.querySelector("[data-action=node]").click()');
+      await js(wc,'addMember("Receiver")');
       available=true;
-      await js(wc, `{
-        if (!document.querySelector("[data-action=start][data-arg=api]")) document.querySelector("#ibody [data-action=inspAdv]").click();
-        document.querySelector("[data-action=start][data-arg=api]").click();
-        const form = document.querySelector("dialog form");
-        form.elements.goal.value="Controlled checkpoint";
-        form.requestSubmit();
-      }`);
+      await js(wc,'launchReview("Controlled checkpoint")');
+      await js(wc,'document.querySelector("[data-action=tab][data-arg=live]").click()');
       await delay(340);
       assert.equal(fixtureCalls,1);
+      await js(wc,'document.querySelector("[data-action=toggle]").click()');
       await js(wc,'document.querySelector("[data-action=control][data-arg=pause]").click()');
       await delay(180);
       hold.resolve();
@@ -303,31 +273,17 @@ async function check() {
       assert.equal(fixtureCalls,2);
       await js(wc,'document.querySelector("[data-action=tab][data-arg=planned]").click()');
       await delay(180);
-      assert.ok(await js(wc,`(()=>{
-        if (!document.querySelector("[data-action=add]")) document.querySelector("[data-action=fly]").click();
-        document.querySelector("[data-action=add]").click();
-        const form=document.querySelector("dialog form");
-        form.querySelector("details").open=true;
-        form.elements.driver.value="programmable";
-        form.elements.driver.dispatchEvent(new Event("change"));
-        return !form.elements.sourceWrite.checked && form.innerText.includes("隔离的模块副本") && form.elements.proposePatch.checked===false && form.innerText.includes("允许宿主核验后写入 SQL 提案");
-      })()`),"programmable source and SQL grants require explicit opt-in");
-      await js(wc,'document.querySelector("dialog[open]").close()');
-      await js(wc,'document.querySelector(".node").click();document.querySelector("[data-action=connect]").click();document.querySelectorAll(".node")[1].click()');
-      await delay(200);
-      await js(wc,'document.querySelector("dialog[open] form").requestSubmit()');
+      await js(wc,'document.querySelector(".node").click()');
+      assert.ok(await js(wc,'document.querySelectorAll("#insp .perm").length===5 && !document.querySelector("#insp pre")'));
+      await js(wc,'document.querySelector("[data-action=connect]").click();document.querySelectorAll(".node")[1].click()');
       await delay(260);
       assert.equal(await js(wc,'document.querySelectorAll(".edge.comm").length'),1);
-      await js(wc,`{
-        document.querySelector("[data-action=node]").click();
-        if (!document.querySelector("[data-action=start][data-arg=hybrid]")) document.querySelector("#ibody [data-action=inspAdv]").click();
-        document.querySelector("[data-action=start][data-arg=hybrid]").click();
-        const form=document.querySelector("dialog form");
-        form.elements.goal.value="Controlled hybrid";
-        form.elements.criterion.value="Return one result each";
-        form.elements.after1.checked=true;
-        form.requestSubmit();
-      }`);
+      await js(wc,`command("snapshot").then(({project:{roles:[a,b]}})=>applyChange({
+        action:"workflow",role:b.id,after:[a.id],work:"Check the result",criteria:"Return one result each",communicates:[],delegates:[]
+      }))`);
+      await js(wc,'document.querySelector("[data-action=tab][data-arg=planned]").click()');
+      await delay(260);
+      await js(wc,'document.querySelector("[data-action=launch]").click();document.querySelector("dialog form").requestSubmit()');
       await delay(1200);
       const organization=architecture.resourceReport().jobs.find(job=>job.name==="Workbench-91");
       assert.equal(organization.hybrid?.branches.length,2,await js(wc,"document.body.innerText.slice(-400)"));
@@ -344,9 +300,7 @@ async function check() {
       if (proof) {
         await js(wc,'[...document.querySelectorAll("[data-action=project]")].find(n=>n.innerText.includes("Inventory reconciliation")).click()');
         await delay(240);
-        await js(wc,'document.querySelector("[data-action=node]").click();document.querySelector("[data-action=start][data-arg=source]").click()');
-        assert.ok(await js(wc,'!document.querySelector("dialog form").elements.allowWrite.checked && document.querySelector("dialog").innerText.includes("src/main.mjs")'));
-        await js(wc,'document.querySelector("dialog[open]").close();document.querySelector("[data-action=tab][data-arg=live]").click()');
+        await js(wc,'document.querySelector("[data-action=tab][data-arg=live]").click()');
         await delay(260);
         await js(wc,'document.querySelector("[data-action=messages]").click()');
         const view=await js(wc,'document.body.innerText');

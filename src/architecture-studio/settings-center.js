@@ -1,13 +1,12 @@
 "use strict";
 // Unified Settings Center (Scheme A): frosted modal over Organization Studio canvas.
 // Connects directly to real main-process settings, models, agents, memory, network,
-// and tools/MCP services without changing canvas coordinates or leaving the studio.
+// and companion services without changing canvas coordinates or leaving the studio.
 window.createSettingsCenter = function ({ call, current, notify, refresh, ic, esc, L, t, hostEnv, onTheme, onLang, openHelp, runStudioAction }) {
   const host = () => document.getElementById("settingsOverlay");
   const cat = window.OrgCatalog;
   let open = false;
   let tab = "general";
-  let toolTab = "builtin";
   let bundle = null;
   let connections = [];
   let modelEditor = null; // null | { id, name, baseUrl, model, apiKey, clearKey, effort, systemPrompt, imageInput, discovered, testMsg, testErr, busy }
@@ -18,7 +17,6 @@ window.createSettingsCenter = function ({ call, current, notify, refresh, ic, es
     ["general", "settings", L("通用", "General")],
     ["models", "key", L("模型与 API", "Models & API")],
     ["agents", "bolt", L("智能体连接", "Agent connections")],
-    ["tools", "shield", L("工具与 MCP", "Tools & MCP")],
     ["memory", "memory", L("个人记忆", "Personal memory")],
     ["companion", "pet", L("桌面伙伴", "Companion")],
     ["network", "monitor", L("设备与网络", "Devices & network")],
@@ -64,7 +62,6 @@ window.createSettingsCenter = function ({ call, current, notify, refresh, ic, es
 
   async function show(initialTab = "general", opts = {}) {
     tab = TABS().some(x => x[0] === initialTab) ? initialTab : "general";
-    if (opts.toolTab) toolTab = opts.toolTab;
     modelEditor = null;
     open = true;
     render();
@@ -320,108 +317,6 @@ window.createSettingsCenter = function ({ call, current, notify, refresh, ic, es
       </div>` : ""}`;
   }
 
-  function renderTools() {
-    const d = current();
-    const caps = Array.isArray(d?.capabilities) ? d.capabilities : [];
-    const mcps = Array.isArray(d?.mcp) ? d.mcp : [];
-    const p = d?.project;
-    const grouped = { builtin: [], mcp: [], skill: [], vendor: [] };
-    for (const c of caps) grouped[cat.capabilityGroup(c)].push(c);
-
-    const tabsHtml = `<div class="tool-tabs">
-      <div class="seg">
-        ${[
-          ["builtin", L("内置工具", "Built-in tools"), grouped.builtin.length],
-          ["mcp", L("MCP 服务", "MCP servers"), grouped.mcp.length + mcps.length],
-          ["skill", L("技能", "Skills"), grouped.skill.length],
-          ["vendor", L("厂商能力", "Vendor capabilities"), grouped.vendor.length],
-        ].map(([k, lbl, count]) => `<button type="button" class="${toolTab === k ? "on" : ""}" data-sc="tool-tab" data-v="${k}">${esc(lbl)} <span style="opacity:.65;font-size:11px">${count}</span></button>`).join("")}
-      </div>
-      ${p ? `<button type="button" class="btn sm" data-sc="open-project-perms">${L("当前项目权限上限", "Project tool ceiling")}</button>` : ""}
-    </div>`;
-
-    const cardFor = c => {
-      const vb = cat.verificationBadge(c.verification, c.available);
-      const driverList = (c.drivers || []).map(k => ({ api: "API", programmable: L("可编程", "Programmable"), native: L("原生", "Native") }[k] || k)).join(" · ");
-      return `<div class="tool-card">
-        <div class="tool-card-top">
-          <div class="tool-card-title"><b>${esc(cat.humanToolName(c.id, c))}</b></div>
-          <div class="tool-card-meta">
-            <span class="badge">${esc(cat.providerLabel(c.provider))}</span>
-            ${c.sideEffect ? `<span class="badge">${esc(cat.sideEffectLabel(c.sideEffect))}</span>` : ""}
-            <span class="badge ${vb.cls}">${esc(vb.text)}</span>
-          </div>
-        </div>
-        <div class="tool-card-desc">${esc(cat.humanToolDesc(c.id, c))}</div>
-        <details>
-          <summary>${L("技术详情与参数 Schema", "Technical details & schema")}</summary>
-          <div style="margin-top:8px;display:flex;flex-direction:column;gap:4px">
-            <div class="kv"><span>${L("内部标识", "Identifier")}</span><strong><code>${esc(c.id)}</code></strong></div>
-            <div class="kv"><span>${L("来源与版本", "Source & version")}</span><strong>${esc(c.source)} · v${c.version}</strong></div>
-            <div class="kv"><span>${L("适用执行方式", "Drivers")}</span><strong>${esc(driverList || "—")}</strong></div>
-            <div class="kv"><span>${L("执行与控制", "Execution / Control")}</span><strong>${esc(c.execution)} · ${esc(c.configuration)}</strong></div>
-            ${c.permissions?.length ? `<div class="kv"><span>${L("所需权限", "Permissions")}</span><strong>${esc(c.permissions.join(", "))}</strong></div>` : ""}
-            ${c.input ? `<pre>${esc(JSON.stringify(c.input, null, 2))}</pre>` : ""}
-            ${c.content ? `<pre>${esc(c.content)}</pre>` : ""}
-          </div>
-        </details>
-      </div>`;
-    };
-
-    let body = "";
-    if (toolTab === "mcp") {
-      const projBox = p
-        ? `<div class="sc-card">
-            <div class="frow">
-              <div><b>${L("项目级 MCP 服务", "Project MCP servers")} · ${esc(p.name)}</b>
-                <small style="display:block;margin-top:2px">${p.root ? esc(p.root) : L("未绑定项目本地目录（仅本地项目不可启动 stdio MCP）", "No project folder bound (local-only project)")}</small></div>
-              ${p.root ? `<button type="button" class="btn pri sm" data-sc="mcp-connect">${ic("plus", 13)}${L("连接可信 stdio 程序", "Connect stdio server")}</button>` : ""}
-            </div>
-            <p class="note" style="margin-top:0">${esc(t("obsMcpNote"))}</p>
-            ${mcps.length ? mcps.map(srv => `<div class="tool-card" style="background:var(--surface-2)">
-              <div class="tool-card-top">
-                <div class="tool-card-title"><b>${esc(srv.executable.split(/[\\/]/).pop())}</b><span class="badge ${srv.status === "ready" ? "ok" : "warn"}">${esc(srv.status)} · v${srv.revision}</span></div>
-                ${srv.status === "ready" ? `<div class="row">
-                  <button type="button" class="btn sm" data-sc="mcp-refresh" data-id="${esc(srv.id)}">${L("刷新发现", "Refresh")}</button>
-                  <button type="button" class="btn sm ghost" data-sc="mcp-disconnect" data-id="${esc(srv.id)}">${L("断开", "Disconnect")}</button>
-                </div>` : ""}
-              </div>
-              <small>${esc(srv.executable)}</small>
-              ${srv.status === "ready" && srv.items?.length ? `<div class="tool-list" style="margin-top:6px">${srv.items.map((item, idx) => `
-                <div class="frow" style="padding:6px 8px;border-radius:8px;background:var(--surface)">
-                  <div class="grow"><b style="font-size:12.5px">${esc(item.name)}</b><small style="display:block">${esc(item.description || item.type)}</small></div>
-                  ${item.type === "mcp" && !srv.expired ? `<button type="button" class="btn sm pri" data-sc="mcp-bind" data-id="${esc(srv.id + "|" + idx)}">${L("注册工具", "Register")}</button>` : `<span class="badge">${esc(item.type)}</span>`}
-                </div>`).join("")}</div>` : ""}
-            </div>`).join("") : `<p class="note">${L("当前项目尚未连接 MCP 服务。", "No MCP servers connected to this project.")}</p>`}
-          </div>`
-        : `<div class="sc-card"><p class="note" style="margin:0">${L("请先打开一个绑定了工作目录的项目，以连接并注册项目级 MCP 服务。", "Open a project with a local folder to connect and register project-level MCP servers.")}</p></div>`;
-      body = projBox + (grouped.mcp.length ? `<div class="sc-group-h">${L("已注册的 MCP 工具", "Registered MCP tools")}</div><div class="tool-list">${grouped.mcp.map(cardFor).join("")}</div>` : "");
-    } else if (toolTab === "vendor") {
-      // Group vendor capabilities cleanly by provider & driver!
-      const sections = [["codex", "programmable", "Codex · " + L("可编程通道", "Programmable")], ["codex", "native", "Codex · " + L("原生桌面", "Native")], ["antigravity", "programmable", "Antigravity · " + L("可编程 CLI", "Programmable CLI")], ["antigravity", "native", "Antigravity · " + L("原生桌面", "Native")]];
-      body = `<p class="note" style="margin:0">${L("以下展示各客户端驱动实际经过验证的系统能力边界，并非普通可勾选工具。", "Verified system capability boundaries per client driver — distinct from user-assigned tools.")}</p>` +
-        sections.map(([prov, drv, heading]) => {
-          const items = grouped.vendor.filter(c => c.provider === prov && c.drivers.includes(drv));
-          if (!items.length) return "";
-          return `<div><div class="sc-group-h">${esc(heading)}</div><div class="sc-group">${items.map(c => {
-            const vb = cat.verificationBadge(c.verification, c.available);
-            return `<div class="sc-row">
-              <div class="grow"><b>${esc(cat.humanToolName(c.id, c))}</b><small>${esc(cat.humanToolDesc(c.id, c))}</small></div>
-              <span class="badge ${vb.cls}">${esc(vb.text)}</span>
-            </div>`;
-          }).join("")}</div></div>`;
-        }).join("");
-    } else {
-      const list = grouped[toolTab] || [];
-      body = list.length ? `<div class="tool-list">${list.map(cardFor).join("")}</div>` : `<p class="note">${L("暂无条目。", "No entries.")}</p>`;
-    }
-
-    return `
-      <p class="note" style="margin:0">${L("这里管理全局可用工具、MCP 服务与能力目录；项目权限上限请在「项目设置」中配置，成员权限请在画布角色检查器中配置。", "Global tools, MCP servers & capabilities. Configure project limits in Project Settings, and member grants in the Role Inspector.")}</p>
-      ${tabsHtml}
-      ${body}`;
-  }
-
   function renderMemory() {
     const mem = bundle?.memory;
     if (!mem) return `<p class="note">${L("记忆服务当前不可用。", "Memory service is currently unavailable.")}</p>`;
@@ -599,14 +494,13 @@ window.createSettingsCenter = function ({ call, current, notify, refresh, ic, es
     const s = bundle?.snapshot || {};
     const tabItem = TABS().find(x => x[0] === tab) || TABS()[0];
     let content = "";
-    if (!bundle && tab !== "tools") {
+    if (!bundle) {
       content = `<p class="note">${L("正在加载设置…", "Loading settings…")}</p>`;
     } else {
       switch (tab) {
         case "general": content = renderGeneral(s); break;
         case "models": content = renderModels(); break;
         case "agents": content = renderAgents(s); break;
-        case "tools": content = renderTools(); break;
         case "memory": content = renderMemory(); break;
         case "companion": content = renderCompanion(s); break;
         case "network": content = renderNetwork(); break;
@@ -642,7 +536,6 @@ window.createSettingsCenter = function ({ call, current, notify, refresh, ic, es
       if (tab === "agents" || tab === "models" || tab === "network") { await load(tab === "agents" || tab === "models"); if (open) render(); }
       return;
     }
-    if (act === "tool-tab") { toolTab = target.dataset.v; return render(); }
     if (act === "open-project-perms") { close(); return runStudioAction("settings"); }
     if (act === "open-help") { close(); return openHelp(); }
     if (act === "theme") { await onTheme(target.dataset.v); render(); return; }
@@ -838,11 +731,6 @@ window.createSettingsCenter = function ({ call, current, notify, refresh, ic, es
       notify(L("已撤销设备访问权限", "Client access revoked")); return render();
     }
 
-    // Project MCP inside Tools & MCP
-    if (act === "mcp-connect") { await runStudioAction("obsMcpConnect"); await load(false); return render(); }
-    if (act === "mcp-refresh") { await runStudioAction("obsMcpRefresh", target.dataset.id); await load(false); return render(); }
-    if (act === "mcp-disconnect") { await runStudioAction("obsMcpDisconnect", target.dataset.id); await load(false); return render(); }
-    if (act === "mcp-bind") { close(); return runStudioAction("obsMcpBind", target.dataset.id); }
   }
 
   document.addEventListener("click", async e => {

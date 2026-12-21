@@ -182,17 +182,7 @@ select.inp.compact{height:28px;width:auto;min-width:110px;padding:0 26px 0 10px;
 .modal.role-edit .m-b{flex:1;min-height:0;overflow:auto;padding:14px 18px 16px;overscroll-behavior:contain}
 
 /* ---- Canvas Member Inspector (Claude style) ---- */
-.insp{width:356px}
-.insp-scope{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 16px;background:color-mix(in srgb,var(--surface-2) 55%,transparent);border-bottom:1px solid var(--line);font-size:11.5px;color:var(--ink-2);flex:none}
-.insp-b{padding:12px 16px 14px;display:flex;flex-direction:column;gap:0}
-.insp-dirty{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 14px;background:var(--accent-soft);border-top:1px solid var(--accent-ring);flex:none}
-.insp-dirty span{font-size:12px;font-weight:550;color:var(--accent)}
-.perm-pill.off-cap{opacity:.52}
-.perm-pill.off-cap:hover{opacity:.72}
-.adv{padding-top:4px;margin-bottom:10px}
-.adv .row{padding:8px 0;border-top:1px solid var(--line);justify-content:space-between;flex-wrap:nowrap}
-.adv .row.col{flex-direction:column;align-items:stretch;gap:6px}
-.adv .row>span{font-size:12px;color:var(--ink-2);white-space:nowrap}
+
 .kv{display:flex;gap:12px;justify-content:space-between;font-size:12px;color:var(--ink-2);padding:3px 0}
 .kv strong{text-align:right;font-weight:550;color:var(--ink);max-width:68%;overflow-wrap:anywhere}
 .rel-list{display:flex;flex-direction:column;gap:4px;margin-top:4px}
@@ -294,3 +284,13 @@ select.inp.compact{height:28px;width:auto;min-width:110px;padding:0 26px 0 10px;
   .mission-wrap{width:min(580px,calc(100% - 44px))}
   .runtime{max-height:calc(100% - 210px)}
 }
+
+.insp .perm:disabled{opacity:.48;cursor:not-allowed}
+.insp .perm[data-state=limited]{opacity:.72;color:var(--ink-3)}
+.insp .adv select{max-width:60%;background:var(--surface-2);border:1px solid var(--line);border-radius:8px;color:inherit;padding:4px 8px;font:inherit}
+.modal.catalog .role-grid{padding:12px 18px 20px;overflow:auto}
+.library-item{position:relative;min-width:0}
+.library-item>.tpl,.library-item>.role-card{height:100%;width:100%}
+.library-item .card-top{padding-right:24px}
+.library-more{position:absolute;top:5px;right:5px;opacity:.55}
+.library-more:hover,.library-more:focus-visible{opacity:1}

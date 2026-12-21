@@ -177,10 +177,10 @@ function makeLibrary({store,space,normalize,compile,scheduler,profiles,catalog,m
       effort:profile.profileId===role.profileId?role.effort:null}:role;
   }
 
-  function instantiate(p,change) {
+  function instantiate(p,change,{draft=false}={}) {
     const saved=lookup("template",change.source,change.revision);
     const v=validateTemplate(saved);
-    const goal=text(change.goal,600);
+    const goal=draft && !change.goal ? "" : text(change.goal,600);
     const ids=new Map(v.slots.map(s=>[s.key,"t-"+digest([p.id,p.version,s.key]).slice(0,24)]));
     const id=k=>ids.get(k) ?? fail("UNKNOWN_ROLE");
     const sources={};
@@ -188,8 +188,9 @@ function makeLibrary({store,space,normalize,compile,scheduler,profiles,catalog,m
       const r=resolve(s);
       if (s.ref) sources[id(s.key)]={id:s.ref,version:s.version};
       const selection=change.bindings?.[s.key] || change.profile;
-      const value=select(p,{...r,driver:r.driver || "api",name:s.name,layer:s.layer,
-        inherit:r.inherit??false,files:[],origins:[],sourceWrite:false,proposePatch:false},selection);
+      const initial={...r,driver:r.driver || "api",name:s.name,layer:s.layer,
+        inherit:r.inherit??false,files:[],origins:[],sourceWrite:false,proposePatch:false};
+      const value=draft ? initial : select(p,initial,selection);
       return normalize(value,id(s.key));
     });
     const edges=v.links.map(l=>({type:l.type,from:id(l.from),to:id(l.to)}));
@@ -215,7 +216,7 @@ function makeLibrary({store,space,normalize,compile,scheduler,profiles,catalog,m
     delete next.evolution;delete next.evolutionPins;
     next.resources=scheduler.policy(next,{apiCalls:p.resources?.apiCalls??6,totalCalls:p.resources?.totalCalls,
       concurrency:p.resources?.concurrency??3});
-    if (jobs.reduce((n,j,i)=>n+(roles[i].driver==="api"?j.calls:0),0)>next.resources.apiCalls) fail("PROJECT_BUDGET");
+    if (!draft && jobs.reduce((n,j,i)=>n+(roles[i].driver==="api"?j.calls:0),0)>next.resources.apiCalls) fail("PROJECT_BUDGET");
     const specs=new Map(roles.map(r=>[r.id,compile(next,r)]));
     const topology=compileTopology(next,jobs.map((j,i)=>({...j,id:j.role,external:roles[i].driver!=="api"})),specs);
     const plan=architecture.template({id:"production",bindings:roles.map(r=>({key:r.id,specId:r.id,version:1})),edges:topology});
