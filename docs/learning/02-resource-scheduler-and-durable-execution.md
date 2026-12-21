@@ -6,6 +6,16 @@
 
 在 Character OS 中，用户可能同时拥有多个订阅（如 Codex Plus、Antigravity Gemini / Claude 分池）以及按量计费的 API 模型配置。核心矛盾在于：**多个角色、多个模型往往共享同一个上游额度池或同一个本地工作区**。
 
+### 从角色偏好到实际模型
+
+[组织适配器](../../src/mas/organization-adapter.js) 的 `prepare` 在启动前做有限的确定性匹配。可授权的单文件审阅可以使用已发现且有额度的订阅客户端。写入、托管下级、能力不符或额度未知会排除候选。需要 API 时仍检查用户授权、项目剩余预算和模型能力。运行中的接续和备用绑定由调度器与交接机制单独处理。
+
+[模型配置](../../src/chat-model-profiles.js) 在同一端点解析 `credentialRef`，使多个模型共享一份密文。[ChatService](../../src/chat-service.js) 负责安全保存，[MAS 模型目录](../../src/mas/configured-model.js) 仍按各自 profile ID 固定具体模型。凭据共享、会话选中模型、调度额度池是三个不同维度。
+
+### 启动受理与执行结果
+
+[Studio 控制器](../../src/mas/studio-control.js) 的 `accept` 和 [SQLite 存储](../../src/mas/store.js) 的 `atomic` 共同提交受理结果及首次转正回执，事务提交后才开始外部执行。请求 ID 用于识别同一次重试。校验失败保留草稿，等待额度也可能已被受理。判断项目是否进入历史时不能依赖运行是否成功或是否已有消息。
+
 ### 核心调用链
 
 ```text

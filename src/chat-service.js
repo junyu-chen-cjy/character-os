@@ -883,7 +883,11 @@ function createChatService({
 
   function persistProfiles(next) {
     try {
-      atomicWriteJson(dataPath("model.json"), next);
+      // Only the account owner persists ciphertext. A linked profile has
+      // its own model identity, effort, capabilities and history references.
+      const disk={...next,profiles:next.profiles.map(p=>p.credentialRef?{...p,encryptedKey:""}:p)};
+      next=loadProfiles(disk);
+      atomicWriteJson(dataPath("model.json"), disk);
     } catch {
       throw new ChatError("Model settings could not be saved.");
     }
@@ -903,6 +907,17 @@ function createChatService({
     ensureLoaded();
     const existing = input?.id ? savedProfile(input.id) : null;
     if (!existing && settings.profiles.length >= 30) throw new ChatError("At most 30 model profiles can be saved.");
+    const ref=existing?.credentialRef || input?.credentialRef;
+    const children=existing?settings.profiles.filter(p=>p.credentialRef===existing.id):[];
+    if(ref){
+      const owner=savedProfile(ref);
+      if(owner.credentialRef||existing&&existing.credentialRef!==ref||input.apiKey||input.clearKey||
+          parseEndpoint(owner.baseUrl)!==parseEndpoint(input.baseUrl))
+        throw new ChatError("Linked models must use the same account and endpoint.");
+    }
+    if(children.length && (parseEndpoint(input.baseUrl)!==parseEndpoint(existing.baseUrl) ||
+        ((input.apiKey||input.clearKey)&&input.confirmShared!==true)))
+      throw new ChatError("Confirm changes to this shared account. A different endpoint requires a new account.");
     const profile = validateModelProfile(input || {}, existing, (apiKey) => {
       requireSecureStorage();
       try {
@@ -911,6 +926,7 @@ function createChatService({
         throw new ChatError("The system could not encrypt the API key.");
       }
     }, metadataFor(input));
+    if(ref)profile.credentialRef=ref;
     const profiles = existing ? settings.profiles.map((p) => (p === existing ? profile : p)) : [...settings.profiles, profile];
     persistProfiles({
       ...settings,
@@ -922,7 +938,11 @@ function createChatService({
       decryptedKeyCache.delete(profile.id);
       unreadableKeys.delete(profile.id);
     }
-    return publicProfileWithKeyStatus(profile);
+    for(const child of children){
+      decryptedKeyCache.delete(child.id);
+      unreadableKeys.delete(child.id);
+    }
+    return publicProfileWithKeyStatus(savedProfile(profile.id));
   }
 
   function selectModel(id, sessionId = getSelectedId()) {
@@ -966,7 +986,14 @@ function createChatService({
     ensureLoaded();
     if (confirmed !== true) throw new ChatError("Confirm deletion of the model profile.");
     const profile = savedProfile(id);
-    const profiles = settings.profiles.filter((p) => p !== profile);
+    const successor=settings.profiles.find(p=>p.credentialRef===id);
+    const profiles = settings.profiles.filter(p=>p!==profile).map(p=>{
+      if(p.credentialRef!==id)return p;
+      // Removing a model must not remove a sibling's account. Transfer the
+      // unchanged ciphertext without reading the key or changing model IDs.
+      const {credentialRef,...rest}=p;
+      return p===successor?rest:{...rest,credentialRef:successor.id};
+    });
     const selectedId = settings.selectedId === id ? profiles[0]?.id || null : settings.selectedId;
     const defaultId = settings.defaultId === id ? profiles[0]?.id || null : settings.defaultId;
     persistProfiles({ ...settings, selectedId, defaultId, profiles });

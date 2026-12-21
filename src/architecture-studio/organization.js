@@ -19,6 +19,7 @@ window.createOrganizationUI = function ({
     return ({
       running: L("运行中", "Running"),
       queued: L("排队中", "Queued"),
+      waiting:L("等待资源","Waiting for resources"),
       paused: L("已暂停", "Paused"),
       failed: L("失败", "Failed"),
       completed: L("已完成", "Done"),
@@ -81,7 +82,7 @@ window.createOrganizationUI = function ({
           ${ic(x.archived ? "refresh" : "folder", 15)}<span class="grow">${esc(x.name)}</span>
           ${x.archived ? `<small>${L("恢复", "Restore")}</small>` : st ? `<small class="${statusCls(x.state)}">${esc(st)}</small>` : ""}
         </button>
-        ${x.archived ? "" : button("projectOptions", "more", L("项目操作", "Project actions"), x.id)}
+        ${button("projectOptions", "more", L("项目操作", "Project actions"), x.id)}
       </div>`;
     }).join("") || `<small class="no-project">${q ? L("未找到匹配项目", "No matching projects") : state.archived ? L("暂无已归档项目", "No archived projects") : L("暂无项目", "No projects yet")}</small>`;
   }
@@ -100,7 +101,7 @@ window.createOrganizationUI = function ({
       ${button("side", "panel", L("收起项目", "Collapse projects"))}</div>
       <label class="search-box">${ic("search", 15)}<input id="projectSearch" value="${esc(state.search)}" placeholder="${L("搜索项目", "Search projects")}" autocomplete="off"></label>
       <div class="project-list" id="projects"></div>
-      <div class="side-foot">${item("newSpace", "plus", L("新建项目", "New project"))}${item("chat", "spark", L("个人 Agent", "Personal Agent"))}</div>`;
+      <div class="side-foot">${item("newSpace", "plus", L("新项目", "New project"))}${item("chat", "spark", L("个人 Agent", "Personal Agent"))}</div>`;
     projects();
     $("projects").scrollTop = scroll;
     const searchEl = $("projectSearch");
@@ -109,7 +110,7 @@ window.createOrganizationUI = function ({
 
     const runActive = isLive() && d.run && ["queued", "running"].includes(d.run.state);
     $("toolbar").innerHTML = `<div class="l">${button("side", "panel", L("项目", "Projects"), "", "icon-btn", false, `id="sideBtn" aria-expanded="${state.side}"`)}
-      ${p ? `<button type="button" class="proj-btn" data-action="projectMenu" id="projectMenu"><b>${esc(p.name)}</b>${ic("chev", 13)}</button>` : `<span class="brand">${L("新建项目", "New project")}</span>`}</div>
+      ${p ? `<button type="button" class="proj-btn" data-action="projectMenu" id="projectMenu"><b>${esc(p.name)}</b>${p.lifecycle==="draft"?`<small>${L("草稿","Draft")}</small>`:""}${ic("chev", 13)}</button>` : `<span class="brand">${L("新建项目", "New project")}</span>`}</div>
       <div class="c">${p ? `<div class="seg big" id="modeSeg">
         <button type="button" class="${state.tab === "planned" ? "on" : ""}" data-action="tab" data-arg="planned">${ic("edit", 14)}<span>${L("编辑", "Edit")}</span></button>
         <button type="button" class="${isLive() ? "on" : ""}" data-action="tab" data-arg="live">${runActive ? '<i class="pulse"></i>' : ic("play", 13)}<span>${L("运行", "Run")}</span></button>
@@ -179,7 +180,7 @@ window.createOrganizationUI = function ({
     const code = n.status;
     const drvDot = n.driver === "api" ? "#8a5cf5" : n.provider === "codex" ? "#10a37f" : n.provider === "antigravity" ? "#4a7cf6" : "var(--accent)";
     const model = n.model || (n.driver === "api" ? t("default") : n.provider === "codex" ? "Codex" : n.provider === "antigravity" ? "Antigravity" : t("driver." + n.driver));
-    const desc = isLive() ? [n.title, n.task].filter(Boolean).join(" · ") : n.duty || t("driver." + n.driver);
+    const desc = isLive() ? [n.title, n.task].filter(Boolean).join(" · ") : n.duty || L("尚未填写职责","No responsibility yet");
     const stIcon = isLive()
       ? (code === "running" ? '<i class="pulse"></i>'
         : code === "completed" ? `<span class="n-st ok">${ic("check", 12)}</span>`
@@ -202,7 +203,8 @@ window.createOrganizationUI = function ({
     const locked = busy || ["queued", "running", "paused"].includes(run?.state) ||
       ["waiting", "paused", "unknown", "reserved", "running"].includes(scheduling?.jobs[0]?.state);
     const main = edit
-      ? button("launch", "play", L("启动", "Start"), "", "btn pri", true, locked || (!count && p.mode!=="automatic") ? "disabled" : "")
+      ? p.production?.needsRebuild ? button("blueprint","bookmark",L("另存新模板","Save new template"),"","btn pri",true,locked||!count?"disabled":"")
+      : button("launch", "play", L("启动", "Start"), "", "btn pri", true, locked || (!count && p.mode!=="automatic") ? "disabled" : "")
       : !isLive()
         ? b("tab", L("返回编辑", "Back to edit"), "planned", "btn pri")
         : button("toggle", "activity", L("运行记录", "Run log"), "", "btn", true);
@@ -319,18 +321,52 @@ window.createOrganizationUI = function ({
     archives() { state.archived = !state.archived; state.search = ""; chrome(); },
     toolsDock() { state.tools = !state.tools; chrome(); },
     newSpace() {
+      if(current().draft)return request("project",current().draft.id);
+      return actions.emptySpace();
+    },
+    emptySpace() {
+      localStorage.setItem("as-project","new");
       if (innerWidth < 1060) state.side = false;
-      Object.assign(state, { view: "nav.canvas", runId: null, selected: null, open: false, tab: "planned", homeGoal: "", flyout: false });
+      Object.assign(state, { view: "nav.canvas", runId: null, selected: null, open: false, tab: "planned", homeGoal: localStorage.getItem("org-new-goal")||"", flyout: false });
       return refresh(null);
+    },
+    discardDraft(){
+      const d=current().draft;
+      if(!d||d.id!==current().project?.id)return;
+      const discard=async()=>{
+        await call("discard-draft",{id:d.id,version:d.version,listingVersion:0,confirm:true});
+        if($("sheet").open)$("sheet").close();
+        localStorage.removeItem("org-layout:"+d.id);
+        localStorage.removeItem("org-new-goal");
+        return actions.emptySpace();
+      };
+      if(!d.modified)return discard();
+      return modal(L("放弃草稿？","Discard draft?"),note(L("将移除未启动的团队及配置，本地文件不受影响。","Remove this unstarted team and its settings. Local files are kept.")),discard,"remove");
     },
     projectOptions(id, _pt, trigger) {
       const x = current().projects.find(v => v.id === id);
       if (!x) return;
       pop(`<div class="pop-h"><b>${esc(x.name)}</b></div>
         <div class="pop-b">
-          ${item("project", "folder", L("打开项目", "Open project"), id)}
-          ${item("archive", "archive", L("归档项目", "Archive project"), id, "danger")}
+          ${x.archived?item("restore","refresh",L("恢复","Restore"),id):
+            item("project","folder",L("打开项目","Open project"),id)+item("archive","archive",L("归档项目","Archive project"),id)}
+          ${item("deleteProject","trash",L("删除项目","Delete project"),id,"danger")}
         </div>`, trigger || "side", "bottom");
+    },
+    deleteProject(id) {
+      const x=current().projects.find(v=>v.id===id);
+      if(!x)return;
+      const warning=x.state?L("将删除成员、配置、运行记录和应用内成果。","Members, settings, run history and in-app results will be deleted."):
+        x.count||x.version>1?L("将删除项目成员和配置。","Members and project settings will be deleted."):L("删除空白草稿。","Delete empty draft.");
+      modal(L("删除项目“","Delete “")+x.name+L("”？","”?"),note(warning+L(" 保留本地文件和共享资源。"," Local files and shared resources are kept.")),async()=>{
+        await call("delete-project",{id,version:x.version,listingVersion:x.listingVersion,confirm:true});
+        $("sheet").close();
+        localStorage.removeItem("org-layout:"+id);
+        if(localStorage.getItem("as-project")===id)localStorage.removeItem("as-project");
+        if(current().project?.id!==id)return refresh();
+        const next=current().projects.find(v=>v.id!==id&&!v.archived);
+        return next?request("project",next.id):actions.newSpace();
+      },"remove");
     },
     async archive(id) {
       const x = current().projects.find(v => v.id === id);
@@ -363,7 +399,8 @@ window.createOrganizationUI = function ({
           ${item("versionHistory", "history", L("版本与回放", "History & replay"))}
           ${item("moreProjectActions", "more", L("更多操作", "More actions") + (pendingEv ? " •" : ""))}
         </div>
-        <div class="pop-f">${item("archive", "archive", L("归档项目", "Archive project"), p.id, "danger")}</div>`, "projectMenu", "bottom");
+        <div class="pop-f">${p.lifecycle==="draft"?item("discardDraft","trash",L("放弃草稿","Discard draft"),p.id,"danger"):
+          item("archive", "archive", L("归档项目", "Archive project"), p.id)+item("deleteProject","trash",L("删除项目","Delete project"),p.id,"danger")}</div>`, "projectMenu", "bottom");
       const inp = $("projNameIn");
       const commitRename = () => {
         const nextName = inp?.value.trim();
@@ -531,7 +568,10 @@ window.createOrganizationUI = function ({
   };
 
   document.addEventListener("input", e => {
-    if (e.target.id === "homeGoal") state.homeGoal = e.target.value;
+    if (e.target.id === "homeGoal"){
+      state.homeGoal=e.target.value;
+      localStorage.setItem("org-new-goal",state.homeGoal);
+    }
     if (e.target.id === "goalIn2") state.goalDraft = e.target.value;
   });
   document.addEventListener("contextmenu", e => {

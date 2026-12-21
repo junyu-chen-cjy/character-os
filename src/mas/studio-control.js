@@ -48,8 +48,14 @@ const digestRecipe = {
 function createStudioControl({ filename, catalog, registry = builtinRegistry(), adapters, policy = {}, providerPolicy = {}, scheduling = {}, openLocation, mcpHost }) {
   const store = openMasStore(filename);
   const pending = new Map(), approvals = new Map(), busy = new Map(), errors = new Map();
-  const project = (id, version) => store.lookup(space, "project", key(id), version) ?? fail("UNKNOWN_PROJECT");
-  const projects = () => store.list(space, "project");
+  // Absence of a lifecycle flag always means a legacy, formal project.
+  // The initial receipt promotes a draft without changing its pinned revision.
+  const lifecycle=p=>p.lifecycle==="draft" && store.lookup(p.id,"start-request","initial")?
+    {...p,lifecycle:"active"}:p;
+  const project = (id, version) => lifecycle(store.lookup(space, "project", key(id), version) ?? fail("UNKNOWN_PROJECT"));
+  const projects = () => store.list(space, "project").map(lifecycle);
+  const isDraft=p=>p?.lifecycle==="draft";
+  const workspace=()=>projects().find(isDraft);
   const scope = p => p.root || p.id;
   const library = () => store.list(space, "library");
   const fingerprints = id => Object.fromEntries(Object.entries(bound.fingerprints).filter(([tool])=>mcp.usable(tool,id)));
@@ -234,8 +240,9 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       return visibleProject(store.save(space,"project",p.id,p.version,{...p,version:p.version+1,at:Date.now(),by:"human"}));
     }
   });
-  function create(name, root = null, mode = "manual", goal, draft) {
-    const id = randomUUID();
+  function create(name, root = null, mode = "manual", goal, draft,previous) {
+    const id = previous?.id||randomUUID();
+    const version=(previous?.version||0)+1;
     if (root) {
       root = fs.realpathSync(root);
       if (!fs.statSync(root).isDirectory() || projects().some(p => p.root === root)) fail("PROJECT_ROOT_IN_USE");
@@ -244,19 +251,23 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       roles: [], edges: [], mode: one(mode,["manual","automatic","template"]), ...(goal?{goal:safe(goal,600)}:{}), at: Date.now(), by: "human", defaults: ["text_digest"], allowed: ["text_digest"],
       fingerprints: fingerprints(id), toolBudget: 12, share: false };
     if(draft){
-      initial.name=uniqueName(name,projects());
+      initial.name=uniqueName(name,projects().filter(x=>x.id!==id));
+      initial.version=version;
+      initial.lifecycle="draft";
+      initial.draftBase=version;
+      initial.root=previous?.root||null;
       initial.allowed.push("file_digest");
       if(draft.source){
         // Build and validate the complete copy before the only write. No
         // placeholder project, provider discovery, workspace grant or dispatch.
-        const next=shelf.instantiate({...initial,version:0},draft,{draft:true});
-        next.templateRevision=1;
+        const next=shelf.instantiate({...initial,version:version-1},draft,{draft:true});
+        next.templateRevision=version;
         next.production.canvasDraft=true;
         next.memberChoices=Object.fromEntries(next.roles.filter(r=>r.driver==="api"&&!r.profileId).map(r=>[r.id,{ai:"auto"}]));
-        return visibleProject(store.save(space,"project",id,0,next));
+        return visibleProject(store.save(space,"project",id,version-1,next));
       }
     }
-    return store.save(space,"project",id,0,initial);
+    return store.save(space,"project",id,version-1,initial);
   }
   function evolutionPins(p) {
     const resources=scheduler.resources(p);
@@ -279,11 +290,18 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       }
       return next;
     }
+    if(["remove","link"].includes(action) && (p.production?.canvasDraft||p.mode==="manual"))
+      organization.assertStructure(p);
     if (action==="duplicate") {
-      if (p.production || p.mode!=="manual") fail("LOCKED_TEMPLATE");
+      organization.assertStructure(p);
+      if(p.roles.length>=12)fail("ROLE_BUDGET");
       const role=find(p.roles,key(change.role));
       // Copy the role contract, never file grants, session bindings or topology.
-      const draft=propose(p,{action:"role",value:{...role,id:null,name:change.name,files:[],origins:[],sourceWrite:false,proposePatch:false}});
+      const draft=next;
+      draft.roles.push(normalize({...role,name:uniqueName(change.name,p.roles),files:[],origins:[],sourceWrite:false,proposePatch:false},randomUUID()));
+      operations.syncMembers(draft);
+      if(draft.design)operations.validateWorkflow(draft,compile);
+      else compile(draft,draft.roles.at(-1));
       const copy=draft.roles.at(-1);
       if (p.sources?.[role.id]) (draft.sources??={})[copy.id]=p.sources[role.id];
       return draft;
@@ -294,7 +312,8 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       if (next.production) {
         if (Object.keys(next.production.reserves||{}).length) fail("CLEAR_STANDBYS");
         delete next.production;delete next.design;delete next.blueprint;}
-    } else if (next.production && ["role","pull","remove","link"].includes(action)) {
+    } else if (next.production && ["role","pull","remove","link"].includes(action) &&
+        !(operations.editableDraft(next) && ["remove","link"].includes(action))) {
       if (action!=="role" || !change.value.id) fail("LOCKED_TEMPLATE");
       const old=find(p.roles,change.value.id);
       const r=normalize(change.value,old.id);
@@ -323,7 +342,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     } else if (action === "blueprint") {
       const source=key(change.source);
       const ref=store.lookup(p.id,"blueprint",source) || store.lookup(space,"portable",source) || fail("UNKNOWN_TEMPLATE");
-      const saved=project(ref.project || p.id,ref.revision);
+      const saved=store.lookup(space,"portable-graph",source) || project(ref.project || p.id,ref.revision);
       if (saved.id!==p.id) {
         if (saved.roles.some(r=>r.files.length || r.origins.length || r.sourceWrite || r.proposePatch ||
             digest(toolAccess(saved,r).tools)!==digest(toolAccess(p,r).tools))) fail("TEMPLATE_SCOPE");
@@ -391,7 +410,9 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       next.roles = next.roles.filter(r => r.id !== change.id);
       next.edges = next.edges.filter(e => e.from !== change.id && e.to !== change.id);
     } else fail("INVALID_CHANGE");
-    if (next.design && action==="remove") {
+    if (next.design && action==="remove" && operations.editableDraft(next)) {
+      operations.syncMembers(next);
+    } else if (next.design && action==="remove") {
       if (next.design.schemaVersion===2) {
         // Removing an author invalidates the saved audit and delivery coverage.
         // Keep the remaining graph as a fixed design, not a validated task plan.
@@ -402,6 +423,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
         parent:j.parent===change.id?null:j.parent,after:j.after.filter(k=>k!==change.id)}));
       next.design.delegations=next.design.delegations.filter(e=>e.from!==change.id && e.to!==change.id);
     }
+    if(next.design && ["remove","link"].includes(action))operations.validateWorkflow(next,compile);
     for (const r of next.roles) compile(next, r);
     return next;
   }
@@ -415,7 +437,9 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     const diff = fields.filter(f => digest(p[f] ?? null) !== digest(next[f] ?? null)).map(field => ({ field, before: p[field], after: next[field] }));
     const sources = Object.entries(next.sources ?? {}).map(([id, ref]) => [p.roles.some(r => r.id === id) ? id : "new",ref]);
     if (change.action === "pull") diff.push({field:"library",after:next.sources[change.target ?? next.roles.at(-1).id]});
-    return { version: next.version, diff, hash: digest({ ...next, sources, roles: next.roles.map(r =>
+    const design=change.action==="duplicate" && next.design?
+      {...next.design,jobs:next.design.jobs.map(j=>j.role===next.roles.at(-1).id?{...j,role:"new"}:j)}:next.design;
+    return { version: next.version, diff, hash: digest({ ...next, design, sources, roles: next.roles.map(r =>
       p.roles.some(old => old.id === r.id) ? r : { ...r, id: "new" }) }), next };
   }
   function publish(p, id, expected) {
@@ -456,14 +480,20 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       }
     }
     const rev = history.find(h => h.id === active)?.revision.split(":")[1];
-    return { projects: projects().map(item => {
-      const {id,name,version,mode,roles}=item;
-      const listing=store.lookup(space,"project-listing",id);
-      return {id,name,version,mode,count:roles.length,archived:listing?.archived===true,
-        listingVersion:listing?.version || 0,state:(item.id===p?.id?history:store.history(scope(item)))[0]?.state};
-    }),
+    const all=projects(),draft=all.find(isDraft);
+    const waiting=new Set(store.scheduling.all().filter(row=>row.state==="waiting").map(row=>row.project));
+    return { draft:draft?{id:draft.id,version:draft.version,name:draft.name,goal:draft.goal,
+      modified:draft.version!==draft.draftBase||!!draft.goal||!!planner.status(draft)}:null,
+      projects: all.filter(x=>!isDraft(x)).map(item => {
+        const {id,name,version,mode,roles}=item;
+        const listing=store.lookup(space,"project-listing",id);
+        return {id,name,version,mode,count:roles.length,archived:listing?.archived===true,
+          listingVersion:listing?.version || 0,state:waiting.has(id)?"waiting":
+            (item.id===p?.id?history:store.history(scope(item)))[0]?.state};
+      }),
       planner: p ? visiblePlanner(planner.status(p)) : null,plannerTools:p?planner.toolsFor(p).filter(x=>x.selectable):[],
       blueprints: p ? [...store.list(p.id,"blueprint"), ...store.list(space,"portable").filter(r=>r.project!==p.id)] : [], library: library(), profiles: profiles(), capabilities: capabilities(p),mcp:p?mcp.catalog(p):[], project: visibleProject(p),
+      structureEditable:!!p&&(operations.editableDraft(p)?!history.length:p.mode==="manual"&&!p.production&&!p.design?.locks?.length),
       memberAccess:p?organization.snapshot(p):{},
       effective: p ? Object.fromEntries(p.roles.map(r => [r.id, toolAccess(p, r).tools])) : {},
       scheduling: p ? scheduler.describe(p) : null,
@@ -478,6 +508,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       waiting: pending.get(active)?.target, busy: busy.has(active) };
   }
   function launch(id, job) {
+    if(store.defer(()=>launch(id,job)))return;
     if (busy.has(id)) fail("RUN_BUSY");
     errors.delete(id);
     busy.set(id, Promise.resolve().then(job).catch(err => {
@@ -533,7 +564,35 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       await runtime.drive(id);
     });
   }
-  function start(p, input) {
+  function receipt(p,q){
+    const initial=store.lookup(p.id,"start-request","initial");
+    const id=q.requestId?key(q.requestId):null;
+    const previous=id&&store.lookup(p.id,"start-request",id);
+    const row=previous||(!id&&initial?.version===q.version?initial:null);
+    if(row&&(row.version!==q.version||row.signature!==digest(q)))fail("VERSION_CONFLICT");
+    return row?.result;
+  }
+  function accept(p,q,submit){
+    if(!isDraft(p)&&!q.requestId)return submit();
+    return store.atomic(()=>{
+      const prior=receipt(p,q);
+      if(prior)return prior;
+      const current=project(p.id);
+      if(current.version!==p.version||isDraft(current)!==isDraft(p))fail("VERSION_CONFLICT");
+      const result=submit();
+      const ticket=scheduler.current(p.id);
+      // Capacity waits are accepted requests. Invalid bindings and failed
+      // authorizations are not, even if the scheduler can record a reason.
+      if(isDraft(p)&&ticket?.id===result && ticket.state==="waiting" &&
+          ["PROFILE_CHANGED","AUTH_FAILED","ADAPTER_SCOPE","PERMISSION_SCOPE","CAPABILITY_MISMATCH",
+           "MODEL_UNAVAILABLE","PROFILE_REQUIRED","PROJECT_BUDGET"].includes(ticket.reason))fail(ticket.reason);
+      const row={result,version:p.version,signature:digest(q)};
+      if(isDraft(p))store.save(p.id,"start-request","initial",0,row);
+      if(q.requestId)store.save(p.id,"start-request",key(q.requestId),0,row);
+      return result;
+    });
+  }
+  function start(p, input,request) {
     if (input.confirm !== true) fail("CONFIRM_REQUIRED");
     if (p.root && fs.realpathSync(p.root) !== p.root) fail("PROJECT_ROOT_CHANGED");
     const ticket = scheduler.current(p.id);
@@ -577,7 +636,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     }
     if (input.type==="hybrid") return hybrid.plan(p.mode==="automatic"?{...p,mode:"template"}:p,input,compile,scheduler.resources(p),[policy,providerPolicy]).then(plan=>{
       if (project(p.id).version!==p.version) fail("VERSION_CONFLICT");
-      return scheduler.submit(p,{type:"hybrid",...plan});
+      return accept(p,request,()=>scheduler.submit(p,{type:"hybrid",...plan}));
     });
     const selected = find(p.roles, input.role);
     const direct = input.type === "integrity";
@@ -594,12 +653,12 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     if (!program && !direct && (input.type !== "api" || selected.driver !== "api")) fail("DRIVER_SCOPE");
     const roles = !direct && !program && input.ensemble ? p.roles : [selected];
     if (roles.length > 6 || (roles.length > 1 && roles.some(r => r.driver !== "api"))) fail("DRIVER_SCOPE");
-    if (direct) return dispatch(p, input);
+    if (direct) return accept(p,request,()=>dispatch(p,input));
     const file = program ? input.file : input.handoffFile;
     if (file && (!p.root || !selected.files.includes(file))) fail("FILE_SCOPE");
-    return scheduler.submit(p, { ...(delivery?{delivery}:{}),role: selected.id, type: input.type, goal: safe(input.goal, 600),
+    return accept(p,request,()=>scheduler.submit(p, { ...(delivery?{delivery}:{}),role: selected.id, type: input.type, goal: safe(input.goal, 600),
       criteria:list(input.criteria || [],v=>safe(v,240),4), restricted:input.restricted === true,
-      ensemble: roles.length > 1, ...(file ? {file} : {}) });
+      ensemble: roles.length > 1, ...(file ? {file} : {}) }));
   }
   function dispatch(p, input, decision) {
     if (p.root && fs.realpathSync(p.root) !== p.root) fail("PROJECT_ROOT_CHANGED");
@@ -846,16 +905,46 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     }
     if (op.startsWith("library-") && op!=="library-capture") return shelf.command(op,q);
     if (op === "create") return create(q.name, q.root, q.mode, q.goal);
-    if (op==="draft") {
+    if (op==="draft") return store.atomic(()=>{
+      const previous=workspace();
+      if(previous){
+        if(!q.replace)return visibleProject(previous);
+        if(q.replace!==previous.id||q.expected!==previous.version)fail("VERSION_CONFLICT");
+        organization.assertIdle(previous);
+        if((previous.version!==previous.draftBase||previous.goal||planner.status(previous))&&q.confirm!==true)
+          fail("CONFIRM_REQUIRED");
+      }else if(q.replace)fail("VERSION_CONFLICT");
       const template=q.source && shelf.lookup("template",q.source,q.revision);
       return create(template?.name || q.name,null,template?"template":one(q.mode,["manual","automatic"]),q.goal,
-        {source:template?.id,revision:template?.version,goal:q.goal});
-    }
+        {source:template?.id,revision:template?.version,goal:q.goal},previous);
+    });
     const p = project(q.id);
+    if(op==="start"){
+      if(q.requestId==="initial")fail("INVALID_CONTROL");
+      const prior=receipt(p,q);
+      if(prior)return prior;
+    }
     if (p.version !== q.version) fail("VERSION_CONFLICT");
     if(op==="member-change")return organization.change(p,q);
     if(op==="member-models")return organization.models(p,q.provider);
+    if(op==="delete-project"||op==="discard-draft"){
+      if(isDraft(p)!==(op==="discard-draft"))fail("VERSION_CONFLICT");
+      if(q.confirm!==true)fail("CONFIRM_REQUIRED");
+      organization.assertIdle(p);
+      if(projects().some(other=>other.id!==p.id && scope(other)===scope(p)))fail("PROJECT_ROOT_IN_USE");
+      const removed=store.deleteProject(space,p,integer(q.listingVersion,1e9),(run,planning)=>{
+        if(!planning&&!run.caseId?.startsWith(p.id+":"))fail("PERMISSION_SCOPE");
+        if(!TERMINAL.has(run.state)||busy.has(run.id)||takeover.active(run)||
+          run.graph.tasks.some(t=>durable.unresolved(t)||durable.uncertainTool(t)))fail("PROJECT_BUSY");
+      });
+      for(const id of removed){
+        pending.delete(id);approvals.delete(id);errors.delete(id);lastProbe.delete(id);
+        for(const key of approvals.keys())if(key.startsWith(id+"/"))approvals.delete(key);
+      }
+      return true;
+    }
     if (op==="archive") {
+      if(isDraft(p))fail("DRAFT_ONLY");
       // Listing metadata is independent of immutable run and architecture revisions.
       const archived=flag(q.archived);
       if (archived && (store.history(scope(p)).some(h=>["queued","running","paused"].includes(h.state)) ||
@@ -916,6 +1005,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     }
     if (op === "publish") return publish(p, q.role, q.expected);
     if (op === "start") {
+      if(p.production?.needsRebuild)fail("REBUILD_REQUIRED");
       if(q.type!=="integrity" && p.memberChoices){
         for(const r of p.roles){
           const pref=p.memberChoices[r.id];
@@ -923,7 +1013,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
             (pref.ai==="auto" && !pref.spend && q.grantApi!==true)))fail("API_DISABLED");
         }
       }
-      return start(p, q);
+      return start(p,q,structuredClone(q));
     }
     if (op === "confirm-recharge" && q.confirm === true) return scheduler.acknowledge(p, q.pool, q.at);
     if (op === "schedule") {
@@ -1065,7 +1155,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       sessions: run?.nativeSessions.map(({ agentId,provider,sessionId,state,turnId }) => ({ agentId,provider,sessionId,state,turnId })),
       tasks: run?.tasks.map(({ taskId,state,recipient }) => ({ taskId,state,recipient })), budget: run?.budget, usage: run?.usage };
   }
-  return { command, query, shared: () => projects().filter(p => p.share).map(({id,name}) => ({id,name})),
+  return { command, query, shared: () => projects().filter(p => !isDraft(p)&&p.share).map(({id,name}) => ({id,name})),
     scheduler, async settled(id) { while (busy.has(id) || takeover.jobs.has(id)) await (busy.get(id) || takeover.jobs.get(id)); }, async close() {
       scheduler.close();mcp.close();
       // Electron's will-quit listener cannot await shutdown. Commit the exit

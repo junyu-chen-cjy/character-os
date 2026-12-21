@@ -9,6 +9,36 @@ const evolution=require("./evolution");
 
 // The human editor changes one task and its incident routes. Never spread a
 // renderer-supplied object into a job, a spec or an execution grant.
+function editableDraft(p) {
+  return !!p.production?.canvasDraft && !Object.keys(p.production.reserves||{}).length;
+}
+
+// The template remains pinned. Membership edits affect this project's copy
+// only. A different roster cannot inherit the original delivery guarantee.
+function syncMembers(p) {
+  if(!p.design)return;
+  const ids=new Set(p.roles.map(r=>r.id));
+  const old=p.design.jobs;
+  p.design.jobs=p.roles.map(r=>{
+    const j=old.find(v=>v.role===r.id);
+    if(!j)return {role:r.id,parent:null,after:[]};
+    j.parent=ids.has(j.parent)?j.parent:null;
+    j.after=j.after.filter(k=>ids.has(k));
+    if(j.task){
+      j.task.reviewOf=j.task.reviewOf.filter(k=>ids.has(k));
+      if(j.contract)j.contract.reviewOf=j.task.reviewOf.map(k=>find(p.roles,k).name);
+    }
+    return j;
+  });
+  p.design.delegations=p.design.delegations.filter(e=>ids.has(e.from)&&ids.has(e.to));
+  if(editableDraft(p)){
+    p.production.needsRebuild=true;
+    p.design.locks=[];
+    delete p.design.analysis;
+    delete p.design.allocations;
+    delete p.design.waves;
+  }
+}
 function workflow(next,q) {
   if (next.mode!=="manual" || next.production || next.design?.locks?.length) fail("LOCKED_TEMPLATE");
   const id=find(next.roles,key(q.role)).id;
@@ -37,6 +67,8 @@ function workflow(next,q) {
   delete next.design.allocations;
 }
 function validateWorkflow(p,compile) {
+  if(!p.roles.length&&!p.design.jobs.length)return;
+  if(p.roles.length!==p.design.jobs.length)fail("INVALID_TASK_POLICY");
   const specs=new Map(p.roles.map(r=>[r.id,compile(p,r)]));
   const jobs=p.design.jobs.map(j=>({...j,id:j.role,external:find(p.roles,j.role).driver!=="api"}));
   validateGraph(jobs.map(j=>({id:j.id,dependsOn:j.after})));
@@ -70,4 +102,4 @@ function advise(store,governor,p,q) {
     return sequence;
   });
 }
-module.exports={workflow,validateWorkflow,canAdvise,advise};
+module.exports={editableDraft,syncMembers,workflow,validateWorkflow,canAdvise,advise};

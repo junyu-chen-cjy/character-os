@@ -169,7 +169,7 @@ function makeLibrary({store,space,normalize,compile,scheduler,profiles,catalog,m
         const [r]=scheduler.resources({...p,roles:[{...role,driver:"api",profileId:m.profileId,model:m.model,effort:null}]});
         const status=pools.get(r.pool);
         if (status?.source==="observed" && status.remaining>0) verified.add(m);
-        return !r.issue && !status?.reason && (!(role.card?.required.length || r.tools.length) || r.supportsTools);
+        return !r.issue && !status?.reason && status?.remaining!==0 && (!(role.card?.required.length || r.tools.length) || r.supportsTools);
       }).sort((a,b)=>Number(verified.has(b))-Number(verified.has(a)));
     }
     let profile=choice==="match"?available[0]:available.find(m=>m.profileId===choice);

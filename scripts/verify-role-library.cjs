@@ -13,10 +13,22 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
 const errors=[];
 let turns=0;
 async function verify(){
-  const profile={profileId:"isolated",name:"Fixture",model:"controlled",identity:"test",hasKey:true,provider:"fixture",supportedEfforts:["low"],capabilities:{tools:true}};
-  const catalog=()=>({listProfiles:()=>[profile],defaultSelection:profile,resolveRoleBinding:()=>profile,
-    capabilitiesFor:()=>profile.capabilities,model:async()=>{turns++;throw Error("unexpected dispatch");}});
-  const host=require("../src/architecture-window").createArchitectureWindow({app,BrowserWindow,dialog,ipcMain,catalog,scheduling:{interval:0}});
+  const {safeStorage}=require("electron");
+  const chat=require("../src/chat-service").createChatService({app,safeStorage,getLang:()=>"zh"});
+  const settingsFile=path.join(home,"chat","model.json");
+  const settingsHost={
+    bundle:()=>({snapshot:{},models:require("../src/settings-models-bundle").readSettingsModelsBundle({chatService:chat,safeStorage})}),
+    models(op,args){
+      if(op==="save")return {profile:chat.saveModel(args)};
+      if(op==="preview")return {capabilities:chat.previewModel(args)};
+      throw Error("Unexpected model operation: "+op);
+    }
+  };
+  const catalog=()=>({
+    ...require("../src/mas/configured-model").createConfiguredModelCatalog({settingsFile,credentials(){turns++;throw Error("unexpected dispatch");}}),
+    model:async()=>{turns++;return {content:"Controlled test result"};}
+  });
+  const host=require("../src/architecture-window").createArchitectureWindow({app,BrowserWindow,dialog,ipcMain,catalog,settingsHost,scheduling:{interval:0}});
   const win=host.open(),wc=win.webContents;
   wc.on("console-message",e=>{if(e.level==="error")errors.push(e.message);});
   const js=code=>wc.executeJavaScript(code);
@@ -70,12 +82,51 @@ async function verify(){
     const saved=JSON.parse(fs.readFileSync(receipt));
     await wait('!!el("#projectMenu")');
     assert.equal(await js("activeId()"),saved.active);
+    assert.deepEqual(chat.coreModels(),saved.models);
+    assert.equal((await snap()).profiles.length,2);
     for(const v of saved.records)assert.deepEqual(await record(v.project.id),v);
     await click(library);await click(`.role-card[data-arg*="${saved.owned}"]`);
     assert.equal(await js('el(".role-form [data-bind=name]").value'),"Local analyst");
+    await click('.role-edit [data-action=home]');
+    await click('#projectMenu');await click('[data-action=discardDraft]');
+    await click('#sheet button[type=submit]');
+    await wait('!!el("#homeGoal")');
+    assert.deepEqual(await count(),[1,2,0]);
+    assert.equal((await snap()).draft,null);
+    await click('[data-action=project]');
+    await click('#projectMenu');await click('[data-action=deleteProject]');
+    await click('#sheet button[type=submit]');
+    await wait('!!el("#homeGoal")');
+    assert.deepEqual(await count(),[0,2,0]);
+    console.log("PASS discard and delete without removing the personal library");
     console.log("PASS cold restart: exact IDs, projects, definition versions, role configs and membership");
     return;
   }
+  const input=async(k,v)=>{
+    await click(`[data-sc-in="${k}"]`);
+    await js("document.activeElement.select()");
+    await wc.insertText(v);
+  };
+  await click("[data-action=preferences]");
+  await click('[data-action=openSettings][data-arg=models]');
+  await click('[data-sc=model-new]');
+  await input("baseUrl","https://account.invalid/v1");
+  await input("name","Synthetic account");
+  await input("model","isolated-first");
+  await input("apiKey","synthetic-key");
+  await click("[data-sc=model-save]");
+  await click("[data-sc=model-add]");
+  assert.equal(await js('!!el("[data-sc-in=apiKey]")'),false);
+  await input("model","isolated-second");
+  await input("name","Zephyr");
+  await click("[data-sc=model-save]");
+  await wait('document.querySelectorAll("[data-sc=model-edit]").length===2');
+  const models=chat.coreModels();
+  assert.equal(models.profiles[1].credentialRef,models.profiles[0].id);
+  assert.equal(JSON.parse(fs.readFileSync(settingsFile)).profiles.filter(p=>p.encryptedKey).length,1);
+  await click('button[data-sc=close]');
+  assert.deepEqual((await snap()).profiles.map(m=>m.hasKey),[true,true]);
+  console.log("PASS shared account, two independently selectable models, one encrypted key");
   await click(library);
   const empty=await snap();
   assert.deepEqual(await count(),[0,0,0]);
@@ -93,6 +144,27 @@ async function verify(){
   await click("[data-action=pull][data-arg=builtin-lead]");
   const first=(await snap()).project.roles[0];
   await inspector(first.id);
+  assert.equal(first.layer,"L1");
+  await delay(520);
+  const pos=await js(`(()=>{const b=el('.node[data-id="${first.id}"]').getBoundingClientRect();
+    return {x:Math.round(b.x+b.width*.4),y:Math.round(b.y+b.height*.55),step:Math.round(b.width*230/208)}})()`);
+  for(const [type,dy] of [["mouseMove",0],["mouseDown",0],["mouseMove",pos.step],["mouseUp",pos.step]]){
+    wc.sendInputEvent({type,x:pos.x,y:pos.y+dy,button:"left",clickCount:1});
+    await delay(75);
+  }
+  await wait('snap(activeId()).then(s=>s.project.roles[0].layer==="L2")');
+  console.log("PASS canvas drag changed persisted placement");
+  assert.deepEqual(await count(),[0,0,1]);
+  await click("[data-action=newSpace]");
+  assert.equal((await snap()).project.id,a);
+  await click("[data-action=launch]");
+  await click("#sheet button[type=submit]");
+  await wait('snap(activeId()).then(s=>s.history[0]?.state==="completed")');
+  assert.deepEqual(await count(),[1,0,1]);
+  assert.equal((await snap()).project.roles[0].id,first.id);
+  assert.equal((await snap()).project.lifecycle,"active");
+  await click('[data-action=tab][data-arg=planned]');
+  console.log("PASS accepted controlled run promoted the existing draft exactly once");
   await click("[data-action=fly]");
   await click("[data-action=add]");
   const original=await record(a);
@@ -116,7 +188,7 @@ async function verify(){
   await type("name","Local analyst");
   await type("duty","Investigate");
   await type("prompt","Present evidence");
-  await click('[data-action=libLayer][data-arg=L3]');
+  assert.equal(await js('!!el("[data-action=libLayer],.role-form [data-bind=layer],.role-form [data-bind=tools]")'),false);
   await click('[data-action=libAI][data-arg=api]');
   assert.equal(await js('el("[data-action=libPermission][data-arg=spend]").dataset.state'),"off");
   await click('[data-action=libPermission][data-arg=spend]');
@@ -125,6 +197,11 @@ async function verify(){
   assert.deepEqual(await record(a),original);
   await click('[data-action=libPermission][data-arg=spend]');
   await click('[data-action=libAdvanced]');
+  assert.equal(await js('el(".role-form [data-bind=model]").options.length'),3);
+  await js('el(".role-form [data-bind=model]").focus()');
+  for(const type of ["keyDown","char","keyUp"])wc.sendInputEvent({type,keyCode:"z"});
+  await delay(180);
+  assert.equal(await js('el(".role-form [data-bind=model]").selectedIndex'),2);
   await click('[data-action=libSub]');
   assert.deepEqual((await snap()).presets,empty.presets);
   assert.deepEqual(await record(a),original);
@@ -133,7 +210,7 @@ async function verify(){
   const owned=(await snap()).library[0];
   assert.equal(owned.name,"Local analyst");
   assert.equal(owned.card.method,"Present evidence");
-  assert.equal(owned.layer,"L3");
+  assert.equal(owned.profileId,models.profiles[1].id);
   assert.equal(owned.roleDefaults.ai,"api");
   assert.equal(owned.roleDefaults.spend,false);
   assert.ok(owned.card.managed>0);
@@ -167,6 +244,8 @@ async function verify(){
   await inspector(other.id);
   assert.notEqual(other.id,added.id);
   assert.equal(other.responsibility,"Investigate");
+  assert.notEqual(other.layer,added.layer);
+  assert.equal(other.profileId,models.profiles[1].id);
   assert.deepEqual((await snap(a)).project,alpha);
   await click(library);await click(personal);
   await type("duty","Later version");
@@ -178,12 +257,12 @@ async function verify(){
   await click(".catalog [data-action=home]");
   await click(library);await click(research);
   await click(title);
-  assert.deepEqual(await count(),[2,1,2]);
+  assert.deepEqual(await count(),[1,1,2]);
   const researcher=(await snap()).project.roles.at(-1);
   await inspector(researcher.id);
   assert.equal(researcher.name,empty.presets.find(r=>r.id==="builtin-research").name);
   await click("#insp [data-action=saveMember]");
-  assert.deepEqual(await count(),[2,2,2]);
+  assert.deepEqual(await count(),[1,2,2]);
   const captured=(await snap()).library.find(v=>v.id!==owned.id);
   assert.notEqual(captured.id,researcher.id);
   assert.equal(captured.name,researcher.name);
@@ -192,17 +271,47 @@ async function verify(){
   console.log("PASS preset join and independent member capture");
   await click('[data-action=page][data-arg="nav.lab"]');
   await click('.tpl[data-arg*="preset-factory"]');
+  await click('#sheet [data-action=close]');
+  assert.equal((await snap()).project.roles.length,2);
+  await click('.tpl[data-arg*="preset-factory"]');
+  await click('#sheet button[type=submit]');
   await wait('!el(".tpl")&&document.activeElement===el("#goalIn2")');
-  assert.deepEqual(await count(),[3,2,6]);
-  const locked=(await snap()).project;
-  await click(library);await click(research);
-  await wait('!!el(".join-reason")');
-  assert.equal(await js(`el("${title}").disabled`),true);
-  await click(close);
-  assert.deepEqual((await snap()).project,locked);
-  assert.deepEqual(await count(),[3,2,6]);
+  assert.deepEqual(await count(),[1,2,6]);
+  assert.equal((await snap()).project.id,beta);
+  const factory=(await snap()).project;
+  await click(library);await click(research);await click(title);
+  const joined=(await snap()).project.roles.at(-1);
+  await inspector(joined.id);
+  await click('[data-action=memberPanel][data-arg=adv]');
+  assert.equal(await js('!!el("#insp [data-member=tools],#insp [data-member=inherit]")||/file_digest|text_digest|MCP|工具组|工具清单/.test(el("#insp").innerText)'),false);
+  await js('(()=>{const s=el("#insp [data-member=reportsTo]");s.selectedIndex=1;s.dispatchEvent(new Event("change",{bubbles:true}));})()');
+  await delay(200);
+  await click('[data-action=duplicateMember]');
+  assert.deepEqual(await count(),[1,2,8]);
+  await inspector((await snap()).project.roles.at(-1).id);
+  await click('#insp [data-action=remove]');
+  await click('#sheet button[type=submit]');
+  assert.deepEqual(await count(),[1,2,7]);
+  const edited=(await snap()).project;
+  assert.equal(edited.production.needsRebuild,true);
+  assert.equal(edited.design.jobs.length,7);
+  assert.ok(edited.design.delegations.some(e=>e.from===factory.roles[0].id&&e.to===joined.id));
+  await click("#mission [data-action=blueprint]");
+  await click("#sheet button[type=submit]");
+  assert.equal((await snap()).templates.filter(t=>!t.builtin).length,1);
+  await click('[data-action=page][data-arg="nav.lab"]');
+  await click('.tpl[data-arg*="preset-factory"]');
+  await click('#sheet [data-action=close]');
+  await click('.teams [data-action=home]');
+  if(!await js('!!el("#projects")&&el("#projects").offsetWidth>0'))await click("#sideBtn");
+  await click(`#projects [data-action=project][data-arg="${a}"]`);
+  assert.deepEqual((await snap()).project,alpha);
+  await click('[data-action=newSpace]');
+  assert.deepEqual((await snap()).project,edited);
   assert.deepEqual((await snap()).presets,empty.presets);
-  fs.writeFileSync(receipt,JSON.stringify({owned:owned.id,active:locked.id,records:await Promise.all([a,beta,locked.id].map(record))}));
-  console.log("PASS personal revision isolation, template creation, goal focus, fixed team protection, zero model turns");
+  const active=await js("activeId()");
+  console.log("PASS replacement, cancellation, editable template, graph and workspace restoration");
+  fs.writeFileSync(receipt,JSON.stringify({owned:owned.id,models,active,records:await Promise.all([a,beta].map(record))}));
+  console.log("PASS personal revision isolation, template creation, goal focus, template isolation, only one controlled turn");
 }
-app.whenReady().then(verify).then(()=>{assert.deepEqual(errors,[]);assert.equal(turns,0);app.quit();}).catch(err=>{console.error(err);app.exit(1);});
+app.whenReady().then(verify).then(()=>{assert.deepEqual(errors,[]);assert.equal(turns,process.argv.includes("restore")?0:1);app.quit();}).catch(err=>{console.error(err);app.exit(1);});

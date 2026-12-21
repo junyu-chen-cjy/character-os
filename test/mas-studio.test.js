@@ -321,3 +321,119 @@ test("Studio title and archive use independent revisions and preserve completed 
   assert.equal(restored.projects[0].name,"Team");
   assert.deepEqual(restored.run.results,run.results);
 });
+
+test("delete-project keeps files and published resources, removes terminal history and rejects stale requests",async t=>{
+  const root=temp(t),marker=path.join(root,"owned.txt");
+  fs.writeFileSync(marker,"preserve");
+  const {service,call,apply,start,finish,id}=await setup(t,{},root);
+  const p=await apply({action:"role",value:integrity});
+  const published=await call("blueprint",{portable:true,name:"Keep"});
+  const run=await start();
+  await finish(run);
+  await assert.rejects(call("delete-project",{listingVersion:0}),/CONFIRM_REQUIRED/);
+  await call("archive",{archived:true,listingVersion:0});
+  await assert.rejects(call("delete-project",{confirm:true,listingVersion:0}),/VERSION_CONFLICT/);
+  await call("delete-project",{confirm:true,listingVersion:1});
+  await assert.rejects(call("snapshot"),/UNKNOWN_PROJECT/);
+  const next=await service.command("create",{name:"New",root});
+  const snap=await service.command("snapshot",{id:next.id});
+  assert.deepEqual(snap.history,[]);
+  assert.ok(!snap.projects.some(x=>x.id===id));
+  const proposal=await service.command("preview",{id:next.id,version:next.version,change:{action:"blueprint",source:published.id}});
+  assert.ok(proposal.diff.some(row=>row.field==="roles"&&row.after.length===p.roles.length));
+  assert.equal(fs.readFileSync(marker,"utf8"),"preserve");
+});
+
+test("a running controlled task prevents project deletion and structural edits",async t=>{
+  let release;
+  const response=new Promise(resolve=>{release=resolve;});
+  const {call,apply,start,finish}=await setup(t,{catalog:mockCatalog(()=>response)});
+  const p=await apply({action:"role",value:{...integrity,profileId:"controlled",model:"model",effort:"low"}});
+  const run=await start({type:"api",goal:"Review"});
+  try{
+    await assert.rejects(call("delete-project",{listingVersion:0,confirm:true}),/PROJECT_BUSY/);
+    await assert.rejects(call("preview",{change:{action:"remove",id:p.roles[0].id}}),/PROJECT_BUSY/);
+    assert.equal((await call("snapshot")).project.roles.length,1);
+  }finally{release({content:"done"});}
+  assert.equal((await finish(run)).state,"completed");
+});
+
+test("workspace promotion rolls back with admission, retries return one receipt across restart",async t=>{
+  const filename=path.join(temp(t),"studio.sqlite");
+  let turns=0;
+  const open=()=>createStudioControl({filename,scheduling:{interval:0},catalog:mockCatalog(async()=>{
+    turns++;return {content:"controlled"};
+  })});
+  let studio=open();
+  const db=new (require("node:sqlite").DatabaseSync)(filename);
+  t.after(()=>{db.close();studio.close();});
+  const call=(op,args)=>studio.command(op,args);
+  const legacy=await call("create",{name:"Old empty project"});
+  let p=await call("draft",{mode:"manual",name:"New"});
+  p=await call("member-change",{id:p.id,version:p.version,field:"add",name:"Agent"});
+  const q={id:p.id,version:p.version,type:"api",goal:"Test",role:p.roles[0].id,requestId:randomUUID(),grantApi:true,confirm:true};
+  const state=()=>call("snapshot",{id:p.id});
+  await assert.rejects(call("start",{...q,confirm:false}),/CONFIRM_REQUIRED/);
+  assert.deepEqual((await state()).projects.map(x=>x.id),[legacy.id]);
+  db.exec("CREATE TRIGGER simulate_disk_error BEFORE INSERT ON mas_architecture_versions WHEN NEW.kind='start-request' BEGIN SELECT RAISE(ABORT,'test interruption'); END");
+  await assert.rejects(call("start",q),/test interruption/);
+  assert.equal((await state()).draft.id,p.id);
+  for(const table of ["mas_admission","mas_runs","mas_events"])assert.equal(db.prepare("SELECT count(*) AS n FROM "+table).get().n,0);
+  assert.equal(turns,0);
+  db.exec("DROP TRIGGER simulate_disk_error");
+  const [one,two]=await Promise.all([call("start",q),call("start",q)]);
+  assert.equal(one,two);
+  await studio.settled(one);
+  await studio.close();
+  studio=open();
+  assert.equal(await call("start",q),one);
+  assert.equal(turns,1);
+  const s=await state();
+  assert.equal(s.history.length,1);
+  assert.equal(s.project.lifecycle,"active");
+  assert.equal(s.project.version,p.version);
+  assert.deepEqual(s.project.roles,p.roles);
+  assert.equal(s.draft,null);
+  assert.equal(s.projects.length,2);
+  await assert.rejects(call("start",{...q,goal:"Different request"}),/VERSION_CONFLICT/);
+});
+
+test("persisted quota wait promotes only once without running or using a paid fallback",async t=>{
+  const filename=path.join(temp(t),"waiting.sqlite");
+  const catalog=mockCatalog(()=>assert.fail("no model may run"));
+  const {apiPool}=require("../src/mas/resource-scheduler");
+  const scheduling={interval:0,observations:()=>[{pool:apiPool(catalog().listProfiles()[0]),remaining:0,minutes:300,at:Date.now(),resetAt:Date.now()+60000}]};
+  let studio=createStudioControl({filename,catalog,scheduling});
+  t.after(()=>studio.close());
+  const call=(op,args)=>studio.command(op,args);
+  let p=await call("draft",{mode:"manual",name:"Wait"});
+  p=await call("member-change",{id:p.id,version:p.version,field:"add",name:"Agent"});
+  const q={id:p.id,version:p.version,type:"api",role:p.roles[0].id,goal:"test",confirm:true,grantApi:true,requestId:randomUUID()};
+  const ticket=await call("start",q);
+  await studio.close();
+  studio=createStudioControl({filename,catalog,scheduling});
+  const s=await call("snapshot",{id:p.id});
+  assert.equal(s.projects[0].id,p.id);
+  assert.equal(s.draft,null);
+  assert.equal(s.history.length,0);
+  assert.equal(s.scheduling.jobs[0].state,"waiting");
+  assert.equal(s.scheduling.jobs[0].reason,"POOL_EMPTY");
+  assert.equal(await call("start",q),ticket);
+  await assert.rejects(call("delete-project",{id:p.id,version:p.version,confirm:true,listingVersion:0}),/PROJECT_BUSY/);
+});
+
+test("a controlled execution failure keeps the accepted project and its history",async t=>{
+  const studio=createStudioControl({filename:":memory:",scheduling:{interval:0},
+    catalog:mockCatalog(async()=>{throw Error("controlled failure");})});
+  t.after(()=>studio.close());
+  let p=await studio.command("draft",{mode:"manual",name:"Failure"});
+  p=await studio.command("member-change",{id:p.id,version:p.version,field:"add",name:"A"});
+  const id=await studio.command("start",{id:p.id,version:p.version,role:p.roles[0].id,goal:"test",
+    confirm:true,grantApi:true,type:"api",requestId:randomUUID()});
+  await studio.settled(id);
+  const s=await studio.command("snapshot",{id:p.id});
+  assert.equal(s.draft,null);
+  assert.equal(s.projects[0].id,p.id);
+  assert.equal(s.history[0].id,id);
+  assert.equal(s.history[0].state,"failed");
+});

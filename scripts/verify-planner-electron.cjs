@@ -128,6 +128,8 @@ async function main() {
     await js(`click('[data-action=page][data-arg="nav.lab"]')`);
     await until('document.querySelectorAll(".tpl").length===6');
     await js(`click('[data-action=libTemplate][data-arg*="preset-factory"]')`);
+    await until('!!el("dialog[open] [type=submit]")');
+    await js("submit()");
     await until('document.querySelectorAll(".node").length===6 && !el("dialog").open');
     assert.equal(calls,0);
     await js('click("#projectMenu");click("[data-action=blueprint]")');
@@ -137,6 +139,8 @@ async function main() {
     await js(`click('[data-action=page][data-arg="nav.lab"]')`);
     await until('document.querySelectorAll(".tpl").length===7');
     await js('click(".tpl")');
+    await until('!!el("dialog[open] [type=submit]")');
+    await js("submit()");
     await until('!el(".tpl")&&document.activeElement===el("#goalIn2")');
     assert.equal(calls,0);
     await js('el("#goalIn2").value="Test delivery";el("#goalIn2").dispatchEvent(new Event("input",{bubbles:true}));el("#goalIn2").dispatchEvent(new Event("change",{bubbles:true}));click("[data-action=launch]")');
@@ -205,7 +209,7 @@ async function main() {
     assert.equal(calls,2);
     console.log({result,rejected:true});return;
   }
-  await js('el("dialog").close();click("[data-action=newSpace]")');
+  await js('el("dialog").close();click("#projectMenu");click("[data-action=discardDraft]");submit()');
   await until('!!el("[data-action=new]")');
   await js('el("#homeGoal").value="Identify a minimal fix and regression check for this bug: twice(x) returns x + 1 instead of x * 2. Deliver a short written recommendation only. No file changes.";click("[data-action=new][data-arg=automatic]")');
   await until('!!el("dialog [name=primary]")');
@@ -228,11 +232,17 @@ async function main() {
     complexity:v.project.design.analysis.complexity,tasks:v.project.design.jobs.length,warnings:v.planner.warnings,
     name:v.project.roles[0].name,model:v.project.roles[0].model,tokens:v.planner.receipts[0].tokens,history:v.history.length}))`);
   assert.equal(summary.state,"accepted");
+  assert.ok(await js('architecture.command("snapshot",{}).then(s=>s.value.projects.length===0&&s.value.draft?.id===localStorage.getItem("as-project"))'));
   assert.equal(summary.tasks,summary.roles.length);
   assert.ok(summary.tasks<=2);
   assert.equal(summary.name,"Reviewer A");
   assert.equal(summary.calls,1);
   assert.equal(summary.history,0);
+  if(!subscription){
+    await js('click("#projectMenu");click("[data-action=discardDraft]");submit()');
+    await until('!!el("#homeGoal")');
+    assert.ok(await js('architecture.command("snapshot",{}).then(s=>s.value.projects.length===0&&!s.value.draft)'));
+  }
   console.log({subscription,summary});
 }
 app.whenReady().then(main).then(()=>app.quit(),err=>{console.error(err);app.exit(1);});

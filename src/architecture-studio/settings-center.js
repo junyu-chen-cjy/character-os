@@ -37,9 +37,9 @@ window.createSettingsCenter = function ({ call, current, notify, refresh, ic, es
   });
 
   const MODEL_PRESETS = [
-    ["deepseek", "DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat"],
-    ["openai", "OpenAI", "https://api.openai.com/v1", "gpt-5.4"],
-    ["openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "anthropic/claude-sonnet-4.5"],
+    ["deepseek", "DeepSeek", "https://api.deepseek.com/v1", ""],
+    ["openai", "OpenAI", "https://api.openai.com/v1", ""],
+    ["openrouter", "OpenRouter", "https://openrouter.ai/api/v1", ""],
     ["custom", L("自定义 OpenAI 兼容", "Custom OpenAI-compatible"), "", ""],
   ];
 
@@ -151,8 +151,13 @@ window.createSettingsCenter = function ({ call, current, notify, refresh, ic, es
         <button type="button" class="btn sm" data-sc="goto" data-v="agents">${L("管理连接", "Manage")}</button>
       </div>`;
     }).join("");
-    const apiRows = models.list.length
-      ? models.list.map(m => {
+    const accounts=models.list.filter(m=>!m.credentialRef);
+    const apiRows = accounts.length
+      ? accounts.map(owner=>{
+        const children=models.list.filter(m=>m.credentialRef===owner.id);
+        return `<div class="sc-group-h"><span>${esc(owner.name)} · ${esc(owner.baseUrl)}</span>
+          <button class="btn sm" data-sc="model-add" data-id="${esc(owner.id)}">${ic("plus",14)}${L("添加模型","Add model")}</button></div>`+
+          [owner,...children].map(m => {
         const isDef = m.id === models.defaultId;
         const efforts = Array.isArray(m.supportedEfforts) && m.supportedEfforts.length ? m.supportedEfforts.join(" / ") : L("标准", "Standard");
         let hostText = m.baseUrl || "";
@@ -173,6 +178,7 @@ window.createSettingsCenter = function ({ call, current, notify, refresh, ic, es
             <button type="button" class="icon-btn" data-sc="model-delete" data-id="${esc(m.id)}" title="${L("删除", "Delete")}">${ic("trash", 15)}</button>
           </div>
         </div>`;
+        }).join("");
       }).join("")
       : `<div class="sc-row"><div class="grow"><b>${L("尚未配置 API 模型", "No API models configured")}</b><small>${L("添加兼容 OpenAI 接口的 API 供角色按需使用，密钥由系统钥匙串安全加密存储。", "Add an OpenAI-compatible API profile. Keys are encrypted via system keychain.")}</small></div></div>`;
 
@@ -184,7 +190,7 @@ window.createSettingsCenter = function ({ call, current, notify, refresh, ic, es
       </div>
       <div>
         <div class="sc-group-h"><span>${L("已配置的 API 模型", "Configured API models")} (${models.list.length})</span>
-          <button type="button" class="btn pri sm" data-sc="model-new">${ic("plus", 14)}${L("添加 API 模型", "Add API model")}</button></div>
+          <button type="button" class="btn pri sm" data-sc="model-new">${ic("plus", 14)}${L("添加服务商账户", "Add provider account")}</button></div>
         <div class="sc-group">${apiRows}</div>
       </div>`;
   }
@@ -197,21 +203,21 @@ window.createSettingsCenter = function ({ call, current, notify, refresh, ic, es
       <div>
         <button type="button" class="back-link" data-sc="model-back">${ic("chevr", 13)}${L("返回模型与 API", "Back to Models & API")}</button>
         <div class="sc-card">
-          <div class="fld"><label>${L("服务商快捷预设", "Provider presets")}</label><div class="pills">${presetPills}</div></div>
+          ${ed.credentialRef||ed.shared?"":`<div class="fld"><label>${L("服务商快捷预设", "Provider presets")}</label><div class="pills">${presetPills}</div></div>`}
           <div class="sc-form-grid">
             <div class="fld"><label>${L("配置名称", "Profile name")}</label><input class="inp" data-sc-in="name" value="${esc(ed.name)}" placeholder="DeepSeek"></div>
-            <div class="fld"><label>${L("接口地址 (Base URL)", "Base URL")}</label><input class="inp" data-sc-in="baseUrl" value="${esc(ed.baseUrl)}" placeholder="https://api.deepseek.com/v1"></div>
+            <div class="fld"><label>${L("接口地址 (Base URL)", "Base URL")}</label><input class="inp" data-sc-in="baseUrl" ${ed.credentialRef||ed.shared?"readonly":""} value="${esc(ed.baseUrl)}" placeholder="https://api.deepseek.com/v1"></div>
           </div>
           <div class="fld">
             <label>${L("模型 ID", "Model ID")}<button type="button" class="lnk" data-sc="model-discover" ${ed.busy ? "disabled" : ""}>${ed.busy === "discover" ? L("正在拉取…", "Loading…") : L("从接口拉取模型列表", "Discover models")}</button></label>
-            <input class="inp" data-sc-in="model" value="${esc(ed.model)}" placeholder="deepseek-chat">
+            <input class="inp" data-sc-in="model" value="${esc(ed.model)}" placeholder="Model ID">
             ${ed.discovered?.length ? `<div class="pills" style="margin-top:8px">${ed.discovered.slice(0, 14).map(m => `<button type="button" class="pill ${ed.model === m ? "on" : ""}" data-sc="model-pick-id" data-v="${esc(m)}">${esc(m)}</button>`).join("")}</div>` : ""}
           </div>
-          <div class="fld">
+          ${ed.credentialRef?`<p class="note">${L("使用已有账户的 API Key","Uses the existing account key")}</p>`:`<div class="fld">
             <label>API Key${ed.hasKey ? `<span class="tagx">${L("已加密存储 · 留空保持不变", "Encrypted · leave blank to keep")}</span>` : ""}</label>
             <input class="inp" type="password" data-sc-in="apiKey" value="${esc(ed.apiKey)}" placeholder="${ed.hasKey ? "••••••••••••••••" : "sk-…"}" autocomplete="off">
             ${!keyStorageOk ? `<p class="note warning">${L("系统安全存储当前不可用，无法加密新密钥。", "OS secure storage is currently unavailable.")}</p>` : ""}
-          </div>
+          </div>`}
           <div class="sc-form-grid">
             <div class="fld"><label>${L("默认推理档位", "Default reasoning effort")}</label>
               <select class="inp" data-sc-in="effort">
@@ -594,8 +600,14 @@ window.createSettingsCenter = function ({ call, current, notify, refresh, ic, es
     if (act === "open-ext") { await call("settings-command", { action: "openChromeExtensionFolder" }); return; }
 
     // Models & API
+    if (act === "model-add") {
+      const owner=bundle.models.list.find(m=>m.id===target.dataset.id&&!m.credentialRef);
+      if(!owner)return;
+      modelEditor={id:"",credentialRef:owner.id,name:owner.name,baseUrl:owner.baseUrl,model:"",apiKey:"",effort:"",systemPrompt:"",imageInput:false,discovered:[]};
+      return render();
+    }
     if (act === "model-new") {
-      modelEditor = { id: "", preset: "deepseek", name: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat", apiKey: "", clearKey: false, effort: "", systemPrompt: "", imageInput: false, hasKey: false, supportedEfforts: [], discovered: [], testMsg: "", testErr: "" };
+      modelEditor = { id: "", preset: "deepseek", name: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", model: "", apiKey: "", clearKey: false, effort: "", systemPrompt: "", imageInput: false, hasKey: false, supportedEfforts: [], discovered: [], testMsg: "", testErr: "" };
       try {
         const pr = await call("settings-models", { op: "preview", payload: { baseUrl: modelEditor.baseUrl, model: modelEditor.model } });
         modelEditor.supportedEfforts = pr?.capabilities?.levels || [];
@@ -605,14 +617,16 @@ window.createSettingsCenter = function ({ call, current, notify, refresh, ic, es
     if (act === "model-edit") {
       const m = (bundle?.models?.list || []).find(x => x.id === target.dataset.id);
       if (!m) return;
-      modelEditor = { id: m.id, preset: "custom", name: m.name || "", baseUrl: m.baseUrl || "", model: m.model || "", apiKey: "", clearKey: false, effort: m.profileEffort || m.effort || "", systemPrompt: m.systemPrompt || "", imageInput: m.imageInput === true, hasKey: Boolean(m.hasKey), supportedEfforts: m.supportedEfforts || [], discovered: [], testMsg: "", testErr: "" };
+      modelEditor = { id: m.id, credentialRef:m.credentialRef,shared:bundle.models.list.some(v=>v.credentialRef===m.id), preset: "custom", name: m.name || "", baseUrl: m.baseUrl || "", model: m.model || "", apiKey: "", clearKey: false, effort: m.profileEffort || m.effort || "", systemPrompt: m.systemPrompt || "", imageInput: m.imageInput === true, hasKey: Boolean(m.hasKey), supportedEfforts: m.supportedEfforts || [], discovered: [], testMsg: "", testErr: "" };
       return render();
     }
     if (act === "model-back") { modelEditor = null; return render(); }
     if (act === "model-preset") {
       modelEditor.preset = target.dataset.v;
       if (target.dataset.url) modelEditor.baseUrl = target.dataset.url;
-      if (target.dataset.model) { modelEditor.model = target.dataset.model; if (!modelEditor.id) modelEditor.name = target.textContent.trim(); }
+      modelEditor.model = ""; modelEditor.effort="";modelEditor.apiKey="";modelEditor.discovered=[];
+      if(!target.dataset.url)modelEditor.baseUrl="";
+      if(!modelEditor.id)modelEditor.name=target.dataset.url?target.textContent.trim():"";
       modelEditor.testMsg = ""; modelEditor.testErr = "";
       try {
         const pr = await call("settings-models", { op: "preview", payload: { id: modelEditor.id, baseUrl: modelEditor.baseUrl, model: modelEditor.model } });
@@ -621,7 +635,7 @@ window.createSettingsCenter = function ({ call, current, notify, refresh, ic, es
       return render();
     }
     if (act === "model-pick-id") {
-      modelEditor.model = target.dataset.v;
+      modelEditor.model = target.dataset.v;modelEditor.effort="";
       try {
         const pr = await call("settings-models", { op: "preview", payload: { id: modelEditor.id, baseUrl: modelEditor.baseUrl, model: modelEditor.model } });
         modelEditor.supportedEfforts = pr?.capabilities?.levels || [];
@@ -632,7 +646,7 @@ window.createSettingsCenter = function ({ call, current, notify, refresh, ic, es
     if (act === "model-discover") {
       modelEditor.busy = "discover"; modelEditor.testErr = ""; render();
       try {
-        const res = await call("settings-models", { op: "discover", payload: { id: modelEditor.id || undefined, baseUrl: modelEditor.baseUrl, apiKey: modelEditor.apiKey, clearKey: false } });
+        const res = await call("settings-models", { op: "discover", payload: { id: modelEditor.id || modelEditor.credentialRef || undefined, baseUrl: modelEditor.baseUrl, apiKey: modelEditor.apiKey, clearKey: false } });
         modelEditor.discovered = res?.models || [];
         if (!modelEditor.discovered.length) modelEditor.testErr = L("未发现可用模型，请手动输入模型 ID。", "No models returned; enter a Model ID manually.");
       } catch (e) { modelEditor.testErr = e.message; }
@@ -641,16 +655,18 @@ window.createSettingsCenter = function ({ call, current, notify, refresh, ic, es
     if (act === "model-test") {
       modelEditor.busy = "test"; modelEditor.testMsg = ""; modelEditor.testErr = ""; render();
       try {
-        const res = await call("settings-models", { op: "test", payload: { id: modelEditor.id || undefined, baseUrl: modelEditor.baseUrl, apiKey: modelEditor.apiKey, model: modelEditor.model, effort: modelEditor.effort, clearKey: false } });
+        const res = await call("settings-models", { op: "test", payload: { id: modelEditor.id || modelEditor.credentialRef || undefined, baseUrl: modelEditor.baseUrl, apiKey: modelEditor.apiKey, model: modelEditor.model, effort: modelEditor.effort, clearKey: false } });
         modelEditor.testMsg = L("连接测试通过 · 返回模型：", "Connection verified · ") + (res?.model || modelEditor.model);
       } catch (e) { modelEditor.testErr = e.message; }
       modelEditor.busy = ""; return render();
     }
     if (act === "model-save") {
+      const confirmShared=!!(modelEditor.shared&&modelEditor.apiKey);
+      if(confirmShared&&!window.confirm(L("替换该账户下所有模型的密钥？","Replace the key for all models on this account?")))return;
       modelEditor.busy = "save"; modelEditor.testErr = ""; render();
       try {
         await call("settings-models", { op: "save", payload: {
-          id: modelEditor.id || undefined, name: modelEditor.name, baseUrl: modelEditor.baseUrl,
+          id: modelEditor.id || undefined, credentialRef:modelEditor.credentialRef,confirmShared, name: modelEditor.name, baseUrl: modelEditor.baseUrl,
           model: modelEditor.model, apiKey: modelEditor.apiKey, clearKey: false,
           effort: modelEditor.effort, systemPrompt: modelEditor.systemPrompt || "", imageInput: modelEditor.imageInput === true,
         } });
@@ -666,7 +682,7 @@ window.createSettingsCenter = function ({ call, current, notify, refresh, ic, es
       await load(false); await refresh(); notify(L("已设为默认模型", "Default model updated")); return render();
     }
     if (act === "model-delete") {
-      if (!window.confirm(L("确认删除该 API 模型配置？已保存的密钥也会移除。", "Delete this model profile and its stored key?"))) return;
+      if (!window.confirm(L("删除这个模型？同账户的其他模型将保留。", "Delete this model? Other models on this account will be kept."))) return;
       await call("settings-models", { op: "delete", payload: { id: target.dataset.id, confirmed: true } });
       await load(false); await refresh(); notify(L("已删除模型配置", "Model profile deleted")); return render();
     }
@@ -740,12 +756,35 @@ window.createSettingsCenter = function ({ call, current, notify, refresh, ic, es
     e.preventDefault();
     try { await onAction(btn.dataset.sc, btn); } catch (err) { notify(err.message); }
   });
+  let previewTimer;
   document.addEventListener("input", e => {
     if (!open || !modelEditor) return;
     const k = e.target.dataset.scIn;
     if (!k) return;
     modelEditor[k] = e.target.value;
-    if (k === "baseUrl" || k === "model") { modelEditor.testMsg = ""; modelEditor.testErr = ""; }
+    if(k==="baseUrl"||k==="model"){
+      const ed=modelEditor;
+      ed.testMsg="";ed.testErr="";ed.effort="";ed.supportedEfforts=[];
+      if(k==="baseUrl")ed.discovered=[];
+      const {id,baseUrl,model}=ed;
+      const select=()=>host()?.querySelector('[data-sc-in="effort"]');
+      const update=()=>{
+        const el=select();
+        if(el)el.innerHTML=`<option value="">${L("跟随模型默认","Model default")}</option>`+
+          ed.supportedEfforts.map(v=>`<option value="${esc(v)}">${esc(v)}</option>`).join("");
+      };
+      update();
+      clearTimeout(previewTimer);
+      // Local registry preview only. Manual typing must never send a probe.
+      if(baseUrl&&model)previewTimer=setTimeout(async()=>{
+        try{
+          const result=await call("settings-models",{op:"preview",payload:{id,baseUrl,model}});
+          if(modelEditor!==ed||ed.model!==model||ed.baseUrl!==baseUrl)return;
+          ed.supportedEfforts=result?.capabilities?.levels||[];
+          update();
+        }catch{/* A partially entered endpoint has no known capabilities. */}
+      },300);
+    }
   });
   document.addEventListener("change", async e => {
     if (!open) return;

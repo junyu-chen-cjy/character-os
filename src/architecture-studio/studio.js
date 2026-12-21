@@ -24,7 +24,7 @@
   const help = key => `<button type="button" class="icon-btn" data-action="help" data-arg="${esc(key)}" title="${esc(t(key))}" style="width:24px;height:24px">${ic("help", 14)}</button>`;
   const state = {
     view: "nav.canvas", tab: "planned", layout: "layers", inspector: false,
-    homeGoal:"", side: innerWidth >= 1240, tools: innerWidth >= 740, search: "", archived: false,
+    homeGoal:localStorage.getItem("org-new-goal")||"", side: innerWidth >= 1240, tools: innerWidth >= 740, search: "", archived: false,
     pane: "overview", flyout: false, rel: { comm: true, own: true, delegate: true },
     camera: null, mini: false, replayIndex: null, selected: null, runId: null,
     dock: "dock.comms", open: false, positions: new Map(), linking: null,
@@ -93,12 +93,17 @@
       MODEL_UNAVAILABLE:L("该模型当前不可用，请检查 AI 连接。","Model unavailable. Check AI connections."),
       PROFILE_REQUIRED:L("请先在设置中连接可用的 API 模型。","Connect an API model in Settings first."),
       API_DISABLED:L("成员或项目未允许使用 API 额度。","API spending is disabled by the member or project."),
+      CHILD_SCOPE:L("该层级不符合子代理的汇报或权限要求。","This layer conflicts with ownership or permissions."),
+      DEPENDENCY_CYCLE:L("汇报或任务依赖不能形成循环。","Reporting or task dependencies cannot form a cycle."),
+      API_AUTH_REQUIRED:L("没有合适的订阅资源，需要明确授权本次 API 调用。","No eligible subscription. API use requires approval."),
+      CLEAR_STANDBYS:L("已有固定备用绑定，无法自动改派。","An existing standby binding prevents reassignment."),
+      REBUILD_REQUIRED:L("成员已变更，请检查分工并另存团队模板。","Check assignments and save a new template."),
+      PROJECT_BUDGET:L("可用预算不足，无法安排全部任务。","Insufficient budget for these tasks."),
       PROJECT_BUSY:L("运行中暂时无法编辑。","Editing is locked during a run."),
       INVALID_ROLE:L("请使用不同的成员名称。","Choose a unique name."),
       PROJECT_ROOT_IN_USE:L("此文件夹已关联其他项目。","This folder belongs to another project."),
       FILE_SCOPE:L("请通过读取文件授权一个项目内的文件。","Grant access to a project file under Read files."),
       PERMISSION_SCOPE:L("当前权限受限。","Permission restricted."),
-      PROJECT_BUDGET:L("超出项目预算，请检查项目设置。","Check the budget in project settings."),
       RUN_BUSY:L("运行期间无法修改此配置。","This setting is locked during a run."),
       LOCKED_TEMPLATE:L("固定团队不允许此项修改。","This change is locked by the template."),
       BINDING_SCOPE:L("当前授权与所选 AI 不兼容。","Incompatible access for this AI."),
@@ -126,10 +131,11 @@
       && next.planner?.revision === data.planner?.revision && next.project.version === p.version && next.error === data.error
       && next.run?.runId === run?.runId
       && next.scheduling?.jobs[0]?.revision === data.scheduling?.jobs[0]?.revision) return;
-    if (!data.projects && !id && next.projects.length) {
+    if (!data.projects && !id && (next.projects.length||next.draft)) {
       const saved = localStorage.getItem("as-project");
       const active = next.projects.filter(x => !x.archived);
-      const target = active.find(x => x.id === saved) || active[0];
+      const target = saved==="new"&&!next.draft ? null :
+        active.find(x=>x.id===saved)||next.draft||active[0];
       state.view = "nav.canvas";
       if (target && next.project?.id !== target.id) return refresh(target.id);
     }
@@ -192,7 +198,8 @@
     };
     if(change.action==="evolution" && change.value.mode!=="off")
       return modal(t("evPolicy"),note(t("evHelp"))+note(t("ev_"+change.value.mode)),apply,"save");
-    if(change.action==="remove")return modal(L("移除成员？","Remove member?"),note(chosen().name),apply,"remove");
+    if(change.action==="remove")return modal(L("移除成员？","Remove member?"),note(chosen().name)+
+      (p.production?.canvasDraft?note(L("会一并移除该成员的任务及相关依赖。请检查分工后另存模板。","This removes the member’s task and related dependencies. Check assignments before saving a template.")):""),apply,"remove");
     return apply();
   }
 
@@ -245,6 +252,7 @@
   let starting=false;
   async function launch(){
     if(starting||!p)return;
+    if(p.production?.needsRebuild)return notify(L("成员已变更。请检查分工，另存为团队模板并用新模板创建项目后再启动。","Membership changed. Check assignments and start a new project from a saved team template."));
     const goal=($("goalIn2")?.value??p.goal??"").trim();
     if(!goal){$("goalIn2")?.focus();return;}
     const id=p.id;
@@ -273,7 +281,7 @@
           if(p?.id!==id||p.version!==version+1)throw Error("VERSION_CONFLICT");
         }
         if(!sheet.open||sheet.firstElementChild!==consent)return;
-        const base={confirm:true,restricted:external,grantApi:paid};
+        const base={confirm:true,restricted:external,grantApi:paid,requestId:crypto.randomUUID()};
         if(!p.design&&p.roles.length===1){
           const r=p.roles[0];
           await call("start",{...base,type:r.driver==="api"?"api":"review",role:r.id,file:r.files[0],goal,criteria:[goal.slice(0,240)]});
@@ -404,6 +412,12 @@
   const keyFor = id => p.id + ":" + id;
   const roleFor = id => run?.instances.find(a => a.id === id)?.binding?.key;
 
+  function actualAI(a,r){
+    const driver=run?.specs?.find(s=>s.id===a.binding?.specId && s.version===a.binding?.version)?.driver;
+    const provider=driver?.provider||r.provider;
+    const name=provider==="codex"?"Codex":provider==="antigravity"?"Antigravity":"API";
+    return name+" · "+(a.pinnedModel?.model||driver?.model||r.model||L("未报告模型","Model unknown"));
+  }
   function diagram() {
     const rev = plan(), frame = isLive() && observer.frame();
     const nodes = roles().map(r => {
@@ -412,11 +426,10 @@
       return {
         id: r.id, name: r.name, duty: r.responsibility, task: a && !readOnly() ? observer.primary(a.id)?.name : null,
         layer: Number(r.layer[1]), driver: r.driver, provider: r.provider,
-        title: observed?.title || t("obsIdle") + " · " + (r.responsibility || t("driver." + r.driver)),
+        title: observed?.title || t("obsIdle") + " · " + (r.responsibility || L("尚未填写职责","No responsibility yet")),
         status: observed?.status,
-        model: !isLive() && !templateView() && data.memberAccess?.[r.id]?.choice==="auto"?L("自动","Auto"):a?.pinnedModel?.model || r.model || (r.driver === "api" ? t("default") : r.provider),
+        model: !isLive() && !templateView() && data.memberAccess?.[r.id]?.choice==="auto"?L("自动","Auto"):a?actualAI(a,r):r.model || (r.driver === "api" ? t("default") : r.provider),
         effort: a?.pinnedModel?.effort || r.effort,
-        tools: a ? a.binding.tools.effective : templateView() ? r.tools || [] : data.effective[r.id] || [],
         resident: plan()?.sources?.[r.id],
         ...state.positions.get(keyFor(r.id)),
       };
@@ -472,7 +485,7 @@
     state.connect = state.linking ? { from: state.linking } : null;
     state.editable = !isLive() && !readOnly();
     viewport = createStudioViewport({
-      P: graph, CV: state, request, toast: notify, interaction: active => { drawing = active; },
+      P: graph, CV: state, request, interaction: active => { drawing = active; },
       savePosition: saveLayout,
     });
     if ($("stream")) {
@@ -496,7 +509,6 @@
           return `<button type="button" class="row-item role li" draggable="true" data-action="pull" data-arg="${esc(r.id)}">
             ${cat.avatarHtml(r, 26)}
             <span class="grow"><b>${esc(nm)}</b><small>${esc(r.responsibility || "")}</small></span>
-            ${state.layout === "free" ? "" : `<span class="lyr">${esc(cat.layerLabel(r.layer))}</span>`}
           </button>`;
         };
         const sec = (heading, arr) => arr.length ? `<div class="sec">${esc(heading)}</div>${arr.map(mkRow).join("")}` : "";
@@ -525,7 +537,7 @@
       let liveBody = "";
       let directGuide = "";
       if (actor) {
-        const model = actor.pinnedModel?.model || r.model || t("default");
+        const model = actualAI(actor,r);
         const effort = actor.pinnedModel?.effort || r.effort || "";
         const metaLine = [
           L("实例", "Inst") + " " + actor.id.slice(0, 8),
@@ -767,11 +779,11 @@
       case "new":{
         const goal=($("homeGoal")?.value||state.homeGoal||"").trim();
         if(arg==="template"){state.view="tb.templates";break;}
-        if(arg==="automatic"&&!goal){$("homeGoal")?.focus();return;}
         const next=await call("draft",{name:goal.slice(0,40)||L("新项目","New project"),mode:arg,goal});
         state.homeGoal="";
+        localStorage.removeItem("org-new-goal");
         await action("project",next.id);
-        if(arg==="automatic")return planner.configurePanel("automatic",goal);
+        if(arg==="automatic")return goal?planner.configurePanel("automatic",goal):$("goalIn2")?.focus();
         state.flyout=true;break;
       }
       case "project":
@@ -791,6 +803,9 @@
           dock: "dock.comms", pane: "overview", inspector: true, flyout: false, camera: null, open: false,
         });
         return refresh();
+      case "moveLayer":
+        if(!state.editable||state.layout==="free"||!data.structureEditable)return render();
+        return members.save("layer",point,{role:arg});
       case "linkNodes": return preview({ action: "link", from: arg, to: point });
       case "record": if (sheet.open) sheet.close(); return showRun(arg);
       case "dock":
@@ -808,7 +823,7 @@
       case "insp": state.inspector = !state.inspector;  break;
       case "pane": state.pane = arg; break;
       case "fly":
-        if(p.production||p.mode!=="manual")return notify(L("当前团队已固定。","The team structure is locked."));
+        if(!data.structureEditable)return notify(L("当前团队已固定。","The team structure is locked."));
         state.flyout = !state.flyout; state.linking = null; break;
       case "clear":  Object.assign(state, { selected: null, inspector: false, linking: null, flyout: false, open: false }); break;
 

@@ -30,7 +30,7 @@ window.createMemberInspector=function({L,esc,ic,current,call,state,modal,note,re
     const needsFile=ai!=="auto"&&ai!=="api"&&!r.files.length;
     return `<div class="fld"><label>${L("使用的 AI","AI")}</label><div class="pills">
       ${aiPills.map(([id,label,hue])=>`<button class="pill ${ai===id?"on":""}" data-action="memberAI" data-arg="${id}" aria-pressed="${ai===id}">${hue?`<i class="d" style="background:${hue}"></i>`:ic("spark",13)}${label}</button>`).join("")}</div>
-      ${ai==="auto"?note(L("订阅优先，按任务与可用额度选择","Subscription first, subject to task and quota")):
+      ${ai==="auto"?note(L("符合条件的单文件审阅优先用订阅，其他任务需授权 API。","Eligible single-file reviews prefer subscriptions. Other tasks need API consent.")):
         needsFile?note(L("此任务需要选择可复核的文件。","Choose a file to review.")):
         ai==="api"&&!current().profiles.some(m=>m.hasKey!==false)?note(L("请先在设置中连接 API 模型。","Connect an API model in Settings.")):""}</div>
       <div class="fld"><label>${L("负责什么","Responsibility")}</label><textarea data-bind="duty" rows="2" maxlength="300" ${locked?"readonly":""}>${esc(r.responsibility)}</textarea></div>
@@ -53,6 +53,9 @@ window.createMemberInspector=function({L,esc,ic,current,call,state,modal,note,re
     const job=p.design?.jobs.find(j=>j.role===r.id);
     const from=new Set([job?.parent,...(p.design?.delegations||[]).filter(e=>e.to===r.id).map(e=>e.from)]);
     const reports=p.roles.filter(x=>from.has(x.id)).map(x=>x.name);
+    const reporting=job && !job.parent && reports.length<=1 && current().structureEditable?
+      select("reportsTo",[["",L("未指定","Unassigned")],...p.roles.filter(x=>x.id!==r.id).map(x=>[x.id,x.name])],
+        p.design.delegations.find(e=>e.to===r.id)?.from||""):`<em class="v">${esc(reports.join("、")||L("未指定","Unassigned"))}</em>`;
     const auto=L("自动","Auto");
     const opts=list.map(m=>[m[key],api?m.name+" · "+m.model:m.model]);
     if(!selected)opts.unshift([r[key]||"",ai==="auto"?auto:r.model||L("默认","Default")]);
@@ -61,12 +64,12 @@ window.createMemberInspector=function({L,esc,ic,current,call,state,modal,note,re
       ${fields(L("推理强度","Reasoning"),ai!=="auto" && levels.length?select("effort",[...(api?[["",auto]]:[]),...levels.map(v=>[v,v])],r.effort||""):ai==="auto"?auto:r.effort||"—")}
       ${fields(L("任务预算","Task budget"),a.budget?select("budget",Array.from({length:Math.max(6,a.budget)},(_,i)=>[i+1,(i+1)+L(" 次调用"," calls")]).filter(([n])=>n>=(job?.calls||1)),a.budget):L("遵循项目预算","Project budget"))}
       ${fields(L("允许创建子代理","May spawn subagents"),`<button class="switch ${a.sub?"on":""}" data-action="memberSub" role="switch" aria-checked="${a.sub}" title="${L("仅限组织托管的子代理","Organization-managed agents only")}" ${p.design?.jobs.some(j=>j.parent===r.id)?"disabled":""}><i></i></button>`)}
-      ${fields(L("汇报给","Reports to"),`<em class="v">${esc(reports.join("、")||L("未指定","Unassigned"))}</em>`)}</div>`;
+      ${fields(L("汇报给","Reports to"),reporting)}</div>`;
   }
   function inspector(r){
     const {project:p,memberAccess}=current();
     const locked=p.production && !p.production.canvasDraft && !p.production.scope.includes("duties");
-    const fixed=p.mode!=="manual" || p.production;
+    const fixed=!current().structureEditable;
     return `<div class="insp-h">${OrgCatalog.avatarHtml(r,30)}<input class="name-in" data-bind="name" value="${esc(r.name)}" maxlength="90" spellcheck="false" ${locked?"readonly":""}>
       ${button("member",r.id,L("对话","Chat"),ic("chat",16))}${button("remove",r.id,L("移除","Remove"),ic("trash",15),fixed?"disabled":"")}
       ${button("insp","",L("关闭","Close"),ic("x",15))}</div>
@@ -96,7 +99,7 @@ window.createMemberInspector=function({L,esc,ic,current,call,state,modal,note,re
   const queued=new Map();
   function save(field,value,extra={},point){
     const {project:p}=current(),role=state.selected;
-    const id=p.id, key=role+"."+field+(extra.permission||"");
+    const id=p.id, key=(extra.role||role)+"."+field+(extra.permission||"");
     queued.set(key,value);
     pending++;
     const job=tail.then(async()=>{
@@ -170,12 +173,23 @@ window.createMemberInspector=function({L,esc,ic,current,call,state,modal,note,re
       }
     }
   }
+  let goalTimer;
+  document.addEventListener("input",event=>{
+    const el=event.target;
+    if(el.id!=="goalIn2"||el.readOnly||current().project?.lifecycle!=="draft")return;
+    clearTimeout(goalTimer);
+    if(!event.isComposing)goalTimer=setTimeout(()=>{
+      if(el.isConnected&&document.activeElement===el)el.dispatchEvent(new Event("change",{bubbles:true}));
+    },450);
+  });
   document.addEventListener("change",event=>{
     const el=event.target;
     if(!state.editable)return;
     if(el.id==="goalIn2" && !el.readOnly){
       const value=el.value.trim();
-      if(value&&value!==current().project.goal)save("goal",value).catch(err=>{
+      clearTimeout(goalTimer);
+      if((value||current().project.lifecycle==="draft")&&value!==(current().project.goal||"")&&
+        queued.get(state.selected+".goal")!==value)save("goal",value).catch(err=>{
         state.goalDraft=null;
         render();
         notify(err.message);

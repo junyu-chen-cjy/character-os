@@ -2,7 +2,7 @@
 // Geometry, Bézier routing, camera, selection and minimap adapted from the approved
 // design/architecture-studio/canvas.js. Operations are requests to the project controller.
 // Only the viewport (never roles, authority or runtime status) is locally mutable.
-window.createStudioViewport = function ({ P, CV, request, savePosition, interaction, toast }) {
+window.createStudioViewport = function ({ P, CV, request, savePosition, interaction }) {
   const $ = s => document.querySelector(s);
   const $$ = (s, root) => Array.from(root.querySelectorAll(s));
   const { esc, nodeInner } = P;
@@ -16,7 +16,7 @@ window.createStudioViewport = function ({ P, CV, request, savePosition, interact
   const lanes = $('#lanes'), miniEl = $('#mini'), legEl = $('#legend');
   let cam = CV.camera || {x:0,y:0,s:1}, pos = Object.create(null), nel = Object.create(null), eel = {};
   let drag = null, hover = null, hoverEdge = null, msgEdge = null;
-  let miniPin = CV.mini, autofit = !CV.camera, camTw = 0, tw = 0, lastWarn = 0;
+  let miniPin = CV.mini, autofit = !CV.camera, camTw = 0, tw = 0;
   const node = id => P.nodes.find(n => n.id === id);
   const vis = () => true;
   const nameOf = id => node(id)?.name || id;
@@ -222,7 +222,13 @@ window.createStudioViewport = function ({ P, CV, request, savePosition, interact
       if (drag.type === 'pan') { cam.x = drag.cx + dx; cam.y = drag.cy + dy; applyCam(); }
       else if (drag.type === 'node') {
         if (CV.connect) return;
-        if (CV.layout !== 'free') { if (Date.now() - lastWarn > 3500) { lastWarn = Date.now(); toast(t('toast.switchFree'), 'free'); } return; }
+        if(CV.layout!=="free"){
+          if(!CV.editable)return;
+          const dyWorld=dy/cam.s;
+          drag.layer=clamp(Math.round((drag.oy+dyWorld)/230)+1,1,3);
+          nel[drag.id].style.transform=`translate(${drag.ox}px,${drag.oy+dyWorld}px)`;
+          return;
+        }
         // Drag changes the graph bounds without moving the camera. Preserve the
         // current transform across the next inspector or snapshot render.
         if (autofit) { autofit = false; CV.camera = { ...cam }; }
@@ -243,7 +249,10 @@ window.createStudioViewport = function ({ P, CV, request, savePosition, interact
         else if (!d.moved) request("node",d.id);
       } else if (d.type === 'node') {
         nel[d.id].classList.remove('dragging');
-        if (d.moved) savePosition(d.id, node(d.id));
+        if(d.moved && CV.layout!=="free"){
+          nel[d.id].style.transform=`translate(${d.ox}px,${d.oy}px)`;
+          if(event && d.layer && d.layer!==node(d.id).layer)request("moveLayer",d.id,"L"+d.layer);
+        } else if (d.moved) savePosition(d.id, node(d.id));
         else request("node", d.id);
       } else if (!d.moved) request(d.type === 'edge' ? "edge" : "clear", d.id);
     };
@@ -265,7 +274,7 @@ window.createStudioViewport = function ({ P, CV, request, savePosition, interact
     cvEl.addEventListener('drop', e => {
       const dt = e.dataTransfer.getData('text/plain'); if (!dt.startsWith('role:')) return; e.preventDefault();
       const r = cvRect(), wx = (e.clientX - r.left - cam.x) / cam.s, wy = (e.clientY - r.top - cam.y) / cam.s;
-      if (CV.editable && P.library.some(r => r.id === dt.slice(5))) request('pull', dt.slice(5), {fx:wx - NW/2, fy:wy - NH/2});
+      if (CV.editable && P.library.some(r => r.id === dt.slice(5))) request('pull', dt.slice(5), CV.layout==="free"?{fx:wx - NW/2, fy:wy - NH/2}:{layer:"L"+clamp(Math.round((wy-NH/2)/230)+1,1,3)});
     });
     miniEl.addEventListener('pointerdown', e => {
       autofit = false;

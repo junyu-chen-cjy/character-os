@@ -4,6 +4,8 @@
 
 本章对应 [src/mas/hybrid-organization.js](../../src/mas/hybrid-organization.js)、[src/mas/studio-control.js](../../src/mas/studio-control.js)、[src/mas/assignment.js](../../src/mas/assignment.js) 与 [src/mas/capability-registry.js](../../src/mas/capability-registry.js)。
 
+模板提供初始结构。项目中的层级属于成员实例，分层视图拖动会重新校验所有权和权限上限，自由视图拖动只改坐标。[草稿编辑逻辑](../../src/mas/studio-operations.js) 的 `syncMembers` 维护任务引用。删除或添加成员后可得到引用完整的图，但原交付、独立审阅及任务分工仍需重新确认。`needsRebuild` 会阻止按旧生产任务契约启动。参见 [隔离测试](../../test/mas-organization-adapter.test.js)。
+
 ## 1．两张独立的图：委派树与依赖 DAG
 
 在很多初学者写的 Agent 框架里，管理关系和执行顺序混在一张树里——这会导致一个经典缺陷：L1 总体协调者是所有人的上级，但它必须**最后**汇总交付证据；或者两个不同上级的 L2/L3 节点需要按先后顺序传递产物。

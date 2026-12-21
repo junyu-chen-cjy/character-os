@@ -37,7 +37,17 @@ function loadProfiles(saved) {
       && new Set(saved.profiles.map(p => p.id)).size === saved.profiles.length) {
     const selected = saved.profiles.find(p => p.id === saved.selectedId)?.id || saved.profiles[0]?.id || null;
     const defaultId = saved.profiles.find(p => p.id === saved.defaultId)?.id || selected;
-    return { ...saved, selectedId: selected, defaultId };
+    // v2 profiles remain the unit referenced by chat history and MAS pins.
+    // Resolve only one hop and only at an identical endpoint. No decryption.
+    const profiles=saved.profiles.map(p=>{
+      if(p.credentialRef===undefined)return p;
+      const owner=saved.profiles.find(x=>x.id===p.credentialRef);
+      if(!owner||owner===p||owner.credentialRef!==undefined||p.encryptedKey||
+         parseEndpoint(owner.baseUrl)!==parseEndpoint(p.baseUrl))
+        throw new ChatError("Invalid model account reference.");
+      return {...p,encryptedKey:owner.encryptedKey};
+    });
+    return { ...saved, profiles, selectedId: selected, defaultId };
   }
   if (saved && ["baseUrl", "model", "systemPrompt", "encryptedKey"].every(k => typeof saved[k] === "string")) {
     const profile = { ...DEFAULT_PROFILE, id: randomUUID(), name: saved.model, baseUrl: saved.baseUrl,
@@ -60,6 +70,7 @@ function publicProfile(input) {
     systemPrompt,
     effort,
     hasKey: Boolean(encryptedKey),
+    ...(input.credentialRef?{credentialRef:input.credentialRef}:{}),
     imageInput: imageInput === true && capabilities.vision !== false,
     supportedEfforts: capabilities.levels, sessionEffort, profileEffort, effortSource, capabilities,
     ...(input.capabilityOverride ? { capabilityOverride: overrides(input.capabilityOverride) } : {}),

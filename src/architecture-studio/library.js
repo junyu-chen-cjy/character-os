@@ -12,7 +12,7 @@ window.createLibraryPanel=function({sheet,state,t,L,b,ic,esc,field,note,row,moda
     const group=(items,title)=>{
       const cards=items.filter(r=>(label(r)+" "+r.name+" "+r.responsibility).toLowerCase().includes(query.toLowerCase())).map(r=>
         `<div class="library-item"><button class="role-card" data-action="libRole" data-arg="${esc(ref("role",r))}">
-          <span class="card-top">${OrgCatalog.avatarHtml(r,28)}<b class="grow">${esc(label(r))}</b><small>${OrgCatalog.layerLabel(r.layer)}</small></span>
+          <span class="card-top">${OrgCatalog.avatarHtml(r,28)}<b class="grow">${esc(label(r))}</b></span>
           <span class="summary">${esc(r.responsibility)}</span></button>${more("role",r)}</div>`).join("");
       return cards?`<div class="sec">${title}</div><div class="role-grid">${cards}</div>`:"";
     };
@@ -35,7 +35,7 @@ window.createLibraryPanel=function({sheet,state,t,L,b,ic,esc,field,note,row,moda
   function blocked(){
     const {project:p,run,busy,scheduling}=current();
     if(!p)return L("请先打开一个项目。","Open a project first.");
-    if(p.mode!=="manual"||p.production||p.design?.locks?.length)return L("当前团队结构已固定，无法添加成员。","This team has a fixed structure.");
+    if(!current().structureEditable)return L("当前团队结构已固定，无法添加成员。","This team has a fixed structure.");
     if(p.roles.length>=12)return L("团队已达到成员上限。","This team is full.");
     if(busy||["queued","running","paused"].includes(run?.state)||["waiting","reserved","paused","running","unknown"].includes(scheduling?.jobs[0]?.state))
       return L("执行结束后可添加成员。","Wait until the run finishes.");
@@ -45,8 +45,8 @@ window.createLibraryPanel=function({sheet,state,t,L,b,ic,esc,field,note,row,moda
   function openRole(r){
     const ai=r?.roleDefaults?.ai||(r?.driver&&r.driver!=="api"?r.provider:r?.profileId?"api":"auto");
     draft={source:r?.id,revision:r?.version,mine:r&&!r.builtin,project:current().project?.id,advanced:false,
-      layers:r?.card?.layers||["L1","L2","L3"],models:[],value:{
-        name:r?.name||"",duty:r?.responsibility||"",prompt:r?.card?.method||r?.responsibility||"",layer:r?.layer||"L3",
+      models:[],value:{
+        name:r?.name||"",duty:r?.responsibility||"",prompt:r?.card?.method||r?.responsibility||"",
         ai,model:r?.profileId||r?.model||"",effort:r?.effort||"",budget:r?.card?.calls||6,
         sub:!!r?.card?.managed,read:!!r?.roleDefaults?.read,spend:r?.roleDefaults?.spend??(ai==="api"?false:null)
       }};
@@ -77,7 +77,6 @@ window.createLibraryPanel=function({sheet,state,t,L,b,ic,esc,field,note,row,moda
       <div class="fld"><label>Prompt</label><textarea data-bind="prompt" rows="6" maxlength="420">${esc(n.prompt)}</textarea></div>
       <div class="fld"><label>${L("允许它","Allowed to")}</label><div class="pills">${members.defaultPills(access)}</div>
         ${n.read?note(L("加入时需单独选择授权文件。","Choose a file when joining a team.")):""}</div>
-      <div class="fld"><label>${L("层级","Layer")}</label><div class="pills">${["L1","L2","L3"].map(id=>chip("libLayer",id,id===n.layer,OrgCatalog.layerLabel(id),!d.layers.includes(id))).join("")}</div></div>
       <button class="adv-t ${d.advanced?"open":""}" data-action="libAdvanced" aria-expanded="${d.advanced}">${ic("chevr",13)}${L("高级","Advanced")}</button>
       ${d.advanced?advanced(d):""}</div>
       ${why?`<p class="note join-reason">${esc(why)}</p>`:""}
@@ -99,15 +98,25 @@ window.createLibraryPanel=function({sheet,state,t,L,b,ic,esc,field,note,row,moda
 
   let loading=false;
   async function createTeam(source,revision){
-    if(loading)return;
-    loading=true;
-    try{
-      const next=await call("draft",{goal:state.homeGoal.trim(),source,revision});
-      state.homeGoal="";
-      if(sheet.open)sheet.close();
-      await showProject(next.id);
-      document.getElementById("goalIn2")?.focus();
-    }finally{loading=false;}
+    if(loading||state.view!=="tb.templates")return;
+    const previous=current().draft;
+    const apply=async()=>{
+      if(loading)return;
+      loading=true;
+      try{
+        const next=await call("draft",{goal:previous?.goal||state.homeGoal.trim(),source,revision,
+          replace:previous?.id,expected:previous?.version,confirm:!!previous?.modified});
+        state.homeGoal="";
+        localStorage.removeItem("org-new-goal");
+        if(sheet.open)sheet.close();
+        state.goalDraft=null;
+        await showProject(next.id);
+        document.getElementById("goalIn2")?.focus();
+      }finally{loading=false;}
+    };
+    if(previous?.modified)return modal(L("替换草稿团队？","Replace draft team?"),
+      note(L("将保留目标，替换草稿中的成员、关系和团队配置。历史项目不受影响。","Keep the goal and replace the draft’s members, links and settings. Existing projects are unaffected.")),apply,"save");
+    return apply();
   }
   function editDraft(event){
     const el=event.target;
@@ -142,7 +151,7 @@ window.createLibraryPanel=function({sheet,state,t,L,b,ic,esc,field,note,row,moda
       if(loading||current().project!==project)throw Error("VERSION_CONFLICT");
       loading=true;
       try{
-        await members.save("add",null,{...args,confirm:defaults?.spend===true},point);
+        await members.save("add",null,{...args,layer:point?.layer,confirm:defaults?.spend===true},point);
         if(state.view==="nav.canvas")draft=null;
         if(sheet.open)sheet.close();
       }finally{loading=false;}
@@ -200,18 +209,21 @@ window.createLibraryPanel=function({sheet,state,t,L,b,ic,esc,field,note,row,moda
       if(draft.advanced)document.querySelector(".role-form .adv")?.scrollIntoView({block:"nearest"});
       return showModels();
     }
-    if(name==="libLayer"){draft.value.layer=arg;return redraw();}
     if(name==="libSub"){draft.value.sub=!draft.value.sub;return redraw();}
     if(name==="libPermission"&&["read","spend"].includes(arg)){draft.value[arg]=!draft.value[arg];return redraw();}
     if(name==="libSaveRole")return save("role",null,{member:chosen().id});
     if(name==="libCapture"){
       const value=await call("library-capture",{kind});
+      const fork=current().project.production?.needsRebuild;
       const own=list(kind).find(v=>!v.builtin&&v.name===value.name);
+      if(fork&&own)value.name=value.name.slice(0,75)+L(" 副本"," copy");
       return modal(L("保存为团队模板","Save as team template"),field("name","name",value.name,"required maxlength=90 autofocus")+
-        (own?note(L("同名保存将为此模板添加新版本。","Saving under the same name adds a version.")):""),
+        (current().project.production?.needsRebuild?note(L("将按现有依赖与职责生成新模板。请检查分工与审阅关系，使用新模板创建项目后再启动。","Review responsibilities and dependencies. Create a new project from this template before running.")):"")+
+        (own&&!fork?note(L("同名保存将为此模板添加新版本。","Saving under the same name adds a version.")):""),
         f=>{
           const nextName=String(f.get("name")||"").trim();
           const existing=list(kind).find(v=>!v.builtin&&v.name===nextName);
+          if(fork&&existing)return notify(L("请为新团队选择不同名称。","Choose a new team name."));
           return save(kind,{...value,name:nextName,title:nextName},existing?{item:existing.id,expected:existing.version}:{});
         },"save");
     }

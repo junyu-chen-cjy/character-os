@@ -63,18 +63,21 @@ module.exports = async function verifyOrganization({studio, shell, active, find,
   console.log("PASS five permissions, scoped read, disabled network/shell, queued edits, copy and direct link");
   const initial=await structure();
   assert.equal(initial.edges.length,1);
-  await js('click("[data-action=newSpace]")');
-  await create("Beta");
+  // Legacy fixture remains formal even with no runs. Alpha is the sole draft.
+  await js('architecture.command("create",{name:"Beta"}).then(()=>click("[data-action=newSpace]"))');
+  await wait('!!el("#projects [data-action=project]")');
+  await js(`if(el("#side").inert)click("#sideBtn");el("#projectSearch").value="Beta";el("#projectSearch").dispatchEvent(new Event("input"));
+    click("#projects [data-action=project]")`);
+  await wait('el("#projectMenu b")?.textContent==="Beta"');
   await js('click("#projectMenu");click("[data-action=archive]")');
   await wait('el("#projectMenu b")?.textContent==="Alpha"');
   await js('if(el("#side").inert)click("#sideBtn");click("[data-action=archives]");click("[data-action=restore]")');
   await wait('el("#projectMenu b")?.textContent==="Beta"');
-  await js(`if(el("#side").inert)click("#sideBtn");el("#projectSearch").value="Alpha";el("#projectSearch").dispatchEvent(new Event("input"));
-    click("#projects [data-action=project]")`);
+  await js('click("[data-action=newSpace]")');
   await wait('document.querySelectorAll(".node").length===2');
   const saved=await structure();
   assert.deepEqual(saved.roles,initial.roles);
-  assert.equal(saved.projects.length,2);
+  assert.equal(saved.projects.length,1);
   assert.equal(saved.id,initial.id);
   console.log("PASS real projects, search, switch, archive and restore");
   const geometry=()=>js(`[el("#world").style.transform, el(".edge").getAttribute("d"),
@@ -153,22 +156,14 @@ module.exports = async function verifyOrganization({studio, shell, active, find,
   await until(()=>find("studio/studio.html").executeJavaScript('!!document.querySelector("#btn-model-trigger")'));
   await back();
   assert.deepEqual(await structure(),saved);
-  for(let i=0;i<2;i++){
-    await js(`click('[data-action=page][data-arg="nav.lab"]')`);
-    await wait('!!el(".tpl")');
-    await js('click(".tpl")');
-    await wait('!el(".tpl")&&!el("dialog").open&&document.activeElement===el("#goalIn2")&&!!el(".node")');
-    const draft=await structure();
-    assert.equal(draft.projects.length,3+i);
-    assert.equal(draft.goal||"","");
-    assert.notEqual(draft.id,saved.id);
-    assert.equal(new Set(draft.projects.map(q=>q[1])).size,3+i);
-  }
-  await js(`if(el("#side").inert)click("#sideBtn");click('[data-action=project][data-arg="${saved.id}"]')`);
-  await wait('el("#projectMenu b")?.textContent==="Alpha"');
-  saved.projects=(await structure()).projects;
+  await js(`click('[data-action=page][data-arg="nav.lab"]')`);
+  await wait('!!el(".tpl")');
+  await js('click(".tpl")');
+  await wait('!!el("dialog[open] [type=submit]")');
+  await js('click("dialog[open] [data-action=close]");click(".teams [data-action=home]")');
+  await wait('!el(".tpl")&&!!el(".node")');
   assert.deepEqual(await structure(),saved);
-  console.log("PASS direct template drafts, unique names, focused goal, no project overwrite");
+  console.log("PASS cancelled template replacement leaves the draft and history intact");
   fs.writeFileSync(receipt,JSON.stringify(saved));
   console.log("PASS AI connections, telemetry, quotas, sessions, models, personal agent and return");
 };

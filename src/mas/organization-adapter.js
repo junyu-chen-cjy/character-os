@@ -5,10 +5,10 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
-const { fail, find } = require("./domain");
+const { fail, find, validateGraph } = require("./domain");
 const { safe, one, flag, integer } = require("./agent-spec");
 const { defaults } = require("./production-library");
-const { validateWorkflow } = require("./studio-operations");
+const { validateWorkflow, editableDraft, syncMembers } = require("./studio-operations");
 const { roles } = require("./production-presets");
 
 function uniqueName(name, items) {
@@ -48,7 +48,8 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
     const v=q.definition, base=source||roles.find(r=>r.id==="builtin-executor");
     const name=safe(v.name.trim(),90), ai=one(v.ai,["auto","api","codex","antigravity"]);
     const card=base.card||defaults(base);
-    const layer=one(v.layer,card.layers);
+    // Legacy storage requires a layer. It is not the placement of a new member.
+    const layer=base.layer;
     const prompt=v.prompt.trim()||v.duty.trim()||card.method;
     const role=normalize({...base,name,layer,responsibility:v.duty.trim(),files:[],origins:[],
       sourceWrite:false,proposePatch:false,
@@ -69,16 +70,25 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
     return {...role,roleDefaults:{ai,read:read==="on",
       ...(ai==="api"?{spend:spend!==false}:ai==="auto"&&spend!=null?{spend}:{})}};
   }
+  function assertStructure(p){
+    assertIdle(p);
+    if(editableDraft(p)&&!hasRuns(p))return;
+    if(p.production||p.mode!=="manual"||p.design?.locks?.length)fail("LOCKED_TEMPLATE");
+  }
   async function add(p,q) {
-    if (p.production || p.mode!=="manual" || p.design?.locks?.length || p.roles.length>=12) fail("LOCKED_TEMPLATE");
+    assertStructure(p);
+    if(p.roles.length>=12)fail("ROLE_BUDGET");
     const source=q.source?shelf.lookup("role",q.source,q.revision):null;
     const role=q.definition?await definition(q):source || {...roles.find(x=>x.id==="builtin-executor"),name:q.name,responsibility:""};
     const id=randomUUID(),name=uniqueName(role.name,p.roles);
-    const r=normalize({...role,name,files:[],origins:[],sourceWrite:false,proposePatch:false,
+    const allowed=role.card?.layers||["L1","L2","L3"];
+    const preferred=p.roles.length?(p.roles.some(x=>x.layer==="L1")?"L3":"L1"):"L1";
+    const layer=q.layer?one(q.layer,allowed):allowed.includes(preferred)?preferred:allowed[0];
+    const r=normalize({...role,name,layer,files:[],origins:[],sourceWrite:false,proposePatch:false,
       card:{...(role.card||defaults(role)),identity:name,native:source?(role.card?.native||"block"):"provider"}},id);
     compile(p,r);
     p.roles.push(r);
-    if(p.design)p.design.jobs.push({role:id,after:[],parent:null});
+    syncMembers(p);
     if(source)(p.sources??={})[id]={id:source.id,version:source.version};
     if(role.roleDefaults){
       const {ai,spend,read}=role.roleDefaults;
@@ -137,6 +147,21 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
     if(p.production?.reserves?.[r.id] || Object.values(p.production?.reserves||{}).includes(r.id))fail("CLEAR_STANDBYS");
     if(["name","prompt","duty"].includes(q.field) && p.production && !p.production.canvasDraft && !p.production.scope.includes("duties"))fail("LOCKED_TEMPLATE");
     switch(q.field){
+      case "reportsTo":{
+        assertStructure(p);
+        if(!job||job.parent||p.design.delegations.filter(e=>e.to===r.id).length>1)fail("LOCKED_TEMPLATE");
+        const edges=p.design.delegations.filter(e=>e.to!==r.id);
+        if(q.value)edges.push({type:"delegates",from:find(p.roles,q.value).id,to:r.id});
+        // A reporting change never rewrites ownership or a task dependency.
+        validateGraph(p.design.jobs.map(j=>({id:j.role,dependsOn:[...new Set([
+          ...edges.filter(e=>e.to===j.role).map(e=>e.from),...(j.parent?[j.parent]:[])])]})));
+        p.design.delegations=edges;
+        break;
+      }
+      case "layer":
+        assertStructure(p);
+        r.layer=one(q.value,r.card?.layers||["L1","L2","L3"]);
+        break;
       case "name":
         r.name=safe(q.value.trim(),90);
         if(p.roles.some(x=>x!==r&&x.name===r.name))fail("INVALID_ROLE");
@@ -223,23 +248,35 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
   }
 
   async function prepare(p,q) {
+    if(p.production?.needsRebuild)fail("REBUILD_REQUIRED");
     if(!p.goal?.trim() || !p.roles.length) fail("EMPTY_PLAN");
     const discovered=new Map();
+    const {spent,policy}=scheduler.describe(p);
+    let remaining=Math.min(policy.apiCalls,policy.totalCalls==null?Infinity:Math.max(0,policy.totalCalls-spent));
+    // Explicit bindings keep their budget ahead of new automatic choices.
+    const calls=r=>p.design?.jobs.find(j=>j.role===r.id)?.calls||1;
+    for(const r of p.roles)if(r.driver==="api"&&p.memberChoices?.[r.id]?.ai!=="auto")remaining-=calls(r);
+    if(remaining<0)fail("PROJECT_BUDGET");
     for(const [i,r] of p.roles.entries()){
       const prefs=p.memberChoices?.[r.id];
       if(prefs?.ai!=="auto")continue;
+      if(p.resources?.pins?.[r.id]||p.production?.reserves?.[r.id]||
+          Object.values(p.production?.reserves||{}).includes(r.id))fail("CLEAR_STANDBYS");
       const job=p.design?.jobs.find(j=>j.role===r.id);
       // The existing subscription driver supports scoped reviews only. It
       // cannot stand in for a coordinator, an owner or a tool-using API role.
-      const review=!r.sourceWrite && !r.proposePatch && !r.skills.length && !r.groups.length && !r.allow.some(k=>k!=="file_digest") && !!p.root && r.files.length===1 && !r.card?.required.length &&
+      const review=permissions(p,r).read==="on" && !r.sourceWrite && !r.proposePatch && !r.skills.length && !r.groups.length && !r.allow.some(k=>k!=="file_digest") && !!p.root && r.files.length===1 && !r.card?.required.length &&
         !p.design?.jobs.some(j=>j.parent===r.id) && (job?.calls||1)===1 &&
         (job?.task?.reviewOf?.length || r.card?.recommended.includes("file_digest") || p.roles.length===1);
       let selected;
-      if(review)for(const provider of ["codex","antigravity"]){
+      const providers=r.provider==="antigravity"?["antigravity","codex"]:["codex","antigravity"];
+      if(review)for(const provider of providers){
         if(!discovered.has(provider))discovered.set(provider,await models(p,provider).catch(()=>[]));
-        for(const m of discovered.get(provider)){
-          if(m.remaining==null || !m.efforts?.length)continue;
-          const candidate=withAI(r,provider,m,m.efforts[0]);
+        const candidates=discovered.get(provider).slice().sort((a,b)=>
+          Number(b.model===r.model)-Number(a.model===r.model)||b.remaining-a.remaining);
+        for(const m of candidates){
+          if(!(m.remaining>0) || !m.efforts?.length)continue;
+          const candidate=withAI(r,provider,m,m.efforts.includes(r.effort)?r.effort:m.efforts[0]);
           if(eligible(p,candidate,provider,m)){selected=candidate;break;}
         }
         if(selected)break;
@@ -247,8 +284,16 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
       if(!selected){
         if(prefs.spend===false || p.resources?.apiCalls===0)fail("API_DISABLED");
         if(!prefs.spend && q.grantApi!==true)fail("API_AUTH_REQUIRED");
+        if(remaining<calls(r))fail("PROJECT_BUDGET");
+        remaining-=calls(r);
         const base=withAI(r,"api",null,null);
-        selected=shelf.select(p,base,"match");
+        // Project default first, then a compatible, available account.
+        const preferred=p.defaultProfile||r.profileId;
+        if(preferred && profiles().some(m=>m.profileId===preferred && m.hasKey!==false)){
+          const candidate=shelf.select(p,base,preferred);
+          if(eligible(p,candidate,"api",{}))selected=candidate;
+        }
+        selected??=shelf.select(p,base,"match");
         if(!eligible(p,selected,"api",{}))fail("PROFILE_REQUIRED");
       }
       p.roles[i]=selected;
@@ -270,7 +315,7 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
       p.resources={...(p.resources||scheduler.policy(p,{})),apiCalls:integer(q.value,6)};
     } else if(q.field==="goal"){
       if(p.design && p.mode!=="manual" && !p.production?.canvasDraft)fail("LOCKED_TEMPLATE");
-      p.goal=safe(q.value.trim(),600);
+      p.goal=p.lifecycle==="draft"&&!q.value.trim()?"":safe(q.value.trim(),600);
       if(p.design)p.design.goal=p.goal;
     } else await edit(p,q);
     if(p.design&&!Object.keys(p.production?.reserves||{}).length)validateWorkflow(p,compile);
@@ -279,6 +324,6 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
     assertIdle(current);
     return commit(p);
   }
-  return {snapshot,change,models,definition,fromMember};
+  return {snapshot,change,models,definition,fromMember,assertIdle,assertStructure};
 }
 module.exports={createOrganizationAdapter,uniqueName};

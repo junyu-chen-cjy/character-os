@@ -57,18 +57,48 @@ function openMasStore(filename) {
     const row = version == null ? latest.get(project, kind, id) : revision.get(project, kind, id, version);
     return row?.payload ? JSON.parse(row.payload) : null;
   }
-  function save(project, kind, id, expected, value) {
+  // A Studio admission is synchronous after planning. Existing scheduler,
+  // runtime and version writes share this SQLite connection. Never hold the
+  // transaction across an await or dispatch a model before it commits.
+  let afterCommit=null;
+  function atomic(fn){
+    if(afterCommit)throw Error("NESTED_ADMISSION");
     db.exec("BEGIN IMMEDIATE");
+    const jobs=[];
+    afterCommit=jobs;
+    let result;
+    try{
+      result=fn();
+      if(result?.then)throw Error("ASYNC_ADMISSION");
+      db.exec("COMMIT");
+    }catch(error){db.exec("ROLLBACK");throw error;}
+    finally{afterCommit=null;}
+    for(const job of jobs)job();
+    return result;
+  }
+  function beginWrite(){db.exec(afterCommit?"SAVEPOINT studio_write":"BEGIN IMMEDIATE");}
+  function endWrite(ok){
+    if(!afterCommit)return db.exec(ok?"COMMIT":"ROLLBACK");
+    if(!ok)db.exec("ROLLBACK TO studio_write");
+    db.exec("RELEASE studio_write");
+  }
+  function defer(job){
+    if(!afterCommit)return false;
+    afterCommit.push(job);
+    return true;
+  }
+  function save(project, kind, id, expected, value) {
+    beginWrite();
     try {
       const current = latest.get(project, kind, id);
       if ((current?.version ?? 0) !== expected || current?.payload === null || (!value && !current)) {
         throw Object.assign(new Error("VERSION_CONFLICT"), { code: "VERSION_CONFLICT" });
       }
       append.run(project, kind, id, expected + 1, value ? JSON.stringify(value) : null);
-      db.exec("COMMIT");
+      endWrite(true);
       return value;
     } catch (error) {
-      db.exec("ROLLBACK");
+      endWrite(false);
       throw error;
     }
   }
@@ -113,7 +143,7 @@ function openMasStore(filename) {
   }
 
   function transact(id, change, initial) {
-    db.exec("BEGIN IMMEDIATE");
+    beginWrite();
     try {
       const run = initial || get(id);
       const events = [];
@@ -126,16 +156,19 @@ function openMasStore(filename) {
       if (initial && run.hybrid?.evolution) for (const event of events) event.liveVersion??=1;
       if (initial || events.length) write.run(id, JSON.stringify(run));
       for (const event of events) writeEvent.run(id, event.sequence, JSON.stringify(event));
-      db.exec("COMMIT");
+      endWrite(true);
       if (events.length && listeners.has(id)) {
         const cursor = run.sequence;
-        for (const listener of listeners.get(id)) queueMicrotask(() => {
-          if (listeners.get(id)?.has(listener)) Promise.resolve().then(() => listener({ runId: id, cursor })).catch(() => {});
-        });
+        const notify=()=>{
+          for (const listener of listeners.get(id)||[]) queueMicrotask(() => {
+            if (listeners.get(id)?.has(listener)) Promise.resolve().then(() => listener({ runId: id, cursor })).catch(() => {});
+          });
+        };
+        if(!defer(notify))notify();
       }
       return result;
     } catch (error) {
-      db.exec("ROLLBACK");
+      endWrite(false);
       throw error;
     }
   }
@@ -182,7 +215,53 @@ function openMasStore(filename) {
       return next;
     },
   };
-  return { scheduling, history: project => history.all(project), get, transact, snapshot, claimSession, lookupSession, subscribe, definition, lookup, save,
+  // Project history in the UI is paged. Deletion must check *every* run,
+  // under the same write lock as the project and listing revision checks.
+  function deleteProject(space,p,listingVersion,checkRun) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const current=lookup(space,"project",p.id);
+      if(current?.version!==p.version || (lookup(space,"project-listing",p.id)?.version||0)!==listingVersion)
+        throw Object.assign(new Error("VERSION_CONFLICT"),{code:"VERSION_CONFLICT"});
+      const scope=p.root||p.id;
+      const runs=db.prepare("SELECT id FROM mas_runs WHERE json_extract(snapshot,'$.projectId')=?").all(scope);
+      for(const {id} of runs)checkRun(get(id));
+      // Planner requests use isolated design scopes. Only receipts owned
+      // by this project identify those runs, never names or filesystem paths.
+      const plans=db.prepare(`SELECT DISTINCT r.id,json_extract(r.snapshot,'$.projectId') AS scope
+        FROM mas_architecture_versions v JOIN mas_runs r ON r.id=json_extract(v.payload,'$.attempt.runId')
+        WHERE v.project_id=? AND v.kind='planner' AND json_extract(r.snapshot,'$.projectId') LIKE 'design:%'`).all(scope);
+      for(const plan of plans){
+        checkRun(get(plan.id),true);
+        db.prepare("DELETE FROM mas_architecture_versions WHERE project_id=?").run(plan.scope);
+        db.prepare("DELETE FROM mas_definitions WHERE project_id=?").run(plan.scope);
+        runs.push(plan);
+      }
+      // Older published blueprints referenced a project revision. Retain only
+      // their reusable graph, outside the deleted project's history.
+      for(const row of catalog.all(space,"portable")){
+        const ref=lookup(space,"portable",row.id);
+        if(ref?.project!==p.id)continue;
+        const {id,roles,edges,design,allowed,defaults,sources}=lookup(space,"project",p.id,ref.revision);
+        const jobs=design?.jobs.map(({role,parent,after})=>({role,parent,after}));
+        append.run(space,"portable-graph",ref.id,1,JSON.stringify({id,roles,edges,allowed,defaults,sources,
+          design:design && {jobs,criteria:design.criteria,supervision:design.supervision,delegations:design.delegations}}));
+      }
+      for(const {id} of runs){
+        db.prepare("DELETE FROM mas_native_sessions WHERE run_id=?").run(id);
+        db.prepare("DELETE FROM mas_events WHERE run_id=?").run(id);
+        db.prepare("DELETE FROM mas_runs WHERE id=?").run(id);
+      }
+      db.prepare("DELETE FROM mas_admission WHERE project=?").run(p.id);
+      db.prepare("DELETE FROM mas_definitions WHERE project_id=?").run(scope);
+      db.prepare("DELETE FROM mas_architecture_versions WHERE project_id IN (?,?)").run(scope,p.id);
+      db.prepare("DELETE FROM mas_architecture_versions WHERE project_id=? AND kind IN ('project','project-listing') AND id=?").run(space,p.id);
+      db.exec("COMMIT");
+      for(const {id} of runs)listeners.delete(id);
+      return runs.map(r=>r.id);
+    }catch(error){db.exec("ROLLBACK");throw error;}
+  }
+  return { atomic, defer, deleteProject, scheduling, history: project => history.all(project), get, transact, snapshot, claimSession, lookupSession, subscribe, definition, lookup, save,
     list: (project, kind) => catalog.all(project, kind).map(row => lookup(project, kind, row.id, row.version)).filter(Boolean),
     insertDefinition: (projectId, value) => insertDefinition.run(projectId, value.id, JSON.stringify(value)),
     close: () => { listeners.clear(); db.close(); } };

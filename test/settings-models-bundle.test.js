@@ -329,3 +329,43 @@ app.whenReady().then(() => {
     tempKeychainsCreated: false,
   });
 });
+
+test("account references preserve existing encrypted credentials and session bindings without cross-account reuse",t=>{
+  const userData=makeIsolatedUserData(t);
+  const dir=path.join(userData,"chat"),modelFile=path.join(dir,"model.json");
+  fs.mkdirSync(dir);
+  const history=JSON.stringify({version:1,selectedId:"existing",sessions:[{id:"existing",createdAt:10,updatedAt:10,
+    title:"Existing",modelSelection:{id:"a"},messages:[]}]});
+  fs.writeFileSync(path.join(dir,"history.json"),history);
+  const input={name:"Account A",baseUrl:"https://account.invalid/v1",model:"one",systemPrompt:"",effort:""};
+  const saved={...input,id:"a",encryptedKey:Buffer.from("synthetic-A").toString("base64")};
+  fs.writeFileSync(modelFile,JSON.stringify({version:2,selectedId:"a",defaultId:"a",profiles:[saved]}));
+  let reads=0,writes=0;
+  const open=()=>createChatService({app:{getPath:()=>userData},getLang:()=>"en",safeStorage:{
+    isEncryptionAvailable:()=>true,encryptString:key=>{writes++;return Buffer.from(key);},
+    decryptString:bytes=>{reads++;return bytes.toString();}
+  }});
+  const chat=open();
+  const add={...input,model:"two",apiKey:"",clearKey:false,credentialRef:"a"};
+  const second=chat.saveModel(add);
+  assert.equal(second.hasKey,true);
+  assert.equal(second.encryptedKey,undefined);
+  assert.deepEqual([reads,writes],[0,0]);
+  assert.throws(()=>chat.saveModel({...add,baseUrl:"https://unrelated.invalid/v1"}));
+  assert.throws(()=>chat.saveModel({...add,credentialRef:second.id}));
+  assert.throws(()=>chat.saveModel({...input,id:"a",clearKey:false,apiKey:"replace"}));
+  const b=chat.saveModel({...input,name:"Account B",apiKey:"synthetic-B",clearKey:false});
+  const disk=JSON.parse(fs.readFileSync(modelFile));
+  assert.equal(disk.profiles[0].encryptedKey,saved.encryptedKey);
+  assert.equal(disk.profiles[1].encryptedKey,"");
+  const restored=open();
+  assert.equal(restored.activeProfile().id,"a");
+  assert.equal(restored.coreModels().profiles[1].credentialRef,"a");
+  assert.deepEqual([reads,writes],[0,1]);
+  assert.equal(fs.readFileSync(path.join(dir,"history.json"),"utf8"),history);
+  restored.deleteModel({id:"a",confirmed:true});
+  const after=JSON.parse(fs.readFileSync(modelFile)).profiles;
+  assert.equal(after.find(x=>x.id===second.id).encryptedKey,saved.encryptedKey);
+  assert.notEqual(after.find(x=>x.id===b.id).encryptedKey,saved.encryptedKey);
+  assert.deepEqual([reads,writes],[0,1]);
+});
