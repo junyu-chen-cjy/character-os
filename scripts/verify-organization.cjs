@@ -29,7 +29,9 @@ module.exports = async function verifyOrganization({studio, shell, active, find,
   if(organization==="restore"){
     await wait('document.querySelectorAll(".node").length===2');
     assert.deepEqual(await structure(),JSON.parse(fs.readFileSync(receipt)));
-    await js('click("#projectMenu");click("[data-action=obsRevision]")');
+    await js('click("#projectMenu");click("[data-action=versionHistory]")');
+    await wait('!!el("dialog[open] [data-action=obsRevision]")');
+    await js('click("dialog[open] [data-action=obsRevision]")');
     await wait('!!el("dialog[open] details")');
     console.log("PASS cold restart, last project, two roles, relationship and architecture history");
     return;
@@ -100,8 +102,8 @@ module.exports = async function verifyOrganization({studio, shell, active, find,
   main.setContentSize(960,640);
   await wait('innerWidth<=980');
   await js('if(document.documentElement.dataset.theme!=="dark"){click("[data-action=preferences]");click("[data-action=theme]")}');
-  await js('if(!el("#connectionBtn").innerText.includes("AI connections")){click("[data-action=preferences]");click("[data-action=lang]")}');
-  await wait('document.documentElement.dataset.theme==="dark" && el("#connectionBtn").innerText.includes("AI connections")');
+  await js('if(!el("#modeSeg").innerText.includes("Edit")){click("[data-action=preferences]");click("[data-action=lang]")}');
+  await wait('document.documentElement.dataset.theme==="dark" && el("#modeSeg").innerText.includes("Edit")');
   await stable();
   await js('click("[data-action=clear]")');
   await delay(300);
@@ -121,13 +123,15 @@ module.exports = async function verifyOrganization({studio, shell, active, find,
     await until(()=>dashboard.executeJavaScript(`document.querySelector("#wsBody")?.dataset.view==="${view}"`));
   }
   await back();
-  await js('click("[data-action=preferences]");click("[data-action=surface][data-arg=models]")');
-  await until(()=>find("settings.html"));
-  await until(()=>find("settings.html").executeJavaScript('!!document.body?.innerText.match(/模型|Models/i)'));
-  await find("settings.html").executeJavaScript('Array.from(document.querySelectorAll("button")).find(n=>/Configure|配置/.test(n.innerText)).click()');
-  await until(()=>find("chat.html"));
-  await until(()=>find("chat.html").executeJavaScript('document.querySelector("#model-form")?.hidden===false'));
-  await back();
+  await js('click("[data-action=preferences]");click("[data-action=openSettings][data-arg=models]")');
+  await wait('el("#settingsOverlay")?.classList.contains("open") && !!el("[data-sc=model-new]")');
+  await js('click("[data-sc=model-new]")');
+  await wait('!!el("[data-sc=model-save]")');
+  await js('click("[data-sc=tab][data-v=tools]")');
+  await wait('document.querySelectorAll(".tool-card").length>=3');
+  await js('click("[data-sc=close]")');
+  await wait('!el("#settingsOverlay")?.classList.contains("open")');
+  await stable();
   await js('if(el("#side").inert)click("#sideBtn");click("[data-action=chat]")');
   await until(()=>find("studio/studio.html"));
   await until(()=>find("studio/studio.html").executeJavaScript('!!document.querySelector("#btn-model-trigger")'));

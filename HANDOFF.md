@@ -1,5 +1,14 @@
 # Character OS · 开发交接
 
+## Phase 11.3.1 · Organization Studio 完整前端迁移与视觉验收纠偏
+
+基于 `b0921e99`（回滚基线保持 `8742845d`），分支 `feature/character-mas-runtime-v1`。见 [Phase 11.3.1 迁移与验收说明](docs/project/mas-runtime-phase-11-3-1.md)。
+
+- **全面对齐 Claude 原型视觉与交互（无模拟数据）**：修复 `#projectSearch` 双重蓝框、按钮/关闭图标直角聚焦框及工具列表严重重叠问题；项目菜单恢复 6 项简洁结构（行内改名、项目设置、保存为团队模板、版本与回放、更多操作、归档项目）；项目设置主页对齐原型并按用途分标签承接高级配置；角色库与团队模板全面迁移为右侧浮动双列卡片（真实动态 SVG 拓扑预览 + 角色/模板详情浮层）；画布成员检查器重构为单栏原型结构，明确区分项目成员实例与全局角色定义，支持行内修改差异预览保存与真实能力边界；AI 连接浮层恢复卡片式并按真实维度呈现运行/观测/额度/按任务授权状态。
+- **统一设置中心（方案 A）与工具/MCP 重构**：新增画布中央毛玻璃统一设置浮层（`src/architecture-studio/settings-center.js` + `tools-catalog.js`），通过 `architecture-window.js` 与 `main.js` 安全桥接真实通用设置、API 模型配置、智能体连接、工具与 MCP、个人记忆、桌面伙伴、设备与网络、数据管理与关于。工具与 MCP 按内置工具/MCP 服务/技能/厂商能力 4 类卡片展示准确中英文说明，彻底解决重叠并分离全局工具、项目权限上限与角色权限。同步修复 `settingsHost.bundle()` 读取已配置模型（改用 `buildCompanionSnapshot({})` 且不在读阶段触碰 macOS Keychain）以及按需探活避免 macOS AX Worker 退出竞态。
+- **视觉、真实交互与工程验收**：`node --test --test-concurrency=2 test/mas-studio.test.js test/workbench-window.test.js test/chat-studio.test.js` 26/26 通过；隔离 Electron 全部通过 `verify-planner-electron.cjs`（默认 / `--library` / `--observer` / `--evolution`）、`verify-workbench-electron.cjs` 与 `verify-product-electron.cjs`（`VERIFY_ORGANIZATION=seed` + `restore`，17s 完成，所有浮层含统一设置中心开关前后画布世界坐标 0 CSS px 偏移）；隔离 Electron 实拍 20+ 张中英深浅截图逐一视觉核对，零控制台错误、零付费模型/额度调用。
+- **正式 Mac App 部署**：`npm run deploy:mac` 沿用 `Character OS Local Development` 签名部署至 `/Applications/Character OS.app`（designated requirement 不变、CDHash `c76f4351d1214ca1f5df30a1c72788d46ce32915`、4 个 Helper 通过、运行 PID `25698`、`/state` HTTP 200）；13 个核心改动文件与 `app.asar` 逐字节一致，未打包独立原型；`chat/model.json` 与 `chat/history.json` SHA-256 部署前后完全一致。未合并 `main`，未改动独立原型或远端基础设施，等待用户实机体验。
+
 ## Phase 11.3 · Organization Studio 正式前端主链路
 
 回滚基线为 `8742845d`，保留原 `architecture` 宿主标识、SQLite、聊天与设置路径。[迁移说明和复验命令](docs/project/mas-runtime-phase-11-3.md)。正式主窗口已采用全窗口画布、左项目浮层、右 Dock、分层与自由拓扑。`src/architecture-studio/organization.js` 接入原控制器、规划器、模板库、观测与版本治理。项目归档只写版本化列表元数据。修复手动拖动后检查器重置相机及正常退出标记晚于异步清理的问题。

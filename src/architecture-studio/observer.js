@@ -6,7 +6,7 @@ window.createStudioObserver=function({sheet,state,current,t,b,esc,field,select,c
   const short=id=>id?.slice(0,8) || "—";
   const unknown=()=>t("obsUnknown");
   const line=(label,value)=>'<div class="kv"><span>'+esc(t(label))+'</span><strong>'+esc(value??unknown())+'</strong></div>';
-  const fold=(title,body)=>'<details><summary>'+esc(title)+'</summary>'+body+'</details>';
+  const fold=(title,body)=>'<details class="fold"><summary>'+esc(title)+'</summary><div class="fold-body">'+body+'</div></details>';
   const run=()=>current().run;
   const tasks=id=>run().tasks.filter(v=>v.recipient===id);
   const branch=task=>current().hybrid?.branches.find(x=>x.id===task.taskId);
@@ -156,8 +156,12 @@ window.createStudioObserver=function({sheet,state,current,t,b,esc,field,select,c
       for (const e of x.harness?.toolExecutions || []) if (e.status==="pending-approval" && e.decision==null) {
         const d=current(),scope=d.execution?.scopes.find(v=>v.taskId===x.taskId);
         const blocked=d.execution?.paused || d.execution?.cancelled || scope?.stop || !!scope?.holds.length || d.busy && !d.hybrid;
-        html+=note(short(x.taskId)+" · "+e.toolId)+details(t("details"),e.args)+
-          row(...["approve","reject"].map(k=>b(k,t(k),x.taskId+"|"+e.executionId,"btn","",blocked?"disabled":"")));
+        const cap=(d.capabilities||[]).find(c=>c.id===e.toolId);
+        const toolLabel=window.OrgCatalog?window.OrgCatalog.humanToolName(e.toolId,cap):e.toolId;
+        html+='<div class="appr inl"><div class="appr-h"><b>'+esc(toolLabel)+'</b><small style="margin-left:auto;color:var(--ink-3)">'+esc(short(x.taskId))+'</small></div>'+
+          details(t("details"),e.args)+
+          '<div class="appr-f">'+b("reject",t("reject"),x.taskId+"|"+e.executionId,"btn sm","",blocked?"disabled":"")+
+          b("approve",t("approve"),x.taskId+"|"+e.executionId,"btn sm pri","",blocked?"disabled":"")+'</div></div>';
       }
     }
     return html;
@@ -169,7 +173,7 @@ window.createStudioObserver=function({sheet,state,current,t,b,esc,field,select,c
   }
   function feed(replay) {
     const r=run(),q=filters(),events=r.events;
-    const choice=(k,title,choices)=>'<select data-query="'+k+'" aria-label="'+esc(t(title))+'"><option value="">'+esc(t(title))+'</option>'+
+    const choice=(k,title,choices)=>'<select class="inp compact" data-query="'+k+'" aria-label="'+esc(t(title))+'"><option value="">'+esc(t(title))+'</option>'+
       choices.map(([value,text])=>'<option value="'+esc(value)+'" '+(q[k]===value?"selected":"")+'>'+esc(text)+'</option>').join("")+'</select>';
     const names=id=>current().revision.roles.find(x=>x.id===roleFor(id))?.name || short(id);
     const bar='<div class="dock-filter">'+choice("actor","role",r.instances.map(a=>[a.id,names(a.id)]))+
@@ -187,7 +191,7 @@ window.createStudioObserver=function({sheet,state,current,t,b,esc,field,select,c
       const evidence=e.entryId && r.results.find(v=>v.id===e.entryId);
       return (m?messageRow(m):"")+details("#"+e.sequence+" · "+date(e.at)+" · v"+(e.liveVersion||1)+" · "+
         (e.agentId?names(e.agentId)+" · ":"")+e.activity,{...e,...(evidence?{evidence}:{}),...(advice?{advice}:{}),...(m?{message:m}:{})})
-        .replace("<details>",'<details data-event="'+esc(e.type)+'">');
+        .replace("<details ",'<details data-event="'+esc(e.type)+'" ');
     };
     const index=state.replayIndex??events.length-1,event=events[index];
     const seek=replay?'<div class="row"><span id="eventIndex">'+(index+1)+' / '+events.length+'</span><input class="grow" id="seek" aria-label="'+
@@ -218,7 +222,7 @@ window.createStudioObserver=function({sheet,state,current,t,b,esc,field,select,c
       const [server,i]=arg.split("|"),s=current().mcp.find(x=>x.id===server);
       if (name==="obsMcpBind") {
         const item=s.items[Number(i)];
-        return modal(t("obsBind"),note(t("obsMcpNote"))+details(item.name,item).replace("<details>","<details open>"),async()=>{
+        return modal(t("obsBind"),note(t("obsMcpNote"))+details(item.name,item).replace("<details ","<details open "),async()=>{
           await call("mcp-bind",{server,revision:s.revision,name:item.name,confirm:true});
           await refresh();mcpDialog();
         },"obsBind");
@@ -239,9 +243,14 @@ window.createStudioObserver=function({sheet,state,current,t,b,esc,field,select,c
     if (name==="obsRevision") {
       const {revision,diff}=await call("project-revision",{revision:Number(arg)||p.version});
       const v=revision.version;
-      const jump=n=>b("obsRevision","v"+n,String(n));
-      return modal(p.name+" · v"+v,note(date(revision.at))+
-        row(v>1?jump(v-1):"",v<p.version?jump(v+1):"")+details(t("diff"),diff)+details(t("config"),revision));
+      const jump=n=>b("obsRevision","v"+n,String(n),"btn sm");
+      const cat=window.OrgCatalog;
+      const topoHtml=cat?'<div class="tpl-detail-topo" style="height:124px">'+cat.projectTopo(revision,{w:440,h:122})+'</div>':"";
+      const diffItems=cat?cat.summarizeDiff(diff,revision):[];
+      const diffSummary=diffItems.length?'<div class="diff-list">'+diffItems.map(it=>'<div class="diff-item"><b>'+esc(it.title)+'</b><span>'+esc(it.detail)+'</span></div>').join("")+'</div>':note(t("empty"));
+      return modal(p.name+" · v"+v,topoHtml+
+        '<div class="frow"><small style="color:var(--ink-2)">'+esc(date(revision.at))+' · '+revision.roles.length+' '+(CO.lang==="zh"?"位成员":"members")+'</small><div class="row">'+(v>1?jump(v-1):"")+(v<p.version?jump(v+1):"")+'</div></div>'+
+        diffSummary+details(t("diff"),diff)+details(t("config"),revision),null,"close",{size:"default"});
     }
     if (readOnly()) return;
     if (name==="obsAdvise") {

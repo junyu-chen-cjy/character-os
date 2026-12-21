@@ -22,6 +22,7 @@ function createArchitectureWindow({
   openChat,
   openSurface,
   localConnections,
+  settingsHost = null,
   beforeCreate,
   onShow,
   getEnv = null,
@@ -158,7 +159,22 @@ function createArchitectureWindow({
         return { value: true };
       }
       if (op === "tutorial") { launch(true, args.lang); return {}; }
-      if (op === "connections") return {value:await localConnections?.() || []};
+      if (op === "connections") return {value:await localConnections?.({ force: args?.force === true }) || []};
+      if (op === "settings-bundle") return { value: await settingsHost?.bundle?.() ?? null };
+      if (op === "settings-update") return { value: await settingsHost?.update?.(args?.key, args?.value) };
+      if (op === "settings-command") {
+        const parent = (hostWin && !hostWin.isDestroyed?.()) ? hostWin : win;
+        return { value: await settingsHost?.command?.(args?.action, args?.payload, { parent }) };
+      }
+      if (op === "settings-models") return { value: await settingsHost?.models?.(args?.op, args?.payload) };
+      if (op === "settings-memory") {
+        const parent = (hostWin && !hostWin.isDestroyed?.()) ? hostWin : win;
+        return { value: await settingsHost?.memory?.(args?.op, args?.payload, { parent }) };
+      }
+      if (op === "settings-network") {
+        const parent = (hostWin && !hostWin.isDestroyed?.()) ? hostWin : win;
+        return { value: await settingsHost?.network?.(args?.action, args?.payload, { parent }) };
+      }
       if (op === "surface") {
         if (!openSurface || !["models","agents","general","character","sessions","quotas","telemetry","memory"].includes(args?.target))
           return {error:"SURFACE_UNAVAILABLE"};
@@ -185,7 +201,12 @@ function createArchitectureWindow({
         args = { name: args.name, root, mode:args.mode, goal:args.goal };
       }
       return { value: await get().command(op, args) };
-    } catch (e) { return { error: /^[A-Z][A-Z0-9_]{1,64}$/.test(e.code) ? e.code : "INVALID_REQUEST" }; }
+    } catch (e) {
+      if (typeof op === "string" && op.startsWith("settings-")) {
+        return { error: String(e?.message || e?.code || "SETTINGS_FAILED").slice(0, 220) };
+      }
+      return { error: /^[A-Z][A-Z0-9_]{1,64}$/.test(e.code) ? e.code : "INVALID_REQUEST" };
+    }
   });
 
   let wakeTimer;

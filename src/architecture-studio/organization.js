@@ -1,247 +1,581 @@
 "use strict";
 // Organization Studio chrome. Project, run and role data always come from the
-// controller's latest snapshot. This layer owns only UI selection and drafts.
-window.createOrganizationUI = function({state,esc,t,L,b,ic,call,request,notify,modal,note,row,
-  current,render,refresh,onCanvas,isLive,readOnly,chosen,plan,preview,showRun}) {
-  const $=id=>document.getElementById(id);
-  const button=(key,glyph,label,arg="",cls="icon-btn",text=false,attrs="")=>
-    `<button type="button" class="${cls}" data-action="${key}" data-arg="${esc(arg)}" title="${esc(label)}" aria-label="${esc(label)}" ${attrs}>${ic(glyph,cls==="tb"?17:16)}${text?`<span>${esc(label)}</span>`:""}</button>`;
-  const item=(key,glyph,label,arg)=>button(key,glyph,label,arg,"row-item",true);
-  const sep='<div class="div"></div>';
-  function projects(){
-    const el=$("projects"),d=current();
-    const list=d.projects.filter(x=>!!x.archived===state.archived && x.name.toLowerCase().includes(state.search.trim().toLowerCase()));
-    el.innerHTML=list.map(x=>`<div class="project ${x.id===d.project?.id?"current":""}">
-      <button class="row-item" data-action="${x.archived?"restore":"project"}" data-arg="${esc(x.id)}" title="${esc(x.name)}">
-      ${ic(x.archived?"refresh":"folder",15)}<span class="grow">${esc(x.name)}</span><small>${x.archived?L("恢复","Restore"):esc(status(x.state))}</small></button>
-      ${x.archived?"":button("projectOptions","more",L("项目操作","Project actions"),x.id)}</div>`).join("") ||
-      `<small class="no-project">${L("暂无项目","No projects")}</small>`;
-  }
+// controller's latest snapshot. This layer owns only UI selection, popovers and drafts.
+window.createOrganizationUI = function ({
+  state, esc, t, L, b, ic, call, request, notify, modal, note, row,
+  current, render, refresh, onCanvas, isLive, readOnly, chosen, plan, preview, showRun, openSettings, isSettingsOpen,
+}) {
+  const $ = id => document.getElementById(id);
+  const cat = window.OrgCatalog;
+  let connCache = null;
+
+  const button = (key, glyph, label, arg = "", cls = "icon-btn", text = false, attrs = "") =>
+    `<button type="button" class="${cls}" data-action="${key}" data-arg="${esc(arg)}" title="${esc(label)}" aria-label="${esc(label)}" ${attrs}>${ic(glyph, cls === "tb" ? 17 : 16)}${text ? `<span>${esc(label)}</span>` : ""}</button>`;
+  const item = (key, glyph, label, arg = "", cls = "") =>
+    `<button type="button" class="row-item ${cls}" data-action="${key}" data-arg="${esc(arg)}">${ic(glyph, 15)}<span class="grow">${esc(label)}</span></button>`;
+  const sep = '<div class="div"></div>';
+
   function status(code) {
-    return ({running:L("运行中","Running"),queued:L("排队中","Queued"),paused:L("已暂停","Paused"),
-      failed:L("失败","Failed"),completed:L("已完成","Done"),cancelled:L("已取消","Cancelled")})[code]||code||"";
+    return ({
+      running: L("运行中", "Running"),
+      queued: L("排队中", "Queued"),
+      paused: L("已暂停", "Paused"),
+      failed: L("失败", "Failed"),
+      completed: L("已完成", "Done"),
+      cancelled: L("已取消", "Cancelled"),
+    })[code] || code || "";
   }
-  function chrome(){
-    const d=current(),p=d.project,win=$("app");
-    win.classList.toggle("expanded",state.side);
-    $("side").inert=!state.side;
-    const scroll=$("projects")?.scrollTop||0;
-    $("side").innerHTML=`<div class="panel-head"><b>${state.archived?L("已归档","Archived"):L("项目","Projects")}</b>
-      ${button("archives",state.archived?"folder":"archive",state.archived?L("全部项目","All projects"):L("归档项目","Archives"))}
-      ${button("side","panel",L("收起项目","Collapse projects"))}</div>
-      <label class="search-box">${ic("search",15)}<input id="projectSearch" value="${esc(state.search)}" placeholder="${L("搜索项目","Search projects")}"></label>
+  function statusCls(code) {
+    if (code === "running" || code === "queued") return "running";
+    if (code === "completed") return "done";
+    if (code === "failed" || code === "paused") return "warning";
+    return "";
+  }
+
+  function aiBadge(id, size = 19) {
+    const isCodex = id === "codex";
+    const bg = isCodex ? "#10a37f" : "#4a7cf6";
+    const ch = isCodex ? "C" : "A";
+    return `<span class="ai-logo" style="width:${size}px;height:${size}px;font-size:${Math.round(size * 0.52)}px;background:${bg}">${ch}</span>`;
+  }
+
+  function refreshConnectionsQuiet() {
+    call("connections").then(list => {
+      if (!Array.isArray(list)) return;
+      connCache = list;
+      updateConnPill();
+    }).catch(() => {});
+  }
+
+  function connPillInner() {
+    if (!Array.isArray(connCache)) {
+      return `${ic("bolt", 15)}<span>${L("AI 连接", "AI connections")}</span>${ic("chev", 12)}`;
+    }
+    const detected = connCache.filter(c => c.running || c.installed);
+    const running = connCache.filter(c => c.running);
+    const stack = detected.length
+      ? `<span class="stack">${detected.map(c => aiBadge(c.id, 18)).join("")}</span>`
+      : ic("bolt", 15);
+    const label = running.length
+      ? L(`${running.length} 个客户端运行中`, `${running.length} client running`)
+      : detected.length
+        ? L(`${detected.length} 个本机客户端`, `${detected.length} local clients`)
+        : L("AI 连接", "AI connections");
+    return `${stack}<span>${label}</span>${ic("chev", 12)}`;
+  }
+
+  function updateConnPill() {
+    const el = $("connectionBtn");
+    if (el) el.innerHTML = connPillInner();
+  }
+
+  function projects() {
+    const el = $("projects"), d = current();
+    if (!el || !d.projects) return;
+    const q = state.search.trim().toLowerCase();
+    const list = d.projects.filter(x => !!x.archived === state.archived && x.name.toLowerCase().includes(q));
+    el.innerHTML = list.map(x => {
+      const st = status(x.state);
+      return `<div class="project ${x.id === d.project?.id ? "current" : ""}">
+        <button type="button" class="row-item" data-action="${x.archived ? "restore" : "project"}" data-arg="${esc(x.id)}" title="${esc(x.name)}">
+          ${ic(x.archived ? "refresh" : "folder", 15)}<span class="grow">${esc(x.name)}</span>
+          ${x.archived ? `<small>${L("恢复", "Restore")}</small>` : st ? `<small class="${statusCls(x.state)}">${esc(st)}</small>` : ""}
+        </button>
+        ${x.archived ? "" : button("projectOptions", "more", L("项目操作", "Project actions"), x.id)}
+      </div>`;
+    }).join("") || `<small class="no-project">${q ? L("未找到匹配项目", "No matching projects") : state.archived ? L("暂无已归档项目", "No archived projects") : L("暂无项目", "No projects yet")}</small>`;
+  }
+
+  function chrome() {
+    const d = current(), p = d.project, win = $("app");
+    win.classList.toggle("expanded", state.side);
+    $("side").inert = !state.side;
+    const scroll = $("projects")?.scrollTop || 0;
+    const focusedSearch = document.activeElement?.id === "projectSearch";
+    const selStart = focusedSearch ? document.activeElement.selectionStart : null;
+    const selEnd = focusedSearch ? document.activeElement.selectionEnd : null;
+
+    $("side").innerHTML = `<div class="panel-head"><b>${state.archived ? L("已归档", "Archived") : L("项目", "Projects")}</b>
+      ${button("archives", state.archived ? "folder" : "archive", state.archived ? L("全部项目", "All projects") : L("归档项目", "Archived projects"))}
+      ${button("side", "panel", L("收起项目", "Collapse projects"))}</div>
+      <label class="search-box">${ic("search", 15)}<input id="projectSearch" value="${esc(state.search)}" placeholder="${L("搜索项目", "Search projects")}" autocomplete="off"></label>
       <div class="project-list" id="projects"></div>
-      <div class="side-foot">${item("newSpace","plus",L("新建项目","New project"))}${item("chat","spark",L("个人 Agent","Personal Agent"))}</div>`;
-    projects();$("projects").scrollTop=scroll;
-    $("projectSearch").oninput=e=>{state.search=e.target.value;projects();};
-    $("toolbar").innerHTML=`<div class="l">${button("side","panel",L("项目","Projects"),"","icon-btn",false,`id="sideBtn" aria-expanded="${state.side}"`)}
-      ${p?`<button class="proj-btn" data-action="projectMenu" id="projectMenu"><b>${esc(p.name)}</b>${ic("chev",13)}</button>`:`<b>${L("新建项目","New project")}</b>`}</div>
-      <div class="c">${p?`<div class="seg big" id="modeSeg">${button("tab","edit",L("编辑","Edit"),"planned",state.tab==="planned"?"on":"",true)}
-      ${button("tab","play",L("运行","Run"),"live",isLive()?"on":"",true)}</div>`:""}</div>
-      <div class="r"><button class="ai-pill" data-action="connections" id="connectionBtn">${ic("bolt",15)}${L("AI 连接","AI connections")}${ic("chev",12)}</button></div>`;
-    const tools=[
-      ["page","user",L("角色库","Role library"),"nav.library"],["page","grid",L("团队模板","Team templates"),"nav.lab"],null,
-      ["metrics","activity",L("遥测","Telemetry")],["messages","thread",L("团队通信","Team messages")],["results","box",L("项目成果","Project results")],null,
-      ["devices","monitor",L("设备与远程连接","Devices & remote")],["preferences","settings",L("设置","Settings")]];
-    const label=state.tools?L("收起工具栏","Collapse dock"):L("展开工具栏","Expand dock");
-    const dock=$("dock");
-    dock.classList.toggle("closed",!state.tools);
-    dock.innerHTML=[["toolsDock",state.tools?"chevr":"dock",label],...(state.tools?tools:[])].map(tool=>{
+      <div class="side-foot">${item("newSpace", "plus", L("新建项目", "New project"))}${item("chat", "spark", L("个人 Agent", "Personal Agent"))}</div>`;
+    projects();
+    $("projects").scrollTop = scroll;
+    const searchEl = $("projectSearch");
+    searchEl.oninput = e => { state.search = e.target.value; projects(); };
+    if (focusedSearch) { searchEl.focus(); if (selStart != null) searchEl.setSelectionRange(selStart, selEnd); }
+
+    const runActive = isLive() && d.run && ["queued", "running"].includes(d.run.state);
+    $("toolbar").innerHTML = `<div class="l">${button("side", "panel", L("项目", "Projects"), "", "icon-btn", false, `id="sideBtn" aria-expanded="${state.side}"`)}
+      ${p ? `<button type="button" class="proj-btn" data-action="projectMenu" id="projectMenu"><b>${esc(p.name)}</b>${ic("chev", 13)}</button>` : `<span class="brand">${L("新建项目", "New project")}</span>`}</div>
+      <div class="c">${p ? `<div class="seg big" id="modeSeg">
+        <button type="button" class="${state.tab === "planned" ? "on" : ""}" data-action="tab" data-arg="planned">${ic("edit", 14)}<span>${L("编辑", "Edit")}</span></button>
+        <button type="button" class="${isLive() ? "on" : ""}" data-action="tab" data-arg="live">${runActive ? '<i class="pulse"></i>' : ic("play", 13)}<span>${L("运行", "Run")}</span></button>
+      </div>` : ""}</div>
+      <div class="r"><button type="button" class="ai-pill" data-action="connections" id="connectionBtn" title="${L("本机 AI 连接", "Local AI connections")}">${connPillInner()}</button></div>`;
+
+    const tools = [
+      ["page", "user", L("角色库", "Role library"), "nav.library"],
+      ["page", "grid", L("团队模板", "Team templates"), "nav.lab"],
+      null,
+      ["metrics", "activity", L("遥测", "Telemetry")],
+      ["messages", "thread", L("团队通信", "Team messages")],
+      ["results", "box", L("项目成果", "Project results")],
+      null,
+      ["devices", "monitor", L("设备与远程连接", "Devices & remote")],
+      ["preferences", "settings", L("设置", "Settings")],
+    ];
+    const label = state.tools ? L("收起工具栏", "Collapse dock") : L("展开工具栏", "Expand dock");
+    const dock = $("dock");
+    dock.classList.toggle("closed", !state.tools);
+    const activeSettings = typeof isSettingsOpen === "function" && isSettingsOpen();
+    dock.innerHTML = [["toolsDock", state.tools ? "chevr" : "dock", label], ...(state.tools ? tools : [])].map(tool => {
       if (!tool) return "<i></i>";
-      const [act,glyph,title,arg]=tool;
-      const disabled=!p && ["messages","results"].includes(act);
-      return `<button class="icon-btn" data-action="${act}" data-arg="${arg||""}" aria-label="${title}" data-tip="${title}" ${disabled?"disabled":""}>${ic(glyph,18)}</button>`;
+      const [act, glyph, title, arg] = tool;
+      const disabled = !p && ["messages", "results"].includes(act);
+      const active =
+        (act === "page" && arg === "nav.library" && (state.view === "nav.library" || state.view === "role.detail")) ||
+        (act === "page" && arg === "nav.lab" && (state.view === "tb.templates" || state.view === "template.detail")) ||
+        (act === "messages" && isLive() && state.open) ||
+        (act === "preferences" && activeSettings);
+      return `<button type="button" class="icon-btn ${active ? "active" : ""}" data-action="${act}" data-arg="${arg || ""}" aria-label="${esc(title)}" data-tip="${esc(disabled ? L("请先打开项目", "Open a project first") : title)}" ${disabled ? "disabled" : ""}>${ic(glyph, 18)}</button>`;
     }).join("");
+
+    // Top bar keeps lightweight static label until user clicks AI connections (avoids heavy macOS AX tree scan on cold boot)
   }
-  function home(){
-    const mode=(v,glyph,title,sub)=>`<button class="mode" data-action="new" data-arg="${v}"><span class="mi">${ic(glyph,20)}</span><b>${title}</b><small>${sub}</small></button>`;
-    return `<section class="home"><div class="home-in"><h1>${L("你想让团队完成什么？","What should your team accomplish?")}</h1>
-      <p class="sub">${L("描述最终目标，选择组队方式。","Describe your goal and choose how to build the team.")}</p>
-      <div class="goalbox"><textarea rows="3" id="homeGoal" maxlength="600" placeholder="${L("描述你想得到的成果","Describe the outcome you want")}">${esc(state.homeGoal)}</textarea></div>
-      <div class="modes">${mode("automatic","spark",L("AI 自动组队","Let AI assemble"),L("授权后生成组织提案","Review a proposal after authorization"))}
-      ${mode("template","grid",L("使用现成团队","Use a ready-made team"),L("从团队模板开始","Start from a team template"))}
-      ${mode("manual","users",L("自己组队","Build my own"),L("从空白画布添加成员","Add members to an empty canvas"))}</div></div></section>`;
+
+  function home() {
+    const d = current();
+    const recent = (d.projects || []).find(x => !x.archived);
+    const apiCount = (d.profiles || []).filter(m => m.hasKey !== false).length;
+    const runningClients = (connCache || []).filter(c => c.running).map(c => c.id === "codex" ? "Codex" : "Antigravity");
+    const hint = runningClients.length
+      ? L(`本机运行中：${runningClients.join(" / ")} · `, `Running locally: ${runningClients.join(" / ")} · `) + (apiCount ? L(`已配置 ${apiCount} 个 API`, `${apiCount} API configured`) : L("执行按任务授权", "Authorized per task"))
+      : apiCount
+        ? L(`已配置 ${apiCount} 个 API 模型 · 可随时连接本机订阅客户端`, `${apiCount} API profiles ready · Connect local clients anytime`)
+        : L("可从现成团队或空白画布开始，按需连接 AI 与模型", "Start from a template or blank canvas, and connect AI anytime");
+
+    const mode = (v, glyph, title, sub) =>
+      `<button type="button" class="mode" data-action="new" data-arg="${v}"><span class="mi">${ic(glyph, 20)}</span><b>${title}</b><small>${sub}</small></button>`;
+    return `<section class="home"><div class="home-in">
+      <h1>${L("你想让团队完成什么？", "What should your team accomplish?")}</h1>
+      <p class="sub">${L("描述最终目标，选择组队方式，剩下的交给软件工厂。", "Describe your final goal and choose how to assemble the team.")}</p>
+      <div class="goalbox">
+        <textarea rows="3" id="homeGoal" maxlength="600" placeholder="${L("例如：做一个面向独立开发者的记账 App，包含 Web 端与数据导出", "e.g. Build a budgeting app for indie developers with web UI and data export")}">${esc(state.homeGoal)}</textarea>
+        <div class="goalbar"><span class="hint">${ic("shield", 13)}${esc(hint)}</span></div>
+      </div>
+      <div class="modes">
+        ${mode("automatic", "spark", L("AI 自动组队", "Let AI assemble"), L("授权后根据目标生成组织提案", "Review an AI-proposed team after authorization"))}
+        ${mode("template", "grid", L("使用现成团队", "Use a ready-made team"), L("软件工厂、研究团队等成熟组织模板", "Start from proven team templates"))}
+        ${mode("manual", "users", L("自己组队", "Build my own"), L("从空白画布开始，逐个添加成员", "Start from a blank canvas and add members"))}
+      </div>
+      ${recent ? `<button type="button" class="btn ghost back-project" data-action="project" data-arg="${esc(recent.id)}">${ic("chevr", 14)}${L("返回", "Back to")} ${esc(recent.name)}</button>` : ""}
+    </div></section>`;
   }
-  function card(n){
-    const code=n.status;
-    const model=n.model || n.provider || t("default");
-    const desc=isLive()?[n.title,n.task].filter(Boolean).join(" · "):n.duty||t("driver."+n.driver);
-    const color=({1:254,2:186,3:215})[n.layer];
-    return `${button("member","chat",L("成员对话","Member conversation"),n.id,"node-chat")}
-      <div class="n-top"><span class="av" style="--s:26px;--h:${color}">${esc(Array.from(n.name)[0])}</span>
-      <div class="n-tt"><b>${esc(n.name)}</b><span class="n-ai" title="${esc(model)}"><i style="background:var(--accent)"></i>${esc(model)}</span></div>
-      ${isLive() && code==="running"?'<i class="pulse"></i>':""}</div>
+
+  function card(n) {
+    const code = n.status;
+    const drvDot = n.driver === "api" ? "#8a5cf5" : n.provider === "codex" ? "#10a37f" : n.provider === "antigravity" ? "#4a7cf6" : "var(--accent)";
+    const model = n.model || (n.driver === "api" ? t("default") : n.provider === "codex" ? "Codex" : n.provider === "antigravity" ? "Antigravity" : t("driver." + n.driver));
+    const desc = isLive() ? [n.title, n.task].filter(Boolean).join(" · ") : n.duty || t("driver." + n.driver);
+    const stIcon = isLive()
+      ? (code === "running" ? '<i class="pulse"></i>'
+        : code === "completed" ? `<span class="n-st ok">${ic("check", 12)}</span>`
+        : code === "awaiting-approval" ? `<span class="n-st warn">${ic("lock", 12)}</span>`
+        : code === "failed" ? `<span class="n-st" style="color:var(--danger)">${ic("alert", 12)}</span>` : "")
+      : "";
+    return `${button("member", "chat", L("成员对话", "Member conversation"), n.id, "node-chat")}
+      <div class="n-top">${cat.avatarHtml(n, 26)}
+        <div class="n-tt"><b>${esc(n.name)}</b><span class="n-ai" title="${esc(model)}"><i style="background:${drvDot}"></i>${esc(model)}</span></div>
+        ${stIcon}
+      </div>
       <p class="n-duty" title="${esc(desc)}">${esc(desc)}</p>
-      ${state.editable?`<i class="handle" title="${L("拖动建立通信","Drag to connect")}"></i>`:""}`;
+      ${state.editable ? `<i class="handle" title="${L("拖动建立通信", "Drag to connect")}"></i>` : ""}`;
   }
-  function mission(edit,count){
-    const {project:p,run,busy,scheduling}=current();
-    const frozen=!edit || !!p.design || !!p.production;
-    const goal=frozen?plan()?.goal||p.goal||p.name:state.goalDraft??p.goal??"";
-    const locked=busy || ["queued","running","paused"].includes(run?.state) ||
-      ["waiting","paused","unknown","reserved","running"].includes(scheduling?.jobs[0]?.state);
-    const main=edit?button("launch","play",L("启动","Start"),"","btn pri",true,locked||!count?"disabled":""):
-      !isLive() ? b("tab",L("返回编辑","Back to edit"),"planned","btn pri"):
-      button("toggle","activity",L("运行记录","Run log"),"","btn",true);
-    const live=isLive()&&run?`<small class="run-state">${esc(status(run.state))}</small>`:"";
-    return `<div id="mission" class="float mission-wrap"><div class="mission">${ic("target",17)}
-      <input id="goalIn2" maxlength="600" value="${esc(goal)}" placeholder="${L("描述最终目标","Describe your goal")}" ${frozen?"readonly":""}>
+
+  function mission(edit, count) {
+    const { project: p, run, busy, scheduling } = current();
+    const frozen = !edit || !!p.design || !!p.production;
+    const goal = frozen ? plan()?.goal || p.goal || p.name : state.goalDraft ?? p.goal ?? "";
+    const locked = busy || ["queued", "running", "paused"].includes(run?.state) ||
+      ["waiting", "paused", "unknown", "reserved", "running"].includes(scheduling?.jobs[0]?.state);
+    const main = edit
+      ? button("launch", "play", L("启动", "Start"), "", "btn pri", true, locked || !count ? "disabled" : "")
+      : !isLive()
+        ? b("tab", L("返回编辑", "Back to edit"), "planned", "btn pri")
+        : button("toggle", "activity", L("运行记录", "Run log"), "", "btn", true);
+    const live = isLive() && run ? `<small class="run-state">${run.state === "running" ? '<i class="pulse"></i>' : ""}${esc(status(run.state))}</small>` : "";
+    return `<div id="mission" class="float mission-wrap"><div class="mission"><span class="m-ic">${ic("target", 17)}</span>
+      <input id="goalIn2" maxlength="600" value="${esc(goal)}" placeholder="${L("最终目标：一句话描述你想得到什么", "Final goal: describe what you want in a sentence")}" ${frozen ? "readonly" : ""}>
       ${live}${main}</div></div>
-      ${count?"":`<div class="empty-hint"><div><h3>${edit?L("从第一位成员开始","Start with your first member"):t("noRun")}</h3>
-        ${edit?row(b("planner",t("planner")),b("add",t("tb.newRole"))):b("tab",L("返回编辑","Back to edit"),"planned")}</div></div>`}
-      ${isLive()&&run?`<div class="actchip">${button("toggle","activity",L("动态","Activity")+" · "+run.events.length,"","chip-btn",true)}</div>`:""}`;
+      ${count ? "" : `<div class="empty-hint"><div><h3>${edit ? L("从第一位成员开始", "Start with your first member") : t("noRun")}</h3>
+        ${edit ? row(b("planner", t("planner"), "", "btn pri"), b("add", t("tb.newRole"), "", "btn")) : b("tab", L("返回编辑", "Back to edit"), "planned", "btn pri")}</div></div>`}
+      ${isLive() && run ? `<div class="actchip">${button("toggle", "activity", L("动态", "Activity") + " · " + run.events.length, "", "chip-btn", true)}</div>` : ""}`;
   }
-  function tools(edit){
-    const tool=(key,glyph,title,arg="",on=false)=>button(key,glyph,title,arg,"tb"+(on?" on":""),key==="fly");
-    return `<div class="float toolbar" id="cvTools">${tool("clear","cursor",L("选择","Select"),"",!state.linking)}
-      ${edit?tool("fly","plus",L("添加成员","Add member"))+tool("connect","link",L("建立通信","Connect"),"",!!state.linking):
-        tool("results","box",L("项目成果","Project results"))}<i class="sep"></i>
-      ${tool("layoutMenu",state.layout==="free"?"topology":"layers",L("布局","Layout"))}${tool("fit","fit",t("cv.fitTip"))}
-      <i class="sep"></i>${tool("zoom","minus",t("cv.zoomOut"),"0.82")}<span class="zv" id="zlabel"></span>${tool("zoom","plus",t("cv.zoomIn"),"1.22")}</div>`;
+
+  function tools(edit) {
+    const tool = (key, glyph, title, arg = "", on = false) => button(key, glyph, title, arg, "tb" + (on ? " on" : ""), key === "fly");
+    return `<div class="float toolbar" id="cvTools">${tool("clear", "cursor", L("选择", "Select"), "", !state.linking)}
+      ${edit ? tool("fly", "plus", L("添加成员", "Add member")) + tool("connect", "link", L("建立通信", "Connect"), "", !!state.linking)
+        : tool("results", "box", L("项目成果", "Project results"))}<i class="sep"></i>
+      ${tool("layoutMenu", state.layout === "free" ? "topology" : "layers", L("布局", "Layout"))}${tool("fit", "fit", t("cv.fitTip"))}
+      <i class="sep"></i>${tool("zoom", "minus", t("cv.zoomOut"), "0.82")}<span class="zv" id="zlabel"></span>${tool("zoom", "plus", t("cv.zoomIn"), "1.22")}</div>`;
   }
-  function picker(){
-    return `<aside class="pop member-picker"><label class="search-box">${ic("search")}<input id="flyQ" placeholder="${esc(t("fly.search"))}"></label>
-      <div id="flyList"></div>${item("add","plus",t("tb.newRole"))}</aside>`;
+
+  function picker() {
+    return `<aside class="pop member-picker">
+      <div class="pop-h srch">${ic("plus", 15)}<input id="flyQ" placeholder="${L("搜索角色，或直接新建空白角色…", "Search roles, or create a blank role…")}" autocomplete="off"></div>
+      <div id="flyList"></div>
+    </aside>`;
   }
-  function secondary(content){
-    return `<button class="pop-bg" data-action="home" aria-label="${t("close")}"></button><aside class="modal catalog catalogue">
-      ${button("home","x",t("close"),"","icon-btn catalogue-close")}${content}</aside>`;
+
+  function secondary(content, cls = "catalog") {
+    return `<button type="button" class="pop-bg" data-action="home" aria-label="${t("close")}"></button>
+      <aside class="modal ${cls}">${content}</aside>`;
   }
-  function guidance(actor,task,model,directGuide){
-    if(!actor || !task)return note(t("noRun"));
-    const advice=task.advice||[];
-    const canAdvise=task.canAdvise && !readOnly();
-    const native=task.program?.guidance;
-    const context=[model,task.name,task.state].filter(Boolean).join(" · ");
-    return note(context)+
-      (native?.message?note(native.message):"")+
-      advice.map(a=>`<div class="live-msg">${esc(a.message)}</div>`).join("")+
-      (directGuide?note(L("仅指导当前会话","Guide the current session only"))+directGuide:
-        canAdvise?note(t("obsNotice"))+b("obsAdvise",t("obsAdvise"),task.taskId,"btn primary"):
-        note(L("当前任务不支持实时指导。","Live guidance is unavailable for this task.")))+
-      b("pane",L("查看工作记录","View work log"),"overview","btn ghost");
+
+  function guidance(actor, task, model, directGuide) {
+    if (!actor || !task) return note(t("noRun"));
+    const advice = task.advice || [];
+    const canAdvise = task.canAdvise && !readOnly();
+    const native = task.program?.guidance;
+    const context = [model, task.name, task.state].filter(Boolean).join(" · ");
+    return `<div class="work-section" style="border-top:0;margin-top:0;padding-top:0">
+      <p class="note">${esc(context)}</p>
+      ${native?.message ? `<div class="live-msg">${esc(native.message)}</div>` : ""}
+      ${advice.map(a => `<div class="live-msg">${esc(a.message)}</div>`).join("")}
+      ${directGuide
+        ? `<p class="note">${L("仅指导当前会话", "Guide the current session only")}</p>${directGuide}`
+        : canAdvise
+          ? `<p class="note">${esc(t("obsNotice"))}</p>${b("obsAdvise", t("obsAdvise"), task.taskId, "btn pri")}`
+          : `<p class="note">${L("当前任务不支持实时指导。", "Live guidance is unavailable for this task.")}</p>`}
+    </div>`;
   }
-  function pop(html,anchor="dock",pos="right"){
-    const host=$("popover"),rect=$(anchor)?.getBoundingClientRect();
-    host.innerHTML=`<button class="pop-bg" data-action="dismiss" aria-label="${t("close")}"></button><div class="pop options">${html}</div>`;
-    const el=host.lastElementChild;
-    const left=pos==="bottom"?rect.left:pos==="above"?(rect.left+rect.right-el.offsetWidth)/2:rect.left-el.offsetWidth-10;
-    const top=pos==="bottom"?rect.bottom+8:pos==="above"?rect.top-el.offsetHeight-10:rect.top;
-    el.style.left=Math.max(10,Math.min(innerWidth-el.offsetWidth-10,left))+"px";
-    el.style.top=Math.max(10,Math.min(innerHeight-el.offsetHeight-10,top))+"px";
+
+  function pop(html, anchor = "dock", pos = "right", cls = "") {
+    const host = $("popover");
+    const anchorEl = typeof anchor === "string" ? $(anchor) : anchor;
+    const rect = anchorEl?.getBoundingClientRect() || { left: innerWidth - 60, right: innerWidth - 20, top: 80, bottom: 120 };
+    host.innerHTML = `<button type="button" class="pop-bg" data-action="dismiss" aria-label="${t("close")}"></button><div class="pop options ${cls}">${html}</div>`;
+    const el = host.lastElementChild;
+    const left = pos === "bottom" ? rect.left
+      : pos === "bottom-r" ? rect.right - el.offsetWidth
+      : pos === "above" ? (rect.left + rect.right - el.offsetWidth) / 2
+      : rect.left - el.offsetWidth - 10;
+    const top = (pos === "bottom" || pos === "bottom-r") ? rect.bottom + 8
+      : pos === "above" ? rect.top - el.offsetHeight - 10
+      : rect.top;
+    el.style.left = Math.max(10, Math.min(innerWidth - el.offsetWidth - 10, left)) + "px";
+    el.style.top = Math.max(10, Math.min(innerHeight - el.offsetHeight - 10, top)) + "px";
   }
-  const actions={
-    dismiss(){},
-    archives(){state.archived=!state.archived;state.search="";chrome();},
-    toolsDock(){state.tools=!state.tools;chrome();},
-    newSpace(){
-      if (innerWidth<1060) state.side=false;
-      Object.assign(state,{view:"nav.canvas",runId:null,selected:null,open:false,tab:"planned",homeGoal:"",flyout:false});
+
+  function renderConnectionCard(c) {
+    const name = c.id === "codex" ? "Codex" : "Antigravity";
+    const badges = [];
+    if (c.running) badges.push(["ok", L("客户端运行中", "Running")]);
+    else if (c.installed) badges.push(["", L("已安装 · 未运行", "Installed · Idle")]);
+    else badges.push(["warn", L("未检测到客户端", "Not detected")]);
+
+    if (c.observationReady) badges.push(["ok", L("观测已启用", "Observation on")]);
+    else if (c.integrated) badges.push(["warn", L("观测已暂停", "Observation paused")]);
+    else badges.push(["", L("观测未安装", "Observation off")]);
+
+    if (c.loginStatus === "observed") badges.push(["ok", L("已观测额度信号", "Quota observed")]);
+    else badges.push(["", L("登录状态未验证", "Login unverified")]);
+
+    if (c.programmableReady === "per-task-auth") badges.push(["acc", L("程序化按任务授权", "Per-task programmable")]);
+    else if (c.programmableReady === "restricted-per-task") badges.push(["warn", L("受限模式按任务授权", "Restricted per-task")]);
+    else if (c.installed) badges.push(["", L("无程序化通道", "No CLI channel")]);
+
+    if (c.error) badges.push(["danger", L("检测异常", "Probe issue")]);
+
+    let actionBtn = "";
+    if (!c.installed) {
+      actionBtn = `<button type="button" class="btn sm" data-action="openSettings" data-arg="agents">${L("查看", "Details")}</button>`;
+    } else if (!c.running) {
+      actionBtn = `<button type="button" class="btn pri sm" data-action="connLaunch" data-arg="${esc(c.id)}">${L("启动", "Launch")}</button>`;
+    } else if (!c.integrated) {
+      actionBtn = `<button type="button" class="btn pri sm" data-action="connInstall" data-arg="${esc(c.id)}">${L("启用观测", "Install hook")}</button>`;
+    } else if (!c.enabled) {
+      actionBtn = `<button type="button" class="btn pri sm" data-action="connEnable" data-arg="${esc(c.id)}">${L("恢复观测", "Enable")}</button>`;
+    } else {
+      actionBtn = `<button type="button" class="btn sm" data-action="openSettings" data-arg="agents">${L("管理", "Manage")}</button>`;
+    }
+
+    return `<div class="conn-card client">
+      ${aiBadge(c.id, 32)}
+      <div class="grow">
+        <div class="conn-head"><b>${name}</b></div>
+        <div class="conn-badges">${badges.map(([cls, txt]) => `<span class="badge ${cls}">${esc(txt)}</span>`).join("")}</div>
+      </div>
+      ${actionBtn}
+    </div>`;
+  }
+
+  const actions = {
+    dismiss() {},
+    archives() { state.archived = !state.archived; state.search = ""; chrome(); },
+    toolsDock() { state.tools = !state.tools; chrome(); },
+    newSpace() {
+      if (innerWidth < 1060) state.side = false;
+      Object.assign(state, { view: "nav.canvas", runId: null, selected: null, open: false, tab: "planned", homeGoal: "", flyout: false });
       return refresh(null);
     },
-    projectOptions(id){
-      const x=current().projects.find(v=>v.id===id);
-      modal(x.name,row(b("project",L("打开项目","Open project"),id),b("archive",L("归档项目","Archive project"),id)));
+    projectOptions(id, _pt, trigger) {
+      const x = current().projects.find(v => v.id === id);
+      if (!x) return;
+      pop(`<div class="pop-h"><b>${esc(x.name)}</b></div>
+        <div class="pop-b">
+          ${item("project", "folder", L("打开项目", "Open project"), id)}
+          ${item("archive", "archive", L("归档项目", "Archive project"), id, "danger")}
+        </div>`, trigger || "side", "bottom");
     },
-    async archive(id){
-      const x=current().projects.find(v=>v.id===id);
-      await call("archive",{id,version:x.version,listingVersion:x.listingVersion,archived:true});
-      $("sheet").close();
-      if (id!==current().project?.id) return refresh();
-      const next=current().projects.find(v=>v.id!==id&&!v.archived);
-      if(next)return request("project",next.id);
+    async archive(id) {
+      const x = current().projects.find(v => v.id === id);
+      if (!x) return;
+      await call("archive", { id, version: x.version, listingVersion: x.listingVersion, archived: true });
+      if ($("sheet").open) $("sheet").close();
+      if (id !== current().project?.id) return refresh();
+      const next = current().projects.find(v => v.id !== id && !v.archived);
+      if (next) return request("project", next.id);
       return actions.newSpace();
     },
-    async restore(id){
-      const x=current().projects.find(v=>v.id===id);
-      await call("archive",{id,version:x.version,listingVersion:x.listingVersion,archived:false});
-      request("project",id);
+    async restore(id) {
+      const x = current().projects.find(v => v.id === id);
+      if (!x) return;
+      await call("archive", { id, version: x.version, listingVersion: x.listingVersion, archived: false });
+      return request("project", id);
     },
-    projectMenu(){
-      const {project:p,evolution}=current();
-      pop(item("title","edit",L("项目名称与目标","Name and goal"))+item("settings","settings",L("项目设置","Project settings"))+
-        item("resources","shield",L("预算与备用策略","Budget & fallback"))+
-        item("planner","spark",t("mode."+p.mode))+
-        item("change","bolt",t("change"))+sep+
-        item("obsRevision","history",L("架构版本","Architecture versions"),String(p.version))+
-        item("page","activity",L("运行与回放","Runs & replay"),"nav.runs")+
-        (isLive()?(evolution?item("evShow","layers",t("ev")+(evolution.requests.some(x=>x.state==="pending")?" •":"")):""):item("evPolicy","layers",t("evPolicy")))+
-        (p.blueprint?item("tab","grid",t("template"),"template"):"")+
-        (p.roles.length?item("blueprint","bookmark",L("保存团队模板","Save team template")):"")+
-        sep+item("archive","archive",L("归档项目","Archive project"),p.id),"projectMenu","bottom");
-    },
-    title(){
-      const p=current().project;
-      modal(L("项目名称与目标","Name and goal"),`<label>${t("name")}<input name="name" required maxlength="90" value="${esc(p.name)}"></label>
-        <label>${t("task")}<textarea name="goal" maxlength="600" ${p.design||p.production?"disabled":""}>${esc(state.goalDraft??p.goal)}</textarea></label>`,
-        f=>preview({action:"title",name:f.get("name"),goal:f.get("goal")?.trim()||undefined}),"preview");
-    },
-    launch(){
-      const p=current().project;
-      if (state.goalDraft?.trim() && state.goalDraft.trim()!==p.goal) return actions.title();
-      if (p.mode==="automatic" && !p.design) return request("planner");
-      if (p.roles.length===1 && !p.design) {
-        const r=p.roles[0];
-        state.selected=r.id;
-        if(r.driver!=="api"){
-          if(p.root && r.files.length && (r.driver==="programmable" || r.provider==="codex" && r.model && r.readOnly))
-            return request("start",r.driver==="programmable" && r.provider==="codex"?"guidance":"review");
-          notify(t("externalPlan"));
-          return request("node",r.id);
-        }
-        if(!current().profiles.length){
-          notify(t("noModel"));
-          return actions.preferences();
-        }
-        return request("start","api");
+
+    // Section 3: Exact Claude 6-item Level 1 Project Menu
+    projectMenu() {
+      const { project: p, evolution } = current();
+      const pendingEv = isLive() && evolution?.requests?.some(x => x.state === "pending");
+      pop(`<div class="pop-h">${ic("edit", 14)}
+          <input id="projNameIn" class="name-in" value="${esc(p.name)}" maxlength="90" aria-label="${L("重命名项目", "Rename project")}" spellcheck="false">
+          <button type="button" class="icon-btn" id="projNameSave" title="${L("保存名称", "Save name")}" style="width:24px;height:24px">${ic("check", 14)}</button>
+        </div>
+        <div class="pop-b">
+          ${item("settings", "settings", L("项目设置", "Project settings"))}
+          ${p.roles.length ? item("blueprint", "bookmark", L("保存为团队模板", "Save as team template")) : `<button type="button" class="row-item" disabled>${ic("bookmark", 15)}<span class="grow">${L("保存为团队模板", "Save as team template")}</span></button>`}
+          ${item("versionHistory", "history", L("版本与回放", "History & replay"))}
+          ${item("moreProjectActions", "more", L("更多操作", "More actions") + (pendingEv ? " •" : ""))}
+        </div>
+        <div class="pop-f">${item("archive", "archive", L("归档项目", "Archive project"), p.id, "danger")}</div>`, "projectMenu", "bottom");
+      const inp = $("projNameIn");
+      const commitRename = () => {
+        const nextName = inp?.value.trim();
+        $("popover").replaceChildren();
+        if (!nextName || nextName === p.name) return;
+        return preview({ action: "title", name: nextName, goal: p.goal || undefined });
+      };
+      if (inp) {
+        inp.addEventListener("keydown", e => {
+          if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); commitRename(); }
+        });
       }
-      return request("start","hybrid");
+      if ($("projNameSave")) $("projNameSave").onclick = () => commitRename();
     },
-    layoutMenu(){
-      pop(item("layout","layers",L("分层视图","Layers"),"layers")+item("layout","topology",L("自由拓扑视图","Free"),"free")+
-        sep+item("arrange","tidy",L("自动排列","Auto arrange"))+item("mini","grid",t("cv.miniTip")),"cvTools","above");
+
+    // Secondary modal: History & Replay (combines run history + real project revisions)
+    versionHistory() {
+      const { project: p, history = [] } = current();
+      const runsHtml = history.length
+        ? history.slice(0, 12).map(x => `<div class="hist-card">
+            <div class="grow">
+              <b>${esc(new Date(x.at).toLocaleString(CO.lang === "zh" ? "zh-CN" : "en"))}</b>
+              <small>${esc(status(x.state))} · ${esc(x.id.slice(0, 10))}</small>
+            </div>
+            <button type="button" class="btn sm" data-action="record" data-arg="${esc(x.id)}">${ic("play", 13)}${L("画布回放", "Replay")}</button>
+          </div>`).join("")
+        : `<p class="note">${L("该项目还没有运行记录。启动运行后可在此回放过程。", "No runs recorded yet. Start a run to replay it here.")}</p>`;
+
+      const revHtml = `<div class="hist-card">
+        <div class="thumb">${cat.projectTopo(p, { w: 112, h: 64 })}</div>
+        <div class="grow">
+          <b>${L(`当前计划架构 · v${p.version}`, `Current planned graph · v${p.version}`)}</b>
+          <small>${p.roles.length} ${L("位成员", "members")} · ${p.edges.length} ${L("条通信连接", "links")} · ${esc(new Date(p.at).toLocaleString(CO.lang === "zh" ? "zh-CN" : "en"))}</small>
+        </div>
+        <button type="button" class="btn sm" data-action="obsRevision" data-arg="${p.version}">${L("版本差异", "Revisions")}</button>
+      </div>`;
+
+      modal(L("版本与回放", "History & replay"), `
+        <div class="sc-group-h" style="margin-bottom:4px">${L("架构版本", "Architecture revisions")}</div>
+        ${revHtml}
+        <div class="sc-group-h" style="margin:10px 0 4px">${L("运行历史与回放", "Run history & replay")}</div>
+        <div style="display:flex;flex-direction:column;gap:8px">${runsHtml}</div>
+      `, null, "close", { size: "default", subtitle: p.name });
     },
-    async connections(){
-      const clients=await call("connections");
-      pop(`<div class="pop-h"><b>${L("本机 AI 连接","Local AI connections")}</b></div>`+
-        clients.map(c=>`<div class="client"><b>${esc(c.id==="codex"?"Codex":"Antigravity")}</b>
-          ${note(c.running?L("客户端运行中","Client running"):c.installed?L("已安装 · 未运行","Installed · Not running"):L("未检测到客户端","Client not detected"))}
-          ${note(c.integrated&&c.enabled?L("观测已启用","Observation enabled"):L("观测未启用","Observation off"))}</div>`).join("")+
-        note(L("执行授权按任务检查。","Execution authorization is checked per task."))+
-        item("surface","settings",L("管理连接","Manage connections"),"agents")+item("connections","refresh",L("重新检测","Check again")),"connectionBtn","bottom");
+
+    // Secondary modal: More Project Actions (houses advanced low-freq operations)
+    moreProjectActions() {
+      const { project: p, evolution } = current();
+      const pendingEv = isLive() && evolution?.requests?.some(x => x.state === "pending");
+      const modeBadge = t("mode." + p.mode);
+      const actRow = (act, glyph, title, desc, arg = "", badgeText = "") =>
+        `<button type="button" class="row-item" data-action="${act}" data-arg="${esc(arg)}" style="padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2)">
+          ${ic(glyph, 16)}
+          <span class="grow"><b>${esc(title)}</b><small style="color:var(--ink-3)">${esc(desc)}</small></span>
+          ${badgeText ? `<span class="badge acc">${esc(badgeText)}</span>` : ""}
+          ${ic("chevr", 14)}
+        </button>`;
+      modal(L("更多操作", "More actions"), `<div style="display:flex;flex-direction:column;gap:8px">
+        ${actRow("title", "edit", L("编辑名称与目标", "Edit name & goal"), L("修改项目标题与最终目标（生成修订差异）", "Update project title and goal with diff confirmation"))}
+        ${actRow("planner", "spark", L("架构规划器", "Architecture Planner"), L("在授权范围内生成、调整或评审组织架构提案", "Generate or review scoped architecture proposals"), "", modeBadge)}
+        ${actRow("change", "bolt", L("自然语言调整架构", "Adjust architecture"), L("用受支持的简短指令快速增删角色、连线或调档位", "Apply supported shorthand instructions with diff preview"))}
+        ${isLive() && evolution
+          ? actRow("evShow", "layers", L("运行期架构演化", "Live evolution") + (pendingEv ? " •" : ""), L("查看或审批本次运行中的动态架构调整提案", "Review or approve live evolution requests"), "", pendingEv ? L("待审批", "Pending") : "")
+          : actRow("evPolicy", "layers", L("运行期演化策略", "Evolution policy"), L("配置混合运行期间是否允许动态调整组织结构", "Configure runtime architecture evolution rules"))}
+        ${p.blueprint ? actRow("tab", "grid", L("查看模板基线", "View template baseline"), L("以只读方式对照最初套用的团队模板基线", "Inspect the original applied template baseline read-only"), "template") : ""}
+        ${p.roles.length ? actRow("libCapture", "bookmark", L("另存为模板库模板", "Save to Template Library"), L("将当前画布保存为可编辑的全局团队模板", "Capture this graph as an editable global team template"), "template") : ""}
+        ${actRow("libImport", "folder", L("导入团队模板 (JSON)", "Import team template (JSON)"), L("从本地 JSON 文件导入团队模板定义", "Import a team template definition from JSON"), "template")}
+      </div>`, null, "close", { size: "small", subtitle: p.name });
     },
-    surface(target){return call("surface",{target});},
-    metrics(){return actions.surface("telemetry");},
-    preferences(){
-      pop(item("surface","key",L("模型与 API","Models & API"),"models")+item("surface","settings",L("通用设置","General settings"),"general")+
-        item("surface","memory",L("个人记忆","Personal memory"),"memory")+item("surface","pet",L("桌面伙伴","Companion"),"character")+
-        item("page","shield",t("tb.tools"),"tb.tools")+sep+item("theme","sun",L("切换外观","Toggle theme"))+item("lang","globe",L("English","简体中文"))+
-        item("help","help",t("help")));
+
+    title() {
+      const p = current().project;
+      modal(L("项目名称与目标", "Name and goal"),
+        `<label class="fld-lbl">${t("name")}<input name="name" required maxlength="90" value="${esc(p.name)}" autofocus></label>
+         <label class="fld-lbl">${t("task")}<textarea name="goal" rows="3" maxlength="600" ${p.design || p.production ? "disabled" : ""}>${esc(state.goalDraft ?? p.goal)}</textarea></label>
+         ${p.design || p.production ? `<p class="note">${L("当前项目目标已与规划或生产模板绑定，如需调整请通过架构规划器修改。", "Goal is bound to the active plan/template; update via Architecture Planner.")}</p>` : ""}`,
+        f => preview({ action: "title", name: f.get("name"), goal: f.get("goal")?.trim() || undefined }), "preview", { size: "small" });
     },
-    devices(){return actions.surface("general");},
-    messages(){
-      if(!current().run)return notify(t("noRun"));
-      if(!isLive())return showRun();
-      return request("dock","dock.comms");
+
+    launch() {
+      const p = current().project;
+      if (state.goalDraft?.trim() && state.goalDraft.trim() !== p.goal) return actions.title();
+      if (p.mode === "automatic" && !p.design) return request("planner");
+      if (p.roles.length === 1 && !p.design) {
+        const r = p.roles[0];
+        state.selected = r.id;
+        if (r.driver !== "api") {
+          if (p.root && r.files.length && (r.driver === "programmable" || r.provider === "codex" && r.model && r.readOnly))
+            return request("start", r.driver === "programmable" && r.provider === "codex" ? "guidance" : "review");
+          notify(t("externalPlan"));
+          return request("node", r.id);
+        }
+        if (!current().profiles.length) {
+          notify(t("noModel"));
+          return openSettings("models");
+        }
+        return request("start", "api");
+      }
+      return request("start", "hybrid");
     },
-    results(){
-      const run=current().run;
-      if(!run)return notify(t("noRun"));
-      const records=run.results.map(r=>`<div class="live-msg">${esc(r.verification)} · ${esc(r.body)}</div>`).join("");
-      modal(L("项目成果","Project results"),note(run.runId)+ (records||note(t("empty")))+
-        run.artifacts.map(a=>`<details><summary>${esc(a.name||a.id)}</summary><pre>${esc(JSON.stringify(a,null,2))}</pre></details>`).join(""));
+
+    layoutMenu() {
+      const cur = state.layout;
+      const opt = (v, glyph, label) =>
+        `<button type="button" class="row-item" data-action="layout" data-arg="${v}" aria-pressed="${cur === v}">${ic(glyph, 16)}<span class="grow">${esc(label)}</span>${cur === v ? ic("check", 14) : ""}</button>`;
+      pop(`<div class="pop-b">
+        ${opt("layers", "layers", L("分层视图", "Layers"))}
+        ${opt("free", "topology", L("自由拓扑视图", "Free topology"))}
+        ${sep}
+        ${item("arrange", "tidy", L("自动排列", "Auto arrange"))}
+        ${item("mini", "grid", t("cv.miniTip"))}
+      </div>`, "cvTools", "above");
     },
-    async member(id){
-      const d=current();
-      if(!d.run?.instances.some(a=>a.binding?.key===id)) return notify(L("此成员还没有关联的运行会话。","No run session for this member."));
-      if(!isLive()){state.tab="live";state.dock="dock.comms";state.linking=null;}
-      Object.assign(state,{selected:id,inspector:true,pane:"guidance",open:false});
+
+    // Section 8: Rich truthful AI Connections card popover
+    async connections(arg) {
+      const clients = await call("connections", { force: arg === "force" });
+      connCache = Array.isArray(clients) ? clients : [];
+      updateConnPill();
+      pop(`<div class="pop-h"><b>${L("本机 AI 连接", "Local AI connections")}</b><small>${L("实时探测", "Live status")}</small></div>
+        <div class="pop-b">${connCache.map(renderConnectionCard).join("") || `<p class="conn-note">${L("未检测到支持的客户端。", "No supported clients detected.")}</p>`}</div>
+        <p class="conn-note">${L("检测到客户端或开启观测不等于获得执行授权；所有外部任务执行均按任务单独核验授权。", "Client detection and observation do not grant task execution; external runs are authorized per task.")}</p>
+        <div class="pop-f">
+          ${item("connections", "refresh", L("重新检测", "Check again"), "force")}
+          ${item("openSettings", "settings", L("管理连接与权限", "Manage connections"), "agents")}
+        </div>`, "connectionBtn", "bottom-r", "wide");
+    },
+
+    async connLaunch(id) {
+      await call("settings-command", { action: "launchClient", payload: { id } });
+      notify(L("正在启动客户端…", "Launching client…"));
+      setTimeout(() => refreshConnectionsQuiet(), 1400);
+    },
+    async connInstall(id) {
+      await call("settings-command", { action: "installAgentIntegration", payload: { agentId: id } });
+      notify(L("已安装并启用观测集成", "Observation integration installed"));
+      return actions.connections();
+    },
+    async connEnable(id) {
+      await call("settings-command", { action: "setAgentFlag", payload: { agentId: id, flag: "enabled", value: true } });
+      notify(L("已恢复观测集成", "Observation enabled"));
+      return actions.connections();
+    },
+
+    surface(target) { return call("surface", { target }); },
+    metrics() { return actions.surface("telemetry"); },
+    openSettings(target) { return openSettings(target || "general"); },
+
+    // Section 9.1: Quick Settings Menu launching Unified Settings Center (Scheme A)
+    preferences() {
+      pop(`<div class="pop-b">
+          ${item("openSettings", "key", L("模型与 API", "Models & API"), "models")}
+          ${item("openSettings", "settings", L("通用设置", "General settings"), "general")}
+          ${item("openSettings", "memory", L("个人记忆", "Personal memory"), "memory")}
+          ${item("openSettings", "pet", L("桌面伙伴", "Companion"), "companion")}
+          ${item("openSettings", "shield", L("工具与 MCP", "Tools & MCP"), "tools")}
+          ${item("openSettings", "monitor", L("设备与远程连接", "Devices & remote"), "network")}
+          ${sep}
+          ${item("theme", document.documentElement.dataset.theme === "dark" ? "sun" : "moon", L("切换外观", "Toggle theme"))}
+          ${item("lang", "globe", L("English", "简体中文"))}
+          ${item("help", "help", L("帮助与概念", "Help & concepts"))}
+          ${item("openSettings", "settings", L("全部设置", "All settings"), "general")}
+        </div>`, "dock", "right");
+    },
+
+    devices() { return openSettings("network"); },
+
+    messages() {
+      if (!current().run) return notify(t("noRun"));
+      if (!isLive()) return showRun();
+      return request("dock", "dock.comms");
+    },
+
+    results() {
+      const { run, writes = [] } = current();
+      if (!run) return notify(t("noRun"));
+      const st = status(run.state);
+      const records = run.results.map(r => `<div class="sc-card">
+        <div class="frow"><b>${esc(r.title || L("交付记录", "Result"))}</b><span class="badge ${r.verification === "verified" ? "ok" : ""}">${esc(r.verification || L("已提交", "Recorded"))}</span></div>
+        <div style="font-size:12.5px;color:var(--ink-2);white-space:pre-wrap;line-height:1.5">${esc(r.body)}</div>
+      </div>`).join("");
+      const filesHtml = writes.length ? `<div class="sc-group-h" style="margin-top:6px">${L("文件变更回执", "File write receipts")}</div>` +
+        writes.map(w => `<div class="sc-card"><div class="frow"><b>${esc(w.provider || w.role)}</b><span class="badge ${w.receipt?.state === "verified" ? "ok" : "warn"}">${esc(w.receipt?.state || w.stage)}</span></div>
+          ${(w.receipt?.changes || []).map(c => `<small style="font-family:var(--font-mono);color:var(--ink-2)">${esc(c.kind)} · ${esc(c.file)}</small>`).join("")}</div>`).join("") : "";
+      const artifactsHtml = run.artifacts.length ? `<div class="sc-group-h" style="margin-top:6px">${L("产物附件", "Artifacts")}</div>` +
+        run.artifacts.map(a => `<details class="fold"><summary>${esc(a.name || a.id)}</summary><div class="fold-body"><pre>${esc(JSON.stringify(a, null, 2))}</pre></div></details>`).join("") : "";
+      modal(L("项目成果", "Project results"),
+        `<div class="frow"><span class="badge ${run.state === "completed" ? "ok" : "acc"}">${esc(st)}</span><small style="color:var(--ink-3);font-family:var(--font-mono)">${esc(run.runId)}</small></div>
+         ${records || `<p class="note">${L("本次运行尚未产生正式交付结果。", "No published results recorded for this run yet.")}</p>`}
+         ${filesHtml}${artifactsHtml}`, null, "close", { size: "default" });
+    },
+
+    async member(id) {
+      const d = current();
+      if (!d.run?.instances.some(a => a.binding?.key === id)) return notify(L("此成员还没有关联的运行会话。", "No run session for this member."));
+      if (!isLive()) { state.tab = "live"; state.dock = "dock.comms"; state.linking = null; }
+      Object.assign(state, { selected: id, inspector: true, pane: "guidance", open: false });
       render();
-    }
+    },
   };
-  document.addEventListener("input",e=>{
-    if(e.target.id==="homeGoal")state.homeGoal=e.target.value;
-    if(e.target.id==="goalIn2")state.goalDraft=e.target.value;
+
+  document.addEventListener("input", e => {
+    if (e.target.id === "homeGoal") state.homeGoal = e.target.value;
+    if (e.target.id === "goalIn2") state.goalDraft = e.target.value;
   });
-  return {chrome,home,mission,card,tools,picker,secondary,guidance,actions};
+  document.addEventListener("contextmenu", e => {
+    const rowBtn = e.target.closest("#projects .project [data-action=project]");
+    if (rowBtn) {
+      e.preventDefault();
+      actions.projectOptions(rowBtn.dataset.arg, null, rowBtn);
+    }
+  });
+
+  return { chrome, home, mission, card, tools, picker, secondary, guidance, actions, refreshConnectionsQuiet };
 };

@@ -5027,13 +5027,248 @@ const architectureWindow = require("./architecture-window").createArchitectureWi
     if (["sessions","quotas","telemetry"].includes(target)) return workbench.open({ module: "workspace", view: target });
     return workbench.open({ module: "settings", tab: target });
   },
-  localConnections: async () => {
-    const snapshot = await agentRegistry.refresh({ force: true });
-    return ["codex","antigravity"].map(id => {
+  localConnections: async (opts = {}) => {
+    const refreshPromise = agentRegistry.refresh({ force: opts?.force === true });
+    let snapshot;
+    try {
+      snapshot = await Promise.race([
+        refreshPromise,
+        new Promise(resolve => setTimeout(() => resolve(agentRegistry.getSnapshot()), 4000)),
+      ]);
+    } catch {
+      snapshot = agentRegistry.getSnapshot();
+    }
+    let pools = [];
+    try { pools = quotaIntelligence.currentPools?.() || []; } catch {}
+    return ["codex", "antigravity"].map(id => {
       const client = snapshot.clients.find(c => c.id === id);
-      return { id, installed: client?.installed === true, running: client?.running === true,
-        integrated: _runtimeAgentGate.isAgentIntegrationInstalled(id), enabled: _runtimeAgentGate.isAgentEnabled(id) };
+      const clientPools = pools.filter(p =>
+        p && (p.client === id || p.provider === id || String(p.pool || "").toLowerCase().startsWith(id)));
+      const hasQuotaSignal = clientPools.some(p =>
+        p.remaining != null || p.source === "live" || p.source === "cached");
+      const integrated = _runtimeAgentGate.isAgentIntegrationInstalled(id);
+      const enabled = _runtimeAgentGate.isAgentEnabled(id);
+      return {
+        id,
+        name: id === "codex" ? "Codex" : "Antigravity",
+        installed: client?.installed === true,
+        running: client?.running === true,
+        clientStatus: client?.status || (client?.installed ? "offline" : "not_installed"),
+        error: client?.error || null,
+        accessStatus: client?.accessStatus || null,
+        accessibilityTrusted: snapshot.accessibility?.trusted === true,
+        hasComposer: Boolean(client?.hasComposer),
+        sessionCount: Number(client?.sessionCount || 0),
+        integrated,
+        enabled,
+        observationReady: integrated && enabled,
+        loginStatus: hasQuotaSignal ? "observed" : "unknown",
+        programmableReady: client?.installed === true
+          ? (id === "codex" ? "per-task-auth" : "restricted-per-task")
+          : "unavailable",
+        quotaPools: clientPools.map(p => ({
+          pool: p.pool || id,
+          remaining: p.remaining ?? null,
+          resetAt: p.resetAt || null,
+          source: p.source || "unknown",
+        })),
+      };
     });
+  },
+  settingsHost: {
+    async bundle() {
+      const snapshot = _settingsController.getSnapshot();
+      const activeTheme = getActiveTheme();
+      const activeThemeId = activeTheme ? activeTheme._id : "orbit";
+      let themes = [];
+      try {
+        themes = themeLoader.listThemesWithMetadata()
+          .filter(theme => !["clawd", "calico", "cloudling"].includes(theme.id))
+          .map(theme => ({ id: theme.id, name: theme.name || theme.id, active: theme.id === activeThemeId }));
+      } catch {}
+      const agents = getAllAgents().filter(a => isProductAgent(a.id)).map(a => ({
+        id: a.id, name: a.name || a.id,
+        enabled: _runtimeAgentGate.isAgentEnabled(a.id),
+        integrationInstalled: _runtimeAgentGate.isAgentIntegrationInstalled(a.id),
+        permissionMode: snapshot?.agents?.[a.id]?.permissionMode || "auto",
+      }));
+      let models = { list: [], defaultId: null, selectedId: null, keyStorageAvailable: typeof safeStorage?.isEncryptionAvailable === "function" };
+      try {
+        const st = chatService.buildCompanionSnapshot({});
+        models = {
+          list: Array.isArray(st?.models) ? st.models : [],
+          defaultId: st?.defaultModelId || null,
+          selectedId: st?.model?.id || null,
+          keyStorageAvailable: typeof safeStorage?.isEncryptionAvailable === "function",
+        };
+      } catch {}
+      let memory = null;
+      try {
+        if (memoryCore) {
+          memory = {
+            identity: memoryCore.getIdentity(),
+            settings: memoryCore.getSettings(),
+            summary: memoryCore.getSummary({ isRemoteEndpoint: false }),
+          };
+        }
+      } catch {}
+      let computerUsePerms = null;
+      try { computerUsePerms = isMac ? computerUse.permissions() : null; } catch {}
+      let network = null;
+      try { network = characterNetwork?.current?.() || null; } catch {}
+      let remoteSsh = [];
+      try { remoteSsh = _remoteSshRuntime?.listStatuses?.() || []; } catch {}
+      return {
+        snapshot,
+        themes,
+        agents,
+        models,
+        memory,
+        computerUse: computerUsePerms,
+        network,
+        remoteSsh,
+        isMac,
+        about: {
+          version: app.getVersion(),
+          license: "AGPL-3.0-only",
+          platform: process.platform,
+          arch: process.arch,
+          electron: process.versions.electron,
+          userData: app.getPath("userData"),
+        },
+      };
+    },
+    async update(key, value) {
+      const allowed = new Set([
+        "desktopCompanion", "startupModule", "showPetTelemetry", "chatAutoExpandOnSend",
+        "lang", "openAtLogin", "soundMuted", "size", "keepSizeAcrossDisplays",
+        "petAlwaysOnTop", "fullscreenAutoHide", "destructiveActionReminder",
+        "permissionBubblesEnabled", "computerUseEnabled", "computerUseRemoteImages", "agentExecutionMode",
+      ]);
+      if (!allowed.has(key)) throw new Error("Setting key is not allowed.");
+      if (key === "lang") {
+        await workbench.setGlobalLang(value);
+        return { status: "ok", snapshot: _settingsController.getSnapshot() };
+      }
+      const res = await _settingsController.applyUpdate(key, value);
+      if (res?.status && res.status !== "ok") throw new Error(res.message || "Update failed");
+      return { status: "ok", snapshot: _settingsController.getSnapshot() };
+    },
+    async command(action, payload) {
+      const controllerActions = new Set([
+        "setThemeSelection", "setAgentFlag", "installAgentIntegration", "uninstallAgentIntegration",
+        "setAgentPermissionMode", "setPermissionAutomationMode", "resizePet",
+      ]);
+      if (controllerActions.has(action)) {
+        const res = await _settingsController.applyCommand(action, payload);
+        if (res?.status && res.status !== "ok") throw new Error(res.message || "Command failed");
+        return { status: "ok", snapshot: _settingsController.getSnapshot() };
+      }
+      if (action === "openLocalDataFolder") {
+        await shell.openPath(app.getPath("userData"));
+        return { status: "ok" };
+      }
+      if (action === "openChromeExtensionFolder") {
+        try {
+          const res = syncStableChromeExtension({
+            userDataDir: app.getPath("userData"),
+            appDir: path.join(__dirname, ".."),
+            isPackaged: app.isPackaged === true,
+            resourcesPath: process.resourcesPath,
+          });
+          const dir = res?.path || _stableChromeExtensionDir;
+          if (dir && fs.existsSync(dir)) { await shell.openPath(dir); return { status: "ok" }; }
+        } catch {}
+        await shell.openPath(app.getPath("userData"));
+        return { status: "ok" };
+      }
+      if (action === "recoverPetPosition") {
+        if (!win || win.isDestroyed() || _mini.getMiniMode() || _mini.getMiniTransitioning()) {
+          throw new Error("Desktop companion is not active.");
+        }
+        bringPetToPrimaryDisplay();
+        return { status: "ok" };
+      }
+      if (action === "openComputerUsePermission") {
+        if (payload?.kind === "accessibility") return platformAdapter.openAccessibilitySettings();
+        await shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture");
+        return { status: "ok" };
+      }
+      if (action === "stopComputerUse") {
+        chatService.stopComputerUse();
+        return { status: "ok" };
+      }
+      if (action === "launchClient") {
+        const id = payload?.id === "codex" || payload?.id === "antigravity" ? payload.id : "";
+        if (!id) throw new Error("Unsupported client");
+        return agentRegistry.launchClient(id);
+      }
+      throw new Error("Unsupported settings command.");
+    },
+    async models(op, payload = {}) {
+      if (op === "save") {
+        const saved = chatService.saveModel(payload);
+        return { status: "ok", profile: saved };
+      }
+      if (op === "delete") {
+        chatService.deleteModel({ id: payload.id, confirmed: payload.confirmed === true });
+        return { status: "ok" };
+      }
+      if (op === "default") {
+        chatService.setDefaultModel(payload.id);
+        return { status: "ok" };
+      }
+      if (op === "discover") {
+        const ids = await chatService.listModels(payload);
+        return { status: "ok", models: ids };
+      }
+      if (op === "test") {
+        const model = await chatService.testModel(payload);
+        return { status: "ok", model };
+      }
+      if (op === "preview") {
+        return { status: "ok", capabilities: chatService.previewModel(payload) };
+      }
+      throw new Error("Unsupported model operation.");
+    },
+    async memory(op, payload = {}, { parent } = {}) {
+      if (!memoryCore) throw new Error("Memory service unavailable.");
+      if (op === "save-identity") return memoryCore.updateIdentity(payload, { source: "user" });
+      if (op === "save-settings") return memoryCore.updateSettings(payload);
+      if (op === "consolidate") return memoryConsolidator.runConsolidation({ force: true });
+      if (op === "export") return exportMemoryBundleWithDialog(parent || null);
+      if (op === "open-workspace") { workbench.open({ module: "memory" }); return { status: "ok" }; }
+      throw new Error("Unsupported memory operation.");
+    },
+    async network(action, payload = {}, { parent } = {}) {
+      if (!characterNetwork) throw new Error("Character Network unavailable.");
+      if (action === "status") return { status: "ok", data: characterNetwork.current() };
+      if (action === "configure") return { status: "ok", data: characterNetwork.configure(payload) };
+      if (action === "invite") return { status: "ok", data: await characterNetwork.invite() };
+      if (action === "revoke") return { status: "ok", data: characterNetwork.revoke(payload?.id) };
+      if (action === "decide") {
+        const pending = characterNetwork.current().pending;
+        if (!pending || pending.id !== payload?.id || typeof payload.approved !== "boolean") {
+          throw new Error("The exact pairing request and decision are required.");
+        }
+        if (payload.approved === true) {
+          const scopes = Array.isArray(payload.scopes) ? [...payload.scopes] : [];
+          if (!scopes.length || scopes.some(scope => !characterNetwork.current().availableScopes.includes(scope))) {
+            throw new Error("Select the scopes to grant.");
+          }
+          const choice = await dialog.showMessageBox(parent || undefined, {
+            type: "question", title: "Character Network",
+            message: "Approve this client?",
+            detail: `${pending.name}\nFingerprint: ${pending.fingerprint}\nScopes: ${scopes.join(", ")}`,
+            buttons: ["Cancel", "Approve Client"], defaultId: 0, cancelId: 0, noLink: true,
+          });
+          if (choice.response !== 1) return { status: "ok", data: characterNetwork.current() };
+          return { status: "ok", data: await characterNetwork.decide({ id: pending.id, approved: true, scopes }) };
+        }
+        return { status: "ok", data: await characterNetwork.decide({ id: pending.id, approved: false }) };
+      }
+      throw new Error("Unknown network action.");
+    },
   },
   beforeCreate: () => { if (isMac) _menu.prepareStandardWindow(); },
   onShow: window => _menu.registerStandardWindow(window),

@@ -209,18 +209,24 @@ async function check() {
       }`);
       await delay(280);
       assert.equal(await js(wc, 'document.querySelector("#toolbar").innerText.includes("Workbench-91")'), true);
-      const resources = async () => {
-        await js(wc, 'document.querySelector("#projectMenu").click();document.querySelector("[data-action=resources]").click()');
+      const resources = async (tab = "sched") => {
+        await js(wc, `document.querySelector("#projectMenu").click();document.querySelector("[data-action=settings]").click()`);
         await delay(180);
-        assert.ok(await js(wc, 'document.querySelector("dialog[open]").innerText.includes("共享额度池耗尽")'));
+        if (tab !== "basic") {
+          await js(wc, `document.querySelector("dialog[open] [data-action=psTab][data-arg=${tab}]").click()`);
+          await delay(140);
+        }
+        if (tab === "sched") assert.ok(await js(wc, 'document.querySelector("dialog[open]").innerText.includes("共享额度池耗尽")'));
       };
-      await resources();
+      await resources("sched");
       assert.equal(await js(wc,'document.querySelector("select[name=takeover]").selectedOptions[0].text'),"禁止自动交接");
+      await js(wc, 'document.querySelector("dialog[open] [data-action=psTab][data-arg=basic]").click()');
+      await delay(140);
       await js(wc, '{const form=document.querySelector("dialog form");form.elements.calls.value="3";form.requestSubmit();}');
       await delay(180);
       await js(wc, 'document.querySelector("dialog form").requestSubmit()');
       await delay(240);
-      await resources();
+      await resources("basic");
       assert.equal(await js(wc, 'document.querySelector("dialog form").elements.calls.value'), "3");
       await js(wc, 'document.querySelector("dialog [data-action=close]").click()');
       await js(wc, `{
@@ -235,7 +241,7 @@ async function check() {
       await js(wc, 'document.querySelector("dialog form").requestSubmit()');
       await delay(240);
       await js(wc, `{
-        document.querySelector("#ibody details:has([data-action=start])").open=true;
+        if (!document.querySelector("[data-action=start][data-arg=api]")) document.querySelector("#ibody [data-action=inspAdv]").click();
         document.querySelector("[data-action=start][data-arg=api]").click();
         const form = document.querySelector("dialog form");
         form.elements.goal.value="Controlled wait";
@@ -263,7 +269,7 @@ async function check() {
       await js(wc,'document.querySelector("[data-action=node]").click()');
       available=true;
       await js(wc, `{
-        document.querySelector("#ibody details:has([data-action=start])").open=true;
+        if (!document.querySelector("[data-action=start][data-arg=api]")) document.querySelector("#ibody [data-action=inspAdv]").click();
         document.querySelector("[data-action=start][data-arg=api]").click();
         const form = document.querySelector("dialog form");
         form.elements.goal.value="Controlled checkpoint";
@@ -312,7 +318,7 @@ async function check() {
       assert.equal(await js(wc,'document.querySelectorAll(".edge.comm").length'),1);
       await js(wc,`{
         document.querySelector("[data-action=node]").click();
-        document.querySelector("#ibody details:has([data-action=start])").open=true;
+        if (!document.querySelector("[data-action=start][data-arg=hybrid]")) document.querySelector("#ibody [data-action=inspAdv]").click();
         document.querySelector("[data-action=start][data-arg=hybrid]").click();
         const form=document.querySelector("dialog form");
         form.elements.goal.value="Controlled hybrid";

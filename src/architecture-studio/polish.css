@@ -32,7 +32,10 @@
   --e-delegate:#b4b6c4;
 }
 body{letter-spacing:-.003em;font-feature-settings:"tnum" 0,"cv11" 1}
-button:focus-visible,summary:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:inherit}
+:is(button,summary,[role=button]):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+:is(.search-box,.mission,.goalbox,.pop-h.srch,.insp-f.one) :is(input,textarea):focus,
+:is(.search-box,.mission,.goalbox,.pop-h.srch,.insp-f.one) :is(input,textarea):focus-visible{outline:none;box-shadow:none;border-color:transparent}
+:is(.inp,textarea,select):focus-visible{outline:none}
 *::-webkit-scrollbar{width:10px;height:10px}
 *::-webkit-scrollbar-thumb{background:var(--line-strong);border:3px solid transparent;background-clip:content-box;border-radius:10px}
 *::-webkit-scrollbar-thumb:hover{background:var(--ink-3);background-clip:content-box}
@@ -55,9 +58,10 @@ button:focus-visible,summary:focus-visible,input:focus-visible{outline:2px solid
 /* ---- 3. Controls ---- */
 .btn{transition:background .14s,box-shadow .14s,transform .1s,color .14s}
 .btn:active,.icon-btn:active,.tb:active,.pill:active{transform:scale(.975)}
-.btn.pri{background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 92%,#fff),var(--accent));
+.btn.pri,.btn.primary{background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 92%,#fff),var(--accent));color:#fff;
   box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 1px 2px color-mix(in srgb,var(--accent) 40%,transparent),0 4px 10px -4px color-mix(in srgb,var(--accent) 55%,transparent)}
-.btn.pri:hover{background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 86%,#fff),color-mix(in srgb,var(--accent) 96%,#000));filter:none}
+[data-theme=dark] .btn.pri,[data-theme=dark] .btn.primary{color:#0c0d10}
+.btn.pri:hover,.btn.primary:hover{background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 86%,#fff),color-mix(in srgb,var(--accent) 96%,#000));filter:none}
 .icon-btn,.tb{transition:background .14s,color .14s,transform .1s}
 .seg{background:var(--surface-2);box-shadow:inset 0 0 0 1px var(--line)}
 .seg button{transition:background .16s,color .16s,box-shadow .16s}
@@ -66,8 +70,8 @@ button:focus-visible,summary:focus-visible,input:focus-visible{outline:2px solid
 .pill{transition:background .14s,border-color .14s,color .14s,transform .1s}
 .switch{transition:background .2s var(--ease)}
 .switch i{transition:transform .22s cubic-bezier(.3,1.4,.5,1)}
-.inp,textarea,.search-box,.lib-tools input{box-shadow:inset 0 0 0 1px var(--line)}
-.inp:focus,textarea:focus,.search-box:focus-within{box-shadow:0 0 0 3px var(--accent-soft);border-color:var(--accent)}
+.inp,textarea,.search-box,.lib-tools input,select.inp{box-shadow:inset 0 0 0 1px var(--line)}
+.inp:focus,textarea:focus,select.inp:focus,.search-box:focus-within,.mission:focus-within,.pop-h.srch:focus-within{box-shadow:0 0 0 3px var(--accent-soft);border-color:var(--accent)}
 .row-item{transition:background .12s}
 
 /* ---- 4. Canvas surface and three layers ---- */
@@ -162,8 +166,8 @@ g:hover>.edge{stroke-width:2.2;opacity:1}
 
 /* ---- 11. Full pages: telemetry and personal Agent ---- */
 #surface.show{background:var(--canvas);background-image:radial-gradient(var(--grid-dot) 1px,transparent 1.4px);background-size:22px 22px}
-.page-head{background:linear-gradient(var(--canvas) 55%,transparent);position:relative;z-index:2}
-.page-head b{font-size:13.5px;font-weight:620}
+#surface .page-head{background:linear-gradient(var(--canvas) 55%,transparent);position:relative;z-index:2}
+#surface .page-head b{font-size:13.5px;font-weight:620}
 .tile{border-radius:18px;box-shadow:var(--hi),var(--e1);transition:box-shadow .2s}
 .tile:hover{box-shadow:var(--hi),var(--e2)}
 .tele-inner h2{font-size:16px;font-weight:640;letter-spacing:-.015em}

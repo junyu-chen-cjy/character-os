@@ -36,7 +36,7 @@ window.createPlannerPanel=function({sheet,t,b,esc,field,select,check,note,row,de
     const {project:p,planner:d,...data}=current();
     const c=d?.request.config || {}, blank=mode==="automatic" && !p.roles.length;
     const number=(k,label,value,min,max)=>field(k,label,c[k]??value,'type="number" required min="'+min+'" max="'+max+'"');
-    const fold=(title,body,open=false)=>'<details '+(open?'open':'')+'><summary>'+esc(t(title))+'</summary>'+body+'</details>';
+    const fold=(title,body,open=false)=>'<details class="fold" '+(open?'open':'')+'><summary>'+esc(t(title))+'</summary><div class="fold-body">'+body+'</div></details>';
     const formBody=field("goal","task",goal || d?.request.goal || p.goal || "","required maxlength=600")+
       field("constraints","designLimits",d?.request.constraints || "","maxlength=300")+
       selector("primary","driver",c.primary)+note(t("nativeOff"))+
@@ -47,7 +47,7 @@ window.createPlannerPanel=function({sheet,t,b,esc,field,select,check,note,row,de
         check("wait",t("waitPlan"),false)+note(t("budgetNote"))) +
       fold("editScope",note(t("scopeNote"))+scopes.filter(k=>!p.production || p.production.scope.includes(k)).map(k=>check("scope",t("allow_"+k),blank && k!=="tools",k)).join("")+
         (p.roles.length?note(t("lockPlan"))+p.roles.map(r=>check("locked",r.name,false,r.id)).join(""):"")+
-        (data.plannerTools || []).map(x=>check("tools",t("allow_tools")+" · "+x.id,false,x.id)).join("")+
+        (data.plannerTools || []).map(x=>check("tools",t("allow_tools")+" · "+(window.OrgCatalog?window.OrgCatalog.humanToolName(x.id,x):x.id),false,x.id)).join("")+
         check("varyEffort",t("varyPlan"),false)+check("templates",t("templatesPlan"),false)+
         check("library",t("libraryPlan"),false)+
         (data.profiles.length?note(t("bindingPlan"))+data.profiles.filter(m=>m.hasKey!==false).map(m=>check("profiles",m.name+" · "+m.model,false,m.profileId)).join(""):""),!blank)+
@@ -99,12 +99,12 @@ window.createPlannerPanel=function({sheet,t,b,esc,field,select,check,note,row,de
     const line=(label,values)=>values.length?note(t(label)+" · "+values.join(" / ")):"";
     const sections=roles.map(r=>{
       const task=tasks.find(x=>x.role===r.id), m=d.allocations.find(x=>x.role===r.id);
-      return '<details><summary>'+esc([r.layer,r.name,m.model].join(" · "))+'</summary>'+
+      return '<details class="fold"><summary>'+esc([r.layer,r.name,m.model].join(" · "))+'</summary><div class="fold-body">'+
         note(r.responsibility)+note(task.work)+note(task.inputs.join(", ")+" → "+task.outputs.join(", "))+
         line("hybridAfter",r.after.map(name))+line("reviewTargets",task.reviewOf.map(name))+
         line("criteriaH",[task.acceptance])+note(task.reason)+
-        note([m.provider,m.pool,m.effort,m.calls+" × "+t("planCalls"),...m.tools].filter(Boolean).join(" · "))+
-        details(t("planAllocation"),m)+'</details>';
+        note([m.provider,m.pool,m.effort,m.calls+" × "+t("planCalls"),...m.tools.map(id=>window.OrgCatalog?window.OrgCatalog.humanToolName(id):id)].filter(Boolean).join(" · "))+
+        details(t("planAllocation"),m)+'</div></details>';
     }).join("");
     const warnings=new Map();
     for (const w of d.warnings) {

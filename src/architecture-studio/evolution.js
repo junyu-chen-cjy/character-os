@@ -2,7 +2,7 @@
 window.createEvolutionPanel=function({sheet,t,b,esc,field,select,check,note,row,details,modal,call,refresh,preview,current,readOnly,replay}) {
   const kinds=["add","supplement","depend","link","retire","rollback"];
   const layers=["L1","L2","L3"];
-  const fold=(label,body)=>'<details><summary>'+esc(t(label))+'</summary>'+body+'</details>';
+  const fold=(label,body)=>'<details class="fold"><summary>'+esc(t(label))+'</summary><div class="fold-body">'+body+'</div></details>';
   function configure(p) {
     const v=p.evolution || {};
     const choices=(k,items)=>fold(k==="auto"?"ev_autoKinds":"ev_"+k,items.map(([id,label])=>check(k,label,v[k]?.includes(id),id)).join(""));
@@ -74,7 +74,7 @@ window.createEvolutionPanel=function({sheet,t,b,esc,field,select,check,note,row,
     const actions=x && live?row(x.state==="pending" && !e.paused?b("evAccept",t("save"),x.id,"btn primary")+b("evEdit",t("edit"),x.id):"",
       b("evReject",t("reject"),x.id)):"";
     modal(t("ev")+" · Live v"+e.version,note(t("evLimit"))+controls+
-      (x?note(x.reason || t("planning"))+note(x.evidence)+note(x.benefit)+details(t("diff"),x.diff || x.change).replace("<details>","<details open>")+actions:"")+
+      (x?note(x.reason || t("planning"))+note(x.evidence)+note(x.benefit)+details(t("diff"),x.diff || x.change).replace("<details ","<details open ")+actions:"")+
       details(t("evPolicy"),{policy:e.policy,spent:e.spent,failures:e.failures})+
       e.requests.slice().reverse().map(v=>note([v.state,v.error,v.reason].filter(Boolean).join(" · "))+details(t("details"),v)).join("")+
       e.history.map(h=>row(b("evReplay","Live v"+h.version,String(h.version)),details(h.reason,h))).join(""));
