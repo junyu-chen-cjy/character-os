@@ -21,7 +21,7 @@
   const help = key => b("help","?",key,"ib sm","",`title="${esc(t(key))}"`);
   const controls = (name, val) => `<div><b>${t(name)}</b>${tools().map(id => check(name,(data.capabilities.find(c=>c.id===id)?.type==="mcp"?"MCP · "+data.capabilities.find(c=>c.id===id).name+" · ":"")+id,val?.includes(id),id)).join("")}</div>`;
   const tools = () => data.capabilities.filter(c => c.execution === "harness" && c.available).map(c => c.id);
-  const state = { view:"nav.canvas", tab:"planned", layout:"layers", inspector:true,pane:"overview",flyout:false,rel:{comm:true,own:true,delegate:true},camera:null,mini:false,replayIndex:null, selected:null, runId:null,
+  const state = { view:"nav.canvas", tab:"planned", layout:"layers", inspector:false, side:innerWidth>=1240, tools:innerWidth>=740, search:"", archived:false,pane:"overview",flyout:false,rel:{comm:true,own:true,delegate:true},camera:null,mini:false,replayIndex:null, selected:null, runId:null,
     dock:"dock.comms", open:false, positions:new Map(), linking:null };
   let data = {}, p, run, sequence = 0, drawing = false;
   let hostEnv = {
@@ -100,13 +100,20 @@
       && next.scheduling?.jobs[0]?.revision === data.scheduling?.jobs[0]?.revision) return;
     if (!data.projects && !id && next.projects.length) {
       const saved = localStorage.getItem("as-project");
-      const target = next.projects.find(x => x.id === saved) || next.projects[0];
+      const active = next.projects.filter(x=>!x.archived);
+      const target = active.find(x => x.id === saved) || active[0];
       state.view = "nav.canvas";
-      if (next.project?.id !== target.id) return refresh(target.id);
+      if (target && next.project?.id !== target.id) return refresh(target.id);
     }
     if (!poll && next.project?.id) localStorage.setItem("as-project", next.project.id);
+    const switched = p?.id !== next.project?.id;
     data = next; p = data.project; run = data.run;
-    if (isLive() && roles().length === 1 && !chosen()) state.selected = roles()[0].id;
+    if (switched) {
+      state.goalDraft = null;
+      restoreLayout();
+      if (p && run && ["queued","running","paused"].includes(run.state)) state.tab="live";
+    }
+    if (state.selected && !chosen()) state.selected = null;
     render();
   }
   function modal(title, html, submit, label = "next") {
@@ -126,8 +133,8 @@
     const {version,hash,diff} = await call("preview",{change});
     modal(t("diff") + " · v" + version, note(t("pending")) + pre(diff), async () => {
       const saved = await call("apply",{change,hash});
+      if (change.action==="title" || saved.goal!==p.goal) state.goalDraft=null;
       Object.assign(state,{view:"nav.canvas",tab:"planned",linking:null,inspector:true,pane:"overview",flyout:false});
-      if (change.action==="language" && $("askIn")) $("askIn").value="";
       if (point && saved.roles.length > p.roles.length) state.positions.set(keyFor(saved.roles.at(-1).id),point);
       if (saved.roles.length > p.roles.length) state.selected = saved.roles.at(-1).id;
       await refresh();
@@ -174,7 +181,7 @@
   const shelf=createLibraryPanel({sheet,t,b,esc,field,select,check,note,row,details,modal,call,refresh,preview,
     current:()=>data,roleEditor,showRun:async()=>{
       sheet.close();
-      Object.assign(state,{tab:"live",runId:null,dock:"dock.comms",open:true});
+      Object.assign(state,{tab:"live",runId:null,dock:"dock.comms",open:true,inspector:false,selected:null});
       await refresh();
     }});
   const observer=createStudioObserver({sheet,state,current:()=>data,t,b,esc,field,select,check,note,row,details,
@@ -195,7 +202,7 @@
       field("responsibility","responsibility",r.responsibility,"maxlength=300") +
       select("layer","layer",[1,2,3].map(i => ["L"+i,"L"+i+" · "+t("layer."+i)]),r.layer || "L2") +
       select("driver","driver",["api","programmable","native"].map(d => [d,t("driver."+d)]),r.driver) +
-      '<div id="binding"></div><details open><summary>'+t("advanced")+'</summary><div id="policy"></div>'+
+      '<div id="binding"></div><details><summary>'+t("advanced")+'</summary><div id="policy"></div>'+
       (save?"":`<label>${t("files")}<textarea rows="2" name="files">${esc(r.files?.join("\n"))}</textarea></label>`)+"</details>"+(r.card?shelf.cardFields(r.card):
         check("useContract",t("obsPolicy"),false)+'<fieldset id="optCard" hidden disabled>'+shelf.cardFields(fallback)+'</fieldset>')+
         note(t("obsTools"))+(data.capabilities.some(c=>c.type==="mcp" && c.available && c.execution==="harness")?"":note(t("obsNoMcp"))),
@@ -258,14 +265,14 @@
       const standby=p.resources?.successors.includes(r.id);
       if (standby) modes.push(["standby",t("hybridReserve")]);
       const parents=p.roles.filter(x=>x.layer<r.layer && x.driver==="api");
-      body+=note([r.layer,r.name,r.provider,r.model || r.profileId].filter(Boolean).join(" · "))+
+      body+="<details><summary>"+esc([r.layer,r.name,r.provider || "API",r.model || r.profileId || t("default")].join(" · "))+"</summary>"+
         row(select("mode"+i,"hybridMode",modes,standby?"standby":"run"),
           parents.length?select("parent"+i,"hybridParent",[["","—"],...parents.map(x=>[x.id,x.name])],job?.parent):"")+
         field("work"+i,"task",job?.work || r.responsibility,"maxlength=600")+
         (job?.contract?details(t("criteriaH"),job.contract):"")+
         (r.files.length?select("file"+i,"file",[...(r.driver==="api"?[["","—"]]:[]),...r.files.map(k=>[k,k])],job?.file):"")+
         check("exclusive"+i,t("hybridExclusive"),!r.readOnly)+
-        note(t("hybridAfter"))+p.roles.filter(x=>x!==r).map(x=>check("after"+i,x.name,job?.after.includes(x.id),x.id)).join("");
+        note(t("hybridAfter"))+p.roles.filter(x=>x!==r).map(x=>check("after"+i,x.name,job?.after.includes(x.id),x.id)).join("")+"</details>";
     }
     body+=check("panel",t("hybridPanel"),!!design?.analysis?.discussionRounds);
     if (p.roles.some(r=>r.driver!=="api")) body+=check("vendorBlock",t("hybridBlock"),false);
@@ -277,7 +284,7 @@
       await call("start",{type:"hybrid",jobs,confirm:true,requireVendorBlock:f.has("vendorBlock"),restricted:f.has("restricted"),panel:f.has("panel"),
         goal:f.get("goal"),criteria:f.getAll("criterion")});
       sheet.close();
-      Object.assign(state,{tab:"live",runId:null,dock:"dock.comms",open:true});
+      Object.assign(state,{tab:"live",runId:null,dock:"dock.comms",open:true,inspector:false,selected:null});
       await refresh();
     },"run");
   }
@@ -308,7 +315,7 @@
     modal(t("run"),body,async f => {
       const started = await call("start",{type:kind,role:r.id,confirm:true,...Object.fromEntries(f),allowWrite:f.has("allowWrite"),criteria:f.getAll("criterion").filter(Boolean),restricted:f.has("restricted"),ensemble:f.has("ensemble")});
       sheet.close();
-      Object.assign(state,{tab:"live",runId:null,dock:"dock.comms",open:true});
+      Object.assign(state,{tab:"live",runId:null,dock:"dock.comms",open:true,inspector:false,selected:null});
       await refresh();
       const ticket = data.scheduling?.jobs[0];
       if (started === ticket?.id && ticket.state === "waiting") {
@@ -330,47 +337,44 @@
   const liveNow = () => run && ["queued","running"].includes(run.state);
   let display;
   const statusText = value => display && value ? display.t(value) : value;
-  const projectDot = id => `<span class="sdot ${id===p?.id && liveNow()?"live":"planned"}"><i></i></span>`;
-  const libraryTabs = ["nav.library","tb.tools","tb.models"];
-  const labTabs = ["tb.templates","tb.experiments"];
   const request = (key,arg,point) => handle(()=>action(key,arg,point))();
 
+  const L=(zh,en)=>CO.lang==="zh"?zh:en;
+  const ui=createOrganizationUI({state,esc,t,L,b,ic,call,request,notify,modal,note,row,
+    current:()=>data,render,refresh,onCanvas,isLive,readOnly,chosen,plan,preview,showRun});
+  function restoreLayout(){
+    let saved;
+    try { saved=JSON.parse(localStorage.getItem("org-layout:"+p?.id)); } catch {}
+    state.layout=saved?.layout==="free"?"free":"layers";
+    state.positions=new Map();
+    for (const [id,pos] of Object.entries(saved?.positions || {})) {
+      if (Number.isFinite(pos?.fx) && Number.isFinite(pos?.fy)) state.positions.set(keyFor(id),pos);
+    }
+    state.camera=null;
+  }
+  function saveLayout(){
+    // Live and replay may render only part of the plan. Keep positions of absent roles.
+    for (const {id,fx,fy} of graph.nodes) {
+      if (Number.isFinite(fx) && Number.isFinite(fy)) state.positions.set(keyFor(id),{fx,fy});
+    }
+    const positions=Object.fromEntries([...state.positions].map(([key,point])=>[key.slice(p.id.length+1),point]));
+    try { localStorage.setItem("org-layout:"+p.id,JSON.stringify({layout:state.layout,positions})); } catch {}
+  }
   function render() {
-    const cv = onCanvas(), view = state.view;
+    const cv = !!p;
     display = data.scheduling ? resourceDisplay.format(data.scheduling,CO.lang) : null;
     const saved = {};
-    for (const id of ["askIn","guide","flyQ","ibody","stream","projects"]) {
+    for (const id of ["guide","flyQ","ibody","stream","projects"]) {
       const el = $(id);
       if (el && el.dataset.project === p?.id && (!el.dataset.target || el.dataset.target===state.selected && (!el.dataset.pane || el.dataset.pane===state.pane)))
         saved[id] = {value:el.value,top:el.scrollTop};
     }
     viewport?.destroy(); viewport = null;
-    const lib=libraryTabs.includes(view), lab=labTabs.includes(view);
-    $("rail").innerHTML = hostEnv.managedByWorkbench ? "" : icon("chat",t("mod.Chat"),"chat")+
-      b("home","","","rb","arch",'aria-current="page" title="'+esc(t("nav.arch"))+'"')+'<div class="sp"></div>'+icon("theme",t("theme"),"sun")+b("lang",CO.lang==="zh"?"EN":"中","","rb");
-    $("side").innerHTML = `<div class="side-head"><h2>${t("nav.arch")}</h2>${icon("side",t("nav.hideSide"),"sidebar")}</div>`+
-      nav("nav.overview","overview",view==="nav.overview")+nav("nav.library","book",lib)+nav("nav.lab","flask",lab)+
-      `<div class="grp"><span class="overline">${t("nav.projects")}</span>${icon("new",t("nav.newProj"),"plus")}</div><div class="projects" id="projects">`+
-      data.projects.map(x=>{
-        const open=(cv||view==="nav.runs") && x.id===p?.id;
-        return `<button class="proj ${open?"open":""}" data-action="project" data-arg="${esc(x.id)}" title="${esc(x.name)}">${projectDot(x.id)}<span class="truncate">${esc(x.name)}</span><span class="ch">${I("cr",13)}</span></button>`+
-          (open?`<div class="proj-sub open"><div>${b("project",t("nav.canvas"),x.id,"nav","arch",cv?'aria-current="page"':"")}${nav("nav.runs","history",!cv)}</div></div>`:"");
-      }).join("")+'</div><div class="side-foot">'+b("tutorial",t("tutorial"),"","nav","play")+help("hLayer")+'</div>';
-    const standalone = hostEnv.managedByWorkbench && !hostEnv.embedded ?
-      icon("theme",t("theme"),"sun")+b("lang",CO.lang==="zh"?"EN":"中","","ib")+b("dockback",t("tb.dockIn"),"","btn sm"):"";
-    const head = lib?"nav.library":lab?"nav.lab":view;
-    const crumb = cv || view==="nav.runs" ? `<button class="pbtn" data-action="projects" title="${t("tb.switchProj")}">${projectDot(p.id)}<span class="truncate">${esc(p.name)}</span>${I("cd",11)}</button><span class="sep">/</span><span class="cur">${t(cv?"tb.arch":"tb.runs")}</span><span class="chip line num">v${cv?plan()?.version||p.version:p.version}</span>` : `<span class="cur">${t(head)}</span>`;
-    const mid = cv ? segment("tab",["template","planned","live"],state.tab) :
-      lib ? segment("page",libraryTabs,view) : lab ? segment("page",labTabs,view) : "";
-    const end = cv ? (templateView()?b("tab",t("planned"),"planned"):readOnly()?b("tab",t("backLive"),"live","btn sm","history"):
-      b("planner",t("mode."+p.mode),"","btn",p.mode==="automatic"?"bolt":p.mode==="template"?"template":"user")+
-      (isLive()?b("page",t("tb.runs"),"nav.runs","btn","history"):b("add",t("tb.newRole"),"","btn primary","plus"))) +
-      icon("insp",t("tb.inspector"),"inspector") : b("new",t("nav.newProj"),"","btn primary","plus");
-    $("toolbar").innerHTML=`<div class="crumb">${b("side","","","ib","sidebar",'id="sideBtn" title="'+esc(t("nav.showSide"))+'"')}${crumb}</div><div class="mid">${mid}</div><div class="end">${end}${standalone}</div>`;
-    $("view").innerHTML = cv ? canvas() : page();
+    ui.chrome();
+    $("view").innerHTML = cv ? canvas() : ui.home();
     if (cv) mountGraph();
-    for (const btn of document.querySelectorAll("#cvTools button:not([title])")) btn.title=btn.textContent;
-    for (const id of ["askIn","guide","flyQ","ibody","stream","projects"]) {
+    if (state.view!=="nav.canvas") $("view").insertAdjacentHTML("beforeend",ui.secondary(page()));
+    for (const id of ["guide","flyQ","ibody","stream","projects"]) {
       const el = $(id); if (!el) continue;
       el.dataset.project=p?.id || "";
       if (saved[id]) {
@@ -389,21 +393,10 @@
     await refresh();
   }
 
-  function emptyCanvas() {
-    return `<div class="studio-wrap"><div class="cv" data-layout="layers"><div class="cv-grid"></div>
-      <div class="live-empty"><h2>${t("tb.arch")}</h2>${note(t("new"))}
-        ${row(b("new",t("nav.newProj"),"","btn primary","plus"),b("tutorial",t("tutorial"),"","btn","play"))}
-      </div></div></div>`;
-  }
   function page() {
     let body, sub = "";
-    if (state.view==="nav.canvas") return emptyCanvas();
-    if (state.view==="nav.overview") {
-      sub = data.projects.length ? t("overview") : t("new");
-      body = data.projects.map(x => `<button class="tr" data-action="project" data-arg="${esc(x.id)}"><b>${esc(x.name)}</b>
-        <span>${CO.t("tb.rolesCount",{n:x.count})}</span><span>${t("mode."+x.mode)}</span><span class="chip">v${x.version}</span></button>`).join("")+
-        '<div class="live-box">'+row(b("tutorial",t("tutorial"),"","btn","play"),b("help",t("help")))+note(t("constraints"))+'</div>';
-    } else if (state.view==="tb.templates") {
+    if (state.view==="tb.templates") {
+
       sub=t("hMode");
       body=shelf.listing("template")+(p?templates(true,true):note(t("new")));
     } else if (state.view==="tb.experiments" || state.view==="nav.runs") {
@@ -432,7 +425,7 @@
     const nodes = roles().map(r=>{
       const a=instance(r.id);
       const observed=a && (frame?frame(a.id):observer.node(a));
-      return {id:r.id,name:r.name,layer:Number(r.layer[1]),driver:r.driver,provider:r.provider,
+      return {id:r.id,name:r.name,duty:r.responsibility,task:a && !readOnly()?observer.primary(a.id)?.name:null,layer:Number(r.layer[1]),driver:r.driver,provider:r.provider,
         title:observed?.title || t("obsIdle")+" · "+(r.responsibility || t("driver."+r.driver)),status:observed?.status,
         model:a?.pinnedModel?.model || r.model || (r.driver==="api"?t("default"):r.provider),
         effort:a?.pinnedModel?.effort || r.effort,
@@ -461,79 +454,36 @@
     return {nodes,edges,active,esc,nodeInner,library:shelf.roles()};
   }
 
-  function nodeInner(n) {
-    const glyph={api:"plug",native:"terminal",programmable:"code"}[n.driver];
-    const status=n.status==="paused"?"paused":["working","running","busy"].includes(n.status)?"working":n.status==="failed"?"error":n.status==="waiting"?"attention":"idle";
-    return `<div class="nb"><div class="n-top">${av(n.name)}<div class="tx"><div class="n-name"><span class="truncate" title="${esc(n.name)}">${esc(n.name)}</span>${n.resident?I("pin",10):""}</div>
-      <div class="n-sub" title="${esc(n.title)}"><span class="ltag">L${n.layer}</span>${esc(n.title)}</div></div>
-      ${n.status?`<span class="sd ${status}" title="${esc(n.status)}"></span>`:""}</div>
-      <div class="n-foot"><span class="drv-ic ${n.driver}" title="${esc(t("driver."+n.driver))}">${I(glyph,11)}</span>
-      <span class="mdl truncate" title="${esc(n.model)}">${esc(n.model)}</span>
-      ${n.effort?`<span class="app-tag">${esc(n.effort)}</span>`:""}<span class="tools" title="${esc(t("tb.tools"))}">${I("tools",11)}${n.tools.length}</span></div></div>`;
-  }
+  function nodeInner(n) {return ui.card(n);}
   function canvas() {
     const edit=!isLive() && !readOnly();
     graph=diagram();
-    const panel=state.tab==="template" && !chosen() ? templates() : inspector(edit);
-    const admission=data.scheduling?.jobs[0];
-    const queue=admission?.state==="waiting"?"resWait":admission?.state==="paused"?"resPaused":"resources";
-    const CV=state;
-    const evo=isLive()?(data.evolution?b("evShow",t("ev")+" v"+(historic()?.version || data.evolution.version)+
-      (data.evolution.requests.some(x=>x.state==="pending")?" •":""),"","btn sm ghost"):""):templateView()?"":b("evPolicy",t("evPolicy"),"","btn sm ghost");
-    const ctx=`<span class="truncate">${esc(state.linking?t("target"):templateView()?t("template"):readOnly()?t("history"):isLive()?statusText(run?.state)||t("noRun"):p.mode==="automatic" && !p.design?t("auto"):CO.t("tb.rolesCount",{n:p.roles.length}))}</span>
-      ${help("hMode")}<span class="end">${b("obsRevision",t("obsArchive")+" v"+(plan()?.version||p.version),String(plan()?.version||p.version),"btn sm ghost")}${edit && p.production?b("libRun",t("hybrid"),"","btn sm","play",data.busy?"disabled":""):""}${evo}${readOnly()?"":b("resources",t(queue),"","btn sm ghost","cpu")}${help("hResume")}</span>`;
-    const BAND={1:[-52,134],2:[134,320],3:[320,544]};
-    const lanes=[1,2,3].map(i=>`<div class="lane-label" data-l="${i}" title="${esc(t("layer."+i+".hint"))}"><b><i>L${i}</i>${esc(t("layer."+i))}</b></div>`).join("");
-    const tools=segment("layout",["layers","free"],state.layout)+(edit?'<span class="vsep"></span>'+
-      b("connect",t("cv.connect"),"","btn sm ghost"+(state.linking?" on":""),"branch",'title="'+esc(t("hGraph"))+'"')+
-      b("fly",t("cv.roleBtn"),"","btn sm ghost"+(state.flyout?" on":""),"plus"):"");
-    const zoom=b("zoom","","0.82","ib sm","minus",'title="'+esc(t("cv.zoomOut"))+'"')+'<span class="z" id="zlabel"></span>'+
-      b("zoom","","1.22","ib sm","plus",'title="'+esc(t("cv.zoomIn"))+'"')+'<span class="vsep"></span>'+
-      icon("fit",t("cv.fitTip"),"fit")+icon("mini",t("cv.miniTip"),"map");
-    const ask=edit?`<div class="ask-in glass">${I("sparkle",15)}<input id="askIn" placeholder="${esc(t("ask.placeholder"))}" title="${esc(t("example"))}" autocomplete="off"><span class="kbd">⌘K</span>${b("ask","","","btn sm primary","up",'title="'+esc(t("preview"))+'"')}</div>`:"";
-    const fly=edit&&state.flyout?`<div class="fh"><div class="t"><b>${t("fly.title")}</b>${icon("fly",t("close"),"x")}</div>
-      <label class="search">${I("search",14)}<input id="flyQ" placeholder="${esc(t("fly.search"))}"></label></div><div class="fl" id="flyList"></div>
-      <div class="ff">${b("add",t("tb.newRole"),"","btn","plus")}</div>`:"";
-    const empty=nodesEmpty();
-    return `<div class="studio-wrap">
-      <div class="ctx-bar" id="ctxBar">${ctx}</div>
-      <div class="studio" id="studio" data-insp="${state.inspector ? 'open' : 'closed'}">
-        <div class="cv-col">
-          <div class="cv ${CV.flyout ? 'fly-open' : ''}" id="cv" data-layout="${CV.layout}">
-            <div class="cv-grid"></div>
-            <div class="lane-labels" id="laneLabels">${lanes}</div>
-            <div class="world" id="world">
-              <div class="lanes" id="lanes">${[1, 2, 3].map(l => `<div class="lane" style="top:${BAND[l][0]}px;height:${BAND[l][1] - BAND[l][0]}px"></div>`).join('')}</div>
-              <svg class="edges" id="edges" width="1" height="1"><defs>
+    state.editable=edit;
+    const panel=state.inspector && chosen()?inspector(edit):"";
+    const lanes=state.layout==="free"?"":[1,2,3].map(i=>`<div class="lane" style="top:${(i-1)*230-42}px"><span>${esc(t("layer."+i))}</span></div>`).join("");
+    return `<div id="cv" class="cv" data-layout="${state.layout}">
+      <div class="world" id="world"><div id="lanes">${lanes}</div>
+        <svg class="edges" id="edges" width="1" height="1"><defs>
                 ${['', '-h'].map(s => `<marker id="mk-d${s}" viewBox="0 0 10 10" refX="9.5" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path class="mk-d ${s ? 'mk-hl' : ''}" d="M0 1.2 L9.5 5 L0 8.8 z"/></marker>
                 <marker id="mk-c${s}" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path class="mk-c ${s ? 'mk-hl' : ''}" d="M2.5 1.5 L7.5 5 L2.5 8.5"/></marker>
                 <marker id="mk-o${s}" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse"><circle class="mk-o ${s ? 'mk-hl' : ''}" cx="5" cy="5" r="3"/></marker>`).join('')}
               </defs></svg>
-              <div class="nodes" id="nodes"></div><div class="edge-label" id="edgeLabel"></div>
-            </div>
-            <div class="cv-tools glass" id="cvTools">${tools}</div>
-            <div class="cv-zoom glass" id="cvZoom">${zoom}</div>
-            <div class="cv-legend glass" id="legend"></div>
-            <div class="minimap glass" id="mini"></div>
-            <aside class="flyout ${CV.flyout ? 'open' : ''}" id="fly">${fly}</aside>
-            <div class="askbar" id="ask">${ask}</div>${empty}
-          </div>
-          ${dock()}
-        </div>
-        <aside class="insp" id="insp"><div class="insp-in" id="inspIn">${panel}</div></aside>
+        <div id="nodes"></div><div class="edge-label" id="edgeLabel"></div>
       </div>
-    </div>`;
-
-  }
-  function nodesEmpty() {
-    return graph.nodes.length?"":`<div class="live-empty">${note(t(isLive()?"noRun":"inspect"))}${isLive()?b("tab",t("planned"),"planned"):row(b("planner",t("planner")),b("add",t("tb.newRole")))}</div>`;
+      <div class="minimap" id="mini"></div>
+    </div>
+    ${ui.mission(edit,graph.nodes.length)}
+    ${ui.tools(edit)}
+    ${state.flyout&&edit?ui.picker():""}
+    ${panel?`<div id="insp"><aside class="insp">${panel}</aside></div>`:""}
+    ${isLive() ? dock() : ""}`;
   }
   function mountGraph() {
     state.sel=chosen()?{type:"node",id:state.selected}:null;
     state.connect=state.linking?{from:state.linking}:null;
     state.editable=!isLive()&&!readOnly();
     viewport=createStudioViewport({P:graph,CV:state,request,toast:notify,interaction:active=>{drawing=active;},
-      savePosition:(id,n)=>{if(Number.isFinite(n.fx))state.positions.set(keyFor(id),{fx:n.fx,fy:n.fy});}});
+      savePosition:saveLayout});
     if ($("stream")) {
       $("stream").onmouseover=e=>{
         const msg=run?.messages.find(m=>m.id===e.target.closest(".msg")?.dataset.arg);
@@ -574,7 +524,7 @@
     const effective=actor?actor.binding.tools.effective:templateView()?r.tools||[]:data.effective[r.id]||[];
     const active = run && ["queued","running","paused"].includes(run.state);
     const def=shelf.roles().find(x=>x.id===(rev.sources?.[r.id]?.id || r.id));
-    let actions="";
+    let actions="", directGuide="";
     if (edit) {
       const ready = (p.mode!=="automatic" || p.design) && !active && !["waiting","paused","unknown","reserved","running"].includes(data.scheduling?.jobs[0]?.state);
       const api = r.driver==="api";
@@ -626,9 +576,9 @@
         actions+=note(t("session")+" · "+session.sessionId);
         const canSend = session.provider==="codex" && (data.waiting?.taskId===session.taskId || task?.program?.controls?.steer);
         if (!canSend || data.hybrid) actions+=note(t("obsControl"));
-        if (!data.hybrid && !data.writes?.length && canSend && !readOnly() && data.busy && !execution?.stopping && !execution?.cancelled) actions+=`<textarea id="guide" data-target="${r.id}" rows="3" maxlength="600" placeholder="${t("waiting")}"></textarea>`+
+        if (!data.hybrid && !data.writes?.length && canSend && !readOnly() && data.busy && !execution?.stopping && !execution?.cancelled) directGuide=`<textarea id="guide" data-target="${r.id}" rows="3" maxlength="600" placeholder="${t("waiting")}"></textarea>`+
           row(b("send",t("send"),"","btn primary"),b("interrupt",t("interrupt")));
-        actions+=details(t("receipt"),session);
+        actions+=directGuide+details(t("receipt"),session);
       }
       if (!session && r.driver!=="api") actions+=note(t("obsControl"));
       actions+=observer.inspect(actor);
@@ -636,7 +586,7 @@
         actions+=details(t("transfer")+" · "+t("h."+h.state),h);
       actions+=details(t("details"),{actor,task});
     }
-    const panes=["overview","bindings","policy","comms","live"];
+    const panes=isLive()?["overview","guidance","comms"]:["overview","bindings","policy","comms"];
     const model=actor?.pinnedModel?.model || r.model || t("default");
     const effort=actor?.pinnedModel?.effort || r.effort || "—";
     const line=(label,value)=>`<div class="kv"><span>${esc(t(label))}</span><strong>${esc(value)}</strong></div>`;
@@ -663,13 +613,16 @@
       case "policy":body=(edit?b("edit",t("edit")):"")+info+note(t("hTools"))+details(t("config"),{tools:r.tools,files:r.files,readOnly:r.readOnly,resources:rev.resources});break;
       case "comms":body=note(t("hGraph"))+links+(actor?run.messages.filter(m=>m.sender===actor.id||m.recipients.some(z=>z.id===actor.id)).map(m=>details(m.type,m)).join(""):"");break;
       case "live":body=actor?actions:(run?b("tab",t("live"),"live"):note(t("noRun")));break;
-      default:body=mission+placement+(!isLive()?observer.planned(r):"")+(edit && r.card?shelf.status(r.id):"")+library+section("insp.isoState",info+actions)+details(t("config"),r)+intro+
+      case "guidance":body=ui.guidance(actor,task,model,directGuide);break;
+      default:body=mission+(edit?row(b("edit",L("配置角色","Configure role"),"","btn primary"),b("connect",t("cv.connect"))):"")+
+        (!isLive()?observer.planned(r):"")+(edit && r.card?shelf.status(r.id):"")+
+        (isLive()?actions:'<details><summary>'+t("advanced")+'</summary>'+placement+library+section("insp.isoState",info+actions)+details(t("config"),r)+intro+'</details>')+
         (edit?b("remove",t("remove"),"","btn sm ghost"):"");
     }
     return `<div class="insp-head"><div class="insp-title">${av(r.name)}<div class="grow truncate"><h3 class="truncate" title="${esc(r.name)}">${esc(r.name)}</h3>
       <span class="s">${r.layer} · ${esc(t("layer."+r.layer[1]))}</span></div>${icon("insp",t("close"),"x")}</div>
       ${row(badge(r.driver),r.driver==="api"?"":esc(r.provider),help("hDriver"))}</div>
-      <div class="itabs">${panes.map(k=>b("pane",t("insp.tab."+k),k,"","",`aria-selected="${k===state.pane}"`)).join("")}</div>
+      <div class="itabs">${panes.map(k=>b("pane",k==="guidance"?L("对话","Chat"):t("insp.tab."+k),k,"","",`aria-selected="${k===state.pane}"`)).join("")}</div>
       <div class="ibody inside" id="ibody" data-target="${esc(r.id)}" data-pane="${state.pane}"><div class="role-content">${body}</div></div>`;
   }
 
@@ -686,6 +639,7 @@
   }
   function dock() {
     const options=data.history.map((x,i)=>`<option value="${i?esc(x.id):""}" ${x.id===run?.runId?"selected":""}>${date(x.at)} · ${esc(statusText(x.state))}</option>`).join("");
+    if (!state.open || state.inspector && chosen()) return "";
     let body="", controls="";
     if (run) {
       for (const task of run.tasks) {
@@ -749,9 +703,10 @@
         observer.usage(run.resourceLedger.runtime)+details(t("budget"),{run:run.budget,project:readOnly()?undefined:data.scheduling.spent,measurements:run.resourceLedger.providerMeasurements})+'</details>'+body);
     }
     const tabs=["dock.comms","dock.replay"].map((k,i)=>b("dock",t(k),k,"",i?"history":"msg",`aria-selected="${state.dock===k}"`)).join("");
-    return `<section class="dock" id="dock" data-open="${state.open}"><div class="dock-bar"><div class="dock-tabs">${tabs}</div>
-      ${options?`<select id="history" aria-label="${t("nav.runs")}">${options}</select>`:""}<span class="grow truncate">${esc(data.error || run?.failure || (data.waiting?t("waiting"):statusText(run?.state)))}</span>
-      ${controls}${icon("toggle",t(state.open?"dock.collapse":"dock.expand"),state.open?"cd":"cu")}</div>${state.open?`<div class="dock-body live-dock" id="stream">${body||note(t("dock.noEvents"))}</div>`:""}</section>`;
+    return `<section class="drawer runtime"><div class="dock-bar row">${tabs}${icon("toggle",t("close"),"x")}</div>
+      <div class="row">${options?`<select id="history" aria-label="${t("nav.runs")}">${options}</select>`:""}
+      <span class="grow truncate">${esc(data.error || run?.failure || (data.waiting?t("waiting"):statusText(run?.state)))}</span></div>
+      ${controls?row(controls):""}<div class="live-dock" id="stream">${body||note(t("dock.noEvents"))}</div></section>`;
   }
   function messageRow(m) {
     const name=id=>data.revision?.roles.find(r=>r.id===roleFor(id))?.name || id;
@@ -761,6 +716,7 @@
       <span class="chip truncate" title="${esc(m.type)}">${esc(m.type)}</span><span class="tx">${esc(m.body??m.status)}</span></button>`;
   }
   async function action(name,arg,point) {
+    if (ui.actions[name] && Object.hasOwn(ui.actions,name)) return ui.actions[name](arg,point);
     if (name.startsWith("obs")) return observer.action(name,arg);
     if (name.startsWith("lib")) return shelf.action(name,arg);
     const r=chosen();
@@ -784,10 +740,10 @@
         break;
       }
       case "dockback": return call("dock-back");
-      case "side": $("app").dataset.side=$("app").dataset.side==="closed"?"open":"closed";return;
+      case "side": state.side=!state.side;ui.chrome();return;
       case "home":state.view="nav.canvas";return refresh();
       case "page":
-        Object.assign(state,{view:arg==="nav.lab"?"tb.templates":arg||"nav.overview",runId:null,dock:"dock.comms",tab:"planned",linking:null});return refresh();
+        state.view=arg==="nav.lab"?"tb.templates":arg;return render();
       case "planner":case "planConfig":case "planCancelWait":case "planReject":case "planEdit":return planner.action(name,arg);
       case "evShow":case "evPolicy":case "evNew":case "evAccept":case "evEdit":case "evReject":
       case "evPause":case "evResume":case "evReplay":case "evPlan":return evolutionAction(name,arg);
@@ -795,45 +751,42 @@
         if (p.mode==="manual") return sheet.close();
         return preview({action:"project",mode:"manual",allowed:p.allowed,defaults:p.defaults,toolBudget:p.toolBudget,share:p.share});
       case "planTemplates":return modal(t("template"),templates(true));
-      case "new": return modal(t("nav.newProj"),field("name","name","","required maxlength=90")+
-        select("mode","project",["automatic","template","manual"].map(k=>[k,t("mode."+k)]),"manual")+
-        field("goal","task","","maxlength=600")+check("choose",t("folder"),false),async f=>{
+      case "new": return modal(t("nav.newProj"),field("name","name",($("homeGoal")?.value.trim() || "").slice(0,40),"required maxlength=90")+
+        select("mode","project",["automatic","template","manual"].map(k=>[k,t("mode."+k)]),arg || "manual")+
+        field("goal","task",$("homeGoal")?.value,"maxlength=600")+check("choose",t("folder"),false),async f=>{
         const next=await call("create",{name:f.get("name"),mode:f.get("mode"),goal:f.get("goal"),choose:f.has("choose")});
         if (next) {
-          sheet.close();await action("project",next.id);
+          state.homeGoal="";sheet.close();await action("project",next.id);
           if (next.mode==="automatic") planner.configurePanel("automatic",next.goal);
           if (next.mode==="template") await action("planTemplates");
         }
       },"create");
       case "project":
         sheet.close();
-        Object.assign(state,{camera:null,pane:"overview",inspector:true,flyout:false,open:false,view:"nav.canvas",tab:"planned",runId:null,dock:"dock.comms",selected:null,linking:null});
+        Object.assign(state,{search:"",archived:false,side:innerWidth>=1060 && state.side,camera:null,pane:"overview",inspector:false,flyout:false,open:false,view:"nav.canvas",tab:"planned",runId:null,dock:"dock.comms",selected:null,linking:null});
         return refresh(arg);
       case "tab":
         state.templateBase=arg==="template" && p.blueprint?await call("template-base"):null;
-        Object.assign(state,{tab:arg,replayIndex:null,query:null,selected:null,linking:null,runId:null,dock:"dock.comms",pane:"overview",inspector:true,flyout:false,camera:null,open:arg==="live"});
+        Object.assign(state,{tab:arg,replayIndex:null,query:null,selected:null,linking:null,runId:null,dock:"dock.comms",pane:"overview",inspector:true,flyout:false,camera:null,open:false});
         return refresh();
-      case "projects":return modal(t("tb.switchProj"),data.projects.map(x=>b("project",x.name,x.id,"nav","arch")).join("")+b("new",t("nav.newProj"),"","btn","plus"));
+      case "linkNodes":return preview({action:"link",from:arg,to:point});
       case "record":return showRun(arg);
       case "dock":
         if (arg==="dock.replay" && !isLive()) return showRun(data.history[0]?.id);
-        Object.assign(state,{dock:arg,open:true,replayIndex:null});break;
-      case "toggle":state.open=!state.open;break;
+        Object.assign(state,{dock:arg,open:true,inspector:false,replayIndex:null});break;
+      case "toggle":state.open=!state.open || state.inspector;state.inspector=false;break;
       case "layout":
-        for(const btn of document.querySelectorAll('[data-action=layout]'))btn.setAttribute("aria-pressed",String(btn.dataset.arg===arg));
-        return viewport.layout(arg);
+        if (arg===state.layout) return;
+        saveLayout();state.layout=arg;state.camera=null;render();saveLayout();return;
+      case "arrange":viewport.arrange();saveLayout();return;
       case "zoom":return viewport.zoomBtn(Number(arg));
       case "fit":return viewport.fit(true);
       case "mini":return viewport.mini();
       case "legtoggle":return viewport.filter(arg);
       case "insp":state.inspector=!state.inspector;break;
       case "pane":state.pane=arg;break;
-      case "fly":state.flyout=!state.flyout;break;
-      case "ask":{
-        const text=$("askIn")?.value.trim();
-        return text?preview({action:"language",text}):action("change");
-      }
-      case "clear":Object.assign(state,{selected:null,linking:null,flyout:false});break;
+      case "fly":state.flyout=!state.flyout;state.linking=null;break;
+      case "clear":Object.assign(state,{selected:null,inspector:false,linking:null,flyout:false,open:false});break;
 
       case "message":return modal(t("dock.comms"),pre(run.messages.find(m=>m.id===arg)));
       case "edge":{
@@ -882,6 +835,7 @@
       case "node":
         if (state.linking && state.linking!==true && state.linking!==arg) return preview({action:"link",from:state.linking,to:arg});
         if (state.linking) state.linking=arg;
+        state.open=false;
         Object.assign(state,{selected:arg,inspector:true,pane:"overview",flyout:false});break;
       case "blueprint":return modal(t("templates"),field("name","name",p.name+" v"+p.version,"required")+
         check("portable",t("portablePlan"),false),async f=>{
@@ -932,17 +886,26 @@
   }
   document.addEventListener("click",handle(e=>{
     const target=e.target.closest("[data-action]");
+    if (target && !target.closest("dialog")) $("popover").replaceChildren();
     if (target) return action(target.dataset.action,target.dataset.arg);
   }));
   document.addEventListener("keydown",e=>{
-    if (sheet.open || !onCanvas()) return;
-    if (e.target.id==="askIn" && !e.isComposing && e.key==="Enter") return request("ask");
+    if (sheet.open) return;
+    if (e.key==="Escape" && $("popover").childElementCount) return $("popover").replaceChildren();
+    if (e.key==="Escape" && state.view!=="nav.canvas") return request("home");
+    if (!onCanvas()) return;
+    if (e.target.id==="goalIn2" && !e.target.readOnly && !e.isComposing && e.key==="Enter") return request("title");
     if (e.key==="Escape") return request("clear");
     if (e.target.closest("input,textarea,select")) return;
     if (e.key==="Enter" && e.target.matches(".node")) return request("node",e.target.dataset.id);
-    if ((e.metaKey || e.ctrlKey) && e.key==="k") { e.preventDefault();$("askIn")?.focus(); }
+    if ((e.metaKey || e.ctrlKey) && e.key==="k") { e.preventDefault();$("goalIn2")?.focus(); }
     if (e.key==="f" && !e.metaKey && !e.ctrlKey) viewport.fit(true);
   });
+  window.addEventListener("resize",()=>{
+    $("popover").replaceChildren();
+    if (innerWidth<1060 && state.side) {state.side=false;chromeResize();}
+  });
+  function chromeResize(){if (data.projects) ui.chrome();}
   CO.syncLocaleData(); syncWorkbenchChrome(); theme();
   if (typeof architecture?.onEnv === "function") {
     architecture.onEnv(applyHostEnv);
@@ -950,7 +913,7 @@
   architecture?.command?.("env").then(res => { if (res?.value) applyHostEnv(res.value); }).catch(() => {});
   handle(()=>refresh())();
   setInterval(handle(async()=>{
-    if (p && !state.runId && !document.hidden && !sheet.open && !drawing && !document.querySelector("#guide:focus,#askIn:focus,#flyQ:focus,#history:focus,#seek:focus,[data-query]:focus") &&
+    if (p && !state.runId && !document.hidden && !sheet.open && !drawing && !document.querySelector("#popover>* ,#goalIn2:focus,#projectSearch:focus,#libFind:focus,#guide:focus,#flyQ:focus,#history:focus,#seek:focus,[data-query]:focus") &&
       (["planning","discovering","waiting"].includes(data.planner?.state) || data.busy || data.handoffs?.some(h=>!["succeeded","failed","manual","cancelled"].includes(h.state)) || data.scheduling?.jobs[0]?.state === "waiting" || ["queued","running"].includes(run?.state))) await refresh(p.id,true);
   }),1000);
 })();

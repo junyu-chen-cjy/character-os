@@ -43,6 +43,7 @@ html, body { height: 100%; overflow: hidden; background: var(--bg); }
 
 /* Unified Workbench integration: Memory stands as a dedicated peer module; Workspace hides duplicate top-level module links */
 html[data-workbench-module="memory"] .side { display: none !important; }
+html[data-workbench="embedded"][data-workbench-module="workspace"] .nav-btn:is([data-ws-view="overview"],[data-ws-view="projects"]),
 html[data-workbench-module="workspace"] .nav-btn[data-ws-view="memory"],
 html[data-workbench="embedded"][data-workbench-module="workspace"] #wsBtnStudio,
 html[data-workbench="embedded"][data-workbench-module="workspace"] #wsBtnSettings {

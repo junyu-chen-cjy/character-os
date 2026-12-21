@@ -9,11 +9,15 @@ const assert = require("node:assert/strict");
 const home = os.homedir();
 assert.match(home, /^(?:\/private)?\/tmp\/character-product\.[\w-]+\/home$/);
 assert.equal(process.env.HOME, home);
-assert.equal(fs.existsSync(path.join(home, ".clawd")), false);
+const organization = process.env.VERIFY_ORGANIZATION;
+const receipt = path.join(home, "organization-check.json");
+if (organization === "restore") assert.ok(fs.existsSync(receipt));
+else assert.equal(fs.existsSync(path.join(home, ".clawd")), false);
 for (const key of Object.keys(process.env)) {
   if (/^(CODEX_|CLAUDE_|COPILOT_|GEMINI_|ANTIGRAVITY_|XDG_|CLAWD_|CHARACTER_OS_)/.test(key)) delete process.env[key];
 }
-const profile = fs.mkdtempSync(path.join(home, "profile-"));
+const profile = organization ? path.join(home, "organization-profile") : fs.mkdtempSync(path.join(home, "profile-"));
+if (organization === "seed") fs.mkdirSync(profile);
 app.setPath("home", home);
 for (const key of ["appData","userData","sessionData"]) app.setPath(key, profile);
 process.argv.push("--user-data-dir=" + profile);
@@ -157,8 +161,13 @@ async function verify() {
   await until(async () => await active() === "architecture");
   assert.ok(!find("index.html") && !find("hit.html"));
   const studio = find("architecture-studio/index.html");
+  if (organization) {
+    await require("./verify-organization.cjs")({studio, shell, active, find, delay, until, receipt, organization, main:workbench.getWindow()});
+    assert.deepEqual(errors,[]);
+    return app.quit();
+  }
   await until(() => studio.executeJavaScript('!!document.querySelector("[data-action=new]")'));
-  await studio.executeJavaScript('document.querySelector("[data-action=new]").click()');
+  await studio.executeJavaScript('document.querySelector("[data-action=new][data-arg=manual]").click()');
   await studio.executeJavaScript('document.querySelector("#sheet input[name=name]").value="Isolated product check"; document.querySelector("#sheet form").requestSubmit()');
   await until(() => studio.executeJavaScript('!!document.querySelector("#cv .world")'));
   const project = await studio.executeJavaScript('localStorage.getItem("as-project")');
@@ -212,7 +221,7 @@ const init = require("../src/permission");
 require.cache[require.resolve("../src/permission")].exports = Object.assign(ctx => (permission = init(ctx)), init);
 const checkLifecycle = process.platform==="darwin" && process.env.VERIFY_WINDOW_LIFECYCLE==="1";
 let workbench;
-if (checkLifecycle) {
+if (checkLifecycle || organization) {
   const api=require("../src/workbench-window");
   const create=api.createWorkbenchWindow;
   api.createWorkbenchWindow=opts=>(workbench=create(opts));

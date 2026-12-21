@@ -5,3 +5,5 @@ body { display:grid; grid-template-columns:var(--rail-w) minmax(0,1fr); height:1
 #popout-card[hidden] { display:none }
 #popout-card { align-self:center; justify-self:center; max-width:440px; text-align:center }
 #btn-lang { font-weight:600; font-size:12px }
+
+#rail-modules [hidden] { display:none }

@@ -1,6 +1,6 @@
 # Character OS 产品路线
 
-Character OS 是以多智能体组织设计、运行和治理为核心的独立桌面产品。Architecture Studio 是默认入口。Software Factory 是核心应用方向。跨生态协调、额度管理与长期记忆服务于实际交付。
+Character OS 是以多智能体组织设计、运行和治理为核心的独立桌面产品。[Organization Studio](mas-runtime-phase-11-3.md) 是默认入口。Software Factory 是核心应用方向。跨生态协调、额度管理与长期记忆服务于实际交付。
 
 [Phase 11.1 角色库与组织模板](mas-runtime-phase-11-1.md)提供可版本化的角色合同和六套 Hybrid 组织，支持手动复用、固定图、受控适配与规划器选用。生产权限和真实交付质量仍须按项目验收。
 
@@ -12,7 +12,7 @@ Character OS 是以多智能体组织设计、运行和治理为核心的独立�
 
 [Phase 9.7 正式前端](architecture-first-frontend.md)以画布为主工作空间。聊天、工作区、记忆和设置共用紧凑图标栏，支持独立弹出。画布展示实际运行和通信证据。
 
-[Phase 9.6 产品边界与开放准备](product-independence.md)规定五模块统一工作台、可选桌面伙伴、独立资源清单及开放条件。后续可分别评估画布、只读额度与角色库的开放。软件工厂仍限于已验证任务合同。
+[Phase 9.6 产品边界与开放准备](product-independence.md)规定模块边界、可选桌面伙伴、独立资源清单及开放条件。后续可分别评估画布、只读额度与角色库的开放。软件工厂仍限于已验证任务合同。
 
 Character OS 负责自然语言交互、人格、目标理解、长期记忆、任务分解、Agent 与资源选择、上下文传递、授权、持续监督、成果评估、返工、接续、主动反馈与经验学习。复杂 Computer Use、联网研究、文件处理和工程开发交给具备对应能力的成熟下属 Agent。Chat Studio、Workspace、Telemetry、额度监控、桌宠及设置继续保留。
 

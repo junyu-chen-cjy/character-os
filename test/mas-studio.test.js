@@ -300,3 +300,24 @@ test("Studio connects only a host-selected MCP server; discovery, local grants a
   await call("mcp-disconnect",{server});
   assert.ok(!(await call("snapshot")).capabilities.some(x=>x.id===tool));
 });
+
+test("Studio title and archive use independent revisions and preserve completed runs", async t => {
+  const {call,apply,start,finish}=await setup(t);
+  await apply(config);
+  await apply({action:"role",value:integrity});
+  const run=await finish(await start());
+  const renamed=await apply({action:"title",name:"Team",goal:"Review"});
+  await call("archive",{archived:true,listingVersion:0});
+  const archived=await call("snapshot");
+  assert.equal(archived.projects[0].archived,true);
+  assert.equal(archived.project.version,renamed.version);
+  assert.equal(archived.project.goal,"Review");
+  assert.equal(archived.revision.name,"Studio");
+  assert.equal(archived.run.runId,run.runId);
+  await assert.rejects(call("archive",{archived:false,listingVersion:0}),/VERSION_CONFLICT/);
+  await call("archive",{archived:false,listingVersion:1});
+  const restored=await call("snapshot");
+  assert.equal(restored.projects[0].archived,false);
+  assert.equal(restored.projects[0].name,"Team");
+  assert.deepEqual(restored.run.results,run.results);
+});

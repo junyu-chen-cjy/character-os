@@ -245,6 +245,14 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     next.version++;
     next.fingerprints = fingerprints(p.id);
     const action = change.action;
+    if (action==="title") {
+      next.name=safe(change.name.trim(),90);
+      if (change.goal !== undefined && change.goal !== p.goal) {
+        if (p.design || p.production) fail("LOCKED_TEMPLATE");
+        next.goal=safe(change.goal.trim(),600);
+      }
+      return next;
+    }
     if (action==="duplicate") {
       if (p.production || p.mode!=="manual") fail("LOCKED_TEMPLATE");
       const role=find(p.roles,key(change.role));
@@ -373,7 +381,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
 
   function preview(p, change) {
     const next = propose(p, change);
-    const fields = ["mode","goal","blueprint","defaultProfile","production","design","defaults","allowed","share","toolBudget","edges","roles"];
+    const fields = ["name","mode","goal","blueprint","defaultProfile","production","design","defaults","allowed","share","toolBudget","edges","roles"];
     if (["resources","instantiate","reserves"].includes(change.action)) fields.push("resources");
     if (change.action==="instantiate") fields.push("evolution");
     if (change.action === "evolution") fields.push("evolution");
@@ -421,7 +429,12 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       }
     }
     const rev = history.find(h => h.id === active)?.revision.split(":")[1];
-    return { projects: projects().map(({ id,name,version,mode,roles }) => ({ id,name,version,mode,count: roles.length })),
+    return { projects: projects().map(item => {
+      const {id,name,version,mode,roles}=item;
+      const listing=store.lookup(space,"project-listing",id);
+      return {id,name,version,mode,count:roles.length,archived:listing?.archived===true,
+        listingVersion:listing?.version || 0,state:(item.id===p?.id?history:store.history(scope(item)))[0]?.state};
+    }),
       planner: p ? visiblePlanner(planner.status(p)) : null,plannerTools:p?planner.toolsFor(p).filter(x=>x.selectable):[],
       blueprints: p ? [...store.list(p.id,"blueprint"), ...store.list(space,"portable").filter(r=>r.project!==p.id)] : [], library: library(), profiles: profiles(), capabilities: capabilities(p),mcp:p?mcp.catalog(p):[], project: visibleProject(p),
       effective: p ? Object.fromEntries(p.roles.map(r => [r.id, toolAccess(p, r).tools])) : {},
@@ -797,6 +810,15 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     if (op === "create") return create(q.name, q.root, q.mode, q.goal);
     const p = project(q.id);
     if (p.version !== q.version) fail("VERSION_CONFLICT");
+    if (op==="archive") {
+      // Listing metadata is independent of immutable run and architecture revisions.
+      const archived=flag(q.archived);
+      if (archived && (store.history(scope(p)).some(h=>["queued","running","paused"].includes(h.state)) ||
+          scheduler.describe(p).jobs.some(j=>["waiting","paused","unknown","reserved","running"].includes(j.state)) ||
+          ["planning","discovering","waiting"].includes(planner.status(p)?.state))) fail("PROJECT_BUSY");
+      const expected=integer(q.listingVersion,1e9);
+      return store.save(space,"project-listing",p.id,expected,{archived,version:expected+1});
+    }
     if (op.startsWith("mcp-")) return mcp.command(op,p,q);
     if (op==="template-base") {
       if (p.mode!=="template" || !p.blueprint) return null;
@@ -988,7 +1010,9 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
   return { command, query, shared: () => projects().filter(p => p.share).map(({id,name}) => ({id,name})),
     scheduler, async settled(id) { while (busy.has(id) || takeover.jobs.has(id)) await (busy.get(id) || takeover.jobs.get(id)); }, async close() {
       scheduler.close();mcp.close();
-      await planner.close();
+      // Electron's will-quit listener cannot await shutdown. Commit the exit
+      // marker synchronously before yielding to any asynchronous cleanup.
+      const planning = planner.close();
       const stopping = takeover.close();
       for (const id of busy.keys()) store.transact(id,(run,emit)=>{
         if (!run.durable || TERMINAL.has(run.state)) return;
@@ -997,6 +1021,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
         emit("execution.exit",Date.now());
       });
       for (const gate of pending.values()) gate.cancel();
+      await planning;
       await Promise.allSettled([stopping,...busy.values()]);
       runtime.close();
     } };

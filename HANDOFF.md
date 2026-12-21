@@ -1,5 +1,13 @@
 # Character OS · 开发交接
 
+## Phase 11.3 · Organization Studio 正式前端主链路
+
+回滚基线为 `8742845d`，保留原 `architecture` 宿主标识、SQLite、聊天与设置路径。[迁移说明和复验命令](docs/project/mas-runtime-phase-11-3.md)。正式主窗口已采用全窗口画布、左项目浮层、右 Dock、分层与自由拓扑。`src/architecture-studio/organization.js` 接入原控制器、规划器、模板库、观测与版本治理。项目归档只写版本化列表元数据。修复手动拖动后检查器重置相机及正常退出标记晚于异步清理的问题。
+
+- `node --test --test-concurrency=2 test/mas-*.test.js test/workbench-window.test.js test/chat-studio.test.js` 通过 270 项。默认高并发有一次受控软件工厂本地请求报 NETWORK_ERROR。隔离 Electron 验证四种 Planner 脚本模式、工作窗口与生产主进程两次冷启动，涵盖角色关系、指导、审批、交接、回放、六条工厂任务回执和各服务入口。1360 × 828 浅色中文及 960 × 640 深色英文下，面板切换前后节点、泳道、目标和工具栏最大偏差 0 CSS px，连线与相机一致。缩放平移、自由拖动后也通过。
+- 使用 Character OS Local Development 本地签名部署，指定要求不变，4 个 Helper 验证通过，`/state` HTTP 200。安装包 18 个改动源码和样式与工作区一致，未打入独立原型。安装版窗口恢复已有项目和角色，`chat/model.json`、`chat/history.json` 安装前后 SHA-256 一致。
+- 个人 Agent、遥测、设置与部分高级对话框仍沿用原生业务页面。设备入口进入通用设置。成员对话仅提供实际支持的定向指导与工作记录。验证采用受控响应，未调用真实付费模型，未验证厂商授权、实时干预及实际计费。未改动独立原型或 Logo，未合并 main 或部署远端。
+
 ## Phase 11.2 · Studio 配置、观测与人工控制
 
 基于 619cc2c6。[Studio 操作与边界](docs/project/mas-runtime-phase-11-2.md)。手动画布新增复制角色、任务及独立关系编辑、角色合同、项目版本差异与模板基线。角色检查器按实际实例和任务关联会话、调用、权限、资源、交接及交付物。通信与回放共用运行事件，按角色、任务、事件、消息及 Live 版本过滤。历史控制只读，检查器存档与回放游标分开。

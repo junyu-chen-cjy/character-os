@@ -2,13 +2,15 @@
 
 2026-12-17 · Phase 9.6，基于 `7fe3dc66`。Character OS 的核心是可设计、可监督、可恢复的混合智能体组织。Software Factory 是首个应用方向。已有[生产实验](mas-runtime-phase-9-5-2.md)覆盖有明确工程边界和客观验收合同的项目。任意工程的全自动生产仍是长期目标。
 
+Phase 11.3 起，主界面直接进入组织项目。窗口宿主继续管理原有模块的生命周期、独立窗口与深链接。个人 Agent、遥测、外部会话、记忆与设置按需打开，从辅助页面可以返回组织。旧版工作区的总览和厂商项目不再出现在嵌入式导航中。
+
 ## 模块与开放范围
 
 | 边界 | 仓库入口 | 当前能力与后续开放条件 |
 |---|---|---|
 | Character OS Core | `src/main.js`、`src/character-runtime.js`、`src/workbench-window.js` | 本地应用生命周期、服务装配、统一窗口。内部基础设施 |
 | MAS Runtime | `src/mas/runtime.js`、`hybrid-organization.js`、`society.js`、`store.js` | 任务、依赖、交接及治理的权威状态。保留内部接口 |
-| Architecture Studio | `src/architecture-window.js`、`src/architecture-studio/`、`src/mas/studio-control.js` | 可独立开放画布、角色库和模板。对外共享需隔离项目实例、审批、密钥及私有记忆 |
+| [Organization Studio](mas-runtime-phase-11-3.md) | `src/architecture-window.js`、`src/architecture-studio/`、`src/mas/studio-control.js` | 可独立开放画布、角色库和模板。对外共享需隔离项目实例、审批、密钥及私有记忆 |
 | Provider 与 Driver | `src/mas/native-provider.js`、`programmable.js`、`api-harness.js` | 依实际厂商能力执行。桌面会话接管、后台派发和终态证明存在差异 |
 | Resource 与 Telemetry | `src/telemetry/quota-intelligence.js`、`src/quota-refresh-manager.js`、`src/mas/resource-scheduler.js` | 只读额度视图适合独立开放。保留来源、估算及共享池语义，不转交凭据 |
 | Chat 与 Memory | `src/chat-service.js`、`src/memory/core.js` | 日常单智能体聊天及本地记忆，组织只能读取获准共享的数据 |

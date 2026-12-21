@@ -29,7 +29,7 @@ const MODULE_TITLES = {
     app: "Character OS",
     chat: "聊天 · Character OS",
     workspace: "工作区 · Character OS",
-    architecture: "架构 · Character OS",
+    architecture: "组织 · Character OS",
     memory: "记忆 · Character OS",
     settings: "设置 · Character OS",
   },
@@ -37,7 +37,7 @@ const MODULE_TITLES = {
     app: "Character OS",
     chat: "Chat · Character OS",
     workspace: "Workspace · Character OS",
-    architecture: "Architecture · Character OS",
+    architecture: "Organization Studio · Character OS",
     memory: "Memory · Character OS",
     settings: "Settings · Character OS",
   },
@@ -298,9 +298,14 @@ function createWorkbenchWindow(options = {}) {
     } catch {}
   }
 
+  // Studio owns all navigation. Auxiliary surfaces keep a compact return strip.
+  function stageInset() {
+    return activeModule === "architecture" && !isModulePoppedOut(activeModule) ? 0 : RAIL_WIDTH;
+  }
+
   function getContentStageBounds() {
     if (!isLive(workbenchWin)) {
-      return { x: RAIL_WIDTH, y: 0, width: DEFAULT_WIDTH - RAIL_WIDTH, height: DEFAULT_HEIGHT };
+      return { x: stageInset(), y: 0, width: DEFAULT_WIDTH - stageInset(), height: DEFAULT_HEIGHT };
     }
     let w = DEFAULT_WIDTH;
     let h = DEFAULT_HEIGHT;
@@ -318,9 +323,9 @@ function createWorkbenchWindow(options = {}) {
       }
     } catch {}
     return {
-      x: RAIL_WIDTH,
+      x: stageInset(),
       y: 0,
-      width: Math.max(0, w - RAIL_WIDTH),
+      width: Math.max(0, w - stageInset()),
       height: Math.max(0, h),
     };
   }
@@ -341,7 +346,8 @@ function createWorkbenchWindow(options = {}) {
 
     if (shellView && typeof shellView.setBounds === "function") {
       try {
-        shellView.setBounds({ x: 0, y: 0, width: isModulePoppedOut(activeModule) ? totalW : RAIL_WIDTH, height: Math.max(0, totalH) });
+        shellView.setVisible?.(stageInset() !== 0);
+        shellView.setBounds({ x: 0, y: 0, width: isModulePoppedOut(activeModule) ? totalW : stageInset(), height: Math.max(0, totalH) });
       } catch {}
     }
 
@@ -652,7 +658,9 @@ function createWorkbenchWindow(options = {}) {
       // Detach any non-dashboard module view first, then let _dashboard attach its owned view.
       detachCurrentDockedView();
       configureDashboardExternalHost();
-      const targetView = (WORKSPACE_SUBVIEWS.has(openOptions.view) ? openOptions.view : lastWorkspaceSubView);
+      const requested = WORKSPACE_SUBVIEWS.has(openOptions.view) ? openOptions.view : lastWorkspaceSubView;
+      // Old workspace shortcuts now lead to external sessions in the embedded app.
+      const targetView = ["overview","projects"].includes(requested) ? "sessions" : requested;
       provider.ensureEmbeddedView({ WebContentsView });
       provider.attachToExternalHost?.();
       provider.activateModule?.({

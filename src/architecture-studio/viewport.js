@@ -7,13 +7,13 @@ window.createStudioViewport = function ({ P, CV, request, savePosition, interact
   const $$ = (s, root) => Array.from(root.querySelectorAll(s));
   const { esc, nodeInner } = P;
   const t = (key, values) => CO.t(key, values);
-  const NW = 212, NH = 80, SW = 148, SH = 32, GAPX = 234;
-  const ROW = { 1: 0, 2: 188, 3: 376 }, BAND = { 1: [-52, 134], 2: [134, 320], 3: [320, 544] };
+  const NW = 208, NH = 88, SW = 150, SH = 34, GAPX = 250;
+  const ROW = {1:0,2:230,3:460};
   const kindOf = k => t('rel.' + k);
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), lerp = (a, b, r) => a + (b - a) * r, ease = r => 1 - Math.pow(1 - r, 3);
 
   const cvEl = $('#cv'), worldEl = $('#world'), nodesEl = $('#nodes'), edgesEl = $('#edges');
-  const labelsEl = $('#laneLabels'), miniEl = $('#mini'), legEl = $('#legend');
+  const lanes = $('#lanes'), miniEl = $('#mini'), legEl = $('#legend');
   let cam = CV.camera || {x:0,y:0,s:1}, pos = Object.create(null), nel = Object.create(null), eel = {};
   let drag = null, hover = null, hoverEdge = null, msgEdge = null;
   let miniPin = CV.mini, autofit = !CV.camera, camTw = 0, tw = 0, lastWarn = 0;
@@ -52,9 +52,13 @@ window.createStudioViewport = function ({ P, CV, request, savePosition, interact
   function applyCam() {
     CV.camera = autofit ? null : { ...cam };
     worldEl.style.transform = `translate(${cam.x}px,${cam.y}px) scale(${cam.s})`;
-    const g = 24 * cam.s; cvEl.querySelector('.cv-grid').style.cssText = `background-size:${g}px ${g}px;background-position:${cam.x}px ${cam.y}px;opacity:${clamp(cam.s * 1.5, .25, 1)}`;
-    cvEl.dataset.lod = cam.s < .5 ? '1' : '0';
-    $$('.lane-label', labelsEl).forEach(l => l.style.top = (cam.y + BAND[l.dataset.l][0] * cam.s + 8) + 'px');
+    cvEl.style.backgroundSize = `${22*cam.s}px ${22*cam.s}px`;
+    cvEl.style.backgroundPosition = `${cam.x}px ${cam.y}px`;
+    const width=cvEl.clientWidth;
+    const guide=width>=1220?Math.max(290,width*.215):27;
+    lanes.style.setProperty('--lane-left',-cam.x/cam.s+'px');
+    lanes.style.setProperty('--lane-width',width/cam.s+'px');
+    lanes.style.setProperty('--label-x',guide/cam.s+'px');
     const z = $('#zlabel'); if (z) z.textContent = Math.round(cam.s * 100) + '%';
     drawMini();
   }
@@ -68,10 +72,10 @@ window.createStudioViewport = function ({ P, CV, request, savePosition, interact
   }
   function fitTarget(fromTargets) {
     const r = cvRect(), b = bbox(fromTargets !== false);
-    const padL = CV.flyout && r.width > 580 ? 306 : 42, padR = 42, padT = 60, padB = 66;
-    const availW = Math.max(160, r.width - padL - padR), availH = Math.max(140, r.height - padT - padB);
-    const s = clamp(Math.min(availW / b.w, availH / b.h, 1), .32, 1);
-    return { s, x: padL + (availW - b.w * s) / 2 - b.x * s, y: padT + (availH - b.h * s) / 2 - b.y * s };
+    const top = 133, availH = Math.max(120,r.height-top-93);
+    const availW = Math.min(r.width*.9,Math.max(680,r.width-602));
+    const s = clamp(Math.min(availW/b.w,availH/b.h),.08,1);
+    return {s,x:r.width/2-(b.x+b.w/2)*s,y:top+availH/2-(b.y+b.h/2)*s};
   }
   function camTo(tg, animate) {
     cancelAnimationFrame(camTw);
@@ -81,7 +85,7 @@ window.createStudioViewport = function ({ P, CV, request, savePosition, interact
     camTw = requestAnimationFrame(step);
   }
   const fit = animate => { autofit = true; camTo(fitTarget(true), animate !== false); };
-  function zoomAt(cx, cy, f) { const s = clamp(cam.s * f, .28, 1.8), k = s / cam.s; cam = { s, x: cx - (cx - cam.x) * k, y: cy - (cy - cam.y) * k }; applyCam(); }
+  function zoomAt(cx, cy, f) { const s = clamp(cam.s * f, .08, 1.8), k = s / cam.s; cam = { s, x: cx - (cx - cam.x) * k, y: cy - (cy - cam.y) * k }; applyCam(); }
   function zoomBtn(f) { autofit = false; const r = cvRect(); cancelAnimationFrame(camTw); zoomAt(r.width / 2, r.height / 2, f); }
 
   /* ---------- edges ---------- */
@@ -139,7 +143,7 @@ window.createStudioViewport = function ({ P, CV, request, savePosition, interact
       const out = hasFocus && !rel.has(id);
       nel[id].classList.toggle('dim', out && isTransient);
       nel[id].classList.toggle('soft-dim', out && !isTransient);
-      nel[id].classList.toggle('selected', !!CV.sel && CV.sel.type === 'node' && CV.sel.id === id);
+      nel[id].classList.toggle('sel', !!CV.sel && CV.sel.type === 'node' && CV.sel.id === id);
       nel[id].classList.toggle('connect-src', !!(CV.connect && CV.connect.from === id));
     });
     P.edges.forEach(e => {
@@ -167,7 +171,10 @@ window.createStudioViewport = function ({ P, CV, request, savePosition, interact
   function buildNodes() {
     for (const n of P.nodes) {
       const el = document.createElement('div');
-      el.className = 'node' + (n.sub ? ' sub' : '');
+      const status=({running:"working",working:"working",completed:"done",failed:"error","awaiting-approval":"blocked",pending:"idle"})[n.status];
+      el.className = 'node'+(status?' st-'+status:'');
+      el.style.width=NW+'px';el.style.height=NH+'px';
+      if (n.status) el.dataset.status=n.status;
       el.dataset.id = n.id;
       el.dataset.arg = n.id;
       el.dataset.action = "node";
@@ -196,27 +203,45 @@ window.createStudioViewport = function ({ P, CV, request, savePosition, interact
       if (e.button || e.target.closest('.askbar,.live-empty,.glass,.flyout,.minimap,.cv-legend,button,input')) return;
       const nd = e.target.closest('.node'), hit = e.target.closest('.edge-hit');
       interaction(true); cvEl.setPointerCapture(e.pointerId); cancelAnimationFrame(camTw); hideEdgeLabel();
-      if (nd) drag = { type: 'node', id: nd.dataset.id, sx: e.clientX, sy: e.clientY, moved: false, ox: pos[nd.dataset.id].x, oy: pos[nd.dataset.id].y };
+      if (nd && CV.editable && (CV.connect || e.target.closest('.handle'))) {
+        const ghost=document.createElementNS('http://www.w3.org/2000/svg','path');
+        ghost.setAttribute('class','edge ghost'); edgesEl.appendChild(ghost);
+        drag={type:'connect',id:nd.dataset.id,ghost,sx:e.clientX,sy:e.clientY};
+      } else if (nd) drag = { type: 'node', id: nd.dataset.id, sx: e.clientX, sy: e.clientY, moved: false, ox: pos[nd.dataset.id].x, oy: pos[nd.dataset.id].y };
       else if (hit) drag = { type: 'edge', id: hit.dataset.eid, sx: e.clientX, sy: e.clientY, moved: false };
       else { autofit = false; drag = { type: 'pan', sx: e.clientX, sy: e.clientY, cx: cam.x, cy: cam.y, moved: false }; cvEl.classList.add('panning'); }
     });
     cvEl.addEventListener('pointermove', e => {
       if (!drag) return; const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
       if (!drag.moved && Math.hypot(dx, dy) > 3) drag.moved = true; if (!drag.moved) return;
+      if (drag.type === 'connect') {
+        const r=cvRect(),[x,y]=anchor(pos[drag.id],'b');
+        drag.ghost.setAttribute('d',`M${x} ${y} L${(e.clientX-r.left-cam.x)/cam.s} ${(e.clientY-r.top-cam.y)/cam.s}`);
+        return;
+      }
       if (drag.type === 'pan') { cam.x = drag.cx + dx; cam.y = drag.cy + dy; applyCam(); }
       else if (drag.type === 'node') {
         if (CV.connect) return;
         if (CV.layout !== 'free') { if (Date.now() - lastWarn > 3500) { lastWarn = Date.now(); toast(t('toast.switchFree'), 'free'); } return; }
-        autofit = false; const n = node(drag.id), p = pos[drag.id];
+        // Drag changes the graph bounds without moving the camera. Preserve the
+        // current transform across the next inspector or snapshot render.
+        if (autofit) { autofit = false; CV.camera = { ...cam }; }
+        const n = node(drag.id), p = pos[drag.id];
         p.x = n.fx = drag.ox + dx / cam.s; p.y = n.fy = drag.oy + dy / cam.s;
         nel[drag.id].classList.add('dragging'); nel[drag.id].style.transform = `translate(${p.x}px,${p.y}px)`;
         drawEdges(); drawMini();
       }
     });
-    const up = () => {
+    const up = event => {
       if (!drag) return; const d = drag; drag = null; cvEl.classList.remove('panning');
       interaction(false);
-      if (d.type === 'node') {
+      if (d.type === 'connect') {
+        d.ghost.remove();
+        if (!event) return;
+        const other=document.elementFromPoint(event.clientX,event.clientY)?.closest('.node')?.dataset.id;
+        if (other && other!==d.id) request("linkNodes",d.id,other);
+        else if (!d.moved) request("node",d.id);
+      } else if (d.type === 'node') {
         nel[d.id].classList.remove('dragging');
         if (d.moved) savePosition(d.id, node(d.id));
         else request("node", d.id);
@@ -272,6 +297,14 @@ window.createStudioViewport = function ({ P, CV, request, savePosition, interact
   return {
     fit, zoomBtn,
     trace(id) { if (id!==msgEdge) {msgEdge=id;applyFocus();} },
+    arrange() {
+      if (CV.layout==='free') P.nodes.forEach((n,i)=>{
+        const a=i*2*Math.PI/P.nodes.length, radius=Math.max(1,P.nodes.length/5);
+        n.fx=Math.round(Math.sin(a)*240*radius-NW/2);
+        n.fy=Math.round(230-Math.cos(a)*154*radius);
+      });
+      relayout(false); fit(false);
+    },
     mini() { CV.mini = miniPin = !miniPin; drawMini(); },
     filter(kind) { CV.rel[kind] = !CV.rel[kind]; drawEdges(); renderLegend(); },
     layout(value) {

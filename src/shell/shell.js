@@ -96,6 +96,12 @@
         '<button class="rb' + (current ? ' is-active' : '') + '" data-module="' + mod.id + '" aria-label="' + label + '" title="' + label + ' · ' + t.popOutHint + '"' +
         (current ? ' aria-current="page"' : "") + '>' + mod.icon + '</button>';
     }).join("");
+    // The host retains provider identities for existing windows and deep links.
+    // Only the return action is navigation on a secondary surface.
+    for (const button of railModulesEl.querySelectorAll("[data-module]")) {
+      button.hidden = button.dataset.module !== "architecture";
+      if (!button.hidden) button.title = zh ? "返回组织" : "Back to organization";
+    }
     btnPopout.innerHTML = I(activePopped ? "dock" : "ext",17);
     btnPopout.title = activePopped ? t.dockActive : t.popOutActive;
 

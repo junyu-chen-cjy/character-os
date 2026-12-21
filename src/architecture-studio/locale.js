@@ -186,3 +186,11 @@ for (const [id, [en, zh]] of Object.entries({
   CO.DICT.en["live." + id] = en;
   CO.DICT.zh["live." + id] = zh;
 }
+
+// Only translate the production shell. Project names and runtime records belong to users.
+CO.syncLocaleData = function () {
+  document.documentElement.lang = CO.lang === "zh" ? "zh-CN" : "en";
+  document.title = "Organization Studio · Character OS";
+  document.getElementById("side").setAttribute("aria-label", CO.t("nav.projects"));
+  document.getElementById("dock").setAttribute("aria-label", CO.t("tb.tools"));
+};

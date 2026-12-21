@@ -20,6 +20,8 @@ function createArchitectureWindow({
   catalog,
   scheduling,
   openChat,
+  openSurface,
+  localConnections,
   beforeCreate,
   onShow,
   getEnv = null,
@@ -120,7 +122,7 @@ function createArchitectureWindow({
     }
     beforeCreate?.();
     const dark = resolvedEnv().effectiveTheme === "dark";
-    const w = new BrowserWindow({ title: "Architecture Studio", width: 1440, height: 930, minWidth: 1024, minHeight: 680,
+    const w = new BrowserWindow({ title: "Organization Studio", width: 1440, height: 930, minWidth: 1024, minHeight: 680,
       show: false, autoHideMenuBar: true, backgroundColor: dark ? "#0e0f12" : "#fafaf8",
       webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true,
         ...(demo ? { partition: "architecture-tutorial" } : { preload: path.join(__dirname, "architecture-studio", "preload.js") }) } });
@@ -156,6 +158,13 @@ function createArchitectureWindow({
         return { value: true };
       }
       if (op === "tutorial") { launch(true, args.lang); return {}; }
+      if (op === "connections") return {value:await localConnections?.() || []};
+      if (op === "surface") {
+        if (!openSurface || !["models","agents","general","character","sessions","quotas","telemetry","memory"].includes(args?.target))
+          return {error:"SURFACE_UNAVAILABLE"};
+        openSurface(args.target);
+        return {value:true};
+      }
       if (op === "chat") { openChat(); return {}; }
       if (op === "library-file-save") {
         const doc=await get().command("library-export",args);

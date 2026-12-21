@@ -2,6 +2,8 @@
 
 本目录面向希望深入理解 Character OS 混合多智能体运行时核心机制的开发者。所有章节均基于当前仓库真实源码撰写，不包含虚构能力；文中相对路径以仓库根目录为基准，函数名可直接搜索。
 
+从正式界面跟踪一次组织操作时，先看 [organization.js](../../src/architecture-studio/organization.js) 的按钮和 [studio.js](../../src/architecture-studio/studio.js) 的 `action`、`call`、`refresh`。请求通过 [architecture-window.js](../../src/architecture-window.js) 进入 [studio-control.js](../../src/mas/studio-control.js) 的 `command`，再沿下表进入运行时。画布位置与任务状态的边界见 [Phase 11.3](../project/mas-runtime-phase-11-3.md)。
+
 ## 分章教材
 
 1. [第一章 · 一个接口智能体如何完成任务](01-agent-fundamentals.md) — 角色规格、实例、任务循环、上下文窗口、工具治理与结果核验。

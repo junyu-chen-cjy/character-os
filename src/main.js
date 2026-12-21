@@ -5022,6 +5022,19 @@ const architectureWindow = require("./architecture-window").createArchitectureWi
     },
   },
   openChat: () => workbench.open({ module: "chat" }),
+  openSurface: target => {
+    if (target === "memory") return workbench.open({ module: "memory" });
+    if (["sessions","quotas","telemetry"].includes(target)) return workbench.open({ module: "workspace", view: target });
+    return workbench.open({ module: "settings", tab: target });
+  },
+  localConnections: async () => {
+    const snapshot = await agentRegistry.refresh({ force: true });
+    return ["codex","antigravity"].map(id => {
+      const client = snapshot.clients.find(c => c.id === id);
+      return { id, installed: client?.installed === true, running: client?.running === true,
+        integrated: _runtimeAgentGate.isAgentIntegrationInstalled(id), enabled: _runtimeAgentGate.isAgentEnabled(id) };
+    });
+  },
   beforeCreate: () => { if (isMac) _menu.prepareStandardWindow(); },
   onShow: window => _menu.registerStandardWindow(window),
 });

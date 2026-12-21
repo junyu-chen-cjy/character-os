@@ -1,0 +1,190 @@
+/* Final visual pass. Loaded last. Colour, depth, type detail and motion only:
+   no rule here changes a size, position or coordinate of the canvas, panels or nodes. */
+
+/* ---- 1. Foundations: depth tokens, one elevation scale, one focus ring ---- */
+:root,[data-theme=light]{
+  --bg:#f3f3f0; --canvas:#f8f8f5; --surface-2:#f0f0ec; --surface-3:#e5e5df;
+  --line:rgba(24,24,32,.075); --line-strong:rgba(24,24,32,.15);
+  --grid-dot:rgba(24,24,32,.105);
+  --glass:rgba(255,255,253,.78); --flyout-bg:rgba(255,255,254,.9);
+  --hi:inset 0 1px 0 rgba(255,255,255,.9);
+  --e1:0 1px 2px rgba(24,24,32,.05),0 2px 6px -2px rgba(24,24,32,.06);
+  --e2:0 1px 2px rgba(24,24,32,.05),0 10px 24px -10px rgba(24,24,32,.16),0 2px 8px -4px rgba(24,24,32,.06);
+  --e3:0 1px 2px rgba(24,24,32,.06),0 22px 56px -14px rgba(24,24,32,.28),0 6px 16px -8px rgba(24,24,32,.10);
+  --shadow-float:var(--e2); --shadow-pop:var(--e3);
+  --node-shadow:0 0 0 .5px rgba(24,24,32,.04),0 1px 2px rgba(24,24,32,.05),0 6px 16px -8px rgba(24,24,32,.13);
+  --node-shadow-lift:0 0 0 .5px rgba(24,24,32,.05),0 2px 4px rgba(24,24,32,.06),0 16px 30px -12px rgba(24,24,32,.24);
+  --e-delegate:#4a4a56;
+}
+[data-theme=dark]{
+  --bg:#0a0b0e; --canvas:#0d0e12; --surface:#15171c; --surface-2:#1d1f25; --surface-3:#292c34;
+  --line:rgba(255,255,255,.07); --line-strong:rgba(255,255,255,.14);
+  --grid-dot:rgba(255,255,255,.085);
+  --glass:rgba(24,26,32,.74); --flyout-bg:rgba(23,25,31,.9);
+  --hi:inset 0 1px 0 rgba(255,255,255,.055);
+  --e1:0 1px 2px rgba(0,0,0,.4);
+  --e2:0 1px 2px rgba(0,0,0,.5),0 12px 28px -10px rgba(0,0,0,.7);
+  --e3:0 1px 2px rgba(0,0,0,.5),0 26px 60px -14px rgba(0,0,0,.85),0 8px 18px -8px rgba(0,0,0,.6);
+  --shadow-float:var(--e2); --shadow-pop:var(--e3);
+  --node-bg:#181a20; --node-line:rgba(255,255,255,.1);
+  --node-shadow:0 0 0 .5px rgba(0,0,0,.5),0 1px 2px rgba(0,0,0,.5),0 8px 18px -8px rgba(0,0,0,.7);
+  --node-shadow-lift:0 0 0 .5px rgba(0,0,0,.5),0 2px 5px rgba(0,0,0,.5),0 18px 34px -12px rgba(0,0,0,.85);
+  --e-delegate:#b4b6c4;
+}
+body{letter-spacing:-.003em;font-feature-settings:"tnum" 0,"cv11" 1}
+button:focus-visible,summary:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:inherit}
+*::-webkit-scrollbar{width:10px;height:10px}
+*::-webkit-scrollbar-thumb{background:var(--line-strong);border:3px solid transparent;background-clip:content-box;border-radius:10px}
+*::-webkit-scrollbar-thumb:hover{background:var(--ink-3);background-clip:content-box}
+
+/* ---- 2. Floating surfaces: one glass recipe for every layer above the canvas ---- */
+:is(#side,#dock,.toolbar,.mission-wrap,.insp,.drawer,.pop,.chip-btn,.modal:is(.catalog,.teams,.role-edit)){
+  background:var(--flyout-bg);
+  -webkit-backdrop-filter:blur(26px) saturate(1.5);backdrop-filter:blur(26px) saturate(1.5);
+  border:1px solid var(--line);box-shadow:var(--hi),var(--e2)}
+:is(.toolbar,.mission-wrap,.chip-btn){background:var(--glass)}
+:is(.insp,.drawer,.pop,.modal){box-shadow:var(--hi),var(--e3)}
+.modal{border-radius:20px;box-shadow:var(--hi),var(--e3);background:var(--surface)}
+.modal:is(.catalog,.teams,.role-edit){background:var(--flyout-bg)}
+.scrim{background:var(--scrim);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}
+.pop,.tip,.appr{transform-origin:top center}
+@keyframes pop{from{opacity:0;transform:translateY(4px) scale(.97)}}
+@keyframes slide{from{opacity:0;transform:translateX(12px) scale(.99)}}
+.pop{animation-duration:.18s;animation-timing-function:var(--ease)}
+
+/* ---- 3. Controls ---- */
+.btn{transition:background .14s,box-shadow .14s,transform .1s,color .14s}
+.btn:active,.icon-btn:active,.tb:active,.pill:active{transform:scale(.975)}
+.btn.pri{background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 92%,#fff),var(--accent));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.22),0 1px 2px color-mix(in srgb,var(--accent) 40%,transparent),0 4px 10px -4px color-mix(in srgb,var(--accent) 55%,transparent)}
+.btn.pri:hover{background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 86%,#fff),color-mix(in srgb,var(--accent) 96%,#000));filter:none}
+.icon-btn,.tb{transition:background .14s,color .14s,transform .1s}
+.seg{background:var(--surface-2);box-shadow:inset 0 0 0 1px var(--line)}
+.seg button{transition:background .16s,color .16s,box-shadow .16s}
+.seg button.on{box-shadow:0 0 0 .5px var(--line-strong),0 1px 3px rgba(0,0,0,.12)}
+[data-theme=dark] .seg button.on{background:var(--surface-3)}
+.pill{transition:background .14s,border-color .14s,color .14s,transform .1s}
+.switch{transition:background .2s var(--ease)}
+.switch i{transition:transform .22s cubic-bezier(.3,1.4,.5,1)}
+.inp,textarea,.search-box,.lib-tools input{box-shadow:inset 0 0 0 1px var(--line)}
+.inp:focus,textarea:focus,.search-box:focus-within{box-shadow:0 0 0 3px var(--accent-soft);border-color:var(--accent)}
+.row-item{transition:background .12s}
+
+/* ---- 4. Canvas surface and three layers ---- */
+.cv{background-image:radial-gradient(var(--grid-dot) 1px,transparent 1.4px)}
+.lane span{font-size:10.5px;font-weight:600;letter-spacing:.16em;opacity:.7}
+.lane + .lane::before{background:linear-gradient(90deg,transparent,var(--lane-line) 12%,var(--lane-line) 88%,transparent)}
+
+/* ---- 5. Left project panel ---- */
+#side{border-radius:18px}
+.panel-head b{font-size:13px;letter-spacing:.01em}
+.project{transition:background .14s}
+#side .project.current{background:var(--accent-soft);box-shadow:inset 0 0 0 1px var(--accent-ring)}
+#side .project .row-item .ic{color:var(--ink-3)}
+#side .project.current .row-item .ic{color:var(--accent)}
+.side-foot .row-item{border-radius:10px}
+.side-foot .row-item:hover{background:var(--surface-2);color:var(--ink)}
+
+/* ---- 6. Right dock ---- */
+#dock{border-radius:21px}
+#dock .icon-btn{width:34px;height:34px;color:var(--ink-3);border-radius:12px}
+#dock .icon-btn:hover{background:var(--surface-2);color:var(--ink)}
+#dock .icon-btn.active{background:var(--accent-soft);color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent-ring)}
+#dock .icon-btn:first-child{color:var(--ink-2)}
+#dock i{margin:4px 9px;background:var(--line)}
+#dock button::after{background:var(--ink);box-shadow:var(--e2);font-weight:500;letter-spacing:0}
+
+/* ---- 7. Bottom toolbar and goal bar ---- */
+.toolbar{padding:5px;border-radius:16px;gap:1px}
+.tb{border-radius:11px;color:var(--ink-3)}
+.tb:hover{color:var(--ink)}
+.tb.on{background:var(--accent-soft);color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent-ring)}
+.sep{background:var(--line-strong);opacity:.6}
+.mission-wrap{border-radius:18px}
+.mission input::placeholder{color:var(--ink-3)}
+.mission .m-ic{width:26px;height:26px;border-radius:8px;background:var(--accent-soft);place-items:center}
+.m-bar{height:4px;background:var(--surface-3)}
+.m-bar i{background:linear-gradient(90deg,color-mix(in srgb,var(--accent) 70%,var(--ok)),var(--accent));border-radius:4px}
+.chip-btn{border-radius:13px;transition:background .14s,transform .1s}
+.chip-btn:active{transform:scale(.97)}
+.chip-btn b{background:var(--accent-soft);color:var(--accent)}
+
+/* ---- 8. Agent nodes ---- */
+.node{border-radius:14px;transition:box-shadow .2s var(--ease),border-color .2s,opacity .3s,height .25s var(--ease)}
+.node::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;box-shadow:var(--hi)}
+.n-tt b{font-size:13px;font-weight:620;letter-spacing:-.008em}
+.n-ai{font-size:10.8px;letter-spacing:.005em}
+.n-duty{font-size:11.5px;line-height:1.45;color:var(--ink-2)}
+.av{box-shadow:inset 0 0 0 1px hsl(var(--h) 60% 50%/.2);font-weight:650}
+.node.sel{border-color:var(--accent);box-shadow:0 0 0 2px var(--canvas),0 0 0 4px var(--accent),var(--node-shadow-lift)}
+.node.target{box-shadow:0 0 0 2px var(--canvas),0 0 0 4px var(--accent-ring),var(--node-shadow-lift)}
+.node.st-working,.node.st-rework{box-shadow:0 0 0 1px var(--accent-ring),0 8px 26px -10px color-mix(in srgb,var(--accent) 55%,transparent),var(--node-shadow)}
+.node.sel.st-working,.node.sel.st-rework{box-shadow:0 0 0 2px var(--canvas),0 0 0 4px var(--accent),0 8px 26px -10px color-mix(in srgb,var(--accent) 55%,transparent)}
+.node.st-blocked{animation:warnpulse 2s ease-in-out infinite}
+@keyframes warnpulse{50%{box-shadow:0 0 0 5px var(--warn-soft),var(--node-shadow)}}
+.node.st-done{border-color:color-mix(in srgb,var(--ok) 38%,var(--node-line))}
+.node.st-idle{opacity:.66}
+.n-live{-webkit-mask-image:linear-gradient(180deg,#000 72%,transparent);mask-image:linear-gradient(180deg,#000 72%,transparent)}
+.n-live:not(.peek){-webkit-mask-image:none;mask-image:none}
+.n-prog{height:3px}
+.st-working .n-prog i,.st-rework .n-prog i{background:linear-gradient(90deg,var(--accent),color-mix(in srgb,var(--accent) 45%,#fff),var(--accent));background-size:200% 100%;animation:shimmer 1.6s linear infinite}
+@keyframes shimmer{to{background-position:-200% 0}}
+.lk{border-radius:5px}
+.node.sub{background:var(--node-bg);border-color:var(--line-strong)}
+.handle{box-shadow:0 0 0 3px var(--canvas);width:12px;height:12px;border-width:1.8px}
+.node-chat{border-radius:8px}
+
+/* ---- 9. Relationships and live communication ---- */
+.edge{stroke-width:1.5;stroke-linecap:round;transition:stroke .2s,stroke-width .2s,opacity .2s}
+.edge.delegate{opacity:.82}
+g:hover>.edge{stroke-width:2.2;opacity:1}
+.edge-flow{stroke-width:3.2;filter:drop-shadow(0 0 3px var(--accent))}
+.elabel span{background:var(--flyout-bg);color:var(--ink);border:1px solid var(--line-strong);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);box-shadow:var(--e2);border-radius:999px;padding:3px 11px;font-weight:550}
+.elabel span::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--accent);margin-right:7px;vertical-align:1px;box-shadow:0 0 0 3px var(--accent-soft)}
+
+/* ---- 10. Panels' internals ---- */
+.insp-h,.dr-h{border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:0}
+.insp-f{background:color-mix(in srgb,var(--surface-2) 45%,transparent)}
+.fld>label{letter-spacing:.04em;font-size:11px}
+.appr{border-radius:16px;box-shadow:var(--hi),var(--e3),0 0 0 4px var(--warn-soft)}
+.ll.big{padding:1px 0}
+.row-item.role,.role-card,.tpl,.mode{transition:border-color .18s,box-shadow .18s var(--ease),transform .18s var(--ease),background .14s}
+.role-card,.tpl{background:var(--surface);box-shadow:var(--e1)}
+.role-card:hover,.tpl:hover,.mode:hover{box-shadow:var(--e2)}
+.mode{box-shadow:var(--e1)}
+.mode .mi{box-shadow:inset 0 0 0 1px var(--accent-ring)}
+.goalbox{box-shadow:var(--hi),var(--e2);border-radius:18px}
+.home h1{letter-spacing:-.03em;font-weight:660}
+.qbar i{background:linear-gradient(90deg,color-mix(in srgb,var(--ok) 75%,#fff),var(--ok))}
+.qbar.low i{background:var(--warn)}
+.tagx{font-weight:550;letter-spacing:.01em}
+#toast{box-shadow:var(--e3);border-radius:999px;padding:9px 18px;-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+
+/* ---- 11. Full pages: telemetry and personal Agent ---- */
+#surface.show{background:var(--canvas);background-image:radial-gradient(var(--grid-dot) 1px,transparent 1.4px);background-size:22px 22px}
+.page-head{background:linear-gradient(var(--canvas) 55%,transparent);position:relative;z-index:2}
+.page-head b{font-size:13.5px;font-weight:620}
+.tile{border-radius:18px;box-shadow:var(--hi),var(--e1);transition:box-shadow .2s}
+.tile:hover{box-shadow:var(--hi),var(--e2)}
+.tele-inner h2{font-size:16px;font-weight:640;letter-spacing:-.015em}
+.stats-row strong{font-weight:620;letter-spacing:-.035em}
+.stats-row small,.pools small{letter-spacing:.01em}
+.plot path{stroke-linejoin:round;stroke-linecap:round}
+.plot circle{transition:r .12s,fill .12s}
+.picker summary{box-shadow:var(--e1);transition:border-color .14s,color .14s}
+.pick-list{box-shadow:var(--hi),var(--e3);-webkit-backdrop-filter:blur(22px);backdrop-filter:blur(22px)}
+.personal{border-radius:20px;box-shadow:var(--hi),var(--e2);background:var(--surface)}
+.private-list{background:color-mix(in srgb,var(--surface-2) 55%,var(--surface))}
+#threadRows .current{box-shadow:inset 0 0 0 1px var(--line)}
+.private-list .btn{box-shadow:inset 0 0 0 1px var(--accent-ring)}
+.composer{border-radius:20px;border-color:var(--line-strong);box-shadow:var(--hi),var(--e2);transition:border-color .18s,box-shadow .2s}
+.composer:focus-within{box-shadow:var(--hi),var(--e2),0 0 0 4px var(--accent-soft)}
+.welcome{color:var(--accent)}
+.welcome>.ic{filter:drop-shadow(0 4px 14px var(--accent-ring))}
+.private-message.me div{background:var(--accent-soft);color:var(--ink);box-shadow:inset 0 0 0 1px var(--accent-ring)}
+.demo-tag{box-shadow:inset 0 0 0 1px var(--line)}
+.pet{box-shadow:var(--e3)}
+
+/* ---- 12. Corrections ---- */
+.goalbox textarea,.composer textarea,.goalbox textarea:focus,.composer textarea:focus{box-shadow:none}
+.lane span{opacity:.88}

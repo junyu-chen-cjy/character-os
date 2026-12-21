@@ -175,7 +175,7 @@ async function check() {
     assert.equal(host.getActiveModule(), id);
     assert.equal(win.contentView.children.length, 2);
     assert.equal(win.contentView.children[1].webContents, wc);
-    assert.equal(win.contentView.children[1].getBounds().x, host.RAIL_WIDTH);
+    assert.equal(win.contentView.children[1].getBounds().x, id==="architecture"?0:host.RAIL_WIDTH);
     assert.equal(BaseWindow.getAllWindows().filter(w => w.isVisible()).length, 1);
     const image = await wc.capturePage().catch(async err=>{
       if (!err.message.includes("display surface")) throw err;
@@ -198,7 +198,11 @@ async function check() {
     }
     if (id === "architecture") {
       await js(wc, `{
-        document.querySelector('[data-action="new"]').click();
+        if(document.querySelector("#projectMenu"))document.querySelector("[data-action=newSpace]").click();
+      }`);
+      await delay(240);
+      await js(wc, `{
+        document.querySelector('[data-action="new"][data-arg="manual"]').click();
         const input = document.querySelector('dialog input[name="name"]');
         input.value = "Workbench-91";
         input.form.requestSubmit();
@@ -206,7 +210,7 @@ async function check() {
       await delay(280);
       assert.equal(await js(wc, 'document.querySelector("#toolbar").innerText.includes("Workbench-91")'), true);
       const resources = async () => {
-        await js(wc, 'document.querySelector("[data-action=resources]").click()');
+        await js(wc, 'document.querySelector("#projectMenu").click();document.querySelector("[data-action=resources]").click()');
         await delay(180);
         assert.ok(await js(wc, 'document.querySelector("dialog[open]").innerText.includes("共享额度池耗尽")'));
       };
@@ -220,6 +224,7 @@ async function check() {
       assert.equal(await js(wc, 'document.querySelector("dialog form").elements.calls.value'), "3");
       await js(wc, 'document.querySelector("dialog [data-action=close]").click()');
       await js(wc, `{
+        if (!document.querySelector("[data-action=add]")) document.querySelector("[data-action=fly]").click();
         document.querySelector("[data-action=add]").click();
         const form = document.querySelector("dialog form");
         form.elements.namedItem("name").value="Review";
@@ -230,6 +235,7 @@ async function check() {
       await js(wc, 'document.querySelector("dialog form").requestSubmit()');
       await delay(240);
       await js(wc, `{
+        document.querySelector("#ibody details:has([data-action=start])").open=true;
         document.querySelector("[data-action=start][data-arg=api]").click();
         const form = document.querySelector("dialog form");
         form.elements.goal.value="Controlled wait";
@@ -244,6 +250,7 @@ async function check() {
       }
       assert.equal(architecture.resourceReport().jobs.find(job=>job.name==="Workbench-91").state,"cancelled");
       await js(wc, `{
+        if (!document.querySelector("[data-action=add]")) document.querySelector("[data-action=fly]").click();
         document.querySelector("[data-action=add]").click();
         const form = document.querySelector("dialog form");
         form.elements.namedItem("name").value="Receiver";
@@ -256,6 +263,7 @@ async function check() {
       await js(wc,'document.querySelector("[data-action=node]").click()');
       available=true;
       await js(wc, `{
+        document.querySelector("#ibody details:has([data-action=start])").open=true;
         document.querySelector("[data-action=start][data-arg=api]").click();
         const form = document.querySelector("dialog form");
         form.elements.goal.value="Controlled checkpoint";
@@ -288,12 +296,14 @@ async function check() {
       await js(wc,'document.querySelector("[data-action=tab][data-arg=planned]").click()');
       await delay(180);
       assert.ok(await js(wc,`(()=>{
+        if (!document.querySelector("[data-action=add]")) document.querySelector("[data-action=fly]").click();
         document.querySelector("[data-action=add]").click();
         const form=document.querySelector("dialog form");
+        form.querySelector("details").open=true;
         form.elements.driver.value="programmable";
         form.elements.driver.dispatchEvent(new Event("change"));
         return !form.elements.sourceWrite.checked && form.innerText.includes("隔离的模块副本") && form.elements.proposePatch.checked===false && form.innerText.includes("允许宿主核验后写入 SQL 提案");
-      })()`));
+      })()`),"programmable source and SQL grants require explicit opt-in");
       await js(wc,'document.querySelector("dialog[open]").close()');
       await js(wc,'document.querySelector(".node").click();document.querySelector("[data-action=connect]").click();document.querySelectorAll(".node")[1].click()');
       await delay(200);
@@ -302,6 +312,7 @@ async function check() {
       assert.equal(await js(wc,'document.querySelectorAll(".edge.comm").length'),1);
       await js(wc,`{
         document.querySelector("[data-action=node]").click();
+        document.querySelector("#ibody details:has([data-action=start])").open=true;
         document.querySelector("[data-action=start][data-arg=hybrid]").click();
         const form=document.querySelector("dialog form");
         form.elements.goal.value="Controlled hybrid";
@@ -329,7 +340,7 @@ async function check() {
         assert.ok(await js(wc,'!document.querySelector("dialog form").elements.allowWrite.checked && document.querySelector("dialog").innerText.includes("src/main.mjs")'));
         await js(wc,'document.querySelector("dialog[open]").close();document.querySelector("[data-action=tab][data-arg=live]").click()');
         await delay(260);
-        await js(wc,'document.querySelector("[data-action=dock]").click()');
+        await js(wc,'document.querySelector("[data-action=messages]").click()');
         const view=await js(wc,'document.body.innerText');
         for (const part of ["重命名","src/totals.mjs","模块构建通过","本地测试通过 7"]) assert.ok(view.includes(part),part);
         console.log("PASS: source scopes, verified changes and receipt history");
@@ -339,7 +350,7 @@ async function check() {
         await delay(260);
         await js(wc,'document.querySelector("[data-action=tab][data-arg=live]").click()');
         await delay(260);
-        if (!proof) await js(wc,'document.querySelector("[data-action=dock]")?.click()');
+        await js(wc,'document.querySelector("[data-action=messages]").click()');
         await delay(180);
         const view=await js(wc,'document.body.innerText');
         for (const part of ["Overall Coordinator","Engineering Planner","Independent Quality Auditor","Successor Developer (Codex)","Rework #1","Re-Verify #1","模块构建通过","本地测试通过 9","src/query.mjs","src/ui.mjs"]) {
@@ -370,7 +381,7 @@ async function check() {
         }
         console.log("PASS: Workspace resource panel matches real Phase 9.5.2 hybrid production record");
       }
-      await js(wc, 'document.querySelector("[data-ws-view=projects]").click()');
+      await js(wc, 'document.querySelector("[data-ws-view=sessions]").click()');
     }
     if (id === "memory") await js(wc, 'document.querySelector("#wsMemoryPanel input").value="filter-91"');
   }
@@ -386,10 +397,10 @@ async function check() {
     await delay(160);
     const [text, theme] = await js(pages[id], `[document.body.innerText,
       document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme:dark)").matches ? "dark" : "light")]`);
-    assert.ok(text.includes({chat:"Character OS",workspace:"Projects",architecture:"Role Library",memory:"Memory",settings:"General"}[id]), id);
+    assert.ok(text.includes({chat:"Character OS",workspace:"Sessions",architecture:"AI connections",memory:"Memory",settings:"General"}[id]), id);
     assert.equal(theme, host.getEffectiveTheme(), id);
     if (id === "workspace") {
-      assert.equal(await js(shell, 'document.querySelectorAll(".rail .rb[data-module]").length === 5 && document.querySelector(".rail").offsetWidth === innerWidth'), true);
+      assert.equal(await js(shell, 'document.querySelectorAll(".rail .rb[data-module]:not([hidden])").length === 1 && document.querySelector(".rail").offsetWidth === innerWidth'), true);
     }
     await click("#btn-popout");
     await delay(190);
@@ -423,7 +434,7 @@ async function check() {
   assert.ok(await js(pages.settings, 'document.getElementById("content").innerText.includes("Models")'));
   assert.ok((await js(pages.architecture, 'document.querySelector("#toolbar").innerText')).includes(hybridProof ? "TaskDesk" : proof ? "Inventory reconciliation" : "Workbench-91"));
   assert.equal(await js(pages.chat, 'document.querySelector(".composer-textarea").value'), "draft-91");
-  assert.equal(await js(pages.workspace, 'document.getElementById("wsBody").dataset.view'), "projects");
+  assert.equal(await js(pages.workspace, 'document.getElementById("wsBody").dataset.view'), "sessions");
   assert.equal(await js(pages.memory, 'document.querySelector("#wsMemoryPanel input").value'), "filter-91");
   win.close();
   await delay(80);

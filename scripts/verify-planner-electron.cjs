@@ -41,6 +41,7 @@ const catalog=()=>({listProfiles:()=>[profile],defaultSelection:profile,resolveR
 async function main() {
   const host=createArchitectureWindow({app,ipcMain,dialog,BrowserWindow,catalog,scheduling:{interval:0}});
   const win=host.open(),wc=win.webContents;
+  wc.on("console-message",e=>{if(e.level==="error") console.error("renderer",e.message,e.lineNumber);});
   const js=code=>wc.executeJavaScript(code);
   const until=async (code,ms=5000)=>{
     const end=Date.now()+ms;
@@ -58,7 +59,7 @@ async function main() {
       const e=el("dialog form").elements[k];e.value=v;e.dispatchEvent(new Event("change"));};void 0;`);
   await until('el("[data-action=new]")!==null');
   await js('click("[data-action=new]");setField("name","Isolated");setField("mode","manual");submit()');
-  await until('!!el("#toolbar [data-action=planner]")');
+  await until('!!el("#cv .world")');
   if (observer) {
     const selectNode=async i=>{
       const rect=await js(`(()=>{const n=document.querySelectorAll(".node")[${i}].getBoundingClientRect();return {x:Math.round(n.x+n.width/2),y:Math.round(n.y+n.height/2)}})()`);
@@ -79,18 +80,25 @@ async function main() {
     await apply();
     await js('click("[data-action=obsWorkflow]");setField("work","Read the value");setField("criteria","Give a result");click("dialog [name=after]");click("dialog [name=communicates]");submit()');
     await apply();
-    await js('click("[data-action=obsRevision]")');
+    await js('click("#projectMenu");click("[data-action=obsRevision]")');
     await until('!!el("dialog[open] details")');
-    await js('click("dialog [data-action=close]");click("[data-action=start][data-arg=hybrid]");setField("goal","Check 2 + 2");submit()');
+    await js('click("dialog [data-action=close]");click("[data-action=launch]");setField("goal","Check 2 + 2");submit()');
     await until('!el("dialog").open && !!el("[data-query=actor]")');
     await new Promise(r=>setTimeout(r,420));
     await selectNode(1);
+    await until('!!el("[data-action=obsAdvise]")');
+    await js('document.querySelectorAll(".node-chat")[0].click()');
+    assert.equal(await js('el(".insp-title h3").textContent'),"Source");
+    await js('document.querySelectorAll(".node-chat")[1].click()');
+    assert.equal(await js('el(".insp-title h3").textContent'),"Reader");
     await until('!!el("[data-action=obsAdvise]")');
     await js('click("[data-action=obsAdvise]");setField("message","Observe marker X42");submit()');
     await until('!el("dialog").open && snap().then(s=>s.run.events.some(e=>e.source==="human"))');
     gate.resolve();
     await until('snap().then(s=>s.run.state==="completed")');
     await js('click("[data-action=tab][data-arg=live]")');
+    await until('!!el("[data-action=messages]")');
+    await js('click("[data-action=messages]")');
     await until('!!el("[data-query=type] option[value=human\\\\.guidance]")');
     await js(`const filter=el("[data-query=type]");filter.value="human.guidance";filter.dispatchEvent(new Event("change"))`);
     await until('!!el("[data-event=human\\\\.guidance]")');
@@ -130,11 +138,11 @@ async function main() {
     await js("submit()");
     await until('!el("dialog").open && document.querySelectorAll(".node").length===6');
     assert.equal(calls,0);
-    await js('click("[data-action=tab][data-arg=template]")');
-    await until('!el("[data-action=libRun]") && document.querySelectorAll(".node").length===6 && !el("[data-action=add]")');
+    await js('click("#projectMenu");click("[data-action=tab][data-arg=template]")');
+    await until('!el("[data-action=launch]") && document.querySelectorAll(".node").length===6 && !el("[data-action=fly]")');
     await js('click("[data-action=tab][data-arg=planned]")');
-    await until('!!el("[data-action=libRun]")');
-    await js('click("[data-action=libRun]");submit()');
+    await until('!!el("[data-action=launch]:not(:disabled)")');
+    await js('click("[data-action=launch]");submit()');
     await until('snap().then(s=>s.run?.state==="completed")');
     assert.equal(calls,6);
     console.log("Studio library: 18 + custom, manual pull, 6 + custom, controlled Hybrid receipt",
@@ -155,13 +163,17 @@ async function main() {
     })()`);
     await js('click("[data-action=tab][data-arg=planned]")');
     await until('document.querySelectorAll(".node").length===2');
-    await js('click("[data-action=evPolicy]");setField("mode","review");["proposers","targets","sources"].forEach(k=>click("dialog [name="+k+"]"));click("dialog [name=layers][value=L2]");submit()');
+    await js('click("#projectMenu");click("[data-action=evPolicy]");setField("mode","review");["proposers","targets","sources"].forEach(k=>click("dialog [name="+k+"]"));click("dialog [name=layers][value=L2]");submit()');
     await until('!!el("dialog pre")');
     await js("submit()");
     await until('!el("dialog").open');
     await js(`cmd("snapshot").then(({project:p})=>cmd("start",{version:p.version,type:"hybrid",goal:"Evaluate 2 + 2",criteria:["Answer 4"],
       jobs:p.roles.map(r=>({role:r.id,work:"Calculate 2 + 2"})),confirm:true}))`);
     await js('click("[data-action=tab][data-arg=live]")');
+    await until('cmd("snapshot").then(s=>s.evolution?.requests.some(x=>x.state==="pending"))');
+    await js('click("[data-action=tab][data-arg=live]")');
+    await new Promise(r=>setTimeout(r,300));
+    await js('click("#projectMenu")');
     await until('el("[data-action=evShow]")?.textContent.includes("•")');
     await js('click("[data-action=evShow]")');
     await until('!!el("dialog [data-action=evEdit]")');
@@ -180,6 +192,10 @@ async function main() {
     await js(`cmd("snapshot").then(({project:p})=>cmd("start",{version:p.version,type:"hybrid",goal:"Evaluate again",criteria:["Answer 4"],
       jobs:p.roles.map(r=>({role:r.id,work:"Calculate 2 + 2"})),confirm:true}))`);
     await js('click("[data-action=tab][data-arg=live]")');
+    await until('cmd("snapshot").then(s=>s.evolution?.requests.some(x=>x.state==="pending"))');
+    await js('click("[data-action=tab][data-arg=live]")');
+    await new Promise(r=>setTimeout(r,300));
+    await js('click("#projectMenu")');
     await until('el("[data-action=evShow]")?.textContent.includes("•")');
     await js('click("[data-action=evShow]")');
     await until('!!el("dialog [data-action=evReject]")');
@@ -192,17 +208,19 @@ async function main() {
   await until('!!el("dialog pre")');
   await js('submit()');
   await until('!!el(".node") && !el("dialog").open');
-  await js('click("[data-action=tab][data-arg=template]")');
-  await until('!!el("[data-action=blueprint]")');
-  await js('click("[data-action=blueprint]");submit()');
+  await js('click("#projectMenu");click("[data-action=blueprint]");submit()');
   await until('!el("dialog").open');
-  await js('click("#toolbar [data-action=planner]")');
+  await js('click("#projectMenu");click("[data-action=planner]")');
   await until('!!el("[data-action=planTemplates]")');
   await js('click("[data-action=planTemplates]");click("dialog [data-action=load]");submit()');
   await until('!!el("dialog pre")');
   await js("submit()");
-  await until('!el("dialog").open && el("#toolbar [data-action=planner]").textContent.match(/Template|模板/)');
+  await until('!el("dialog").open');
+  await js('click("#projectMenu")');
+  await until('el("[data-action=planner]").textContent.match(/Template|模板/)');
   assert.equal(calls,0);
+  await js('click("[data-action=dismiss]");click("[data-action=newSpace]")');
+  await until('!!el("[data-action=new]")');
   await js('click("[data-action=new]");setField("name","Design");setField("goal","Identify a minimal fix and regression check for this bug: twice(x) returns x + 1 instead of x * 2. Deliver a short written recommendation only. No file changes.");setField("mode","automatic");submit()');
   await until('!!el("dialog [name=primary]")');
   if (subscription) {
