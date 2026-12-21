@@ -26,9 +26,14 @@
     view: "nav.canvas", tab: "planned", layout: "layers", inspector: false,
     homeGoal:localStorage.getItem("org-new-goal")||"", side: innerWidth >= 1240, tools: innerWidth >= 740, search: "", archived: false,
     pane: "overview", flyout: false, rel: { comm: true, own: true, delegate: true },
-    camera: null, mini: false, replayIndex: null, selected: null, runId: null,
-    dock: "dock.comms", open: false, positions: new Map(), linking: null,
+    camera: null, mini: false, replayIndex: null, replayPlaying: false, selected: null, runId: null,
+    dock: "dock.comms", drawerTab: "comms", commFilter: "all", expandedMsgs: {}, open: false, positions: new Map(), linking: null,
   };
+  let replayTimer = null;
+  function stopReplayTimer() {
+    if (replayTimer) { clearInterval(replayTimer); replayTimer = null; }
+    state.replayPlaying = false;
+  }
   let data = {}, p, run, sequence = 0, drawing = false;
   let hostEnv = {
     embedded: new URLSearchParams(location.search).get("workbench") === "embedded",
@@ -48,6 +53,7 @@
     if (!env || typeof env !== "object") return;
     const previousMode = hostEnv.embedded;
     const previousLang = CO.lang;
+    const prevTeleAt = hostEnv.openTelemetryAt || 0;
     hostEnv = { ...hostEnv, ...env };
     if (hostEnv.effectiveTheme) {
       localStorage.setItem("as-theme", hostEnv.effectiveTheme);
@@ -58,7 +64,13 @@
       if (CO.lang !== targetLang) CO.setLang(targetLang);
     }
     syncWorkbenchChrome();
-    if (data?.projects && (previousMode !== hostEnv.embedded || previousLang !== CO.lang)) render();
+    if (hostEnv.openTelemetryAt && hostEnv.openTelemetryAt !== prevTeleAt) {
+      telemetryCenter?.show?.();
+    }
+    if (data?.projects && (previousMode !== hostEnv.embedded || previousLang !== CO.lang)) {
+      render();
+      if (telemetryCenter?.isOpen?.()) telemetryCenter.render();
+    }
   }
 
   const isLive = () => state.tab === "live";
@@ -252,6 +264,7 @@
   let starting=false;
   async function launch(){
     if(starting||!p)return;
+    if(members.isDirty()||members.isCreating())return notify(L("请先保存或取消右侧未保存的角色配置","Save or discard pending role edits first"));
     if(p.production?.needsRebuild)return notify(L("成员已变更。请检查分工，另存为团队模板并用新模板创建项目后再启动。","Membership changed. Check assignments and start a new project from a saved team template."));
     const goal=($("goalIn2")?.value??p.goal??"").trim();
     if(!goal){$("goalIn2")?.focus();return;}
@@ -308,14 +321,20 @@
   const statusText = value => display && value ? display.t(value) : value;
   const request = (key, arg, point) => handle(() => action(key, arg, point))();
 
+  const telemetryCenter = createTelemetryCenter({
+    call, current: () => data, ic, esc, L, notify,
+  });
+
   const ui = createOrganizationUI({
     state, esc, t, L, b, ic, call, request, notify, modal, note, row,
     current: () => data, render, refresh, onCanvas, isLive, readOnly, chosen, plan, preview, showRun,
     openSettings: tabName => settingsCenter.show(tabName),
     isSettingsOpen: () => settingsCenter.isOpen(),
+    openTelemetry: () => telemetryCenter.show(),
+    isTelemetryOpen: () => telemetryCenter.isOpen(),
   });
   const planner = createPlannerPanel({
-    sheet, t, b, esc, field, select, check, note, row, details, modal, call, refresh,
+    sheet, t, L, ic, b, esc, field, select, check, note, row, details, modal, notify, call, refresh,
     showProject: id => action("project", id), current: () => data,
   });
   const members=createMemberInspector({L,esc,ic,current:()=>data,call,state,modal,note,request,notify,refresh,render});
@@ -324,7 +343,7 @@
     members,showProject:id=>action("project",id),chosen,render,
   });
   const observer = createStudioObserver({
-    sheet, state, current: () => data, t, b, esc, field, select, check, note, row, details,
+    sheet, state, current: () => data, t, L, ic, b, esc, field, select, check, note, row, details,
     modal, call, refresh, preview, render, readOnly, statusText: s => statusText(s), date, roleFor: id => roleFor(id), plan, messageRow,
   });
 
@@ -423,12 +442,14 @@
     const nodes = roles().map(r => {
       const a = instance(r.id);
       const observed = a && (frame ? frame(a.id) : observer.node(a));
+      const vis = members.aiVisualOf(r, a, data);
       return {
         id: r.id, name: r.name, duty: r.responsibility, task: a && !readOnly() ? observer.primary(a.id)?.name : null,
         layer: Number(r.layer[1]), driver: r.driver, provider: r.provider,
         title: observed?.title || t("obsIdle") + " · " + (r.responsibility || L("尚未填写职责","No responsibility yet")),
         status: observed?.status,
-        model: !isLive() && !templateView() && data.memberAccess?.[r.id]?.choice==="auto"?L("自动","Auto"):a?actualAI(a,r):r.model || (r.driver === "api" ? t("default") : r.provider),
+        model: vis.model,
+        aiTheme: vis.theme, aiAuto: vis.auto, aiSource: vis.source, aiModel: vis.model, aiHue: vis.hue,
         effort: a?.pinnedModel?.effort || r.effort,
         resident: plan()?.sources?.[r.id],
         ...state.positions.get(keyFor(r.id)),
@@ -460,9 +481,13 @@
     const edit = !isLive() && !readOnly();
     graph = diagram();
     state.editable = edit;
-    const panel = state.inspector && chosen() ? inspector(edit) : "";
+    const panel = (edit && members.isCreating()) || (state.inspector && chosen()) ? inspector(edit) : "";
+    const hasInsp = !!panel;
+    const hasDrawer = isLive() && state.open && !hasInsp;
+    $("app")?.classList.toggle("has-insp", hasInsp);
+    $("app")?.classList.toggle("has-drawer", hasDrawer);
     const lanes = state.layout === "free" ? "" : [1, 2, 3].map(i => `<div class="lane" style="top:${(i - 1) * 230 - 42}px"><span>${esc(cat.layerLabel(i))}</span></div>`).join("");
-    return `<div id="cv" class="cv" data-layout="${state.layout}">
+    return `<div id="cv" class="cv ${hasInsp ? "has-insp" : ""}" data-layout="${state.layout}">
       <div class="world" id="world"><div id="lanes">${lanes}</div>
         <svg class="edges" id="edges" width="1" height="1"><defs>
           ${["", "-h"].map(s => `<marker id="mk-d${s}" viewBox="0 0 10 10" refX="9.5" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path class="mk-d ${s ? "mk-hl" : ""}" d="M0 1.2 L9.5 5 L0 8.8 z"/></marker>
@@ -473,7 +498,7 @@
       </div>
       <div class="minimap" id="mini"></div>
     </div>
-    ${ui.mission(edit, graph.nodes.length)}
+    ${ui.mission(edit, graph.nodes.length, observer)}
     ${ui.tools(edit)}
     ${state.flyout && edit ? ui.picker() : ""}
     ${panel ? `<div id="insp"><aside class="insp">${panel}</aside></div>` : ""}
@@ -522,106 +547,123 @@
   }
 
   function inspector(edit) {
+    if (edit && members.isCreating()) return members.inspector(null);
     const r = chosen();
     if (!r) return "";
-    if(edit)return members.inspector(r);
+    if (edit) return members.inspector(r);
     const actor = instance(r.id);
     const task = actor && observer.primary(actor.id);
     const session = actor && run.nativeSessions.find(x => x.agentId === actor.id && x.taskId === task?.taskId && !x.releasedAt);
+    const vis = members.aiVisualOf(r, actor, data);
+    const access = data.memberAccess?.[r.id] || {};
+    const permNames = [
+      ["read", L("读取文件", "Read files")],
+      ["write", L("编辑文件", "Edit files")],
+      ["run", L("运行命令", "Run commands")],
+      ["net", L("联网", "Internet")],
+      ["spend", L("动用 API 额度", "API credit")],
+    ].filter(([k]) => access[k] === "on").map(([, lbl]) => lbl);
 
-    const active = run && ["queued", "running", "paused"].includes(run.state);
+    // ---- READ-ONLY RUN / REPLAY INSPECTOR (matches prototype renderWork) ----
+    let liveBody = "";
+    let directGuide = "";
+    const effort = actor?.pinnedModel?.effort || r.effort || "";
+    const aiDot = vis.theme === "api"
+      ? `<span class="ai-dot api" style="--c:${esc(vis.hue)}">${ic("key", 11)}</span>`
+      : `<span class="ai-dot ${esc(vis.theme)}" style="--c:${esc(vis.hue)}">${vis.theme === "codex" ? "C" : "A"}</span>`;
+    liveBody += `<div class="ro-ai-card ai-${esc(vis.theme)}" ${vis.theme === "api" ? `style="--api-hue:${esc(vis.hue)}"` : ""}>
+      ${aiDot}
+      <div class="grow"><b>${esc(vis.source)} · ${esc(vis.model)}</b>
+        <small>${effort ? L(`推理强度：${effort}`, `Reasoning: ${effort}`) : L("实际执行绑定", "Bound execution model")}${vis.auto ? ` · ${L("自动分配", "Auto-assigned")}` : ""}</small>
+      </div>
+    </div>`;
 
+    liveBody += `<details class="ro-prompt"><summary>${L("角色职责、Prompt 与权限", "Duties, Prompt & Permissions")}</summary>
+      <div class="ro-prompt-b">
+        ${r.responsibility ? `<div class="ro-duty">${esc(r.responsibility)}</div>` : ""}
+        ${r.card?.method ? `<pre class="ro-prompt-txt">${esc(r.card.method)}</pre>` : ""}
+        <div class="ro-perms">${permNames.length ? permNames.map(lbl => `<span class="ro-perm">${esc(lbl)}</span>`).join("") : `<span class="ro-perm">${L("仅默认只读协作", "Default read-only")}</span>`}</div>
+      </div></details>`;
 
-    // ---- LIVE RUN INSPECTOR ----
-    if (!edit) {
-      let liveBody = "";
-      let directGuide = "";
-      if (actor) {
-        const model = actualAI(actor,r);
-        const effort = actor.pinnedModel?.effort || r.effort || "";
-        const metaLine = [
-          L("实例", "Inst") + " " + actor.id.slice(0, 8),
-          session?.sessionId ? L("会话", "Session") + " " + session.sessionId.slice(0, 12) : "",
-          model + (effort ? " / " + effort : ""),
-          task?.name || "",
-        ].filter(Boolean).join(" · ");
+    if (actor) {
+      const model = actualAI(actor, r);
+      if (task?.failure) {
+        const failInfo = observer.humanFailure(task.failure);
+        liveBody += `<div class="fail-inl"><b>${ic("alert", 13)}${esc(failInfo.title)}</b><p>${esc(failInfo.desc)}</p></div>`;
+      } else if (task?.nativeReason) {
+        liveBody += `<p class="note warning">${esc(task.nativeReason)}</p>`;
+      }
+      liveBody += observer.controls(actor);
 
-        liveBody += `<div class="session-meta">${esc(metaLine)}</div>`;
-        if (task?.nativeReason || task?.failure) {
-          liveBody += `<p class="note warning">${esc(task.nativeReason || task.failure)}</p>`;
+      if (session?.sessionId) {
+        const canSend = session.provider === "codex" && (data.waiting?.taskId === session.taskId || task?.program?.controls?.steer);
+        if (!data.hybrid && !data.writes?.length && canSend && !readOnly() && data.busy && !data.execution?.stopping && !data.execution?.cancelled) {
+          directGuide = `<textarea id="guide" data-target="${esc(r.id)}" rows="3" maxlength="600" placeholder="${esc(t("waiting"))}"></textarea>` +
+            row(b("send", t("send"), "", "btn pri sm"), b("interrupt", t("interrupt"), "", "btn sm"));
         }
-        liveBody += observer.controls(actor);
+      }
+      if (state.pane === "guidance") {
+        liveBody += ui.guidance(actor, task, model, directGuide);
+      } else if (directGuide) {
+        liveBody += `<div class="work-section">${directGuide}</div>`;
+      }
 
-        if (session?.sessionId) {
-          const canSend = session.provider === "codex" && (data.waiting?.taskId === session.taskId || task?.program?.controls?.steer);
-          if (!data.hybrid && !data.writes?.length && canSend && !readOnly() && data.busy && !data.execution?.stopping && !data.execution?.cancelled) {
-            directGuide = `<textarea id="guide" data-target="${esc(r.id)}" rows="3" maxlength="600" placeholder="${esc(t("waiting"))}"></textarea>` +
-              row(b("send", t("send"), "", "btn pri sm"), b("interrupt", t("interrupt"), "", "btn sm"));
-          }
+      const execution = data.execution;
+      if (!readOnly() && execution && !execution.paused && !execution.cancelled && (data.hybrid || !session && task?.harness)) {
+        const scopeCtrl = (key, id) => {
+          const paused = execution.scopes.some(s => s.holds.includes(id));
+          const act = paused ? "resume" : "pause";
+          return row(`<span class="mute">${esc(t(key))}</span>`,
+            b(key, t(act), act + "|" + id, "btn sm", "", paused && data.busy && !data.hybrid ? "disabled" : ""),
+            b(key, t("cancel"), "cancel|" + id, "btn sm"));
+        };
+        const openScopes = execution.scopes.filter(s => s.agentId === actor.id && !s.stop);
+        if (openScopes.length) {
+          liveBody += `<div class="work-section">${scopeCtrl("roleScope", actor.id)}${openScopes.map(s => `<small class="mute">${esc(s.taskId.slice(0, 8))}</small>` + scopeCtrl("branchScope", s.taskId)).join("")}</div>`;
         }
-        if (state.pane === "guidance") {
-          liveBody += ui.guidance(actor, task, model, directGuide);
-        } else if (directGuide) {
-          liveBody += `<div class="work-section">${directGuide}</div>`;
-        }
+      }
 
-        const execution = data.execution;
-        if (!readOnly() && execution && !execution.paused && !execution.cancelled && (data.hybrid || !session && task?.harness)) {
-          const scopeCtrl = (key, id) => {
-            const paused = execution.scopes.some(s => s.holds.includes(id));
-            const act = paused ? "resume" : "pause";
-            return row(`<span class="mute">${esc(t(key))}</span>`,
-              b(key, t(act), act + "|" + id, "btn sm", "", paused && data.busy && !data.hybrid ? "disabled" : ""),
-              b(key, t("cancel"), "cancel|" + id, "btn sm"));
-          };
-          const openScopes = execution.scopes.filter(s => s.agentId === actor.id && !s.stop);
-          if (openScopes.length) {
-            liveBody += `<div class="work-section">${scopeCtrl("roleScope", actor.id)}${openScopes.map(s => `<small class="mute">${esc(s.taskId.slice(0, 8))}</small>` + scopeCtrl("branchScope", s.taskId)).join("")}</div>`;
-          }
-        }
-
-        if (data.hybrid) {
-          for (const br of data.hybrid.branches.filter(x => x.owner === actor.id)) {
-            if(br.reason)liveBody+=note(statusText(br.reason));
-            if (br?.portable && !readOnly() && !execution.paused && !execution.cancelled) {
-              for (const target of run.instances.filter(i => data.revision.resources?.successors?.includes(i.binding.key) && !data.hybrid.branches.some(x => x.role === i.binding.key || x.owner === i.id))) {
-                const tid = target.binding.key;
-                liveBody += b("branchH", t("transfer") + " → " + br.id.slice(0, 8) + " · " + (plan().roles.find(x => x.id === tid)?.name || tid), [br.id, br.version, tid].join("|"), "btn sm");
-              }
+      if (data.hybrid) {
+        for (const br of data.hybrid.branches.filter(x => x.owner === actor.id)) {
+          if (br.reason) liveBody += note(statusText(br.reason));
+          if (br?.portable && !readOnly() && !execution.paused && !execution.cancelled) {
+            for (const target of run.instances.filter(i => data.revision.resources?.successors?.includes(i.binding.key) && !data.hybrid.branches.some(x => x.role === i.binding.key || x.owner === i.id))) {
+              const tid = target.binding.key;
+              liveBody += b("branchH", t("transfer") + " → " + br.id.slice(0, 8) + " · " + (plan().roles.find(x => x.id === tid)?.name || tid), [br.id, br.version, tid].join("|"), "btn sm");
             }
           }
         }
-
-        liveBody += `<div class="work-section">
-          ${row(
-            p.root && !readOnly() ? b("location", t("folderH"), "", "btn sm") : "",
-            session?.provider === "codex" && session.sessionId && !readOnly() ? b("location", t("sessionH"), session.sessionId, "btn sm") : ""
-          )}
-          <details class="fold"><summary>${L("运行与任务详情", "Execution & task details")}</summary>
-            <div class="fold-body">${observer.inspect(actor)}
-              ${(data.handoffs || []).filter(h => [h.source.agent, h.target?.agent].includes(actor.id)).map(h => details(t("transfer") + " · " + t("h." + h.state), h)).join("")}
-            </div>
-          </details>
-        </div>`;
-      } else {
-        liveBody = `<p class="note">${esc(t("noRun"))}</p>`;
       }
 
-      const stLabel = actor ? statusText(task?.state || actor.state) : L("未运行", "Idle");
-      return `<div class="insp-h">
-          ${cat.avatarHtml(r, 30)}
-          <div class="insp-title grow truncate"><h3 class="truncate" title="${esc(r.name)}">${esc(r.name)}</h3>
-            <small>${state.layout === "free" ? "" : esc(cat.layerLabel(r.layer)) + " · "}${esc(stLabel)}</small></div>
-          ${icon("insp", t("close"), "x")}
-        </div>
-        <div class="insp-b" id="ibody" data-target="${esc(r.id)}" data-pane="${state.pane}">${liveBody}</div>
-        <div class="insp-f">
-          ${actor ? b("obsTrace", L("筛选动态", "Timeline"), "@" + actor.id, "btn sm") : ""}
-          <span class="grow"></span>
-          ${b("tab", L("返回编辑", "Edit team"), "planned", "btn sm ghost")}
-        </div>`;
+      liveBody += `<div class="work-section">
+        ${row(
+          p.root && !readOnly() ? b("location", t("folderH"), "", "btn sm") : "",
+          session?.provider === "codex" && session.sessionId && !readOnly() ? b("location", t("sessionH"), session.sessionId, "btn sm") : ""
+        )}
+        <details class="fold"><summary>${L("技术与任务详情", "Technical & task details")}</summary>
+          <div class="fold-body">${observer.inspect(actor)}
+            ${(data.handoffs || []).filter(h => [h.source.agent, h.target?.agent].includes(actor.id)).map(h => details(t("transfer") + " · " + t("h." + h.state), h)).join("")}
+          </div>
+        </details>
+      </div>`;
+    } else {
+      liveBody += `<p class="note">${esc(t("noRun"))}</p>`;
     }
 
+    const stLabel = actor ? statusText(task?.state || actor.state) : L("未运行", "Idle");
+    return `<div class="insp-h">
+        ${cat.avatarHtml(r, 30)}
+        <div class="insp-title grow truncate"><h3 class="truncate" title="${esc(r.name)}">${esc(r.name)}</h3>
+          <small>${state.layout === "free" ? "" : esc(cat.layerLabel(r.layer)) + " · "}${esc(stLabel)}</small></div>
+        <span class="ro-badge">${L("只读", "Read-only")}</span>
+        ${icon("insp", t("close"), "x")}
+      </div>
+      <div class="insp-b" id="ibody" data-target="${esc(r.id)}" data-pane="${state.pane}">${liveBody}</div>
+      <div class="insp-f">
+        ${actor ? b("obsTrace", L("运行动态", "Activity"), "@" + actor.id, "btn sm") : ""}
+        <span class="grow"></span>
+        ${b("tab", L("返回编辑", "Edit team"), "planned", "btn sm ghost")}
+      </div>`;
   }
 
   function transferDialog() {
@@ -638,44 +680,17 @@
 
   function dock() {
     const options = (data.history || []).map((x, i) => `<option value="${i ? esc(x.id) : ""}" ${x.id === run?.runId ? "selected" : ""}>${date(x.at)} · ${esc(statusText(x.state))}</option>`).join("");
-    if (!state.open || state.inspector && chosen()) return "";
-    let body = "", controlsHtml = "";
+    if (!state.open || (state.inspector && chosen())) return "";
+    const replay = state.dock === "dock.replay";
+    const tab = state.drawerTab || "comms";
+    let controlsHtml = "";
     if (run) {
-      for (const task of run.tasks) {
-        const g = task.program?.guidance;
-        if (g) body += note(t("author") + " → " + g.agentId + " · " + g.sessionId + " · " + (task.program.providerTerminal ||
-          (task.native?.runId ? t("started") : task.program.submittedAt ? t("submitted") : t("pendingSend")))) +
-          `<div class="live-msg">${esc(g.message)}</div>`;
-        if (task.program?.interventions?.length) body += pre(task.program.interventions);
-      }
-      for (const result of run.results) body += `<div class="live-msg">${esc(result.verification)} · ${esc(result.body)}</div>`;
-      if (state.dock === "dock.replay") body = "";
-
-
       const e = data.execution;
       if (e) {
-        const fmt = resourceDisplay.format(data.scheduling, CO.lang);
-        const auto = data.scheduling.jobs.find(j => j.runId === run.runId)?.execution?.auto;
-        body = fmt.lifecycle({ ...e, auto }).map(note).join("") + body;
         const last = data.handoffs?.at(-1);
         const moving = last && !["succeeded", "failed", "cancelled"].includes(last.state);
-        const rName = id => data.revision.roles.find(r => r.id === id)?.name || "…";
-        for (const h of data.handoffs || []) {
-          body = note(date(h.at) + " · " + rName(h.source.role) + " → " + rName(h.target?.role || h.requested) + " · " + t("h." + h.state) + " · " + (h.error || h.reason)) +
-            note(t("remainingH") + " · " + h.remaining) + (h.basis?.reasons || []).filter(x => x.reason).map(x => note(rName(x.role) + " · " + x.reason)).join("") + details(t("packetH"), h) + body;
-        }
-        if (data.hybrid) body = note(t("hybridTree")) + fmt.branches(data.hybrid, data.revision.roles).map(note).join("") + details(t("details"), data.hybrid) + body;
         const writing = !!data.writes?.length;
         const between = writing && data.writes.length === 1 && data.writes[0].receipt?.state === "verified" && run.state === "running";
-        for (const w of data.writes || []) {
-          const count = w.receipt?.state === "verified" && w.receipt.verification?.passed;
-          body = note(t("editLog") + " · " + w.stage + " · " + rName(w.role) + " / " + w.provider + " · " + (w.failure || (count ? t("testsPassed") + " " + count : t("pending")))) +
-            (w.receipt?.changes || []).map(c => note(fmt.t("file." + c.kind) + " · " + (c.from ? c.from + " → " : "") + c.file)).join("") +
-            (count && w.receipt.verification.build === "linked" ? note(t("buildOK")) : "") +
-            details(w.receipt?.kind === "provider-workspace" ? t("sourceReceipt") : w.receipt?.file || t("details"), w) + body;
-        }
-        if (between) body = note(t("handoffNeeded")) + body;
-        controlsHtml = help("hResume");
         if (!readOnly() && moving && !last.target) {
           controlsHtml += b("cancelH", t("cancelH"), last.id, "btn sm") + (writing ? "" : b("waitH", t("waitH"), last.id, "btn sm"));
         } else if (!data.hybrid && (!writing || between) && !readOnly() && !moving && !e.paused && !e.cancelled && data.revision.version === p.version &&
@@ -695,26 +710,30 @@
       if (!e && !readOnly() && !data.busy && ["running", "queued"].includes(run.state) &&
         !run.tasks.some(task => task.state === "awaiting-approval")) controlsHtml += b("recover", t("recover"), "", "btn sm");
     }
-    if (run) {
-      const archive = state.dock === "dock.replay";
-      if (state.open) body = observer.feed(archive) + (archive
-        ? details(t("obsSnapshot"), { tasks: run.tasks, artifacts: run.artifacts, results: run.results, usage: run.resourceLedger.runtime })
-        : `<details class="fold"><summary>${esc(t("resources"))}</summary><div class="fold-body">${observer.usage(run.resourceLedger.runtime)}${details(t("budget"), { run: run.budget, project: readOnly() ? undefined : data.scheduling.spent, measurements: run.resourceLedger.providerMeasurements })}</div></details>` + body);
-    }
-    const tabs = ["dock.comms", "dock.replay"].map(k =>
-      `<button type="button" class="${state.dock === k ? "on" : ""}" data-action="dock" data-arg="${k}" aria-selected="${state.dock === k}">${esc(t(k))}</button>`).join("");
+    const commsCnt = run ? observer.collectComms(replay).length : 0;
+    const actCnt = run ? (run.events || []).filter(e => observer.describeEvent(e)).length : 0;
+    const bodyHtml = run ? observer.feed(replay) : note(t("dock.noEvents"));
+    const stText = run ? (data.waiting ? t("waiting") : statusText(run.state)) : L("就绪", "Ready");
+    const stCls = run?.state === "running" ? "acc" : run?.state === "completed" ? "ok" : ["failed", "timed-out", "budget-exhausted"].includes(run?.state) ? "danger" : "";
     return `<section class="drawer runtime">
-      <div class="dr-h"><b class="grow">${L("运行动态与通信", "Run activity & messages")}</b>${icon("toggle", t("close"), "x")}</div>
+      <div class="dr-h"><b class="grow">${replay ? L("回放 · 团队记录", "Replay · Team log") : L("团队通信与动态", "Team chat & activity")}</b>
+        ${run ? `<button type="button" class="icon-btn" data-action="obsDiag" title="${L("技术诊断与原始事件", "Technical diagnostics")}">${ic("terminal", 15)}</button>` : ""}
+        ${icon("toggle", t("close"), "x")}</div>
       <div class="dock-bar">
-        <div class="seg s">${tabs}</div>
-        ${options ? `<select id="history" class="inp compact" style="flex:1" aria-label="${esc(t("nav.runs"))}">${options}</select>` : ""}
+        <div class="seg s">
+          <button type="button" class="${tab === "comms" ? "on" : ""}" data-action="drawerTab" data-arg="comms">${L("团队通信", "Team chat")} (${commsCnt})</button>
+          <button type="button" class="${tab === "activity" ? "on" : ""}" data-action="drawerTab" data-arg="activity">${L("运行动态", "Activity")} (${actCnt})</button>
+        </div>
+        ${options && (data.history || []).length > 1 ? `<select id="history" class="inp compact" style="flex:1" aria-label="${esc(t("nav.runs"))}">${options}</select>` : ""}
       </div>
       <div class="dock-ctrl">
-        <span class="badge ${run?.state === "running" ? "acc" : run?.state === "completed" ? "ok" : ""}">${esc(data.error || run?.failure || (data.waiting ? t("waiting") : statusText(run?.state)) || L("就绪", "Ready"))}</span>
+        <span class="badge ${stCls}">${esc(stText)}</span>
         ${controlsHtml}
+        <span class="grow"></span>
+        ${run?.events?.length && !replay ? b("dock", L("回放", "Replay"), "dock.replay", "btn sm ghost", "history") : ""}
       </div>
-      <div class="live-dock" id="stream">${!readOnly()&&["waiting","paused"].includes(data.scheduling.jobs[0]?.state)
-        ?note(L("等待可用额度，可在项目设置中管理。","Waiting for resources. Manage in project settings."))+b("settings",L("项目设置","Project settings")):""}${body || note(t("dock.noEvents"))}</div>
+      <div class="live-dock" id="stream">${!readOnly() && ["waiting", "paused"].includes(data.scheduling.jobs[0]?.state)
+        ? note(L("等待可用额度，可在项目设置中管理。", "Waiting for resources. Manage in project settings.")) + b("settings", L("项目设置", "Project settings")) : ""}${bodyHtml}</div>
     </section>`;
   }
 
@@ -779,38 +798,102 @@
       case "new":{
         const goal=($("homeGoal")?.value||state.homeGoal||"").trim();
         if(arg==="template"){state.view="tb.templates";break;}
-        const next=await call("draft",{name:goal.slice(0,40)||L("新项目","New project"),mode:arg,goal});
-        state.homeGoal="";
-        localStorage.removeItem("org-new-goal");
-        await action("project",next.id);
-        if(arg==="automatic")return goal?planner.configurePanel("automatic",goal):$("goalIn2")?.focus();
-        state.flyout=true;break;
+        const previous=data.draft;
+        const proceed=async()=>{
+          const next=await call("draft",{
+            name:goal.slice(0,40)||L("未命名新项目","Untitled draft"),
+            mode:arg,goal,
+            ...(previous?{replace:previous.id,expected:previous.version,confirm:!!previous.modified}:{}),
+          });
+          state.homeGoal="";
+          localStorage.removeItem("org-new-goal");
+          if(sheet.open)sheet.close();
+          await action("project",next.id);
+          if(arg==="automatic")return goal?planner.configurePanel("automatic",goal):$("goalIn2")?.focus();
+          members.openCreate(null);
+        };
+        if(previous?.modified){
+          return modal(L("替换当前新项目草稿？","Replace current draft?"),
+            note(L("当前草稿包含你输入的目标或团队修改，替换后原草稿将被覆盖。","Your current draft has goal or team edits and will be overwritten.")),
+            proceed,"save",{size:"small"});
+        }
+        return proceed();
       }
       case "project":
-        if (sheet.open) sheet.close();
-
-        Object.assign(state, {
-          search: "", archived: false, side: innerWidth >= 1060 && state.side, camera: null, pane: "overview",
-          inspector: false, flyout: false, open: false, view: "nav.canvas", tab: "planned", runId: null,
-          dock: "dock.comms", selected: null, linking: null,
+        return members.guardDiscard(async () => {
+          stopReplayTimer();
+          if (sheet.open) sheet.close();
+          Object.assign(state, {
+            search: "", archived: false, side: innerWidth >= 1060 && state.side, camera: null, pane: "overview",
+            inspector: false, flyout: false, open: false, view: "nav.canvas", tab: "planned", runId: null,
+            dock: "dock.comms", drawerTab: "comms", selected: null, linking: null, replayIndex: null,
+          });
+          return refresh(arg);
         });
-        return refresh(arg);
       case "tab":
-        state.templateBase = arg === "template" && p.blueprint ? await call("template-base") : null;
-
-        Object.assign(state, {
-          tab: arg, replayIndex: null, query: null, selected: null, linking: null, runId: null,
-          dock: "dock.comms", pane: "overview", inspector: true, flyout: false, camera: null, open: false,
+        return members.guardDiscard(async () => {
+          stopReplayTimer();
+          state.templateBase = arg === "template" && p.blueprint ? await call("template-base") : null;
+          Object.assign(state, {
+            tab: arg, replayIndex: null, query: null, selected: null, linking: null, runId: null,
+            dock: "dock.comms", drawerTab: "comms", pane: "overview", inspector: false, flyout: false, camera: null, open: false,
+          });
+          return refresh();
         });
-        return refresh();
+      case "editFailed":
+        return members.guardDiscard(async () => {
+          stopReplayTimer();
+          Object.assign(state, {
+            tab: "planned", replayIndex: null, query: null, selected: arg || null, linking: null, runId: null,
+            dock: "dock.comms", pane: "overview", inspector: !!arg, flyout: false, camera: null, open: false,
+          });
+          return refresh();
+        });
       case "moveLayer":
         if(!state.editable||state.layout==="free"||!data.structureEditable)return render();
         return members.save("layer",point,{role:arg});
       case "linkNodes": return preview({ action: "link", from: arg, to: point });
       case "record": if (sheet.open) sheet.close(); return showRun(arg);
       case "dock":
+        stopReplayTimer();
         if (arg === "dock.replay" && !isLive()) return showRun(data.history[0]?.id);
-        Object.assign(state, { dock: arg, open: true, inspector: false, replayIndex: null }); break;
+        Object.assign(state, { dock: arg, open: true, inspector: false, replayIndex: arg === "dock.replay" ? 0 : null }); break;
+      case "openDrawerTab":
+        if (state.open && state.drawerTab === arg && !state.inspector) { state.open = false; break; }
+        state.open = true; state.drawerTab = arg || "comms"; state.inspector = false; break;
+      case "drawerTab":
+        state.drawerTab = arg || "comms"; break;
+      case "commFilter":
+        state.commFilter = arg || "all"; break;
+      case "toggleMsg":
+        state.expandedMsgs[arg] = !state.expandedMsgs[arg]; break;
+      case "replayStep": {
+        stopReplayTimer();
+        const total = run?.events?.length || 0;
+        if (!total) return;
+        const curIdx = state.replayIndex ?? total - 1;
+        state.replayIndex = Math.max(0, Math.min(total - 1, curIdx + Number(arg)));
+        break;
+      }
+      case "replayPlay": {
+        const total = run?.events?.length || 0;
+        if (total < 2) return;
+        if (state.replayPlaying) { stopReplayTimer(); break; }
+        if (state.replayIndex == null || state.replayIndex >= total - 1) state.replayIndex = 0;
+        state.replayPlaying = true;
+        replayTimer = setInterval(() => {
+          const n = run?.events?.length || 0;
+          if (!n || state.dock !== "dock.replay" || state.replayIndex >= n - 1) {
+            stopReplayTimer(); render(); return;
+          }
+          state.replayIndex++; render();
+        }, 900);
+        break;
+      }
+      case "exitReplay":
+        stopReplayTimer();
+        Object.assign(state, { dock: "dock.comms", replayIndex: null, runId: null });
+        return refresh();
       case "toggle": state.open = !state.open || state.inspector; state.inspector = false; break;
       case "layout":
         if (arg === state.layout) return;
@@ -820,15 +903,21 @@
       case "fit": return viewport.fit(true);
       case "mini": return viewport.mini();
       case "legtoggle": return viewport.filter(arg);
-      case "insp": state.inspector = !state.inspector;  break;
+      case "insp":
+        return members.guardDiscard(() => { state.inspector = !state.inspector; render(); });
       case "pane": state.pane = arg; break;
       case "fly":
         if(!data.structureEditable)return notify(L("当前团队已固定。","The team structure is locked."));
         state.flyout = !state.flyout; state.linking = null; break;
-      case "clear":  Object.assign(state, { selected: null, inspector: false, linking: null, flyout: false, open: false }); break;
+      case "clear":
+        return members.guardDiscard(() => {
+          Object.assign(state, { selected: null, inspector: false, linking: null, flyout: false, open: false });
+          render();
+        });
 
-      case "memberPanel":case "memberAI":case "memberSub":case "permission":
-        if(state.editable&&r)return members.act(name,arg,r);
+      case "draftAI": case "draftPerm": case "draftAdv": case "draftLayer": case "draftSub":
+      case "resetDraft": case "cancelDraft": case "commitCreate": case "commitEdit": case "retryModels":
+        if (state.editable) return members.act(name, arg, r);
         return;
       case "saveMember":return shelf.action("libSaveRole");
       case "duplicateMember":return preview({action:"duplicate",role:r.id,name:r.name.slice(0,75)+L(" 副本"," copy")});
@@ -865,9 +954,12 @@
       case "node":
         if (state.linking && state.linking !== true && state.linking !== arg) return preview({ action: "link", from: state.linking, to: arg });
         if (state.linking) state.linking = arg;
-        state.open = false;
-
-        Object.assign(state, { selected: arg, inspector: true, pane: "overview", flyout: false }); break;
+        if (arg === state.selected && state.inspector && !members.isCreating()) return;
+        return members.guardDiscard(() => {
+          state.open = false;
+          Object.assign(state, { selected: arg, inspector: true, pane: "overview", flyout: false });
+          render();
+        });
       case "blueprint":return shelf.action("libCapture","template");
       case "branchH": {
         const [taskId, version, role] = arg.split("|");
@@ -928,8 +1020,8 @@
   architecture?.command?.("env").then(res => { if (res?.value) applyHostEnv(res.value); }).catch(() => {});
   handle(() => refresh())();
   setInterval(handle(async () => {
-    if (!members.busy() && p && !state.runId && !document.hidden && !sheet.open && !drawing &&
-      !document.querySelector("#popover>*,#goalIn2:focus,#projectSearch:focus,#libFind:focus,#guide:focus,#flyQ:focus,#history:focus,#seek:focus,[data-query]:focus,[data-bind]:focus,[data-member]:focus,[data-ld]:focus") &&
+    if (!members.busy() && !members.isDirty() && !members.isCreating() && p && !state.runId && !document.hidden && !sheet.open && !drawing &&
+      !document.querySelector("#popover>*,#goalIn2:focus,#projectSearch:focus,#libFind:focus,#guide:focus,#flyQ:focus,#history:focus,#seek:focus,[data-query]:focus,[data-bind]:focus,[data-draft]:focus,[data-draft-select]:focus,[data-member]:focus,[data-ld]:focus") &&
       (["planning", "discovering", "waiting"].includes(data.planner?.state) || data.busy ||
         data.handoffs?.some(h => !["succeeded", "failed", "manual", "cancelled"].includes(h.state)) ||
         data.scheduling?.jobs[0]?.state === "waiting" || ["queued", "running"].includes(run?.state)))

@@ -3,7 +3,7 @@
 // controller's latest snapshot. This layer owns only UI selection, popovers and drafts.
 window.createOrganizationUI = function ({
   state, esc, t, L, b, ic, call, request, notify, modal, note, row,
-  current, render, refresh, onCanvas, isLive, readOnly, chosen, plan, preview, showRun, openSettings, isSettingsOpen,
+  current, render, refresh, onCanvas, isLive, readOnly, chosen, plan, preview, showRun, openSettings, isSettingsOpen, openTelemetry, isTelemetryOpen,
 }) {
   const $ = id => document.getElementById(id);
   const cat = window.OrgCatalog;
@@ -96,12 +96,26 @@ window.createOrganizationUI = function ({
     const selStart = focusedSearch ? document.activeElement.selectionStart : null;
     const selEnd = focusedSearch ? document.activeElement.selectionEnd : null;
 
+    const draft = d.draft;
+    const onDraft = !!draft && p?.id === draft.id;
+    const newProjSlot = draft
+      ? `<div class="draft-card ${onDraft ? "current" : ""}">
+          <button type="button" class="draft-main" data-action="project" data-arg="${esc(draft.id)}" title="${esc(draft.name)}">
+            <div class="draft-top"><span class="draft-dot"></span><b class="grow">${esc(draft.name)}</b><span class="draft-badge">${L("草稿", "Draft")}</span></div>
+            <small>${draft.count ?? 0} ${L("位成员", "members")} · ${L("已自动保存", "Auto-saved")}</small>
+          </button>
+          <button type="button" class="icon-btn draft-del" data-action="discardDraft" data-arg="${esc(draft.id)}" title="${L("放弃草稿", "Discard draft")}" aria-label="${L("放弃草稿", "Discard draft")}">${ic("trash", 14)}</button>
+        </div>`
+      : `<button type="button" class="new-proj-btn ${!p ? "current" : ""}" data-action="newSpace">${ic("plus", 15)}<span class="grow">${L("新项目", "New project")}</span></button>`;
+
     $("side").innerHTML = `<div class="panel-head"><b>${state.archived ? L("已归档", "Archived") : L("项目", "Projects")}</b>
-      ${button("archives", state.archived ? "folder" : "archive", state.archived ? L("全部项目", "All projects") : L("归档项目", "Archived projects"))}
+      ${button("archives", state.archived ? "folder" : "archive", state.archived ? L("历史项目", "Project history") : L("归档项目", "Archived projects"))}
       ${button("side", "panel", L("收起项目", "Collapse projects"))}</div>
-      <label class="search-box">${ic("search", 15)}<input id="projectSearch" value="${esc(state.search)}" placeholder="${L("搜索项目", "Search projects")}" autocomplete="off"></label>
+      <div class="new-proj-slot" id="newProjSlot">${newProjSlot}</div>
+      <label class="search-box">${ic("search", 15)}<input id="projectSearch" value="${esc(state.search)}" placeholder="${L("搜索历史项目", "Search history")}" autocomplete="off"></label>
+      <div class="sec side-sec">${state.archived ? L("已归档项目", "Archived") : L("历史项目", "History")}</div>
       <div class="project-list" id="projects"></div>
-      <div class="side-foot">${item("newSpace", "plus", L("新项目", "New project"))}${item("chat", "spark", L("个人 Agent", "Personal Agent"))}</div>`;
+      <div class="side-foot">${item("chat", "spark", L("个人 Agent", "Personal Agent"))}</div>`;
     projects();
     $("projects").scrollTop = scroll;
     const searchEl = $("projectSearch");
@@ -109,11 +123,12 @@ window.createOrganizationUI = function ({
     if (focusedSearch) { searchEl.focus(); if (selStart != null) searchEl.setSelectionRange(selStart, selEnd); }
 
     const runActive = isLive() && d.run && ["queued", "running"].includes(d.run.state);
+    const runFailed = isLive() && d.run && ["failed", "timed-out", "budget-exhausted"].includes(d.run.state);
     $("toolbar").innerHTML = `<div class="l">${button("side", "panel", L("项目", "Projects"), "", "icon-btn", false, `id="sideBtn" aria-expanded="${state.side}"`)}
-      ${p ? `<button type="button" class="proj-btn" data-action="projectMenu" id="projectMenu"><b>${esc(p.name)}</b>${p.lifecycle==="draft"?`<small>${L("草稿","Draft")}</small>`:""}${ic("chev", 13)}</button>` : `<span class="brand">${L("新建项目", "New project")}</span>`}</div>
+      ${p ? `<button type="button" class="proj-btn" data-action="projectMenu" id="projectMenu"><b>${esc(p.name)}</b>${p.lifecycle==="draft"?`<span class="draft-badge">${L("草稿","Draft")}</span>`:""}${ic("chev", 13)}</button>` : `<span class="brand">${L("新项目", "New project")}</span>`}</div>
       <div class="c">${p ? `<div class="seg big" id="modeSeg">
         <button type="button" class="${state.tab === "planned" ? "on" : ""}" data-action="tab" data-arg="planned">${ic("edit", 14)}<span>${L("编辑", "Edit")}</span></button>
-        <button type="button" class="${isLive() ? "on" : ""}" data-action="tab" data-arg="live">${runActive ? '<i class="pulse"></i>' : ic("play", 13)}<span>${L("运行", "Run")}</span></button>
+        <button type="button" class="${isLive() ? "on" : ""}" data-action="tab" data-arg="live">${runActive ? '<i class="pulse"></i>' : runFailed ? ic("alert", 13) : ic("play", 13)}<span>${L("运行", "Run")}</span></button>
       </div>` : ""}</div>
       <div class="r"><button type="button" class="ai-pill" data-action="connections" id="connectionBtn" title="${L("本机 AI 连接", "Local AI connections")}">${connPillInner()}</button></div>`;
 
@@ -139,6 +154,7 @@ window.createOrganizationUI = function ({
       const active =
         (act === "page" && arg === "nav.library" && (state.view === "nav.library" || state.view === "role.detail")) ||
         (act === "page" && arg === "nav.lab" && (state.view === "tb.templates" || state.view === "template.detail")) ||
+        (act === "metrics" && typeof isTelemetryOpen === "function" && isTelemetryOpen()) ||
         (act === "messages" && isLive() && state.open) ||
         (act === "preferences" && activeSettings);
       return `<button type="button" class="icon-btn ${active ? "active" : ""}" data-action="${act}" data-arg="${arg || ""}" aria-label="${esc(title)}" data-tip="${esc(disabled ? L("请先打开项目", "Open a project first") : title)}" ${disabled ? "disabled" : ""}>${ic(glyph, 18)}</button>`;
@@ -158,63 +174,140 @@ window.createOrganizationUI = function ({
         ? L(`已配置 ${apiCount} 个 API 模型 · 可随时连接本机订阅客户端`, `${apiCount} API profiles ready · Connect local clients anytime`)
         : L("可从现成团队或空白画布开始，按需连接 AI 与模型", "Start from a template or blank canvas, and connect AI anytime");
 
+    const draftBanner = d.draft ? `<div class="home-draft">
+      <div class="grow"><b>${L("已有未启动的新项目草稿：", "Active draft: ")}${esc(d.draft.name)}</b>
+        <small>${d.draft.count ?? 0} ${L("位成员", "members")} · ${L("已自动保存", "Auto-saved")}</small></div>
+      <button type="button" class="btn sm pri" data-action="project" data-arg="${esc(d.draft.id)}">${L("继续编辑", "Resume draft")}</button>
+      <button type="button" class="btn sm ghost" data-action="discardDraft" data-arg="${esc(d.draft.id)}">${L("放弃草稿", "Discard")}</button></div>` : "";
     const mode = (v, glyph, title, sub) =>
       `<button type="button" class="mode" data-action="new" data-arg="${v}"><span class="mi">${ic(glyph, 20)}</span><b>${title}</b><small>${sub}</small></button>`;
     return `<section class="home"><div class="home-in">
+      ${draftBanner}
       <h1>${L("你想让团队完成什么？", "What should your team accomplish?")}</h1>
-      <p class="sub">${L("描述最终目标，选择组队方式，剩下的交给软件工厂。", "Describe your final goal and choose how to assemble the team.")}</p>
+      <p class="sub">${L("描述最终目标，AI 直接在画布中组建团队，确认即可启动。", "Describe your goal — AI builds the team right on the canvas, ready to tweak and launch.")}</p>
       <div class="goalbox">
         <textarea rows="3" id="homeGoal" maxlength="600" placeholder="${L("例如：做一个面向独立开发者的记账 App，包含 Web 端与数据导出", "e.g. Build a budgeting app for indie developers with web UI and data export")}">${esc(state.homeGoal)}</textarea>
         <div class="goalbar"><span class="hint">${ic("shield", 13)}${esc(hint)}</span></div>
       </div>
       <div class="modes">
-        ${mode("automatic", "spark", L("AI 自动组队", "Let AI assemble"), L("授权后根据目标生成组织提案", "Review an AI-proposed team after authorization"))}
+        ${mode("automatic", "spark", L("AI 自动组队", "Let AI assemble"), L("输入目标后直接生成画布团队，无需审批规划报告", "Generates the team directly onto the canvas from your goal"))}
         ${mode("template", "grid", L("使用现成团队", "Use a ready-made team"), L("软件工厂、研究团队等成熟组织模板", "Start from proven team templates"))}
-        ${mode("manual", "users", L("自己组队", "Build my own"), L("从空白画布开始，逐个添加成员", "Start from a blank canvas and add members"))}
+        ${mode("manual", "users", L("自己组队", "Build my own"), L("从空白画布开始，逐个配置并添加成员", "Start from a blank canvas and configure each member"))}
       </div>
-      ${recent ? `<button type="button" class="btn ghost back-project" data-action="project" data-arg="${esc(recent.id)}">${ic("chevr", 14)}${L("返回", "Back to")} ${esc(recent.name)}</button>` : ""}
+      ${recent ? `<button type="button" class="btn ghost back-project" data-action="project" data-arg="${esc(recent.id)}">${ic("chevr", 14)}${L("查看历史项目：", "Open history: ")}${esc(recent.name)}</button>` : ""}
     </div></section>`;
+  }
+
+  function aiBadgeMicro(n) {
+    if (n.aiTheme === "auto-unbound") return `<span class="ai-dot auto">${ic("spark", 10)}</span>`;
+    if (n.aiTheme === "api") return `<span class="ai-dot api" style="--c:${esc(n.aiHue || "#8a5cf5")}">${ic("key", 9)}</span>`;
+    return `<span class="ai-dot ${esc(n.aiTheme || "codex")}" style="--c:${esc(n.aiHue || "#10a37f")}">${n.aiTheme === "codex" ? "C" : "A"}</span>`;
   }
 
   function card(n) {
     const code = n.status;
-    const drvDot = n.driver === "api" ? "#8a5cf5" : n.provider === "codex" ? "#10a37f" : n.provider === "antigravity" ? "#4a7cf6" : "var(--accent)";
-    const model = n.model || (n.driver === "api" ? t("default") : n.provider === "codex" ? "Codex" : n.provider === "antigravity" ? "Antigravity" : t("driver." + n.driver));
     const desc = isLive() ? [n.title, n.task].filter(Boolean).join(" · ") : n.duty || L("尚未填写职责","No responsibility yet");
     const stIcon = isLive()
-      ? (code === "running" ? '<i class="pulse"></i>'
+      ? (code === "running" ? '<span class="n-st"><i class="pulse"></i></span>'
         : code === "completed" ? `<span class="n-st ok">${ic("check", 12)}</span>`
         : code === "awaiting-approval" ? `<span class="n-st warn">${ic("lock", 12)}</span>`
-        : code === "failed" ? `<span class="n-st" style="color:var(--danger)">${ic("alert", 12)}</span>` : "")
+        : code === "failed" ? `<span class="n-st err">${ic("alert", 12)}</span>` : "")
       : "";
+    const aiLabel = n.aiTheme === "auto-unbound"
+      ? `${L("自动", "Auto")} · <em>${L("待分配", "Pending")}</em>`
+      : `${n.aiAuto ? `<span class="ai-auto-mk" title="${L("自动分配", "Auto-assigned")}">${ic("spark", 9)}</span>` : ""}<span class="ai-src">${esc(n.aiSource || "")}</span><span class="ai-sep">·</span><span class="ai-mdl">${esc(n.aiModel || n.model || "")}</span>`;
+    const aiTip = [n.aiSource, n.aiModel || n.model].filter(Boolean).join(" · ");
     return `${button("member", "chat", L("成员对话", "Member conversation"), n.id, "node-chat")}
       <div class="n-top">${cat.avatarHtml(n, 26)}
-        <div class="n-tt"><b>${esc(n.name)}</b><span class="n-ai" title="${esc(model)}"><i style="background:${drvDot}"></i>${esc(model)}</span></div>
+        <div class="n-tt"><b>${esc(n.name)}</b><span class="n-ai" title="${esc(aiTip)}">${aiBadgeMicro(n)}${aiLabel}</span></div>
         ${stIcon}
       </div>
       <p class="n-duty" title="${esc(desc)}">${esc(desc)}</p>
       ${state.editable ? `<i class="handle" title="${L("拖动建立通信", "Drag to connect")}"></i>` : ""}`;
   }
 
-  function mission(edit, count) {
-    const { project: p, run, busy, scheduling } = current();
-    const frozen = !edit || (!!p.design && p.mode!=="manual" && !p.production?.canvasDraft);
+  function mission(edit, count, obs) {
+    const d = current(), { project: p, run, busy, scheduling } = d;
+    const frozen = !edit || (!!p.design && p.mode !== "manual" && !p.production?.canvasDraft);
     const goal = frozen ? plan()?.goal || p.goal || p.name : state.goalDraft ?? p.goal ?? "";
     const locked = busy || ["queued", "running", "paused"].includes(run?.state) ||
       ["waiting", "paused", "unknown", "reserved", "running"].includes(scheduling?.jobs[0]?.state);
-    const main = edit
-      ? p.production?.needsRebuild ? button("blueprint","bookmark",L("另存新模板","Save new template"),"","btn pri",true,locked||!count?"disabled":"")
-      : button("launch", "play", L("启动", "Start"), "", "btn pri", true, locked || (!count && p.mode!=="automatic") ? "disabled" : "")
-      : !isLive()
-        ? b("tab", L("返回编辑", "Back to edit"), "planned", "btn pri")
-        : button("toggle", "activity", L("运行记录", "Run log"), "", "btn", true);
-    const live = isLive() && run ? `<small class="run-state">${run.state === "running" ? '<i class="pulse"></i>' : ""}${esc(status(run.state))}</small>` : "";
-    return `<div id="mission" class="float mission-wrap"><div class="mission"><span class="m-ic">${ic("target", 17)}</span>
-      <input id="goalIn2" maxlength="600" value="${esc(goal)}" placeholder="${L("最终目标：一句话描述你想得到什么", "Final goal: describe what you want in a sentence")}" ${frozen ? "readonly" : ""}>
-      ${live}${main}</div></div>
+
+    // 1. Interactive Canvas History Replay Bar
+    const replaying = isLive() && run && state.dock === "dock.replay";
+    let barInner = "";
+    if (replaying) {
+      const evs = run.events || [];
+      const total = evs.length;
+      const idx = total ? Math.max(0, Math.min(total - 1, state.replayIndex ?? total - 1)) : 0;
+      const curEv = evs[idx];
+      const evDesc = curEv && obs ? (obs.describeEvent(curEv)?.text || status(curEv.stage || run.state)) : L("暂无可回放事件", "No replay events");
+      const tm = curEv?.at ? new Date(curEv.at).toTimeString().slice(0, 5) : "";
+      barInner = `<div class="mission replay">
+        <div class="m-main">
+          <div class="rp-top"><span class="rp-pill">${ic("history", 12)}${L("回放", "Replay")}</span><b>${esc(evDesc)}</b><small>${total ? `${idx + 1} / ${total}${tm ? " · " + tm : ""}` : L("不可用", "Unavailable")}</small></div>
+          ${total > 1 ? `<div class="rp-scrub"><input id="seek" type="range" min="0" max="${total - 1}" value="${idx}" aria-label="${L("回放进度", "Replay timeline")}"></div>` : ""}
+        </div>
+        <div class="m-act">
+          ${total > 1 ? `${button("replayStep", "chevr", L("上一步", "Step back"), "-1", "icon-btn", false, idx <= 0 ? "disabled style=\"transform:rotate(180deg)\"" : "style=\"transform:rotate(180deg)\"")}
+            ${button("replayPlay", state.replayPlaying ? "pause" : "play", state.replayPlaying ? L("暂停", "Pause") : L("播放", "Play"), "", "btn sm")}
+            ${button("replayStep", "chevr", L("下一步", "Step forward"), "1", "icon-btn", false, idx >= total - 1 ? "disabled" : "")}` : ""}
+          ${b("exitReplay", L("退出回放", "Exit replay"), "", "btn sm pri")}
+        </div>
+      </div>`;
+    } else if (isLive() && run && (["failed", "timed-out", "budget-exhausted"].includes(run.state) || d.error)) {
+      // 2. Human-Readable Run Failure Banner
+      const failCode = d.error || run.failure || (run.tasks || []).find(x => x.failure)?.failure || (run.state === "budget-exhausted" ? "BUDGET_EXHAUSTED" : "RUN_ERROR");
+      const info = obs ? obs.humanFailure(failCode) : { title: status(run.state), desc: "" };
+      const failedTask = (run.tasks || []).find(x => x.state === "failed" || x.failure);
+      const who = failedTask && obs ? obs.nameOfActor(failedTask.recipient) : "";
+      const whoRoleId = failedTask ? (run.instances.find(a => a.id === failedTask.recipient)?.binding?.key || "") : "";
+      const doneTasks = (run.tasks || []).filter(x => x.state === "completed").length;
+      const totalTasks = (run.tasks || []).length;
+      const e = d.execution;
+      const canResume = !readOnly() && e && !e.cancelled && !d.busy &&
+        (d.hybrid ? (e.paused || e.state === "network-interrupted") : (e.paused || e.retryable || e.exit || ["network-interrupted", "external-stopped"].includes(e.state)));
+      barInner = `<div class="mission fail">
+        <div class="fail-h"><span class="fail-ic">${ic("alert", 15)}</span>
+          <div class="grow"><b>${esc(info.title)}</b>
+            <div>${who ? `<span class="fail-who">${cat.avatarHtml({ name: who }, 16)}<span>${esc(who)}</span></span>` : ""}
+              <small style="color:var(--ink-3)">${totalTasks ? L(`已完成 ${doneTasks} / ${totalTasks} 项任务`, `${doneTasks} / ${totalTasks} tasks completed`) : esc(status(run.state))}</small></div>
+          </div>
+        </div>
+        <p class="fail-desc">${esc(info.desc)}</p>
+        <div class="fail-act">
+          ${canResume ? b("control", L("恢复执行", "Resume"), "resume", "btn sm pri", "refresh") : ""}
+          ${b("editFailed", L("调整团队配置", "Edit team"), whoRoleId, "btn sm")}
+          ${(run.events || []).length ? b("dock", L("回放过程", "Replay"), "dock.replay", "btn sm ghost", "history") : ""}
+          ${b("obsDiag", L("诊断详情", "Diagnostics"), "", "btn sm ghost")}
+        </div>
+      </div>`;
+    } else {
+      // 3. Normal Edit / Live Mission Bar
+      const main = edit
+        ? p.production?.needsRebuild ? button("blueprint", "bookmark", L("另存新模板", "Save new template"), "", "btn pri", true, locked || !count ? "disabled" : "")
+        : button("launch", "play", L("启动", "Start"), "", "btn pri", true, locked || (!count && p.mode !== "automatic") ? "disabled" : "")
+        : !isLive()
+          ? b("tab", L("返回编辑", "Back to edit"), "planned", "btn pri")
+          : `${(run?.events?.length && !["queued", "running"].includes(run.state)) ? b("dock", L("回放", "Replay"), "dock.replay", "btn sm ghost", "history") : ""}${button("toggle", "thread", L("团队记录", "Team log"), "", "btn sm", true)}`;
+      const live = isLive() && run ? `<small class="run-state">${run.state === "running" ? '<i class="pulse"></i>' : ""}${esc(status(run.state))}</small>` : "";
+      const draftHint = edit && p.lifecycle === "draft" ? `<span class="draft-save-hint">${L("草稿已自动保存", "Draft auto-saved")}</span>` : "";
+      barInner = `<div class="mission"><span class="m-ic">${ic("target", 17)}</span>
+        <input id="goalIn2" maxlength="600" value="${esc(goal)}" placeholder="${L("最终目标：一句话描述你想得到什么", "Final goal: describe what you want in a sentence")}" ${frozen ? "readonly" : ""}>
+        ${draftHint}${live}${main}</div>`;
+    }
+
+    const commsCount = isLive() && run && obs ? obs.collectComms(replaying).length : 0;
+    const actCount = isLive() && run && obs ? (run.events || []).filter(e => obs.describeEvent(e)).length : (run?.events?.length || 0);
+    const chips = isLive() && run ? `<div class="actchip"><div class="chip-group">
+      <button type="button" class="chip-btn ${state.open && (state.drawerTab || "comms") === "comms" ? "on" : ""}" data-action="openDrawerTab" data-arg="comms">${ic("thread", 14)}<span>${L("通信", "Chat")}</span><b>${commsCount}</b></button>
+      <button type="button" class="chip-btn ${state.open && state.drawerTab === "activity" ? "on" : ""}" data-action="openDrawerTab" data-arg="activity">${ic("activity", 14)}<span>${L("动态", "Activity")}</span><b>${actCount}</b></button>
+    </div></div>` : "";
+
+    return `<div id="mission" class="float mission-wrap">${barInner}</div>
       ${count ? "" : `<div class="empty-hint"><div><h3>${edit ? L("从第一位成员开始", "Start with your first member") : t("noRun")}</h3>
-        ${edit ? row(b("planner", t("planner"), "", "btn pri"), b("add", t("tb.newRole"), "", "btn")) : b("tab", L("返回编辑", "Back to edit"), "planned", "btn pri")}</div></div>`}
-      ${isLive() && run ? `<div class="actchip">${button("toggle", "activity", L("动态", "Activity") + " · " + run.events.length, "", "chip-btn", true)}</div>` : ""}`;
+        ${edit ? row(b("planner", L("AI 自动组队", "Let AI assemble"), "", "btn pri"), b("add", L("新建角色", "Create role"), "", "btn")) : b("tab", L("返回编辑", "Back to edit"), "planned", "btn pri")}</div></div>`}
+      ${chips}`;
   }
 
   function tools(edit) {
@@ -330,18 +423,20 @@ window.createOrganizationUI = function ({
       Object.assign(state, { view: "nav.canvas", runId: null, selected: null, open: false, tab: "planned", homeGoal: localStorage.getItem("org-new-goal")||"", flyout: false });
       return refresh(null);
     },
-    discardDraft(){
+    discardDraft(argId){
       const d=current().draft;
-      if(!d||d.id!==current().project?.id)return;
+      if(!d || (argId && argId!==d.id))return;
+      const viewingDraft=current().project?.id===d.id;
       const discard=async()=>{
         await call("discard-draft",{id:d.id,version:d.version,listingVersion:0,confirm:true});
         if($("sheet").open)$("sheet").close();
         localStorage.removeItem("org-layout:"+d.id);
         localStorage.removeItem("org-new-goal");
-        return actions.emptySpace();
+        if(viewingDraft)return actions.emptySpace();
+        await refresh();
       };
       if(!d.modified)return discard();
-      return modal(L("放弃草稿？","Discard draft?"),note(L("将移除未启动的团队及配置，本地文件不受影响。","Remove this unstarted team and its settings. Local files are kept.")),discard,"remove");
+      return modal(L("放弃当前草稿？","Discard current draft?"),note(L("此草稿尚未正式启动，放弃后将移除未启动的团队及配置，不影响已有历史项目和本地文件。","This draft has not been launched yet. Discarding clears it without affecting project history or local files.")),discard,"remove",{size:"small"});
     },
     projectOptions(id, _pt, trigger) {
       const x = current().projects.find(v => v.id === id);
@@ -512,7 +607,7 @@ window.createOrganizationUI = function ({
     },
 
     surface(target) { return call("surface", { target }); },
-    metrics() { return actions.surface("telemetry"); },
+    metrics() { return typeof openTelemetry === "function" ? openTelemetry() : actions.surface("telemetry"); },
     openSettings(target) { return openSettings(target || "general"); },
 
     // Section 9.1: Quick Settings Menu launching Unified Settings Center (Scheme A)

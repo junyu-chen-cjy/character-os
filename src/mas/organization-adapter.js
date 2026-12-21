@@ -100,9 +100,21 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
     }else if(r.driver==="api"&&!r.profileId)(p.memberChoices??={})[id]={ai:"auto"};
   }
 
-  async function models(p,provider) {
+  const modelCache=new Map();
+  const modelInflight=new Map();
+  const MODEL_TTL_MS=20000;
+  async function models(p,provider,opts={}) {
     if(provider==="api")return profiles().filter(m=>m.hasKey!==false);
-    return planner.command(p,"planner-options",{provider:one(provider,["codex","antigravity"])});
+    const key=one(provider,["codex","antigravity"]);
+    const hit=modelCache.get(key);
+    if(!opts.force && hit && Date.now()-hit.at<MODEL_TTL_MS)return hit.list;
+    if(modelInflight.has(key))return modelInflight.get(key);
+    const job=planner.command(p,"planner-options",{provider:key}).then(list=>{
+      modelCache.set(key,{at:Date.now(),list});
+      return list;
+    }).finally(()=>{if(modelInflight.get(key)===job)modelInflight.delete(key);});
+    modelInflight.set(key,job);
+    return job;
   }
   function withAI(r,provider,m,effort) {
     const api=provider==="api";
@@ -126,7 +138,7 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
       (provider!=="api" || !res.tools.length || res.supportsTools);
   }
   async function bind(p,r,ai,q) {
-    const choices=await models(p,ai);
+    const choices=await models(p,ai,{force:false});
     if(ai==="api"){
       const item=q.model?choices.find(m=>m.profileId===q.model):choices.find(m=>m.profileId===p.defaultProfile)||choices[0];
       if(!item)fail("PROFILE_REQUIRED");
@@ -191,14 +203,15 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
         if(ai==="auto"){
           if(q.field!=="ai")fail("MODEL_UNAVAILABLE");
           if(r.sourceWrite || r.proposePatch)fail("BINDING_SCOPE");
-          if(access.choice!=="auto")prefs.spend=false;
           prefs.ai="auto";
           break;
         }
-        const model=q.field==="effort"?r.profileId||r.model:q.field==="model"?q.value:null;
-        Object.assign(r,await bind(p,r,ai,{model,effort:q.field==="effort"?q.value:null}));
+        const model=q.field==="effort"?r.profileId||r.model:q.field==="model"?q.value:(q.model||null);
+        const effort=q.field==="effort"?q.value:(q.effort||null);
+        Object.assign(r,await bind(p,r,ai,{model,effort}));
         prefs.ai=ai;
-        if(ai!=="api" || access.choice!=="api")prefs.spend=false;
+        // Preserve explicit user spend intent; never silently enable spend when choosing API.
+        if(ai==="api" && prefs.spend===undefined)prefs.spend=false;
         break;
       }
       case "permission": {
@@ -271,7 +284,7 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
       let selected;
       const providers=r.provider==="antigravity"?["antigravity","codex"]:["codex","antigravity"];
       if(review)for(const provider of providers){
-        if(!discovered.has(provider))discovered.set(provider,await models(p,provider).catch(()=>[]));
+        if(!discovered.has(provider))discovered.set(provider,await models(p,provider,{force:true}).catch(()=>[]));
         const candidates=discovered.get(provider).slice().sort((a,b)=>
           Number(b.model===r.model)-Number(a.model===r.model)||b.remaining-a.remaining);
         for(const m of candidates){
@@ -308,6 +321,14 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
     assertIdle(original);
     const p=structuredClone(original);
     if(q.field==="add")await add(p,q);
+    else if(q.field==="batch"){
+      const patches=Array.isArray(q.patches)?q.patches:[];
+      if(!patches.length || patches.length>24)fail("INVALID_CONTROL");
+      for(const patch of patches){
+        if(!patch || typeof patch!=="object")fail("INVALID_CONTROL");
+        await edit(p,{...patch,role:q.role,selectedFile:patch.field==="permission"&&patch.permission==="read"?q.selectedFile:undefined});
+      }
+    }
     else if(q.field==="prepare")await prepare(p,q);
     else if(q.field==="projectBudget"){
       // Updating the ceiling must not re-pin previously approved alternatives.

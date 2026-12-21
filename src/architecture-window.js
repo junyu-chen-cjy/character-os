@@ -23,6 +23,7 @@ function createArchitectureWindow({
   openSurface,
   localConnections,
   settingsHost = null,
+  telemetryHost = null,
   beforeCreate,
   onShow,
   getEnv = null,
@@ -160,6 +161,8 @@ function createArchitectureWindow({
       }
       if (op === "tutorial") { launch(true, args.lang); return {}; }
       if (op === "connections") return {value:await localConnections?.({ force: args?.force === true }) || []};
+      if (op === "telemetry-snapshot") return { value: await telemetryHost?.snapshot?.(args || {}) ?? null };
+      if (op === "telemetry-refresh") return { value: await telemetryHost?.refreshQuotas?.() ?? null };
       if (op === "settings-bundle") return { value: await settingsHost?.bundle?.() ?? null };
       if (op === "settings-update") return { value: await settingsHost?.update?.(args?.key, args?.value) };
       if (op === "settings-command") {
@@ -190,7 +193,9 @@ function createArchitectureWindow({
       }
       if (op==="member-change") {
         args={...args,selectedFile:null};
-        if((args.field==="permission" && args.permission==="read" && args.value===true) ||
+        const batchNeedsRead=args.field==="batch" && Array.isArray(args.patches) &&
+          args.patches.some(x=>x?.field==="permission" && x?.permission==="read" && x?.value===true);
+        if(batchNeedsRead || (args.field==="permission" && args.permission==="read" && args.value===true) ||
             (args.field==="add" && (args.definition?.read===true || args.requestRead===true))){
           const parent=hostWin && !hostWin.isDestroyed?.()?hostWin:win;
           const selection=await dialog.showOpenDialog(...(parent?[parent]:[]),{properties:["openFile"]});
@@ -245,6 +250,11 @@ function createArchitectureWindow({
       currentEnv.embedded = opts.embedded !== false;
       currentEnv.managedByWorkbench = true;
       sendEnv();
+    },
+    openTelemetry: () => {
+      const wc = activeWebContents();
+      if (!wc) return;
+      try { wc.send("architecture:env", { ...resolvedEnv(), openTelemetryAt: Date.now() }); } catch {}
     },
     syncEnvironment: (env = {}) => {
       currentEnv = { ...currentEnv, ...env, managedByWorkbench: Boolean(embeddedView || currentEnv.managedByWorkbench) };

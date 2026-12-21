@@ -171,10 +171,13 @@ window.createStudioViewport = function ({ P, CV, request, savePosition, interact
   function buildNodes() {
     for (const n of P.nodes) {
       const el = document.createElement('div');
-      const status=({running:"working",working:"working",completed:"done",failed:"error","awaiting-approval":"blocked",pending:"idle"})[n.status];
-      el.className = 'node'+(status?' st-'+status:'');
+      const status=({running:"working",working:"working",completed:"done",failed:"failed","awaiting-approval":"blocked",pending:"idle"})[n.status];
+      const aiCls=n.aiTheme?(' ai-'+n.aiTheme+(n.aiAuto?' ai-is-auto':'')):'';
+      el.className = 'node'+aiCls+(status?' st-'+status:'');
       el.style.width=NW+'px';el.style.height=NH+'px';
+      if (n.aiTheme==='api' && n.aiHue) el.style.setProperty('--api-hue', n.aiHue);
       if (n.status) el.dataset.status=n.status;
+      if (n.aiTheme) el.dataset.aiTheme=n.aiTheme;
       el.dataset.id = n.id;
       el.dataset.arg = n.id;
       el.dataset.action = "node";

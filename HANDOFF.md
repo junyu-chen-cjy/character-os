@@ -1,5 +1,14 @@
 # Character OS · 开发交接
 
+## Phase 11.3.5 · 正式前端迁移与统一遥测中心
+
+基于 `c151adff`，分支 `feature/character-mas-runtime-v1`。完整说明与需 Codex 承接的后端任务清单见 [Phase 11.3.5 工程说明](docs/project/mas-runtime-phase-11-3-5.md)。独立原型 `design/org-studio/` 保留为设计基准，未打入正式包。
+
+- **直接继承原型视觉与交互**：端口移植 `design/org-studio/` 的单一新项目草稿卡（`#newProjSlot` + 条件替换 + 放弃草稿）、AI 节点视觉体系（`Codex / Antigravity / API / 自动·待分配`）、三态角色检查器（创建模式提交前无空节点、编辑模式本地暂存并通过新增 `member-change / batch` 单事务原子提交、运行/回放只读模式展示完整 Prompt 与实际绑定）、AI 切换保留用户权限意图与内联能力/预算提示。
+- **自动组队直达画布 & 现代团队通信/回放/失败体验**：未启动草稿自动组队取消规划报告弹窗，经真实 `planner-request` 校验后自动 `planner-accept` 直落画布（保留授权与运行中治理）；右侧抽屉重构为真实 MessageBus「团队通信」与自然语言「运行动态」双视图，原始 JSON 与事件序号收敛至次级诊断弹窗；回放复用画布状态投影与顶部时间轴，运行失败以人类可读原因、受影响成员、进度与安全恢复入口呈现（含 `MAX_AGENT_ROUNDS` 等映射）。
+- **统一遥测与额度中心替代旧 Workspace 常规入口**：`src/architecture-studio/telemetry-center.js` + `pages.css` 与 `src/main.js` `telemetryHost` 接入真实订阅额度（不受项目筛选影响）、多粒度时间范围（`5m/1h/6h/1d/7d/30d`）、分时段/累计趋势、实时/均速生成速率、互斥 Token 构成与缓存命中率、活跃 Agent 与外部客户端只读会话，未知项统一显示「未知」不造零值；移除 Dock 与启动设置指向旧 Workspace 的常规入口，完整保留底层采集与兼容服务。
+- **验收与正式部署**：44/44 定向测试通过（含 `batch` 原子更新回滚及正式源码零 mock keychain 守卫），隔离真实 Electron（mock keychain + 临时 `HOME`）通过中英深浅全流程交互与截图对照验收，零控制台报错，零付费模型调用。`npm run deploy:mac` 沿用 `Character OS Local Development` 安装并启动 `/Applications/Character OS.app`（CDHash `5cfd10c70a674eeae6acdfc01847b5da197d2093`，designated requirement 不变，4 个 Helper 验签通过，PID `99706`，`/state` HTTP 200，用户数据完整保留）。
+
 ## Phase 11.3.4 · 单草稿、执行绑定与模型账户
 
 基于 `cb4a1bc4`。最新项目语义及验收见 [Phase 11.3.4 工程说明](docs/project/mas-runtime-phase-11-3-4.md)，取代下文的模板即进入历史与固定草稿不可编辑规则。

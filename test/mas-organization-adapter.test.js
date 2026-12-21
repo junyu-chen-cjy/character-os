@@ -169,3 +169,30 @@ test("placement belongs to the project, not the reusable role",async t=>{
   assert.deepEqual(a.sources[a.roles[0].id],b.sources[b.roles[0].id]);
   assert.equal((await call("snapshot",{id:a.id})).project.roles[0].layer,"L1");
 });
+
+test("atomic batch member edit updates multiple fields in a single revision and rolls back on validation failure",async t=>{
+  const {call,patch}=fixture(t);
+  let p=await call("draft",{name:"BatchTest",mode:"manual",goal:"Verify batch"});
+  p=await patch(p,"add",null,{name:"Lead"});
+  const roleId=p.roles[0].id;
+  const vBefore=p.version;
+  p=await patch(p,"batch",null,{role:roleId,patches:[
+    {field:"name",value:"Tech Lead"},
+    {field:"duty",value:"Coordinate architecture"},
+    {field:"prompt",value:"Keep changes minimal and verified"},
+    {field:"budget",value:5},
+  ]});
+  assert.equal(p.version,vBefore+1);
+  assert.equal(p.roles[0].name,"Tech Lead");
+  assert.equal(p.roles[0].responsibility,"Coordinate architecture");
+  assert.equal(p.roles[0].card.method,"Keep changes minimal and verified");
+  assert.equal(p.roles[0].card.calls,5);
+  await assert.rejects(patch(p,"batch",null,{role:roleId,patches:[
+    {field:"name",value:"Should Rollback"},
+    {field:"permission",permission:"net",value:true,confirm:true},
+  ]}),/PERMISSION_SCOPE/);
+  const snap=await call("snapshot",{id:p.id});
+  assert.equal(snap.project.version,p.version);
+  assert.equal(snap.project.roles[0].name,"Tech Lead");
+  assert.equal(snap.draft.count,1);
+});

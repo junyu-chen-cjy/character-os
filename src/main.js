@@ -5024,8 +5024,114 @@ const architectureWindow = require("./architecture-window").createArchitectureWi
   openChat: () => workbench.open({ module: "chat" }),
   openSurface: target => {
     if (target === "memory") return workbench.open({ module: "memory" });
-    if (["sessions","quotas","telemetry"].includes(target)) return workbench.open({ module: "workspace", view: target });
+    if (["quotas","telemetry"].includes(target)) {
+      workbench.open({ module: "architecture" });
+      architectureWindow.openTelemetry();
+      return;
+    }
+    if (target === "sessions") return workbench.open({ module: "workspace", view: target });
     return workbench.open({ module: "settings", tab: target });
+  },
+  telemetryHost: {
+    snapshot({ range = "7d", filters = {}, nudge = true } = {}) {
+      if (nudge !== false) {
+        try { telemetryReader.nudge({ discover: true }); } catch {}
+      }
+      const allowedRanges = new Set(["1m", "5m", "1h", "6h", "1d", "7d", "30d"]);
+      const safeRange = allowedRanges.has(range) ? range : "7d";
+      const safeFilters = filters && typeof filters === "object" ? filters : {};
+      const now = Date.now();
+      const snapSessions = _state.buildSessionSnapshot();
+      const quotas = require("./quota-view-model").buildUnifiedQuotaRows(snapSessions.accountQuota || [], now)
+        .filter(q => ["codex", "antigravity-gemini", "antigravity-claude-gpt"].includes(q.id) || !q.unknown);
+      const live = liveSnapshot(telemetry, snapSessions.sessions || []);
+      const consumption = telemetry.consumption(safeRange, safeFilters);
+
+      // Compute real generation speed (distinguishing measured vs estimated)
+      let generationSpeed = null;
+      try {
+        const genPeriod = safeRange === "30d" ? "30d" : safeRange === "7d" ? "7d" : "today";
+        const genReport = telemetry.query.generation({
+          period: genPeriod,
+          client: safeFilters.client || undefined,
+          model: safeFilters.model || undefined,
+          projectId: safeFilters.projectId || undefined,
+          include_live: true,
+          limit: 6,
+        });
+        const topItem = (genReport?.speed?.items || [])[0] || null;
+        if (topItem && Number.isFinite(topItem.median ?? topItem.mean)) {
+          generationSpeed = {
+            value: topItem.median ?? topItem.mean,
+            accuracy: topItem.accuracy || "measured",
+          };
+        }
+      } catch {}
+
+      // Real subscription equivalent value reference (public tariff only; unknown models stay null, never fake zero)
+      let subscriptionRef = null;
+      try {
+        const { usageReference } = require("./telemetry/quota-api-reference");
+        const matchedSubRows = (telemetry.quotaUsage?.() || []).filter(row => {
+          if (!row || row.agent === "character") return false;
+          if (row.at < consumption.startAt || row.at >= consumption.endAt) return false;
+          if (safeFilters.client && row.client !== safeFilters.client) return false;
+          if (safeFilters.model && row.model !== safeFilters.model) return false;
+          if (safeFilters.projectId && row.projectId !== safeFilters.projectId) return false;
+          return true;
+        });
+        subscriptionRef = usageReference(matchedSubRows);
+      } catch {}
+
+      // External client read-only sessions (unattributed sessions keep project=null, never faked)
+      const externalSessions = [];
+      const seenExt = new Set();
+      for (const item of live.items || []) {
+        if (!item || item.agent === "character") continue;
+        seenExt.add(item.sessionId);
+        externalSessions.push({
+          id: item.sessionId,
+          agent: item.agent,
+          client: item.client || item.agent,
+          project: item.project || null,
+          model: item.model || null,
+          active: Boolean(item.active),
+          tokensTotal: item.usage?.value?.total ?? null,
+        });
+      }
+      for (const s of snapSessions.sessions || []) {
+        if (!s || s.host || s.headless) continue;
+        const ag = s.agentId === "antigravity-cli" ? "antigravity" : s.agentId;
+        if (!["codex", "antigravity", "claude"].includes(ag)) continue;
+        const key = `${ag}:${s.sessionId || s.rawSessionId || s.cwd || ""}`;
+        if (seenExt.has(key)) continue;
+        seenExt.add(key);
+        externalSessions.push({
+          id: key,
+          agent: ag,
+          client: s.agentId || ag,
+          project: s.projectName || (s.cwd ? path.basename(s.cwd) : null),
+          model: s.model || null,
+          active: s.badge === "running",
+          tokensTotal: null,
+        });
+      }
+
+      return {
+        quotas,
+        consumption,
+        live,
+        generationSpeed,
+        apiChargesUsd: null, // Local API logs report tokens, not invoice USD — explicitly unknown unless billed
+        subscriptionRef,
+        externalSessions,
+        updatedAt: now,
+      };
+    },
+    async refreshQuotas() {
+      if (!quotaRefreshManager) return null;
+      return quotaRefreshManager.refreshAll({ reason: "manual" });
+    },
   },
   localConnections: async (opts = {}) => {
     const refreshPromise = agentRegistry.refresh({ force: opts?.force === true });

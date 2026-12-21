@@ -109,7 +109,6 @@ window.createSettingsCenter = function ({ call, current, notify, refresh, ic, es
     const startups = [
       ["architecture", L("组织画布", "Organization Studio")],
       ["chat", L("个人 Agent", "Personal Agent")],
-      ["workspace", L("遥测与工作区", "Workspace & Telemetry")],
       ["memory", L("个人记忆", "Memory")],
     ];
     return `

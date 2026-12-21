@@ -482,7 +482,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     const rev = history.find(h => h.id === active)?.revision.split(":")[1];
     const all=projects(),draft=all.find(isDraft);
     const waiting=new Set(store.scheduling.all().filter(row=>row.state==="waiting").map(row=>row.project));
-    return { draft:draft?{id:draft.id,version:draft.version,name:draft.name,goal:draft.goal,
+    return { draft:draft?{id:draft.id,version:draft.version,name:draft.name,goal:draft.goal,count:draft.roles.length,at:draft.at,
       modified:draft.version!==draft.draftBase||!!draft.goal||!!planner.status(draft)}:null,
       projects: all.filter(x=>!isDraft(x)).map(item => {
         const {id,name,version,mode,roles}=item;

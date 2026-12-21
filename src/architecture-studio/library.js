@@ -161,10 +161,12 @@ window.createLibraryPanel=function({sheet,state,t,L,b,ic,esc,field,note,row,moda
     return apply();
   }
   function quick(id,point){
-    if(!id)return add({name:L("新成员","New member")},point);
+    const why=blocked();
+    if(why)return notify(why);
+    if(!id)return members.openCreate(null,{point});
     const r=roles().find(x=>x.id===id);
     if(!r)throw Error("VERSION_CONFLICT");
-    return add({source:r.id,revision:r.version,requestRead:!!r.roleDefaults?.read},point,r.roleDefaults);
+    return members.openCreate(r,{point});
   }
   async function commit(join){
     const d=draft;
@@ -201,7 +203,7 @@ window.createLibraryPanel=function({sheet,state,t,L,b,ic,esc,field,note,row,moda
     if(name==="libSave"||name==="libJoin")return commit(name==="libJoin");
     if(name==="libAI"){
       if(draft.value.ai===arg)return;
-      Object.assign(draft.value,{ai:arg,model:"",effort:"",spend:arg==="api"?false:null});
+      Object.assign(draft.value,{ai:arg,model:"",effort:""});
       draft.models=[];redraw();return showModels();
     }
     if(name==="libAdvanced"){
