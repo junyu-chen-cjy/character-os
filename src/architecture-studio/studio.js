@@ -496,7 +496,7 @@
           return `<button type="button" class="row-item role li" draggable="true" data-action="pull" data-arg="${esc(r.id)}">
             ${cat.avatarHtml(r, 26)}
             <span class="grow"><b>${esc(nm)}</b><small>${esc(r.responsibility || "")}</small></span>
-            <span class="lyr">${esc(r.layer)}</span>
+            ${state.layout === "free" ? "" : `<span class="lyr">${esc(cat.layerLabel(r.layer))}</span>`}
           </button>`;
         };
         const sec = (heading, arr) => arr.length ? `<div class="sec">${esc(heading)}</div>${arr.map(mkRow).join("")}` : "";
@@ -599,7 +599,7 @@
       return `<div class="insp-h">
           ${cat.avatarHtml(r, 30)}
           <div class="insp-title grow truncate"><h3 class="truncate" title="${esc(r.name)}">${esc(r.name)}</h3>
-            <small>${esc(r.layer)} · ${esc(stLabel)}</small></div>
+            <small>${state.layout === "free" ? "" : esc(cat.layerLabel(r.layer)) + " · "}${esc(stLabel)}</small></div>
           ${icon("insp", t("close"), "x")}
         </div>
         <div class="insp-b" id="ibody" data-target="${esc(r.id)}" data-pane="${state.pane}">${liveBody}</div>

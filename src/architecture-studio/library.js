@@ -61,7 +61,11 @@ window.createLibraryPanel=function({sheet,state,t,L,b,ic,esc,field,note,row,moda
       const own=list(kind).find(v=>!v.builtin&&v.name===value.name);
       return modal(L("保存为团队模板","Save as team template"),field("name","name",value.name,"required maxlength=90 autofocus")+
         (own?note(L("同名保存将为此模板添加新版本。","Saving under the same name adds a version.")):""),
-        f=>save(kind,{...value,name:f.get("name")},own&&f.get("name")===own.name?{item:own.id,expected:own.version}:{}),"save");
+        f=>{
+          const nextName=String(f.get("name")||"").trim();
+          const existing=list(kind).find(v=>!v.builtin&&v.name===nextName);
+          return save(kind,{...value,name:nextName,title:nextName},existing?{item:existing.id,expected:existing.version}:{});
+        },"save");
     }
     if(name==="libImport"){
       const input=document.createElement("input");

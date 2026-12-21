@@ -74,3 +74,19 @@ test("five permissions fail closed, file-scoped auto prefers available subscript
   await assert.rejects(patch(p,"prepare",null,{grantApi:true}),/API_DISABLED/);
   await assert.rejects(call("start",{id:p.id,version:p.version,role:p.roles[0].id,type:"api",grantApi:true,confirm:true}),/API_DISABLED/);
 });
+
+test("capturing a canvas team template persists custom title and increments version on same-name save",async t=>{
+  const {call,patch}=fixture(t);
+  let p=await call("draft",{source:"preset-single",revision:1});
+  p=await patch(p,"duty","Custom canvas duty");
+  const captured=await call("library-capture",{id:p.id,version:p.version,kind:"template"});
+  const v1=await call("library-save",{kind:"template",value:{...captured,name:"我的定制团队",title:"我的定制团队"},confirm:true});
+  assert.equal(v1.name,"我的定制团队");
+  assert.equal(v1.title,"我的定制团队");
+  assert.equal(v1.version,1);
+  const v2=await call("library-save",{kind:"template",item:v1.id,expected:v1.version,value:{...captured,name:"我的定制团队",title:"我的定制团队"},confirm:true});
+  assert.equal(v2.id,v1.id);
+  assert.equal(v2.version,2);
+  const redraft=await call("draft",{source:v2.id,revision:v2.version});
+  assert.equal(redraft.roles[0].responsibility,"Custom canvas duty");
+});

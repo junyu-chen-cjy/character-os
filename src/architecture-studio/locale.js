@@ -176,7 +176,7 @@ for (const [id, [en, zh]] of Object.entries({
   session: ["Exact session","精确会话"], state: ["Status","状态"], constraints: ["API tasks and file reviews are available. Codex requires an exact model and effort. Gemini CLI requires restricted mode. Antigravity Desktop needs foreground approval and is unavailable here.","支持 API 任务与文件复核。Codex 需指定模型和推理档位，Gemini CLI 仅支持受限模式。Antigravity 桌面版需要前台确认，此处不可派发。"],
   capabilities: ["Capabilities","能力"], local: ["Local only","仅本地"], empty: ["No records","暂无记录"],
   templates: ["Save blueprint","保存模板"], useTemplate: ["Load blueprint","载入模板"],
-  hLayer: ["L1 frames the goal, L2 reasons and reviews, L3 executes. A layer grants no permissions.","L1 统筹目标，L2 分析与审查，L3 执行。层级本身不授予权限。"],
+  hLayer: ["Direction frames the goal, Management reasons and reviews, Execution executes. A layer grants no permissions.","决策层统筹目标，管理层分析与审查，执行层执行。层级本身不授予权限。"],
   hDriver: ["API uses a model profile. Programmable uses verified adapter controls. Native works in the vendor client, where instructions alone cannot enforce policy.", "API 使用模型配置。可编程驱动由适配器校验控制，原生驱动依赖厂商客户端，提示词无法强制执行权限。"],
   hMode: ["Templates are saved blueprints. Planned is the next revision. Live shows actual pinned instances. Manual keeps your graph. Template uses a saved graph. Automatic proposes a version for review.", "模板是保存的蓝图，计划是下次运行配置，运行展示锁定版本的真实实例。手动保留绘图，模板复用蓝图，自动模式生成待审核的架构版本。"],
   hRole: ["Library definitions are reusable. Project bindings, context, memory and sessions stay isolated. Confirm each diff before saving a revision.", "全局定义可以复用，项目绑定、上下文、工作记忆和会话相互隔离。每次修订都要预确认差异。"],
