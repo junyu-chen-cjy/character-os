@@ -288,7 +288,12 @@ select.inp.compact{height:28px;width:auto;min-width:110px;padding:0 26px 0 10px;
 .insp .perm:disabled{opacity:.48;cursor:not-allowed}
 .insp .perm[data-state=limited]{opacity:.72;color:var(--ink-3)}
 .insp .adv select{max-width:60%;background:var(--surface-2);border:1px solid var(--line);border-radius:8px;color:inherit;padding:4px 8px;font:inherit}
-.modal.catalog .role-grid{padding:12px 18px 20px;overflow:auto}
+.modal.role-edit .join-reason{padding:6px 18px 10px;margin:0}
+.modal.role-edit .back-link{margin:0}
+.modal.role-edit .perm:disabled{opacity:.48;cursor:not-allowed}
+.modal.role-edit .adv select{max-width:60%;padding:4px 8px}
+.modal.catalog .lib-tools .inp{flex:1;min-width:0}
+.modal.catalog .lib-tools button{flex:none}
 .library-item{position:relative;min-width:0}
 .library-item>.tpl,.library-item>.role-card{height:100%;width:100%}
 .library-item .card-top{padding-right:24px}

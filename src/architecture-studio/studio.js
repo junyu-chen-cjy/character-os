@@ -313,7 +313,7 @@
   const members=createMemberInspector({L,esc,ic,current:()=>data,call,state,modal,note,request,notify,refresh,render});
   const shelf=createLibraryPanel({
     sheet,state,t,L,b,ic,esc,field,note,row,modal,notify,call,refresh,current:()=>data,
-    members,showProject:id=>action("project",id),chosen,
+    members,showProject:id=>action("project",id),chosen,render,
   });
   const observer = createStudioObserver({
     sheet, state, current: () => data, t, b, esc, field, select, check, note, row, details,
@@ -748,10 +748,11 @@
       }
       case "dockback": return call("dock-back");
       case "side": state.side = !state.side; ui.chrome(); return;
-      case "home": state.view = "nav.canvas";  return refresh();
+      case "home": shelf.reset();state.view = "nav.canvas";  return refresh();
       case "page":
         if (arg === "tb.models") return settingsCenter.show("models");
 
+        shelf.reset();
         state.view = arg === "nav.lab" ? "tb.templates" : arg;
         return render();
 
@@ -841,8 +842,8 @@
         await call("schedule", { ticket: data.scheduling.jobs[0].id, action: arg });
         sheet.close(); return refresh();
       case "settings": return projectSettings();
-      case "add":return shelf.action("libNew");
-      case "pull":return shelf.action("libRole",arg,point);
+      case "add":return shelf.quick();
+      case "pull":return shelf.quick(arg,point);
       case "remove": return preview({ action: "remove", id: r.id });
       case "connect": state.linking = state.linking ? null : r?.id || true; break;
       case "unlink": return preview({ action: "link", from: r.id, to: arg, remove: true });

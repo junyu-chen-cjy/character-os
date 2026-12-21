@@ -193,6 +193,7 @@ test("all isolated Electron test entrypoints and spawners enable mock keychain",
     "scripts/verify-product-electron.cjs",
     "scripts/verify-workbench-electron.cjs",
     "scripts/verify-planner-electron.cjs",
+    "scripts/verify-role-library.cjs",
     "scripts/export-agent-icons.js",
     "test/dev/chat-studio/model-capabilities.cjs",
   ];

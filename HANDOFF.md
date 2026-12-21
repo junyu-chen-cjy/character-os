@@ -1,5 +1,12 @@
 # Character OS · 开发交接
 
+## Phase 11.3.3 · 角色库与项目成员
+
+基于 `6f71fa96`。详见 [角色库交互、权限与验收](docs/project/mas-runtime-phase-11-3-3.md)。修复角色卡片误建项目或直接加人的问题。点击只打开独立草稿，保存写入个人库，明确加入才新增当前项目成员。底部快速添加、点击已有节点和从角色详情加入共用成员检查器，团队模板仍直接建项。没有删除用户误建的项目。
+
+- 12 个定向测试和两次隔离 Electron 启动通过。真实鼠标事件与 IPC 快照验证跨项目隔离、取消授权、复制、受限状态及冷启动恢复。没有调用真实模型。
+- `npm run deploy:mac` 已沿用 Character OS Local Development 安装并启动 `/Applications/Character OS.app`。CDHash `212268950b2b14127b2e689be44d4d634388a9a5`。主包和四个 Helper 验签通过，`/state` HTTP 200。签名要求、Studio 全部版本记录、模型及历史文件摘要不变。8 个改动源码与安装包一致，684 个正式脚本未发现测试钥匙串开关。
+
 ## Phase 11.3.2 · 以 Claude 原型确定默认操作
 
 从 `f8e62f07` 继续开发。见 [迁移、能力边界及验收](docs/project/mas-runtime-phase-11-3-2.md)。旧版 11.3.1 的工具面板、模板详情和成员修订表单已退出默认流程。

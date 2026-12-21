@@ -2,7 +2,7 @@
 
 const {randomUUID}=require("node:crypto");
 const {digest}=require("../agent-integration/dispatch-authorization");
-const {fields,one,key,integer,list}=require("./agent-spec");
+const {fields,one,key,integer,list,flag}=require("./agent-spec");
 const {fail,validateGraph,find}=require("./domain");
 const architecture=require("./architecture");
 const {compileTopology}=require("./hybrid-organization");
@@ -142,6 +142,12 @@ function makeLibrary({store,space,normalize,compile,scheduler,profiles,catalog,m
     if (op==="library-delete") return store.save(space,category,id,expected,null);
     if (op!=="library-save") fail("INVALID_CONTROL");
     const item=kind==="role"?clean(q.value,id):validateTemplate(q.value);
+    // Local library preferences stay outside the portable export allow-list.
+    if(kind==="role" && q.value.roleDefaults){
+      const {ai,read,spend}=q.value.roleDefaults;
+      item.roleDefaults={ai:one(ai,["auto","api","codex","antigravity"]),read:flag(read),
+        ...(spend!=null?{spend:flag(spend)}:{})};
+    }
     if (kind==="template") for (const slot of item.slots) {
       const r=resolve(slot);
       if (r.card && !r.card.layers.includes(slot.layer)) fail("LAYER_SCOPE");

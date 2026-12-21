@@ -190,7 +190,8 @@ function createArchitectureWindow({
       }
       if (op==="member-change") {
         args={...args,selectedFile:null};
-        if(args.field==="permission" && args.permission==="read" && args.value===true){
+        if((args.field==="permission" && args.permission==="read" && args.value===true) ||
+            (args.field==="add" && (args.definition?.read===true || args.requestRead===true))){
           const parent=hostWin && !hostWin.isDestroyed?.()?hostWin:win;
           const selection=await dialog.showOpenDialog(...(parent?[parent]:[]),{properties:["openFile"]});
           if(selection.canceled)return {value:null};

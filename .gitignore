@@ -188,11 +188,13 @@ scripts/manual/reasonix-hook-budget/*
 !scripts/verify-workbench-electron.cjs
 !scripts/verify-product-electron.cjs
 !scripts/verify-organization.cjs
+!scripts/verify-role-library.cjs
 !scripts/generate-orbit-tones.js
 !scripts/product-notices.js
 !docs/project/product-independence.md
 !docs/project/mas-runtime-phase-11-3.md
 !docs/project/mas-runtime-phase-11-3-2.md
+!docs/project/mas-runtime-phase-11-3-3.md
 !scripts/audit-repository-assets.js
 !scripts/audit-pr-history-assets.js
 !scripts/assert-no-retired-telegram-sidecar.js

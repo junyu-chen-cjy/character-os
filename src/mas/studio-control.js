@@ -834,6 +834,16 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
 
   async function command(op, q = {}) {
     if (op === "snapshot") return snapshot(q.id, q.runId);
+    if(op==="library-models")return organization.models({},q.provider);
+    if(op==="library-save" && q.kind==="role" && q.member){
+      const p=project(q.id);
+      if(p.version!==q.version)fail("VERSION_CONFLICT");
+      return shelf.command(op,{kind:"role",confirm:q.confirm,value:organization.fromMember(p,q.member)});
+    }
+    if(op==="library-save" && q.kind==="role" && q.definition){
+      const value=await organization.definition(q);
+      return shelf.command(op,{...q,value});
+    }
     if (op.startsWith("library-") && op!=="library-capture") return shelf.command(op,q);
     if (op === "create") return create(q.name, q.root, q.mode, q.goal);
     if (op==="draft") {

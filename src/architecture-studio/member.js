@@ -11,14 +11,15 @@ window.createMemberInspector=function({L,esc,ic,current,call,state,modal,note,re
     ["run","terminal",L("运行命令","Run commands")],["net","globe",L("联网","Use internet")],
     ["spend","bolt",L("动用 API 额度","Spend API credit")]
   ];
-  function pill(r,a,[key,glyph,label]){
+  function pill(r,a,[key,glyph,label],library=false){
     const status=a[key],on=status==="on",disabled=!["on","off"].includes(status);
     const info=status==="limited"?L("受项目限制","Limited by project"):disabled?L("暂不支持","Unsupported"):
+      library?(on?L("默认开启","On by default"):L("默认关闭","Off by default")):
       on?L("已授权","Allowed"):L("未授权","Not allowed");
     const hint=key==="read"&&r.driver==="api"?L("仅校验所选文件摘要","Digest of selected file only"):
       key==="write"?L("仅限另行批准的隔离副本","Separately approved isolated copy only"):"";
     const title=[label,info,hint].filter(Boolean).join(" · ");
-    return `<button type="button" class="pill perm ${on?"on":""}" data-action="permission" data-arg="${key}" data-state="${status}"
+    return `<button type="button" class="pill perm ${on?"on":""}" data-action="${library?"libPermission":"permission"}" data-arg="${key}" data-state="${status}"
       title="${esc(title)}" aria-label="${esc(title)}" aria-pressed="${on}" ${disabled?"disabled":""}>${ic(glyph,13)}${label}${status==="limited"?ic("lock",12):""}</button>`;
   }
   function roleFields(r,a){
@@ -109,6 +110,7 @@ window.createMemberInspector=function({L,esc,ic,current,call,state,modal,note,re
         p.version=current().project.version=result.version;
         if(field==="goal" && state.goalDraft===value)state.goalDraft=null;
         if(field==="add"){
+          state.tab="planned";state.open=false;state.dock="dock.comms";state.linking=null;
           state.view="nav.canvas";state.inspector=true;state.flyout=false;
           state.selected=result.roles.at(-1).id;
           if(point)state.positions.set(id+":"+state.selected,point);
@@ -184,5 +186,6 @@ window.createMemberInspector=function({L,esc,ic,current,call,state,modal,note,re
     const field=el.dataset.bind||el.dataset.member;
     if(field)save(field,field==="budget"?Number(el.value):el.value.trim()).catch(err=>notify(err.message));
   });
-  return {inspector,act,save,wait:()=>latest,busy:()=>pending>0};
+  const defaultPills=a=>permissions().map(k=>pill({},a,k,true)).join("");
+  return {inspector,defaultPills,act,save,wait:()=>latest,busy:()=>pending>0};
 };

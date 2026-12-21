@@ -41,20 +41,53 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
   function snapshot(p) {
     return Object.fromEntries(p.roles.map(r=>[r.id,permissions(p,r)]));
   }
-  function add(p,q) {
+  // Resolve editable fields against the exact library revision. Never accept
+  // cloned project paths, tool bindings, credentials or member IDs from the UI.
+  async function definition(q){
+    const source=q.source?shelf.lookup("role",q.source,q.revision):null;
+    const v=q.definition, base=source||roles.find(r=>r.id==="builtin-executor");
+    const name=safe(v.name.trim(),90), ai=one(v.ai,["auto","api","codex","antigravity"]);
+    const card=base.card||defaults(base);
+    const layer=one(v.layer,card.layers);
+    const prompt=v.prompt.trim()||v.duty.trim()||card.method;
+    const role=normalize({...base,name,layer,responsibility:v.duty.trim(),files:[],origins:[],
+      sourceWrite:false,proposePatch:false,
+      card:{...card,identity:name,method:safe(prompt,420),calls:integer(v.budget,64,1),
+        managed:flag(v.sub)?Math.max(1,card.managed):0,native:source?card.native:"provider"}
+    },base.id);
+    const resolved=ai==="auto"?withAI(role,"api",null,null):
+      await bind({},role,ai,{model:v.model||null,effort:v.effort||null});
+    return {...resolved,roleDefaults:{ai,read:flag(v.read),
+      ...(v.spend!=null && ["auto","api"].includes(ai)?{spend:flag(v.spend)}:{})}};
+  }
+  function fromMember(p,id){
+    const r=find(p.roles,id);
+    const {choice:ai,read}=permissions(p,r);
+    // An automatic member may already have resolved to a project-specific model.
+    const role=ai==="auto"?withAI(r,"api",null,null):r;
+    const spend=p.memberChoices?.[id]?.spend;
+    return {...role,roleDefaults:{ai,read:read==="on",
+      ...(ai==="api"?{spend:spend!==false}:ai==="auto"&&spend!=null?{spend}:{})}};
+  }
+  async function add(p,q) {
     if (p.production || p.mode!=="manual" || p.design?.locks?.length || p.roles.length>=12) fail("LOCKED_TEMPLATE");
     const source=q.source?shelf.lookup("role",q.source,q.revision):null;
-    const role=source || {...roles.find(x=>x.id==="builtin-executor"),name:q.name,responsibility:""};
+    const role=q.definition?await definition(q):source || {...roles.find(x=>x.id==="builtin-executor"),name:q.name,responsibility:""};
     const id=randomUUID(),name=uniqueName(role.name,p.roles);
     const r=normalize({...role,name,files:[],origins:[],sourceWrite:false,proposePatch:false,
-      // A new blank member has no user-imposed vendor policy. API execution
-      // still hard-blocks native children. Imported/template restrictions survive.
       card:{...(role.card||defaults(role)),identity:name,native:source?(role.card?.native||"block"):"provider"}},id);
     compile(p,r);
     p.roles.push(r);
     if(p.design)p.design.jobs.push({role:id,after:[],parent:null});
     if(source)(p.sources??={})[id]={id:source.id,version:source.version};
-    if(r.driver==="api"&&!r.profileId)(p.memberChoices??={})[id]={ai:"auto"};
+    if(role.roleDefaults){
+      const {ai,spend,read}=role.roleDefaults;
+      if(spend && q.confirm!==true)fail("CONFIRM_REQUIRED");
+      (p.memberChoices??={})[id]={ai,...(spend!=null?{spend}:ai==="api"?{spend:false}:{})};
+      // A definition can request a file on join, never grant one. A cancelled
+      // picker aborts the entire add before this snapshot is committed.
+      if(read)await edit(p,{role:id,field:"permission",permission:"read",value:true,selectedFile:q.selectedFile});
+    }else if(r.driver==="api"&&!r.profileId)(p.memberChoices??={})[id]={ai:"auto"};
   }
 
   async function models(p,provider) {
@@ -229,7 +262,7 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
   async function change(original,q){
     assertIdle(original);
     const p=structuredClone(original);
-    if(q.field==="add")add(p,q);
+    if(q.field==="add")await add(p,q);
     else if(q.field==="prepare")await prepare(p,q);
     else if(q.field==="projectBudget"){
       // Updating the ceiling must not re-pin previously approved alternatives.
@@ -246,6 +279,6 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
     assertIdle(current);
     return commit(p);
   }
-  return {snapshot,change,models};
+  return {snapshot,change,models,definition,fromMember};
 }
 module.exports={createOrganizationAdapter,uniqueName};

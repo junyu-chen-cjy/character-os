@@ -90,3 +90,25 @@ test("capturing a canvas team template persists custom title and increments vers
   const redraft=await call("draft",{source:v2.id,revision:v2.version});
   assert.equal(redraft.roles[0].responsibility,"Custom canvas duty");
 });
+
+test("saved roles carry preferences but no project file grants, identities or resolved automatic model",async t=>{
+  const {call,patch,file}=fixture(t);
+  let p=await call("draft",{name:"Source",mode:"manual",goal:"Review"});
+  p=await patch(p,"add",null,{name:"Analyst"});
+  p=await patch(p,"permission",true,{permission:"read",selectedFile:file});
+  p=await patch(p,"permission",true,{permission:"spend",confirm:true});
+  p=await patch(p,"prepare",null);
+  assert.equal(p.roles[0].provider,"codex");
+  const role=await call("library-save",{kind:"role",id:p.id,version:p.version,member:p.roles[0].id,confirm:true});
+  assert.deepEqual(role.roleDefaults,{ai:"auto",read:true,spend:true});
+  assert.notEqual(role.id,p.roles[0].id);
+  assert.deepEqual(role.files,[]);
+  assert.equal(role.model,null);
+  const other=await call("draft",{name:"Target",mode:"manual"});
+  const spec={source:role.id,revision:role.version};
+  await assert.rejects(patch(other,"add",null,spec),/CONFIRM_REQUIRED/);
+  await assert.rejects(patch(other,"add",null,{...spec,confirm:true}),/FILE_SCOPE/);
+  assert.deepEqual((await call("snapshot",{id:other.id})).project,other);
+  const doc=await call("library-export",{kind:"role",item:role.id,revision:role.version});
+  assert.equal(doc.value.roleDefaults,undefined);
+});
