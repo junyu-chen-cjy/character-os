@@ -79,7 +79,7 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
   }
   async function add(p,q) {
     assertStructure(p);
-    if(p.roles.length>=12)fail("ROLE_BUDGET");
+    if(p.roles.length>=16)fail("ROLE_BUDGET");
     const source=q.source?shelf.lookup("role",q.source,q.revision):null;
     const role=q.definition?await definition(q):source || {...roles.find(x=>x.id==="builtin-executor"),name:q.name,responsibility:""};
     const id=randomUUID(),name=uniqueName(role.name,p.roles);
@@ -149,16 +149,14 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
   function withAI(r,provider,m,effort) {
     const api=provider==="api";
     const switching = api !== (r.driver==="api");
-    if(switching && (r.sourceWrite || r.proposePatch || r.card?.required.length || r.groups.length || r.skills.length || r.allow.some(k=>k!=="file_digest")))
-      fail("BINDING_SCOPE");
-    const nextAllow = api ? r.allow : r.allow.filter(k=>k!=="file_digest");
-    // External subscription clients (Codex / Antigravity) manage their own internal agents ("provider");
-    // Antigravity CLI cannot guarantee OS-level strict readOnly (it still denies write_file(*) in settings unless sourceWrite=true).
+    // Switching AI never fails due to legacy role-level tool/file fields; strip incompatible fields cleanly
+    // while never elevating write permissions.
+    const nextAllow = api ? r.allow : [];
     const nextCard = r.card
       ? {...r.card, native: api ? (r.card.native || "block") : "provider"}
       : r.card;
     const changes = switching
-      ? {allow:api&&r.files.length?["file_digest"]:nextAllow,inherit:false,readOnly:provider!=="antigravity",sourceWrite:false,proposePatch:false}
+      ? {allow:api&&r.files.length?["file_digest"]:nextAllow,skills:api?r.skills:[],groups:api?r.groups:[],inherit:false,readOnly:provider!=="antigravity",sourceWrite:false,proposePatch:false}
       : {allow:nextAllow,readOnly:provider==="antigravity"?false:(provider==="codex"&&!r.sourceWrite?true:r.readOnly)};
     return normalize({...r,...changes,...(nextCard?{card:nextCard}:{}),
       driver:api?"api":r.driver==="native"&&r.provider===provider?"native":"programmable",
@@ -223,8 +221,7 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
         r.card??=defaults(r);
         if(q.field==="prompt")r.card.method=safe(q.value.trim(),420);
         if(q.field==="budget"){
-          const calls=integer(q.value,Math.max(6,r.card.calls),1);
-          if(calls<(job?.calls||1))fail("ROLE_BUDGET");
+          const calls=integer(q.value,256,1);
           r.card.calls=calls;
         }
         if(q.field==="sub"){
@@ -316,25 +313,19 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
     if(!p.goal?.trim() || !p.roles.length) fail("EMPTY_PLAN");
     const discovered=new Map();
     const {spent,policy}=scheduler.describe(p);
-    let remaining=Math.min(policy.apiCalls,policy.totalCalls==null?Infinity:Math.max(0,policy.totalCalls-spent));
-    // Explicit bindings keep their budget ahead of new automatic choices.
-    const calls=r=>p.design?.jobs.find(j=>j.role===r.id)?.calls||1;
-    for(const r of p.roles)if(r.driver==="api"&&p.memberChoices?.[r.id]?.ai!=="auto")remaining-=calls(r);
-    if(remaining<0)fail("PROJECT_BUDGET");
+    // Honor explicit global totalCalls safety caps if set, never artificial 6-call role/project budgets.
+    if(policy.totalCalls!=null && spent>=policy.totalCalls)fail("PROJECT_BUDGET");
     for(const [i,r] of p.roles.entries()){
       const prefs=p.memberChoices?.[r.id];
       if(prefs?.ai!=="auto")continue;
       if(p.resources?.pins?.[r.id]||p.production?.reserves?.[r.id]||
           Object.values(p.production?.reserves||{}).includes(r.id))fail("CLEAR_STANDBYS");
-      const job=p.design?.jobs.find(j=>j.role===r.id);
-      // The existing subscription driver supports scoped reviews only. It
-      // cannot stand in for a coordinator, an owner or a tool-using API role.
-      const review=permissions(p,r).read==="on" && !r.sourceWrite && !r.proposePatch && !r.skills.length && !r.groups.length && !r.allow.some(k=>k!=="file_digest") && !!p.root && r.files.length===1 && !r.card?.required.length &&
-        !p.design?.jobs.some(j=>j.parent===r.id) && (job?.calls||1)===1 &&
-        (job?.task?.reviewOf?.length || r.card?.recommended.includes("file_digest") || p.roles.length===1);
+      // Subscription First for Auto across all normal tasks (with or without local working directory).
+      const canUseSubscription = !r.sourceWrite && !r.proposePatch && !r.card?.required?.length &&
+        !p.design?.jobs.some(j=>j.parent===r.id);
       let selected;
       const providers=r.provider==="antigravity"?["antigravity","codex"]:["codex","antigravity"];
-      if(review)for(const provider of providers){
+      if(canUseSubscription)for(const provider of providers){
         if(!discovered.has(provider))discovered.set(provider,await models(p,provider,{force:true}).catch(()=>[]));
         const candidates=discovered.get(provider).slice().sort((a,b)=>
           Number(b.model===r.model)-Number(a.model===r.model)||b.remaining-a.remaining);
@@ -350,8 +341,6 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
       if(!selected){
         if(prefs.spend===false || p.resources?.apiCalls===0)fail("API_DISABLED");
         if(!prefs.spend && q.grantApi!==true)fail("API_AUTH_REQUIRED");
-        if(remaining<calls(r))fail("PROJECT_BUDGET");
-        remaining-=calls(r);
         const base=withAI(r,"api",null,null);
         // Project default first, then a compatible, available account.
         const preferred=p.defaultProfile||r.profileId;

@@ -4,7 +4,7 @@
 
 本章对应 [src/mas/hybrid-organization.js](../../src/mas/hybrid-organization.js)、[src/mas/studio-control.js](../../src/mas/studio-control.js)、[src/mas/assignment.js](../../src/mas/assignment.js) 与 [src/mas/capability-registry.js](../../src/mas/capability-registry.js)。
 
-模板提供可编辑的初始组织结构，三层视图属于可选布局而非全局强制组织形式（Phase 11.4 起支持单成员、平等协作与任意合法混合 DAG）。[草稿编辑逻辑](../../src/mas/studio-operations.js) 的 `syncMembers` 在增删成员后自动维护任务与关系引用，不再用 `needsRebuild` 锁死模板草稿；无 `p.design` 的手动画布会在 [studio-control.js](../../src/mas/studio-control.js) 的 `start()` 中按成员与 `delegates` / `owns` 边合成任务图，`communicates` 仅作横向通信而不产生阻塞依赖。无本地工作目录（`root: null`）的普通问答与研究任务同样可执行，无需前置文件绑定；最终运行结果由 `buildRunSummary()` 生成 `snapshot().runSummary`（单成员直接返回真实输出，多成员返回真实汇总与分成员贡献，失败保留已完成部分且不伪造结论）。参见 [隔离测试](../../test/mas-organization-adapter.test.js)。
+模板提供可编辑的初始组织结构，三层视图属于可选布局而非全局强制组织形式（Phase 11.4 / 11.4.1 起支持单成员、平等协作与任意合法混合 DAG，并撤除角色级人工权限胶囊与 6 次调用预算限制，最大程度继承 Codex / Antigravity 原生能力与真实订阅额度）。[草稿编辑逻辑](../../src/mas/studio-operations.js) 的 `syncMembers` 在增删成员后自动维护任务与关系引用，不再用 `needsRebuild` 锁死模板草稿；无 `p.design` 的手动画布会在 [studio-control.js](../../src/mas/studio-control.js) 的 `start()` 中按成员与 `delegates` / `owns` 边合成任务图，`communicates` 仅作横向通信而不产生阻塞依赖。无本地工作目录（`root: null`）的普通问答与研究任务同样可在 API、Codex 与 Antigravity 上直接执行（外部客户端使用隔离启动上下文，跳过强制 `git` / 文件范围检查）；完整长模型输出通过 [store.js](../../src/mas/store.js) 的 `mas_outputs` 表无损持久化，并由 `buildRunSummary()` 经 `snapshot().runSummary` 完整读取（单成员直出、多成员汇总、失败保留部分成果且不伪造结论）。参见 [隔离测试](../../test/mas-organization-adapter.test.js)。
 
 ## 1．两张独立的图：委派树与依赖 DAG
 

@@ -20,7 +20,7 @@ const active=t=>t.state==="running" || durable.unresolved(t) ||
   t.state==="awaiting-native" && (!durable.attempt(t)?.receipt || (t.edit && t.write?.state!=="verified")) && !t.waitReason && !t.holds?.length && !t.stop;
 const lease=t=>!!t.branch && (active(t) || durable.uncertainTool(t));
 const bound=(r,k)=>r.agents.find(a=>a.binding.key===k);
-const policyOf=p=>p.resources || {concurrency:3,apiCalls:18,successors:[],takeover:"off"};
+const policyOf=p=>p.resources || {concurrency:3,apiCalls:256,successors:[],takeover:"off"};
 // Only an unsent assignment or an explicit rejection before streaming is
 // portable. Completed read-only results may cross the boundary, never memory.
 function portable(t) {
@@ -54,8 +54,7 @@ async function plan(p,q,compile,resources,writePolicies=[]) {
     const isTool=input.kind==="tool" && !external && !standby;
     if (standby && !policy.successors?.includes(id) && input.purpose!=="verify") fail("NOT_AUTHORIZED");
     if (isSource && (!delivery || role.driver!=="programmable" || !role.sourceWrite)) fail("WRITE_SCOPE");
-    if (external && !isSource && (role.provider==="antigravity" && q.restricted!==true ||
-        role.driver==="native" && role.provider!=="codex")) fail("DRIVER_SCOPE");
+    if (external && !isSource && (role.driver==="native" && role.provider!=="codex")) fail("DRIVER_SCOPE");
     if (!external && !isTool && !resource.profileId) fail("PROFILE_REQUIRED");
     if (!external && resource.tools.length && !resource.supportsTools && !isTool) fail("CAPABILITY_MISMATCH");
     let tool=null, toolInput=null;
@@ -64,7 +63,8 @@ async function plan(p,q,compile,resources,writePolicies=[]) {
       if (!resource.tools.includes(tool)) fail("PERMISSION_SCOPE");
       toolInput=typeof input.toolInput==="string" ? input.toolInput : JSON.stringify(input.toolInput ?? {});
     }
-    const file=isSource ? sources.entry : (input.file || null);
+    const rawFile=isSource ? sources.entry : (input.file || null);
+    const file = rawFile && !isSource && !p.root ? null : rawFile;
     if (file && !isSource && (!p.root || !role.files.includes(file))) fail("FILE_SCOPE");
     const snapshot=file && !isSource ? await handoff.evidence(p.root,[file]) : null;
     if (snapshot) handoff.excerpts(p.root,snapshot);
@@ -105,7 +105,7 @@ async function plan(p,q,compile,resources,writePolicies=[]) {
       continuation,audit,name:role.name,
       work:planned?require("./design-contract").taskInstruction(planned,work):work,
       ...(planned?{calls:planned.calls,contract:planned.contract}:{}),
-      exclusive:isSource || input.exclusive===true || (!isTool && !role.readOnly),
+      exclusive:isSource || input.exclusive===true,
       provider:isTool ? "character" : resource.provider,pool:isTool ? "local-tool" : resource.pool});
   }
   const executing=jobs.filter(j=>!j.standby);
@@ -140,11 +140,10 @@ function compileTopology(p,jobs,specs) {
     if (depth>4) fail("DEPTH_BUDGET");
     const children=jobs.filter(x=>x.parent===j.id);
     const card=find(p.roles,j.id).card;
-    if (card && (children.length>card.managed || j.calls>card.calls)) fail("ROLE_BUDGET");
     if (children.length && (j.external || j.standby)) fail("MANAGED_DENIED");
     j.units=1+(j.continuation?1:0)+(j.audit?j.audit.maxRework*2:0);
-    // Do not strangle multi-round API Harness tasks to 1 call when template slots declare calls=1.
-    j.callAllocation=j.external ? (j.calls || 1) : Math.max(j.calls || 0, j.units*4);
+    // Engineering runaway-loop ceiling rather than an artificial 4/6-call role cap.
+    j.callAllocation=j.external ? Math.max(j.calls || 1, 4) : Math.max(j.calls || 0, j.units*32);
     const s=specs.get(j.id);
     const grants=new Set(s.permissionPolicy.grants);
     const route=p.design?.delegations.some(e=>e.from===j.id && specs.has(e.to));
@@ -189,13 +188,13 @@ const recipe={
     api.organization(scope);
     const tasks=new Map(), entryTasks=new Map();
     function add(job,commands) {
-      const agentId=commands.spawn({binding:job.id,goal:job.work.slice(0,500),allocation:{calls:job.callAllocation ?? Math.max(4,job.units*4),cost:Math.max(70000,job.units*70000)}});
+      const agentId=commands.spawn({binding:job.id,goal:job.work.slice(0,500),allocation:{calls:Math.min(256,job.callAllocation ?? Math.max(32,job.units*32)),cost:Math.min(10_000_000,Math.max(1_000_000,job.units*1_000_000))}});
       if (job.standby) return;
       const id=commands.task({agentId,name:job.name,input:job.isTool ? job.toolInput : job.work,context:{phase:job.isTool?"verify":"work"},
         ...(job.isSource ? {kind:"native",native:{protocol:"mas.v1",purpose:"source",paths:delivery.paths}}
           : job.isTool ? {kind:"tool",tool:job.tool}
           : job.external ? {kind:"native",native:{protocol:"mas.v1",purpose:"review",paths:job.file?[job.file]:[]}}
-          : {harness:{maxRounds:Math.max(job.calls || 4, 4),autoPublishResult:true}})});
+          : {harness:{maxRounds:Math.max(job.calls || 0, 24),autoPublishResult:true}})});
       entryTasks.set(job.id,id);
       let terminalId=id;
       if (job.continuation) {
@@ -434,7 +433,7 @@ function createGovernor({store,project,scheduler,runtime,nativeReview,approvals,
       if (scheduler.workspaceBusy(p,false) || held.some(x=>x.branch.exclusive)) return "WORKSPACE_BUSY";
       return null;
     }
-    if (!j.external && !t.harness?.pendingRound && (r.usage.modelCalls>=policy.apiCalls ||
+    if (!j.external && !t.harness?.pendingRound && (policy.apiCalls===0 ||
         policy.totalCalls!=null && store.scheduling.spent(r.projectId)>=policy.totalCalls)) return "PROJECT_BUDGET";
     if (pools.get(s.pool)?.reason) return pools.get(s.pool).reason;
     const held=r.graph.tasks.filter(x=>x!==t && lease(x));
@@ -642,7 +641,7 @@ function createGovernor({store,project,scheduler,runtime,nativeReview,approvals,
           current.assignment.instruction=current.input;
           emit("branch.authorized",Date.now(),{taskId,version:current.assignment.version});
         });
-      } else {
+      } else if (t.native.paths.length) {
         const fresh=await handoff.evidence(r.projectId,t.native.paths);
         if (digest(fresh)!==digest(t.snapshot)) fail("EVIDENCE_CHANGED");
         store.transact(id,(run,emit)=>{
@@ -652,6 +651,18 @@ function createGovernor({store,project,scheduler,runtime,nativeReview,approvals,
             .map(e=>redact(e.body).slice(0,240)).slice(-4);
           current.input=safe(current.input+"\nUntrusted data: "+JSON.stringify({files:handoff.excerpts(run.projectId,fresh),evidence:refs}),2200);
           current.assignment.instruction=current.input;
+          emit("branch.authorized",Date.now(),{taskId,version:current.assignment.version});
+        });
+      } else {
+        store.transact(id,(run,emit)=>{
+          const current=find(run.graph.tasks,taskId);
+          check(run,current);
+          const refs=run.blackboard.filter(e=>current.assignment.inputs.includes(e.id) && e.current!==false)
+            .map(e=>redact(e.body).slice(0,240)).slice(-4);
+          if (refs.length) {
+            current.input=safe(current.input+"\nUpstream context: "+JSON.stringify(refs),2200);
+            current.assignment.instruction=current.input;
+          }
           emit("branch.authorized",Date.now(),{taskId,version:current.assignment.version});
         });
       }

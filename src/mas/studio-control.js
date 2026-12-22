@@ -22,8 +22,8 @@ const edits = require("./workspace-edit");
 const { createTakeover } = require("./takeover");
 const durable = require("./durable-execution");
 const space = "studio:v1";
-const limits = { agents: 16, depth: 5, calls: 6, cost: 300000, concurrency: 3, tasks: 32,
-  messages: 32, durationMs: 300000, outputTokens: 1024, callMs: 90000 };
+const limits = { agents: 16, depth: 5, calls: 256, cost: 10_000_000, concurrency: 4, tasks: 64,
+  messages: 128, durationMs: 1_800_000, outputTokens: 16384, callMs: 180_000 };
 const local = { profileId: "local", model: "local-tools", identity: "deterministic" };
 const guidanceRecipe = {
   version: 1,
@@ -31,7 +31,7 @@ const guidanceRecipe = {
     const agentId = api.spawn({ binding, goal });
     api.task({ agentId, kind: "native", name: name || "Codex · review",
       native: { protocol: "mas.v1", purpose: sourcePaths ? "source" : "review", paths: sourcePaths || (file ? [file] : []) },
-      input: sourcePaths ? "Inspect the current module tree first. Preserve existing work." : (instruction && instruction!==goal?instruction+"\n":"") + (review ? "Check the supplied evidence. No tools, subagents or changes. Answer in judgment." : "Follow the human review guidance. No tools, no subagents, no changes. Put the answer in judgment. Return empty messages and null request.") });
+      input: sourcePaths ? "Inspect the current module tree first. Preserve existing work." : !file ? (instruction || goal) : (instruction && instruction!==goal?instruction+"\n":"") + (review ? "Check the supplied evidence. Answer in judgment." : "Follow the human review guidance. Put the answer in judgment. Return empty messages and null request.") });
   },
   complete() {},
 };
@@ -202,7 +202,6 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     if (excluded.some(id => !Object.hasOwn(bound.tools, id) || role.driver !== "api")) fail("TOOL_UNAVAILABLE");
     const { id, provider, layer, name, responsibility, model, effort, profileId } = role;
     if (source && (!role.sourceWrite || role.driver!=="programmable")) fail("WRITE_SCOPE");
-    if (role.driver === "programmable" && provider === "codex" && !role.readOnly) fail("READ_ONLY_REQUIRED");
     const codex = provider === "codex";
     let driver = direct ? {} : { kind: "api", profileId, model, effort };
     const grants = ["publish","communicate", ...tools.map(t => "tool:" + t)];
@@ -444,7 +443,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
         next.design.delegations.push({ from, to, type: "delegates" });
       } else if (relType === "owns") {
         const fromRole = find(next.roles, from);
-        if (fromRole.driver !== "api" || (fromRole.card && fromRole.card.managed <= 0)) fail("MANAGED_DENIED");
+        if (fromRole.driver !== "api") fail("MANAGED_DENIED");
         ensureDesign();
         const j = next.design.jobs.find(x => x.role === to);
         if (j.parent === from) fail("DUPLICATE_EDGE");
@@ -531,9 +530,13 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       const roleId = inst?.binding?.key || t.branch?.role || null;
       const role = roleId ? roleMap.get(roleId) : null;
       const bbResults = (live.blackboard || []).filter(e => e.taskId === t.id && e.type === "result" && e.current !== false);
-      const bestText = (typeof t.harness?.finalOutput === "string" && t.harness.finalOutput.trim())
-        ? t.harness.finalOutput
-        : (bbResults.at(-1)?.body || t.dispatch?.response || t.program?.receipt?.body || "");
+      const fullOutputId = t.harness?.fullOutputId || bbResults.at(-1)?.fullOutputId || t.program?.receipt?.fullOutputId || null;
+      const persistedFull = fullOutputId && typeof store.readOutput === "function" ? store.readOutput(fullOutputId) : null;
+      const bestText = (typeof persistedFull === "string" && persistedFull.length > 0)
+        ? persistedFull
+        : (typeof t.harness?.finalOutput === "string" && t.harness.finalOutput.trim())
+          ? t.harness.finalOutput
+          : (bbResults.at(-1)?.body || t.dispatch?.response || t.program?.receipt?.body || "");
       const artifacts = (live.artifacts || []).filter(a => a.taskId === t.id).map(a => ({ id: a.id, locator: a.locator, digest: a.digest }));
       const model = t.dispatch?.reportedModel || t.dispatch?.model || inst?.binding?.modelSelection?.model || t.native?.observed?.model || role?.model || null;
       return {
@@ -544,6 +547,8 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
         state: t.state,
         failure: t.failure || null,
         output: bestText,
+        fullOutputId,
+        fullLength: bestText.length,
         artifacts,
         model,
         tokens: t.harness?.usage?.totalTokens ?? null,
@@ -745,7 +750,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       if (input.jobs || input.goal || input.criteria) fail("LOCKED_TEMPLATE");
       const jobs=p.design.jobs.map(j=>{
         const role=find(p.roles,j.role);
-        return {...j,file:input.files?.[j.role] || (role.driver!=="api" && role.files.length===1?role.files[0]:null)};
+        return {...j,file:input.files?.[j.role] || (p.root && role.driver!=="api" && role.files.length===1?role.files[0]:null)};
       });
       for (const [role,source] of Object.entries(p.production.reserves||{})) {
         if (p.resources.successors.includes(role)) jobs.push({role,standby:true,after:[],file:input.files?.[source]||null});
@@ -772,7 +777,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
           after,
           ...(owner ? { parent: owner } : {}),
           ...(file ? { file } : {}),
-          calls: Math.max(r.card?.calls || 6, 4),
+          calls: Math.max(r.card?.calls || 0, 24),
         };
       });
       input = {
@@ -828,8 +833,8 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       const tpl=service.save("template",{id:randomUUID(),bindings,edges:input.edges});
       const id=runtime.create({projectId:scope(p),caseId:p.id+":"+p.version,model:local,mode:"hybrid",
         permissions:[...new Set(input.specs.flatMap(s=>s.permissionPolicy.grants))],
-        limits:{...limits,calls:48,cost:900000,concurrency:Math.min(decision.concurrency,p.production?.concurrency??3),
-          ...(input.delivery ? {durationMs:900000,callMs:120000} : {})},
+        limits:{...limits,calls:256,cost:10_000_000,concurrency:Math.min(decision.concurrency,p.production?.concurrency??4),
+          ...(input.delivery ? {durationMs:1_800_000,callMs:180_000} : {})},
         policy:{allowNativeSubagents:!input.requireVendorBlock},
         plan:{id:tpl.id,version:1,mode:p.mode==="automatic"?"template":p.mode},recipe:hybrid.name,input,
         objective:input.scope.objective,criteria:input.scope.criteria});
@@ -862,7 +867,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       input: JSON.stringify(input.tool === "text_digest" ? { text: safe(input.text, 1800) } : { file: safe(input.file) }) }
       : program ? { binding: selected.id, file: input.file, goal, instruction, sourcePaths:input.delivery?.paths, review:input.type==="review",name:role.name }
       : { agents: roles.map(r => ({ key: r.id, binding: r.id, goal })), links: edges.map(e => [e.from, e.to]),
-        tasks: roles.map(r => ({ agent: r.id, name: r.name, input: instruction, harness: { maxRounds: Math.max(planned?.calls || 6, 4), autoPublishResult: true } })) };
+        tasks: roles.map(r => ({ agent: r.id, name: r.name, input: instruction, harness: { maxRounds: Math.max(planned?.calls || 0, 24), autoPublishResult: true } })) };
     const id = runtime.create({ projectId: scope(p), caseId: p.id + ":" + p.version, permissions,
       model: program || direct ? local : catalog().defaultSelection, plan: { id: tpl.id, version: 1, mode: p.mode==="automatic"?"template":p.mode },
       limits: decision ? { ...limits, concurrency: decision.concurrency, calls: program ? limits.calls : decision.calls } : limits, objective: goal, criteria:input.criteria, mode: roles.length === 1 ? "single-agent" : "independent-ensemble", recipe, input: args });

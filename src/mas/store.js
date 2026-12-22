@@ -41,7 +41,13 @@ function openMasStore(filename) {
       run_id TEXT NOT NULL, sequence INTEGER NOT NULL, event TEXT NOT NULL,
       PRIMARY KEY (run_id, sequence), FOREIGN KEY (run_id) REFERENCES mas_runs(id)
     );
+    CREATE TABLE IF NOT EXISTS mas_outputs (
+      id TEXT PRIMARY KEY, run_id TEXT NOT NULL, task_id TEXT NOT NULL,
+      content TEXT NOT NULL, size INTEGER NOT NULL, created_at INTEGER NOT NULL
+    );
   `);
+  const writeOutput = db.prepare("INSERT OR REPLACE INTO mas_outputs VALUES (?, ?, ?, ?, ?, ?)");
+  const getOutput = db.prepare("SELECT content FROM mas_outputs WHERE id = ?");
   const read = db.prepare("SELECT snapshot FROM mas_runs WHERE id = ?");
   const write = db.prepare("INSERT INTO mas_runs VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot");
   const writeEvent = db.prepare("INSERT INTO mas_events VALUES (?, ?, ?)");
@@ -248,6 +254,7 @@ function openMasStore(filename) {
           design:design && {jobs,criteria:design.criteria,supervision:design.supervision,delegations:design.delegations}}));
       }
       for(const {id} of runs){
+        db.prepare("DELETE FROM mas_outputs WHERE run_id=?").run(id);
         db.prepare("DELETE FROM mas_native_sessions WHERE run_id=?").run(id);
         db.prepare("DELETE FROM mas_events WHERE run_id=?").run(id);
         db.prepare("DELETE FROM mas_runs WHERE id=?").run(id);
@@ -261,7 +268,18 @@ function openMasStore(filename) {
       return runs.map(r=>r.id);
     }catch(error){db.exec("ROLLBACK");throw error;}
   }
-  return { atomic, defer, deleteProject, scheduling, history: project => history.all(project), get, transact, snapshot, claimSession, lookupSession, subscribe, definition, lookup, save,
+  function saveOutput(runId, taskId, content) {
+    const text = typeof content === "string" ? content : JSON.stringify(content ?? "");
+    const id = require("node:crypto").randomUUID();
+    writeOutput.run(id, String(runId), String(taskId), text, text.length, Date.now());
+    return { id, size: text.length };
+  }
+  function readOutput(id) {
+    if (!id) return null;
+    const row = getOutput.get(String(id));
+    return row ? row.content : null;
+  }
+  return { atomic, defer, deleteProject, scheduling, saveOutput, readOutput, history: project => history.all(project), get, transact, snapshot, claimSession, lookupSession, subscribe, definition, lookup, save,
     list: (project, kind) => catalog.all(project, kind).map(row => lookup(project, kind, row.id, row.version)).filter(Boolean),
     insertDefinition: (projectId, value) => insertDefinition.run(projectId, value.id, JSON.stringify(value)),
     close: () => { listeners.clear(); db.close(); } };

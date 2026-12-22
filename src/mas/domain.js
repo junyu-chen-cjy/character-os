@@ -10,8 +10,8 @@ const CLAIMS = ["fact", "inference", "hypothesis", "refuted"];
 const VERIFICATIONS = ["unverified", "verified", "rejected"];
 const TERMINAL = new Set(["completed", "failed", "cancelled", "budget-exhausted", "timed-out"]);
 const MAX = {
-  agents: 16, depth: 6, calls: 64, cost: 1_000_000, messages: 128,
-  durationMs: 900_000, concurrency: 8, tasks: 128, outputTokens: 2048, callMs: 120_000,
+  agents: 16, depth: 6, calls: 500, cost: 20_000_000, messages: 256,
+  durationMs: 3_600_000, concurrency: 8, tasks: 128, outputTokens: 32768, callMs: 300_000,
 };
 
 function fail(code) {
@@ -223,6 +223,7 @@ function publish(run, task, spec, emit, at, verified = false) {
     id: randomUUID(), taskId: task.id, authorId: task.agentId, source: task.claim?.id ?? task.id, at,
     type, claim, verification, refs, supersedes: previous?.id ?? null, version: (previous?.version ?? 0) + 1,
     body: boundedString(spec.body, 16000), artifactId: null,
+    ...(spec.fullOutputId ? { fullOutputId: spec.fullOutputId, fullLength: spec.fullLength ?? spec.body.length } : {}),
   };
   if (spec.artifact) {
     const artifact = { id: randomUUID(), entryId: entry.id, taskId: task.id,

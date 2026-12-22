@@ -30,8 +30,8 @@ const {
   buildRoleContext,
 } = require("./context-manager");
 
-const DEFAULT_MAX_ROUNDS = 8;
-const MAX_HARNESS_ROUNDS = 32;
+const DEFAULT_MAX_ROUNDS = 16;
+const MAX_HARNESS_ROUNDS = 64;
 const HARNESS_TOOL_PREFIX = "mas_";
 
 function normalizeHarnessConfig(input) {
@@ -1763,13 +1763,22 @@ function createApiHarnessController({
           const api = commandsForTask(run, emit, at, t);
           const isFact = check.verification.verified === true;
           const rawFinal = typeof h.finalOutput === "string" ? h.finalOutput : JSON.stringify(h.finalOutput ?? "");
-          const safeBody = (rawFinal.trim() ? rawFinal : "(empty response)").slice(0, 15900);
+          const nonEmptyFinal = rawFinal.trim() ? rawFinal : "(empty response)";
+          let savedFull = null;
+          if (typeof store.saveOutput === "function") {
+            savedFull = store.saveOutput(run.id, t.id, nonEmptyFinal);
+            h.fullOutputId = savedFull.id;
+            h.fullOutputLength = savedFull.size;
+          }
+          const safeBody = nonEmptyFinal.slice(0, 15900);
+          const fullMeta = savedFull ? { fullOutputId: savedFull.id, fullLength: savedFull.size } : {};
           const entryId = isFact
             ? require("./domain").publish(run, t, {
                 type: "result",
                 claim: "fact",
                 verification: "verified",
                 body: boundedString(safeBody, 16000),
+                ...fullMeta,
                 refs: [...new Set([...h.publishedEntryIds, ...t.outputRefs])].slice(0, 6),
                 ...(check.verification.artifact ? { artifact: check.verification.artifact } : {}),
               }, emit, at, true)
@@ -1777,6 +1786,7 @@ function createApiHarnessController({
                 type: "result",
                 claim: "inference",
                 body: boundedString(safeBody, 16000),
+                ...fullMeta,
                 refs: [...new Set(h.publishedEntryIds)].slice(0, 6),
               });
           h.publishedEntryIds.push(entryId);

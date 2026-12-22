@@ -123,13 +123,13 @@ function choose({run,h,p,row,scheduler,decisionContext,spent}) {
     if (task.edit && (r.driver!=="programmable" || !run.durable.delivery.candidates.includes(r.id))) return "WRITE_SCOPE";
     if (r.billing === "api") {
       if (!policy.paidFallback || policy.pins?.[r.id] !== r.pin) return "PAID_NOT_AUTHORIZED";
-      if (run.usage.modelCalls >= policy.apiCalls || policy.totalCalls != null && spent >= policy.totalCalls) return "PROJECT_BUDGET";
+      if (policy.apiCalls === 0 || (policy.totalCalls != null && spent >= policy.totalCalls)) return "PROJECT_BUDGET";
       if (r.tools.length && !r.supportsTools) return "CAPABILITY_MISMATCH";
       if (r.tools.some(x=>!task.permissions.includes("tool:"+x)) || r.origins.some(x=>!source.origins.includes(x))
           || r.files.some(x=>!source.files.includes(x))) return "PERMISSION_SCOPE";
       if (r.contextWindow && r.contextWindow < 4096) return "CONTEXT_LIMIT";
     }
-    if (requiredFiles.some(file=>!r.files.includes(file)) || (r.driver !== "api" && !requiredFiles.length)) return "FILE_SCOPE";
+    if (requiredFiles.length && requiredFiles.some(file=>!r.files.includes(file))) return "FILE_SCOPE";
     if (writing && !task.edit && (r.driver !== "api" || r.readOnly || source.tools.some(x=>!r.tools.includes(x)))) return "WRITE_SCOPE";
     if (!writing && !r.readOnly && !(r.provider==="antigravity" && (!source.readOnly || run.durable.restricted) && task.native)) return "READ_ONLY_REQUIRED";
     if (writing && run.graph.tasks.some(t=>t.harness?.toolExecutions.some(e=>e.receiptCommitted && !["read-only","idempotent"].includes(e.sideEffect)))) return "SIDE_EFFECT_REVIEW";

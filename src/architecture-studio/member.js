@@ -322,7 +322,7 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
       return `<div class="fld"><label>${L("模型", "Model")}</label>
         <div class="model-auto-card unbound">${ic("spark", 14)}<div class="grow">
           <b>${L("自动分配", "Auto-assigned")}</b>
-          <small>${L("订阅优先：优先使用已授权的本机订阅，必要时按项目预算与授权选择可用 API 模型。", "Subscription first: prefers authorized local subscriptions; falls back to API only within budget and approval.")}</small>
+          <small>${L("订阅优先：优先使用已连接的本机订阅额度，订阅不可用时再按授权回退到已配置 API。", "Subscription first: prefers connected local subscriptions; falls back to configured API only with authorization.")}</small>
         </div></div></div>`;
     }
     if (v.ai === "api") {
@@ -387,8 +387,7 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
   }
 
   function renderFields(r) {
-    const d = current(), p = d.project, v = draft.val;
-    const locked = false;
+    const v = draft.val;
     const aiPills = [
       ["auto", L("自动", "Auto"), null],
       ["codex", "Codex", "#10a37f"],
@@ -396,27 +395,12 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
       ["api", "API", "#8a5cf5"],
     ];
 
-    const hints = [];
-    const budgetZero = (d.scheduling?.policy?.apiCalls ?? p?.resources?.apiCalls ?? 18) === 0;
-    if (v.ai === "api" && budgetZero) {
-      hints.push(`${L("当前项目 API 调用预算为 0，启动前需在项目设置中配置预算。", "Project API call budget is 0 — set a budget in Project settings before launch.")} <button type="button" class="lnk" data-action="settings">${L("项目设置", "Project settings")}</button>`);
-    }
-    const unsupSelected = permissions().filter(([k]) => v.perms[k] && effectiveCapState(v, k, r) === "unsupported").map(([, , lbl]) => lbl);
-    if (unsupSelected.length) {
-      hints.push(L(`已保存你的能力意图；当前执行环境暂不支持「${unsupSelected.join("、")}」，实际执行时会按安全边界降级或拦截。`, `Capability intent recorded; the current execution environment does not yet support ${unsupSelected.join(", ")} and will enforce boundaries at runtime.`));
-    }
-
     const { levels, defaultEffort } = resolveModelAndEfforts(v);
     const effortHtml = v.ai !== "auto"
       ? renderEffortSlider({ levels, value: v.effort, defaultEffort, attrRange: `data-draft-effort="1"`, attrTickAction: "draftEffort" })
       : "";
 
-    const job = r ? p?.design?.jobs?.find(j => j.role === r.id) : null;
-    const canEditReport = draft.mode === "edit" && job && !job.parent && d.structureEditable;
-    const fromSet = r ? new Set([job?.parent, ...(p?.design?.delegations || []).filter(e => e.to === r.id).map(e => e.from)]) : new Set();
-    const reportNames = (p?.roles || []).filter(x => fromSet.has(x.id)).map(x => x.name);
     const promptPreview = (v.prompt || "").trim().replace(/\s+/g, " ");
-    const budgetMax = Math.max(12, Number(v.budget) || 6);
 
     return `
       <div class="fld"><label>${L("使用的 AI", "AI")}</label><div class="pills">
@@ -424,30 +408,14 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
       </div></div>
       ${renderModelField(v)}
       ${effortHtml}
-      <div class="fld"><label>${L("角色名称", "Role name")}</label><input class="inp" data-draft="name" value="${esc(v.name)}" maxlength="90" placeholder="${L("例如：前端工程师、独立审计员", "e.g. Frontend Engineer, Auditor")}" spellcheck="false" ${locked ? "readonly" : ""}></div>
-      <div class="fld"><label>${L("角色职责", "Responsibility")}</label><textarea data-draft="duty" rows="2" maxlength="300" placeholder="${L("一句话说明这位成员负责什么", "Describe what this member is responsible for")}" ${locked ? "readonly" : ""}>${esc(v.duty)}</textarea></div>
+      <div class="fld"><label>${L("角色名称", "Role name")}</label><input class="inp" data-draft="name" value="${esc(v.name)}" maxlength="90" placeholder="${L("例如：前端工程师、独立审计员", "e.g. Frontend Engineer, Auditor")}" spellcheck="false"></div>
+      <div class="fld"><label>${L("角色职责", "Responsibility")}</label><textarea data-draft="duty" rows="2" maxlength="300" placeholder="${L("一句话说明这位成员负责什么", "Describe what this member is responsible for")}">${esc(v.duty)}</textarea></div>
       <div class="fld">
         <details class="prompt-fold" data-prompt-fold="1" ${promptOpen ? "open" : ""}>
           <summary><span class="pf-title">${ic("chevr", 12)}<b>Prompt</b></span><small class="pf-prev">${esc(promptPreview ? promptPreview.slice(0, 42) + (promptPreview.length > 42 ? "…" : "") : L("点击展开编辑完整指令", "Expand to edit full prompt"))}</small></summary>
-          <div class="pf-body"><textarea data-draft="prompt" rows="5" maxlength="420" placeholder="${L("输入工作指令、产出规范与注意事项…", "Work instructions, output format and guardrails…")}" ${locked ? "readonly" : ""}>${esc(v.prompt)}</textarea></div>
+          <div class="pf-body"><textarea data-draft="prompt" rows="5" maxlength="420" placeholder="${L("输入工作指令、产出规范与注意事项…", "Work instructions, output format and guardrails…")}">${esc(v.prompt)}</textarea></div>
         </details>
-      </div>
-      <div class="fld"><label>${L("允许它", "Allowed to")}</label><div class="pills">${permissions().map(([k, glyph, lbl]) => {
-        const cap = effectiveCapState(v, k, r);
-        const on = !!v.perms[k];
-        const conflict = on && cap === "unsupported";
-        const limited = cap === "limited";
-        return `<button type="button" class="pill perm ${on ? "on" : ""} ${conflict ? "perm-unsup" : cap === "unsupported" ? "perm-cap-na" : ""}" data-action="draftPerm" data-arg="${k}" data-state="${on ? "on" : limited ? "limited" : cap === "unsupported" ? "unsupported" : "off"}" aria-pressed="${on}">${ic(glyph, 13)}${lbl}${conflict ? `<em class="perm-na">${L("暂不支持", "N/A")}</em>` : limited ? ic("lock", 12) : ""}</button>`;
-      }).join("")}</div>
-      ${hints.length ? `<div class="perm-hints">${hints.map(h => `<p class="perm-hint">${ic("alert", 12)}<span>${h}</span></p>`).join("")}</div>` : ""}</div>
-      <button type="button" class="adv-t ${advOpen ? "open" : ""}" data-action="draftAdv" aria-expanded="${advOpen}">${ic("chevr", 13)}${L("高级设置", "Advanced")}</button>
-      ${advOpen ? `<div class="adv">
-        <div class="row"><span>${L("允许创建子代理", "May spawn subagents")}</span><button type="button" class="switch ${v.sub ? "on" : ""}" data-action="draftSub" role="switch" aria-checked="${!!v.sub}" ${r && p?.design?.jobs?.some(j => j.parent === r.id) ? "disabled" : ""}><i></i></button></div>
-        <div class="row"><span>${L("角色预算上限", "Role call budget")}</span><select class="sel" data-draft-select="budget">${Array.from({ length: budgetMax }, (_, i) => i + 1).filter(n => n >= (v._jobCalls || 1)).map(n => `<option value="${n}" ${Number(v.budget) === n ? "selected" : ""}>${n}${L(" 次调用", " calls")}</option>`).join("")}</select></div>
-        ${draft.mode === "edit" ? `<div class="row"><span>${L("汇报对象", "Reports to")}</span>${canEditReport
-          ? `<select class="sel" data-draft-select="reportsTo"><option value="" ${!v.reportsTo ? "selected" : ""}>${L("未指定", "Unassigned")}</option>${(p?.roles || []).filter(x => x.id !== r.id).map(x => `<option value="${esc(x.id)}" ${v.reportsTo === x.id ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select>`
-          : `<em class="v">${esc(reportNames.join("、") || L("未指定", "Unassigned"))}</em>`}</div>` : ""}
-      </div>` : ""}`;
+      </div>`;
   }
 
   function inspector(r) {
@@ -543,10 +511,9 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
       ai: v.ai,
       model: v.model || "",
       effort: v.effort || "",
-      budget: Number(v.budget) || 6,
-      sub: !!v.sub,
-      read: !!v.perms.read,
-      // API is an execution resource: explicit API choice authorizes within project budget
+      budget: 24,
+      sub: true,
+      read: false,
       spend: v.ai === "api" ? true : null,
     };
     committing = true;
@@ -588,24 +555,6 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
     } else {
       if (v.model !== b.model && v.ai !== "auto") patches.push({ field: "model", value: v.model, effort: v.effort || null });
       else if (v.effort !== b.effort && v.ai !== "auto") patches.push({ field: "effort", value: v.effort });
-    }
-    if (Number(v.budget) !== Number(b.budget)) patches.push({ field: "budget", value: Number(v.budget) });
-    if (!!v.sub !== !!b.sub) patches.push({ field: "sub", value: !!v.sub });
-    if (v.reportsTo !== b.reportsTo) patches.push({ field: "reportsTo", value: v.reportsTo });
-
-    for (const [k] of permissions()) {
-      if (!!v.perms[k] !== !!b.perms[k]) {
-        const cap = effectiveCapState(v, k, current().project?.roles?.find(x => x.id === draft.roleId));
-        if (cap === "unsupported" || cap === "limited") {
-          if (v.perms[k]) {
-            const label = permissions().find(x => x[0] === k)?.[2] || k;
-            notify(L(`当前执行环境暂不支持「${label}」，请先关闭后再保存或切换支持的 AI`, `Current environment does not support “${label}” yet`));
-            return false;
-          }
-          continue;
-        }
-        patches.push({ field: "permission", permission: k, value: !!v.perms[k], confirm: true });
-      }
     }
     if (!patches.length) { draft.dirty = false; redrawInspector(); return true; }
 

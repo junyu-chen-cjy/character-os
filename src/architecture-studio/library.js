@@ -73,7 +73,7 @@ window.createLibraryPanel=function({sheet,state,t,L,b,ic,esc,field,note,row,moda
       return `<div class="fld"><label>${L("模型","Model")}</label>
         <div class="model-auto-card unbound">${ic("spark",14)}<div class="grow">
           <b>${L("自动分配","Auto-assigned")}</b>
-          <small>${L("订阅优先：启动时按任务能力、权限与预算自动匹配。","Subscription first: matched automatically at launch by capability and budget.")}</small>
+          <small>${L("订阅优先：启动时优先匹配已连接的本机订阅，订阅不可用时再按授权使用已配置 API。","Subscription first: matches connected local subscriptions first, falling back to API only with authorization.")}</small>
         </div></div></div>`;
     }
     if(n.ai==="api"){
@@ -130,9 +130,6 @@ window.createLibraryPanel=function({sheet,state,t,L,b,ic,esc,field,note,row,moda
           <summary><span class="pf-title">${ic("chevr",12)}<b>Prompt</b></span><small class="pf-prev">${esc(promptPrev?promptPrev.slice(0,40)+(promptPrev.length>40?"…":""):L("点击展开编辑完整指令","Expand to edit full prompt"))}</small></summary>
           <div class="pf-body"><textarea data-bind="prompt" rows="5" maxlength="420">${esc(n.prompt)}</textarea></div>
         </details></div>
-        <div class="fld"><label>${L("允许它","Allowed to")}</label><div class="pills">${members.defaultPills(access)}</div></div>
-        <button type="button" class="adv-t ${d.advanced?"open":""}" data-action="libAdvanced" aria-expanded="${d.advanced}">${ic("chevr",13)}${L("高级设置","Advanced")}</button>
-        ${d.advanced?advanced(d):""}
       </div>
       ${why?`<p class="note join-reason">${esc(why)}</p>`:""}
       <div class="m-f">${b("libSave",d.mine?L("保存修改","Save changes"):L("存为我的角色","Save as my role"),"",why?"btn pri":"btn","bookmark")}

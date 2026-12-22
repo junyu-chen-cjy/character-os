@@ -252,16 +252,14 @@
   });
 
   function projectSettings(){
-    const policy=data.scheduling.policy, ticket=data.scheduling.jobs[0];
+    const ticket=data.scheduling.jobs[0];
     const queue=ticket && ["waiting","paused"].includes(ticket.state)
       ?row(b("schedule",t(ticket.state==="paused"?"resume":"pause"),ticket.state==="paused"?"resume":"pause"),b("schedule",t("cancel"),"cancel")):"";
-    modal(p.name,queue+`<label class="fld-lbl">${L("项目 API 调用预算","Project API call budget")}
-      <input type="number" name="calls" required min="0" max="64" value="${esc(policy.apiCalls)}"></label>`,
-      async f=>{
-        const limit=Number(f.get("calls"));
-        if(limit!==policy.apiCalls)await members.save("projectBudget",limit,{confirm:true});
-        sheet.close();
-      },"save",{size:"small"});
+    const rootInfo=p.root
+      ? `<div class="fld"><label>${L("关联本地目录（可选）","Linked folder (optional)")}</label><div class="note">${esc(p.root)}</div></div>`
+      : `<div class="fld"><label>${L("本地工作目录","Working directory")}</label><p class="note">${L("当前未关联本地目录。普通问答、分析、研究与多智能体协作可直接运行，无需绑定目录。","No local folder linked. General Q&A, analysis, research and multi-agent tasks run directly without binding a folder.")}</p></div>`;
+    const quotaNote=`<p class="note">${L("Codex 与 Antigravity 遵循真实订阅额度；API 模型遵循服务商账户与全局消费保护，不再设置人工角色或项目调用次数上限。","Codex & Antigravity use real subscription quotas; API models follow provider accounts and global spend protection without artificial role/project call caps.")}</p>`;
+    modal(p.name,queue+rootInfo+quotaNote+row(b("openSettings",L("管理模型与 API","Manage models & APIs"),"models","btn sm")),null,"close",{size:"small"});
   }
 
   let starting=false;
@@ -284,53 +282,48 @@
     if(p?.id!==id)return;
     if(p.mode==="automatic"&&!p.design)return planner.configurePanel("automatic",goal);
 
-    const limit=data.scheduling?.policy?.apiCalls??18;
     const hasAuto=p.roles.some(r=>p.memberChoices?.[r.id]?.ai==="auto");
     const hasExplicitApi=p.roles.some(r=>p.memberChoices?.[r.id]?.ai==="api"||(!p.memberChoices?.[r.id]&&r.driver==="api"&&r.profileId));
-    const paid=limit>0&&(hasAuto||hasExplicitApi);
-    const external=p.roles.some(r=>r.driver!=="api" || p.memberChoices?.[r.id]?.ai==="auto"&&r.files.length);
     const hasWriteRisk=p.roles.some(r=>r.sourceWrite===true);
-    // Only ask confirmation when genuinely adding new paid authorization for Auto roles or workspace writes.
-    // Explicitly selected API/Codex/Antigravity within budget launches directly on the first click!
-    const needsConsent=hasWriteRisk||(hasAuto&&limit>0);
 
-    const executeStart=async(consentEl=null)=>{
+    const executeStart=async(grantAutoApi=false,consentEl=null)=>{
       if(starting)return;
       if(p?.id!==id)return;
       starting=true;
       try{
         if(p.roles.some(r=>p.memberChoices?.[r.id]?.ai==="auto")){
-          await members.save("prepare",null,{grantApi:paid});
+          await members.save("prepare",null,{grantApi:grantAutoApi});
           await members.wait().catch(()=>{});
           if(p?.id!==id)return;
         }
         if(consentEl&&(!sheet.open||sheet.firstElementChild!==consentEl))return;
-        const base={confirm:true,restricted:external,grantApi:paid,requestId:crypto.randomUUID()};
-        if(!p.design&&p.roles.length===1){
-          const r=p.roles[0];
-          await call("start",{...base,type:r.driver==="api"?"api":"review",role:r.id,file:r.files[0]||null,goal,criteria:[goal.slice(0,240)]});
-        }else{
-          const manual=p.design?{}:{goal,criteria:[goal.slice(0,240)],jobs:p.roles.map(r=>({
-            role:r.id,work:r.responsibility||goal,after:[],file:r.driver!=="api"?(r.files[0]||null):null
-          }))};
-          await call("start",{...base,type:"hybrid",...manual});
-        }
+        const external=p.roles.some(r=>r.driver!=="api");
+        const base={confirm:true,restricted:external,grantApi:grantAutoApi||hasExplicitApi,requestId:crypto.randomUUID()};
+        // Unified hybrid execution handles single-member (Codex / Antigravity / API),
+        // free multi-member orgs, and edited templates identically using real topology.
+        await call("start",{...base,type:"hybrid"});
         if(sheet.open)sheet.close();
         if(p?.id===id)await showRun();
       }catch(err){
         if(sheet.open)sheet.close();
+        if(err?.message==="API_AUTH_REQUIRED" && !grantAutoApi){
+          starting=false;
+          modal(L("订阅额度不可用，是否使用已配置 API？","Subscription unavailable — use configured API?"),
+            note(goal)+note(L("当前自动分配角色没有可用的本地订阅额度。确认后将使用你已配置的 API 模型执行本次任务，仍受全局消费保护。",
+              "No local subscription quota is currently available for auto-assigned roles. Confirm to use your configured API models under global spend protection.")),
+            ()=>executeStart(true,sheet.firstElementChild),"run",{size:"small"});
+          return;
+        }
         if(p?.id===id)await refresh(id);
         throw err;
       }finally{starting=false;}
     };
 
-    if(!needsConsent)return executeStart();
-    const authorization=(hasAuto&&limit>0?note(L(`自动分配若无可用订阅，允许按项目预算调用已配置 API（上限 ${limit} 次）。`,
-      `If no subscription is available, allow auto-assigned roles to use configured API within project budget (up to ${limit} calls).`)):"")+
-      (hasWriteRisk?note(L("包含工作区文件写入角色，写入仅限批准的隔离副本并经由宿主校验。",
-        "Includes workspace write roles; edits apply only to approved isolated copies verified by host.")):"");
-    modal(L("确认本次运行授权","Confirm run authorization"),note(goal)+authorization,
-      ()=>executeStart(sheet.firstElementChild),"run",{size:"small"});
+    if(!hasWriteRisk)return executeStart(false);
+    modal(L("确认工作区写入","Confirm workspace writes"),
+      note(goal)+note(L("包含工作区文件写入角色，写入仅限批准的隔离副本并经由宿主校验。",
+        "Includes workspace write roles; edits apply only to approved isolated copies verified by host.")),
+      ()=>executeStart(false,sheet.firstElementChild),"run",{size:"small"});
   }
 
   let viewport, graph;
@@ -607,7 +600,6 @@
         <div class="pf-body"><pre class="ro-prompt-txt">${esc(roPrompt)}</pre></div>
       </details></div>`;
     }
-    liveBody += `<div class="fld"><label>${L("允许它", "Allowed to")}</label><div class="ro-perms">${permNames.length ? permNames.map(lbl => `<span class="ro-perm on">${esc(lbl)}</span>`).join("") : `<span class="ro-perm">${L("仅默认只读协作", "Default read-only")}</span>`}</div></div>`;
 
     if (actor) {
       const model = actualAI(actor, r);

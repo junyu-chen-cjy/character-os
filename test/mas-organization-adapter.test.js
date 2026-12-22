@@ -36,8 +36,9 @@ test("template drafts isolate projects and preserve graph and prompt across memb
   await assert.rejects(patch(first,"duty","Stale change"),/VERSION_CONFLICT/);
   saved=await patch(saved,"duty","Deliver");
   saved=await patch(saved,"goal","Prepare delivery");
-  await assert.rejects(patch(saved,"prepare",null),/API_AUTH_REQUIRED/);
-  saved=await patch(saved,"prepare",null,{grantApi:true});
+  // Phase 11.4.1: Subscription First allows Auto roles on non-file projects to bind Codex without needing paid API!
+  saved=await patch(saved,"prepare",null);
+  assert.equal(saved.roles[0].provider,"codex");
   assert.equal(saved.roles[0].card.method,"Follow the assignment.");
   assert.equal(saved.roles[0].responsibility,"Deliver");
   assert.deepEqual(saved.design.jobs,first.design.jobs);
@@ -272,7 +273,7 @@ test("Phase 11.3.6: preset Supervisor template with Round-1 mas_working_memory t
     async model({agentId,tools}){
       const n=(callsByAgent.get(agentId)||0)+1;
       callsByAgent.set(agentId,n);
-      if (forceExhaust && n<=4) {
+      if (forceExhaust && n<=25) {
         return {content:"",toolCalls:[{id:`tc_${n}`,name:"mas_working_memory",arguments:JSON.stringify({action:"search",query:"check "+n})}],usage:{input:50,output:20,total:70}};
       }
       if (n===1 && tools?.some(x=>x.function?.name==="mas_working_memory")) {
@@ -435,10 +436,10 @@ test("Phase 11.4: AI switching across Codex/Antigravity/API on preset roles, SWR
   curP=await applyLink({action:"link",from:a,to:b,relType:"delegates",replaceType:"communicates"});
   assert.ok(curP.design.delegations.some(e=>e.from===a&&e.to===b));
   assert.ok(!curP.edges.some(e=>e.from===a&&e.to===b&&e.type==="communicates"));
-  // Owns denied when subagents disabled, allowed when subagents enabled
-  curP=await studio.command("member-change",{id:curP.id,version:curP.version,role:a,field:"sub",value:false});
+  // Owns denied on external subscription clients (managed by vendor), allowed on API roles by topology
+  curP=await studio.command("member-change",{id:curP.id,version:curP.version,role:a,field:"ai",value:"codex",model:"gpt-5.4",effort:"medium"});
   await assert.rejects(applyLink({action:"link",from:a,to:b,relType:"owns",replaceType:"delegates"}),/MANAGED_DENIED/);
-  curP=await studio.command("member-change",{id:curP.id,version:curP.version,role:a,field:"sub",value:true});
+  curP=await studio.command("member-change",{id:curP.id,version:curP.version,role:a,field:"ai",value:"api",model:"api1"});
   curP=await applyLink({action:"link",from:a,to:b,relType:"owns",replaceType:"delegates"});
   assert.equal(curP.design.jobs.find(j=>j.role===b).parent,a);
   // Cycle rejection on reverse delegates
@@ -446,4 +447,94 @@ test("Phase 11.4: AI switching across Codex/Antigravity/API on preset roles, SWR
   // Remove edge cleanly
   curP=await applyLink({action:"link",from:a,to:b,relType:"owns",remove:true});
   assert.equal(curP.design.jobs.find(j=>j.role===b).parent,null);
+});
+
+test("Phase 11.4.1: >6-call continuous task, >16000-char untruncated durable output, legacy apiCalls=6 compatibility, and non-file Codex/Antigravity runs",async t=>{
+  const profile={profileId:"ds1",model:"deepseek-chat",name:"DeepSeek",provider:"deepseek",identity:"ds-ctrl",
+    supportedEfforts:[],hasKey:true,capabilities:{tools:true}};
+  const hugeOutput="PHASE_11_4_1_START\n"+"完整长篇技术架构分析与验证结论段落，包含详细代码依据、边界条件与后续演进建议。".repeat(480)+"\nPHASE_11_4_1_END";
+  assert.ok(hugeOutput.length>18000,`Expected >18000 chars, got ${hugeOutput.length}`);
+  let apiCallsSeen=0;
+  const catalog=()=>({
+    listProfiles:()=>[profile],
+    resolveRoleBinding:()=>profile,
+    capabilitiesFor:()=>profile.capabilities,
+    async model({tools}){
+      apiCallsSeen++;
+      // Execute 9 distinct tool-calling rounds (> old 6-call artificial cap!) before returning >18000-char final answer
+      if(apiCallsSeen<=9 && tools?.some(x=>x.function?.name==="mas_working_memory")){
+        return {content:"",toolCalls:[{id:`tc_${apiCallsSeen}`,name:"mas_working_memory",arguments:JSON.stringify({action:"search",query:`step-${apiCallsSeen}`})}],usage:{input:60,output:25,total:85}};
+      }
+      return {content:hugeOutput,toolCalls:[],usage:{input:150,output:3200,total:3350}};
+    },
+  });
+  let codexRemaining=70;
+  const fakeProgramAdapter=(provider)=>({
+    discover:async()=>({
+      models:[{model:provider==="codex"?"gpt-5.4":"gemini-4-neon-high",efforts:[provider==="codex"?"medium":"high"]}],
+      quota:provider==="codex"?{primary:{usedPercent:100-codexRemaining}}:{g:{groupLabel:"Gemini",usedPercent:20}},
+    }),
+    execute:async(ctx)=>{
+      const sid=`01960000-0000-7000-8000-00000000000${provider==="codex"?"1":"2"}`;
+      const tid=`turn-${provider}-1`;
+      ctx.emit("session",{sessionId:sid,pid:12345,effective:{model:ctx.driver.model}});
+      ctx.emit("submitting",{method:provider,requestHash:"h1"});
+      ctx.emit("started",{turnId:tid});
+      ctx.emit("terminal",{state:provider==="codex"?"completed":"SUCCESS",turnId:tid});
+      return {
+        stage:"completed",sessionId:sid,turnId:tid,
+        body:JSON.stringify({taskId:ctx.taskId,judgment:`${provider} native answer without workspace root`,messages:[],request:null}),
+        observed:{completion:"completed",providerStatus:provider==="codex"?"completed":"SUCCESS",model:ctx.driver.model,effort:null,tools:[],startedAt:Date.now(),endedAt:Date.now(),usage:null},
+      };
+    },
+  });
+  const studio=createStudioControl({
+    filename:":memory:",catalog,scheduling:{interval:0},
+    adapters:{codex:fakeProgramAdapter("codex"),antigravity:fakeProgramAdapter("antigravity")},
+  });
+  t.after(()=>studio.close());
+
+  // 1. Legacy-style project with artificial apiCalls=6 persisted -> still runs a 10-call task + >18000-char output cleanly!
+  let p=await studio.command("draft",{name:"LongTask",mode:"manual",goal:"完成超过六轮的深度研究并输出超过一万六千字完整报告"});
+  p=await studio.command("member-change",{id:p.id,version:p.version,field:"add",name:"研究员"});
+  p=await studio.command("member-change",{id:p.id,version:p.version,field:"projectBudget",value:6,confirm:true});
+  p=await studio.command("member-change",{id:p.id,version:p.version,role:p.roles[0].id,field:"ai",value:"api",model:"ds1"});
+  const runId=await studio.command("start",{id:p.id,version:p.version,type:"hybrid",confirm:true,requestId:"p1141-long-api"});
+  await studio.settled(runId);
+  const snap=await studio.command("snapshot",{id:p.id,runId});
+  assert.equal(snap.run.state,"completed",`Expected completed, got ${snap.run.state} (${snap.run.failure})`);
+  assert.equal(apiCallsSeen,10,"Expected 10 model calls (> old 6-call cap)");
+  assert.ok(snap.runSummary.finalAnswer.startsWith("PHASE_11_4_1_START"));
+  assert.ok(snap.runSummary.finalAnswer.endsWith("PHASE_11_4_1_END"));
+  assert.equal(snap.runSummary.finalAnswer.length,hugeOutput.length,"Full >18000-char output must not be silently truncated");
+  assert.ok(snap.runSummary.contributions[0].fullOutputId,"Must persist durable fullOutputId reference");
+
+  // 2. Single Codex Agent without local working directory (root: null) runs cleanly!
+  let pCodex=await studio.command("draft",{name:"CodexQA",mode:"manual",goal:"简述分布式一致性"});
+  pCodex=await studio.command("member-change",{id:pCodex.id,version:pCodex.version,field:"add",name:"Codex助手"});
+  pCodex=await studio.command("member-change",{id:pCodex.id,version:pCodex.version,role:pCodex.roles[0].id,field:"ai",value:"codex",model:"gpt-5.4",effort:"medium"});
+  const runCodex=await studio.command("start",{id:pCodex.id,version:pCodex.version,type:"hybrid",confirm:true,restricted:true,requestId:"p1141-codex"});
+  await studio.settled(runCodex);
+  const snapCodex=await studio.command("snapshot",{id:pCodex.id,runId:runCodex});
+  assert.equal(snapCodex.run.state,"completed",`Codex run failed: ${snapCodex.run.failure}`);
+  assert.ok(snapCodex.runSummary.finalAnswer.includes("codex native answer"));
+
+  // 3. Single Antigravity Agent without local working directory (root: null) runs cleanly!
+  let pAgy=await studio.command("draft",{name:"AgyQA",mode:"manual",goal:"简述多智能体调度"});
+  pAgy=await studio.command("member-change",{id:pAgy.id,version:pAgy.version,field:"add",name:"Antigravity助手"});
+  pAgy=await studio.command("member-change",{id:pAgy.id,version:pAgy.version,role:pAgy.roles[0].id,field:"ai",value:"antigravity",model:"gemini-4-neon",effort:"high"});
+  const runAgy=await studio.command("start",{id:pAgy.id,version:pAgy.version,type:"hybrid",confirm:true,restricted:true,requestId:"p1141-agy"});
+  await studio.settled(runAgy);
+  const snapAgy=await studio.command("snapshot",{id:pAgy.id,runId:runAgy});
+  assert.equal(snapAgy.run.state,"completed",`Antigravity run failed: ${snapAgy.run.failure}`);
+  assert.ok(snapAgy.runSummary.finalAnswer.includes("antigravity native answer"));
+
+  // 4. Multi-member Software Factory with legacy apiCalls=6 starts cleanly when switched to API (no PROJECT_BUDGET!)
+  let pFactory=await studio.command("draft",{source:"preset-factory",revision:1,goal:"多成员协作验证"});
+  pFactory=await studio.command("member-change",{id:pFactory.id,version:pFactory.version,field:"projectBudget",value:6,confirm:true});
+  for(const r of pFactory.roles){
+    pFactory=await studio.command("member-change",{id:pFactory.id,version:pFactory.version,role:r.id,field:"ai",value:"api",model:"ds1"});
+  }
+  pFactory=await studio.command("member-change",{id:pFactory.id,version:pFactory.version,field:"prepare"});
+  assert.equal(pFactory.roles.length,6);
 });

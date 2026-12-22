@@ -1,5 +1,14 @@
 # Character OS · 开发交接
 
+## Phase 11.4.1 · Agent 原生能力继承与去限制化重构
+
+基于 `071fb3a4`，分支 `feature/character-mas-runtime-v1`。详见 [Phase 11.4.1 工程说明](docs/project/mas-runtime-phase-11-4-1.md)。
+
+- **撤除角色级人工限制，统一极简检查器**：正式应用（`member.js`、`library.js`、`studio.js`）与独立原型（`design/org-studio/canvas.js`、`resources.js`）同步删除全部角色权限胶囊（读取/编辑/命令/联网）、整个「高级设置」区域（子代理开关、角色调用次数预算、手动汇报对象）及项目设置中的 `apiCalls` 输入框；角色检查器仅保留 `使用的 AI → 模型 → 推理强度滑条（不支持时隐藏） → 角色名称 → 角色职责 → 可展开 Prompt → 必要操作`。
+- **全链路清除强制文件/目录与 6 次调用限制**：彻底移除 `production-library.js`（`card.calls = 6` 注入 `resourceBudget`）、`hybrid-organization.js`（`card.calls`/`units*4` 截断、`apiCalls` 拦截、空 `paths` 调 `handoff.evidence`）、`organization-adapter.js`（`remaining < 0` `PROJECT_BUDGET` 与仅单文件审阅走订阅）、`resource-scheduler.js`（运行期 `modelCalls > policy.apiCalls`）、`assignment.js`（强制 `!task.native.paths.length -> PERMISSION_SCOPE`）、`programmable.js`（临时目录强制 `git rev-parse`）与 `handoff.js` 中的人工限制；历史项目持久化 `apiCalls: 6`、`card.calls: 6`、`files` 与 `allowed` 字段无缝向后兼容；`自动` 模式对所有普通任务均遵循 Subscription First；保留真实订阅额度等待/恢复、全局真实 API 消费保护、原生/系统安全边界、源码隔离写保护及防死循环工程护栏。
+- **完整长成果无损持久化（>16,000 字符）**：`src/mas/store.js` 新增 `mas_outputs` 表（`saveOutput` / `readOutput`），`api-harness.js` 与 `programmable.js` 将完整原始输出无损持久化并以 `fullOutputId` 关联，`studio-control.js` `buildRunSummary()` 自动读取完整持久化结果（实测 18,772 字符 100% 无损读取）；同步更新 `design/org-studio/DESIGN.md` 与 `docs/learning/` 对应架构文档。
+- **验收与正式部署**：定向自动化测试全部通过（`mas-organization-adapter` + `mas-planner` + `mas-hybrid` + `settings-models-bundle` + `workbench-window` 61/61，`mas-studio` + `mas-api-harness` + `mas-resource-scheduler` 47/47）；隔离真实 Electron（mock keychain + 临时 `HOME`）通过无目录单 Antigravity / 单 Codex / 单 API（9 轮调用 + 18,772 字完整输出）、角色检查器/角色库/原型零权限胶囊与零高级设置、项目设置无调用预算输入框验证，零应用错误（真实厂商线上模型调用待授权额度内实机验证）。`npm run deploy:mac` 沿用 `Character OS Local Development` 签名部署 `/Applications/Character OS.app`（CDHash `2b9e98465570d6802ab4672bdab1d812919adf67`，designated requirement 不变，4 个 Helper 验签通过，PID `8756`，`/state` HTTP 200，`model.json` 与 `history.json` SHA-256 完整不变）。
+
 ## Phase 11.4 · 通用组织语义与真实可用性修复
 
 基于 `8afe2319`，分支 `feature/character-mas-runtime-v1`。详见 [Phase 11.4 工程说明](docs/project/mas-runtime-phase-11-4.md)。

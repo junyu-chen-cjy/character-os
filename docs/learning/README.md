@@ -2,7 +2,7 @@
 
 本目录面向希望深入理解 Character OS 混合多智能体运行时核心机制的开发者。所有章节均基于当前仓库真实源码撰写，不包含虚构能力；文中相对路径以仓库根目录为基准，函数名可直接搜索。
 
-从正式界面跟踪一次组织操作时，先看 [organization.js](../../src/architecture-studio/organization.js) 的按钮、[member.js](../../src/architecture-studio/member.js) 的本地草稿与 [studio.js](../../src/architecture-studio/studio.js) 的 `action`、`call`、`refresh`。请求通过 [architecture-window.js](../../src/architecture-window.js) 进入 [studio-control.js](../../src/mas/studio-control.js) 的 `command`（含 `organization-adapter.js` 的 SWR 非阻塞模型目录缓存、`buildRunSummary` 真实成果摘要与通用组织执行），再沿下表进入运行时。画布与通用组织边界见 [Phase 11.3](../project/mas-runtime-phase-11-3.md) 与 [Phase 11.4](../project/mas-runtime-phase-11-4.md)。
+从正式界面跟踪一次组织操作时，先看 [organization.js](../../src/architecture-studio/organization.js) 的按钮、[member.js](../../src/architecture-studio/member.js) 的极简本地草稿与 [studio.js](../../src/architecture-studio/studio.js) 的 `action`、`call`、`refresh`。请求通过 [architecture-window.js](../../src/architecture-window.js) 进入 [studio-control.js](../../src/mas/studio-control.js) 的 `command`（含 `organization-adapter.js` 的 SWR 非阻塞模型目录缓存、`store.js` 的 `mas_outputs` 长成果无损存储、`buildRunSummary` 真实成果摘要与去限制化通用组织执行），再沿下表进入运行时。演进与边界见 [Phase 11.4](../project/mas-runtime-phase-11-4.md) 与 [Phase 11.4.1](../project/mas-runtime-phase-11-4-1.md)。
 
 ## 分章教材
 

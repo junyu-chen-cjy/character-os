@@ -11,7 +11,7 @@ const { fail, find, TERMINAL } = require("./domain");
 const hybrid = require("./hybrid-organization");
 const durable = require("./durable-execution");
 const defaults = Object.freeze({ preferred: "", alternatives: [], auto: false, waitFirst: true,
-  takeover: "off", successors: [], auditAfter: false, paidFallback: false, apiCalls: 18, totalCalls: null, concurrency: 3 });
+  takeover: "off", successors: [], auditAfter: false, paidFallback: false, apiCalls: 256, totalCalls: null, concurrency: 3 });
 const active = new Set(["reserved", "running", "unknown"]);
 const blocked = new Set([...active, "waiting", "paused"]);
 
@@ -60,7 +60,7 @@ function policyFor(value, resources) {
   }
   return { alternatives, preferred, pins, successors, auditAfter: flag(value.auditAfter),
     takeover: one(value.takeover || "off", ["off","wait","available","cost","quality","order"]), auto: flag(value.auto), waitFirst: flag(value.waitFirst, true),
-    paidFallback: flag(value.paidFallback), apiCalls: integer(value.apiCalls ?? 18, 64),
+    paidFallback: flag(value.paidFallback), apiCalls: integer(value.apiCalls ?? 256, 10000),
     totalCalls: value.totalCalls == null ? null : integer(value.totalCalls, 1000000),
     concurrency: integer(value.concurrency ?? 3, 3, 1) };
 }
@@ -90,7 +90,10 @@ function decide({ resources, request, policy = defaults, pools, usage, limits, s
   const primary = find(resources, request.role);
   const ensemble = request.ensemble && resources.length > 1;
   const required = ensemble ? resources : [primary];
-  const calls = Math.min(policy.apiCalls, policy.totalCalls == null ? Infinity : Math.max(0, policy.totalCalls - spent));
+  // Legacy projects persisted artificial small apiCalls (e.g. 6/18); treat any positive value
+  // as an engineering safety ceiling (256+) while still honoring explicit 0 (disabled) or totalCalls.
+  const effectiveApiCalls = policy.apiCalls === 0 ? 0 : Math.max(policy.apiCalls ?? 256, 256);
+  const calls = Math.min(effectiveApiCalls, policy.totalCalls == null ? Infinity : Math.max(0, policy.totalCalls - spent));
   const budget = primary.driver === "api" && calls < required.length;
   const candidates = resources.map(r => {
     const pool = pools.get(r.pool);
@@ -250,7 +253,8 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
       return update(row,{reason:"WORKSPACE_BUSY",decision:{...decision,reason:"WORKSPACE_BUSY",selected:[],reservations:{}}});
     }
     if (row.retried && row.request.type === "api") {
-      decision.calls = Math.min(decision.calls, (p.resources || defaults).apiCalls - 1);
+      const cap = (p.resources || defaults).apiCalls === 0 ? 0 : Math.max((p.resources || defaults).apiCalls ?? 256, 256);
+      decision.calls = Math.min(decision.calls, cap - 1);
       if (decision.calls < 1) {
         decision.selected = [];
         decision.reason = "PROJECT_BUDGET";
@@ -355,7 +359,7 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
       const task=run.graph.tasks.find(t=>t.agentId===request.agentId && t.state==="running");
       if (!task || task.assignment.version!==task.branch.claimVersion || row.id!==run.durable.ticket ||
           !hybrid.authorized(run,p,project(row.project,row.version)) || durable.held(task) || run.durable.pause || run.durable.cancel) fail("REVIEW_REQUIRED");
-      if (run.usage.modelCalls>policy.apiCalls || policy.totalCalls!=null && db.spent(run.projectId)>policy.totalCalls ||
+      if (policy.apiCalls===0 || policy.totalCalls!=null && db.spent(run.projectId)>policy.totalCalls ||
           task.branch.history.length && !policy.paidFallback) fail("PROJECT_BUDGET");
       if (task.snapshot) require("./handoff").excerpts(run.projectId,task.snapshot);
       executor=require("./evolution").binding(run,task.branch.executor);
@@ -365,7 +369,7 @@ function createResourceScheduler({ store, project, catalog, tools, dispatch, obs
       if (p.version!==row.version || durable.owner(run).agentId!==request.agentId ||
           run.durable.pause || run.durable.cancel) fail("REVIEW_REQUIRED");
       // Runtime has already reserved the current round.
-      if (!p.resources?.paidFallback || run.usage.modelCalls > p.resources.apiCalls ||
+      if (!p.resources?.paidFallback || p.resources.apiCalls===0 ||
           p.resources.totalCalls!=null && db.spent(run.projectId)>p.resources.totalCalls) fail("PROJECT_BUDGET");
     }
     const selected = row.decision.selected.find(s => (!executor || s.id===executor) && s.profileId === request.selection.profileId &&
