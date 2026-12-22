@@ -33,12 +33,10 @@ window.createLibraryPanel=function({sheet,state,t,L,b,ic,esc,field,note,row,moda
   }
 
   function blocked(){
-    const {project:p,run,busy,scheduling}=current();
+    const {project:p}=current();
     if(!p)return L("请先打开一个项目。","Open a project first.");
-    if(!current().structureEditable)return L("当前团队结构已固定，无法添加成员。","This team has a fixed structure.");
-    if(p.roles.length>=12)return L("团队已达到成员上限。","This team is full.");
-    if(busy||["queued","running","paused"].includes(run?.state)||["waiting","reserved","paused","running","unknown"].includes(scheduling?.jobs[0]?.state))
-      return L("执行结束后可添加成员。","Wait until the run finishes.");
+    if(!current().structureEditable)return L("当前运行任务暂不支持结构修改。","This active task temporarily locks structural edits.");
+    if(p.roles.length>=16)return L("团队已达到成员上限（16 位）。","This team has reached the 16-member limit.");
     if(state.tab==="template"||state.runId||state.dock==="dock.replay")return L("请先返回编辑视图。","Switch to Edit first.");
     return "";
   }

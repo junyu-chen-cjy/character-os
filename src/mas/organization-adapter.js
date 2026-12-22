@@ -20,7 +20,8 @@ function uniqueName(name, items) {
   return candidate;
 }
 
-function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,scheduler,planner,projects,project,commit,assertIdle,hasRuns}) {
+function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,scheduler,planner,projects,project,commit,assertIdle,assertEditable,hasRuns}) {
+  const checkEditable = assertEditable || assertIdle;
   function permissions(p,r) {
     const api = r.driver==="api";
     const prefs = p.memberChoices?.[r.id];
@@ -73,9 +74,8 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
       ...(ai==="api"?{spend:spend!==false}:ai==="auto"&&spend!=null?{spend}:{})}};
   }
   function assertStructure(p){
-    assertIdle(p);
-    if(editableDraft(p)&&!hasRuns(p))return;
-    if(p.production||p.mode!=="manual"||p.design?.locks?.length)fail("LOCKED_TEMPLATE");
+    checkEditable(p);
+    if(Object.keys(p.production?.reserves||{}).length)fail("CLEAR_STANDBYS");
   }
   async function add(p,q) {
     assertStructure(p);
@@ -192,11 +192,10 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
     const job=p.design?.jobs.find(j=>j.role===r.id);
     const oldName=r.name;
     if(p.production?.reserves?.[r.id] || Object.values(p.production?.reserves||{}).includes(r.id))fail("CLEAR_STANDBYS");
-    if(["name","prompt","duty"].includes(q.field) && p.production && !p.production.canvasDraft && !p.production.scope.includes("duties"))fail("LOCKED_TEMPLATE");
     switch(q.field){
       case "reportsTo":{
         assertStructure(p);
-        if(!job||job.parent||p.design.delegations.filter(e=>e.to===r.id).length>1)fail("LOCKED_TEMPLATE");
+        if(!job||job.parent||p.design.delegations.filter(e=>e.to===r.id).length>1)fail("INVALID_LINK");
         const edges=p.design.delegations.filter(e=>e.to!==r.id);
         if(q.value)edges.push({type:"delegates",from:find(p.roles,q.value).id,to:r.id});
         // A reporting change never rewrites ownership or a task dependency.
@@ -360,7 +359,7 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
   }
 
   async function change(original,q){
-    assertIdle(original);
+    checkEditable(original);
     const p=structuredClone(original);
     if(q.field==="add")await add(p,q);
     else if(q.field==="batch"){
@@ -377,16 +376,15 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
       if(q.confirm!==true)fail("CONFIRM_REQUIRED");
       p.resources={...(p.resources||scheduler.policy(p,{})),apiCalls:integer(q.value,64)};
     } else if(q.field==="goal"){
-      if(p.design && p.mode!=="manual" && !p.production?.canvasDraft)fail("LOCKED_TEMPLATE");
       p.goal=p.lifecycle==="draft"&&!q.value.trim()?"":safe(q.value.trim(),600);
       if(p.design)p.design.goal=p.goal;
     } else await edit(p,q);
     if(p.design&&!Object.keys(p.production?.reserves||{}).length)validateWorkflow(p,compile);
     const current=project(p.id);
     if(current.version!==p.version)fail("VERSION_CONFLICT");
-    assertIdle(current);
+    checkEditable(current);
     return commit(p);
   }
-  return {snapshot,change,models,warmModels,definition,fromMember,assertIdle,assertStructure};
+  return {snapshot,change,prepare,models,warmModels,definition,fromMember,assertIdle,assertEditable:checkEditable,assertStructure};
 }
 module.exports={createOrganizationAdapter,uniqueName};

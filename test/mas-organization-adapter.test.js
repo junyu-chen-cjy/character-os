@@ -538,3 +538,181 @@ test("Phase 11.4.1: >6-call continuous task, >16000-char untruncated durable out
   pFactory=await studio.command("member-change",{id:pFactory.id,version:pFactory.version,field:"prepare"});
   assert.equal(pFactory.roles.length,6);
 });
+
+test("Phase 11.4.2: unlocked teams post-run, delivery states, mas.v1 unwrap, workspace persistence & non-Git execution, auto-organize & restart recovery",async t=>{
+  const tmpDir=fs.realpathSync(fs.mkdtempSync(path.join(require("node:os").tmpdir(),"p1142-")));
+  const dbPath=path.join(tmpDir,"studio.sqlite");
+  const wsDir=path.join(tmpDir,"non-git-workspace");
+  fs.mkdirSync(wsDir,{recursive:true});
+  fs.writeFileSync(path.join(wsDir,"notes.txt"),"WORKSPACE_TOKEN_1142=hello-character-os\n","utf8");
+  const wsDir2=path.join(tmpDir,"second-workspace");
+  fs.mkdirSync(wsDir2,{recursive:true});
+  t.after(()=>{fs.rmSync(tmpDir,{recursive:true,force:true});});
+
+  const dsProfile={profileId:"ds1",model:"deepseek-chat",name:"DeepSeek",provider:"deepseek",identity:"deepseek:deepseek-chat",
+    supportedEfforts:[],hasKey:true,capabilities:{tools:true,contextWindow:128000,maxOutputTokens:8192}};
+  const seenCwds=[];
+  let mode="normal";
+  const makeCatalog=()=>({
+    listProfiles:()=>[dsProfile],
+    resolveRoleBinding:()=>dsProfile,
+    capabilitiesFor:()=>dsProfile.capabilities,
+    defaultSelection:dsProfile,
+    async model(req){
+      if(mode==="no-answer") return {content:"",usage:{inputTokens:20,outputTokens:0,totalTokens:20}};
+      const rolePrompt=String(req.messages?.[0]?.content||req.system||"");
+      const userPrompt=JSON.stringify(req.messages||[]);
+      if(rolePrompt.includes("审计与交付")||rolePrompt.includes("综合交付")){
+        assert.ok(userPrompt.includes("设计要点")||userPrompt.includes("实现方案")||userPrompt.includes("研究要点"),
+          "Synthesizer should receive upstream member messages/results");
+        return {content:"# 最终综合交付\n\n已整合上游全部成员的分析与实现意见：\n- 架构方案完整\n- 关键风险已覆盖\n",usage:{inputTokens:180,outputTokens:90,totalTokens:270}};
+      }
+      if(rolePrompt.includes("架构负责人")) return {content:"## 设计要点\n采用模块化分层设计，分离数据与视图。",usage:{inputTokens:80,outputTokens:40,totalTokens:120}};
+      if(rolePrompt.includes("执行工程师")) return {content:"## 实现方案\n核心模块已完成接口定义与验证用例。",usage:{inputTokens:110,outputTokens:55,totalTokens:165}};
+      if(rolePrompt.includes("首席研究员")) return {content:"## 研究要点\n多维度对比表明订阅优先模式性价比最优。",usage:{inputTokens:80,outputTokens:40,totalTokens:120}};
+      if(rolePrompt.includes("批判与核查")) return {content:"## 批判意见\n需注意上下文窗口与长文本落盘边界。",usage:{inputTokens:80,outputTokens:40,totalTokens:120}};
+      return {content:"## DeepSeek 完整回答\n\n这是一个 **Markdown** 格式的单智能体直接交付结果。\n\n```js\nconsole.log('delivered');\n```",usage:{inputTokens:60,outputTokens:45,totalTokens:105}};
+    },
+  });
+  let codexAvailable=true;
+  const makeAdapters=()=>({
+    codex:{
+      discover:async()=>codexAvailable
+        ? {models:[{model:"gpt-5.4",efforts:["low","medium","high"]}],quota:{primary:{usedPercent:15}}}
+        : {models:[],quota:{primary:{usedPercent:100}}},
+      execute:async(scope)=>{
+        seenCwds.push(scope.cwd);
+        const sid=require("node:crypto").randomUUID();
+        const tid="turn-1142-"+seenCwds.length;
+        scope.emit("session",{sessionId:sid,effective:{model:scope.driver.model,effort:scope.driver.effort},pid:process.pid});
+        scope.emit("submitting",{requestHash:"h-"+seenCwds.length});
+        scope.emit("started",{turnId:tid,identitySource:"provider"});
+        scope.emit("terminal",{turnId:tid,state:"completed"});
+        let fileLine="";
+        const notePath=path.join(scope.cwd,"notes.txt");
+        if(fs.existsSync(notePath)) fileLine=" | READ_FILE="+fs.readFileSync(notePath,"utf8").trim();
+        return {
+          sessionId:sid,turnId:tid,stage:"completed",
+          body:JSON.stringify({taskId:scope.taskId,judgment:"## Codex 干净交付\n\n这是提取自 `mas.v1` 的正文回答。"+fileLine,messages:[],request:null}),
+          observed:{completion:"completed",providerStatus:"completed",model:scope.driver.model},
+        };
+      },
+    },
+  });
+  const openStudio=()=>createStudioControl({filename:dbPath,catalog:makeCatalog,scheduling:{interval:0},adapters:makeAdapters()});
+  let studio=openStudio();
+  t.after(()=>studio.close());
+
+  // 1. Built-in template can be run AND edited freely AFTER execution (add/delete/edit roles & goal), while historical run snapshot stays immutable
+  let pTpl=await studio.command("draft",{source:"preset-single",revision:1,goal:"探讨一下现在谁是最强的大模型"});
+  pTpl=await studio.command("member-change",{id:pTpl.id,version:pTpl.version,role:pTpl.roles[0].id,field:"ai",value:"api",model:"ds1"});
+  const rSingle=await studio.command("start",{id:pTpl.id,version:pTpl.version,type:"hybrid",confirm:true,requestId:"p1142-single-ds"});
+  await studio.settled(rSingle);
+  const snapSingle=await studio.command("snapshot",{id:pTpl.id,runId:rSingle});
+  assert.equal(snapSingle.structureEditable,true,"Built-in template must stay editable after run!");
+  assert.equal(snapSingle.runSummary.deliveryStatus,"delivered");
+  assert.equal(snapSingle.runSummary.singleAgent,true);
+  assert.ok(snapSingle.runSummary.finalAnswer.includes("DeepSeek 完整回答"));
+
+  // Add a role, modify goal, and delete a role AFTER run without LOCKED_TEMPLATE
+  pTpl=await studio.command("member-change",{id:pTpl.id,version:pTpl.version,field:"add",name:"新增协作者"});
+  assert.equal(pTpl.roles.length,2);
+  pTpl=await studio.command("member-change",{id:pTpl.id,version:pTpl.version,field:"goal",value:"用于测试，请不要回答"});
+  const prevDel=await studio.command("preview",{id:pTpl.id,version:pTpl.version,change:{action:"remove",id:pTpl.roles[1].id}});
+  pTpl=await studio.command("apply",{id:pTpl.id,version:pTpl.version,change:{action:"remove",id:pTpl.roles[1].id},hash:prevDel.hash});
+  assert.equal(pTpl.roles.length,1);
+  // Historical run snapshot still preserves its original revision!
+  const snapHist=await studio.command("snapshot",{id:pTpl.id,runId:rSingle});
+  assert.equal(snapHist.revision.goal,"探讨一下现在谁是最强的大模型");
+
+  // 2. Explicit no-answer task completes cleanly with deliveryStatus === "intentionally-empty"
+  mode="no-answer";
+  const rNoAns=await studio.command("start",{id:pTpl.id,version:pTpl.version,type:"hybrid",confirm:true,requestId:"p1142-no-ans"});
+  await studio.settled(rNoAns);
+  const snapNoAns=await studio.command("snapshot",{id:pTpl.id,runId:rNoAns});
+  assert.equal(snapNoAns.run.state,"completed");
+  assert.equal(snapNoAns.runSummary.deliveryStatus,"intentionally-empty");
+  assert.equal(snapNoAns.runSummary.deliveryNote,"explicit-no-answer");
+  assert.equal(snapNoAns.runSummary.finalAnswer,null);
+  mode="normal";
+
+  // 3. Project rename + link/change/unlink non-Git local folder preserves stable project.id & ALL historical runs!
+  const stableId=pTpl.id;
+  const renPrev=await studio.command("preview",{id:pTpl.id,version:pTpl.version,change:{action:"title",name:"重命名后的项目",goal:"读取工作区 notes.txt"}});
+  pTpl=await studio.command("apply",{id:pTpl.id,version:pTpl.version,change:{action:"title",name:"重命名后的项目",goal:"读取工作区 notes.txt"},hash:renPrev.hash});
+  assert.equal(pTpl.id,stableId);
+  assert.equal(pTpl.name,"重命名后的项目");
+
+  const wsPrev=await studio.command("preview",{id:pTpl.id,version:pTpl.version,change:{action:"workspace",root:wsDir,device:"MacBook-Test"}});
+  pTpl=await studio.command("apply",{id:pTpl.id,version:pTpl.version,change:{action:"workspace",root:wsDir,device:"MacBook-Test"},hash:wsPrev.hash});
+  assert.equal(pTpl.id,stableId);
+  assert.equal(pTpl.root,wsDir);
+  assert.equal(pTpl.workspaceDevice,"MacBook-Test");
+
+  // Execute real Codex native task inside non-Git linked workspace (no Git required, unwraps mas.v1 judgment!)
+  pTpl=await studio.command("member-change",{id:pTpl.id,version:pTpl.version,role:pTpl.roles[0].id,field:"ai",value:"codex",model:"gpt-5.4",effort:"medium"});
+  const rWs=await studio.command("start",{id:pTpl.id,version:pTpl.version,type:"hybrid",confirm:true,restricted:true,requestId:"p1142-ws-codex"});
+  await studio.settled(rWs);
+  const snapWs=await studio.command("snapshot",{id:pTpl.id,runId:rWs});
+  assert.equal(snapWs.run.state,"completed",`Non-Git workspace run failed: ${snapWs.run.failure}`);
+  assert.equal(seenCwds.at(-1),wsDir,"Linked workspace root must be passed as cwd to native agent");
+  assert.equal(snapWs.runSummary.deliveryStatus,"delivered");
+  assert.ok(snapWs.runSummary.finalAnswer.includes("WORKSPACE_TOKEN_1142=hello-character-os"),"Agent must read real file in non-Git workspace");
+  assert.ok(!snapWs.runSummary.finalAnswer.startsWith("{\"taskId\""),"mas.v1 JSON must be unwrapped to clean user-facing judgment");
+  assert.ok(snapWs.runSummary.contributions[0].outputRaw?.includes("mas.v1") || snapWs.runSummary.contributions[0].outputProtocol==="mas.v1");
+  // All 3 runs (before & after linking folder) must stay attached to this project!
+  assert.equal(snapWs.history.length,3,"Historical runs before linking folder must be preserved");
+
+  // Change workspace folder & unlink -> history STILL preserved!
+  const wsPrev2=await studio.command("preview",{id:pTpl.id,version:pTpl.version,change:{action:"workspace",root:wsDir2}});
+  pTpl=await studio.command("apply",{id:pTpl.id,version:pTpl.version,change:{action:"workspace",root:wsDir2},hash:wsPrev2.hash});
+  assert.equal((await studio.command("snapshot",{id:pTpl.id})).history.length,3);
+  const wsUnlink=await studio.command("preview",{id:pTpl.id,version:pTpl.version,change:{action:"workspace",root:null}});
+  pTpl=await studio.command("apply",{id:pTpl.id,version:pTpl.version,change:{action:"workspace",root:null},hash:wsUnlink.hash});
+  assert.equal(pTpl.root,null);
+  assert.equal(pTpl.workspaceDevice,null);
+  assert.equal((await studio.command("snapshot",{id:pTpl.id})).history.length,3);
+  // Re-link wsDir for restart recovery test
+  const wsRelink=await studio.command("preview",{id:pTpl.id,version:pTpl.version,change:{action:"workspace",root:wsDir,device:"MacBook-Test"}});
+  pTpl=await studio.command("apply",{id:pTpl.id,version:pTpl.version,change:{action:"workspace",root:wsDir,device:"MacBook-Test"},hash:wsRelink.hash});
+
+  // 4. One-sentence auto-organize: simple goal -> 1 agent; complex goal -> 3-role multi-agent exchanging real messages & editable after run!
+  let pSimple=await studio.command("draft",{name:"新项目",mode:"automatic"});
+  const autoSimple=await studio.command("auto-organize",{id:pSimple.id,version:pSimple.version,goal:"解释一下什么是 Raft 共识算法"});
+  assert.equal(autoSimple.complexity,"simple");
+  assert.equal(autoSimple.roleCount,1);
+  assert.equal(autoSimple.project.roles[0].provider,"codex","Auto-organize follows Subscription First");
+  const rAutoSimple=await studio.command("start",{id:autoSimple.project.id,version:autoSimple.project.version,type:"hybrid",confirm:true,restricted:true,requestId:"p1142-auto-simple"});
+  await studio.settled(rAutoSimple);
+  assert.equal((await studio.command("snapshot",{id:autoSimple.project.id,runId:rAutoSimple})).run.state,"completed");
+
+  // Complex goal with API fallback -> 3 roles exchange real MessageBus messages & deliver synthesized result, AND editable after run!
+  codexAvailable=false;
+  let pComplex=await studio.command("draft",{name:"新项目",mode:"automatic"});
+  const autoComplex=await studio.command("auto-organize",{id:pComplex.id,version:pComplex.version,goal:"请组建多角色团队，设计并实现一个多智能体任务调度架构，并完成独立审计与最终交付",grantApi:true});
+  assert.equal(autoComplex.complexity,"complex");
+  assert.equal(autoComplex.roleCount,3);
+  const rAutoComplex=await studio.command("start",{id:autoComplex.project.id,version:autoComplex.project.version,type:"hybrid",confirm:true,grantApi:true,requestId:"p1142-auto-complex"});
+  await studio.settled(rAutoComplex);
+  const snapComplex=await studio.command("snapshot",{id:autoComplex.project.id,runId:rAutoComplex});
+  assert.equal(snapComplex.run.state,"completed");
+  assert.ok(snapComplex.runSummary.messagesCount>=2,`Expected multi-agent messages >= 2, got ${snapComplex.runSummary.messagesCount}`);
+  assert.equal(snapComplex.runSummary.deliveryStatus,"delivered");
+  assert.ok(snapComplex.runSummary.finalAnswer.includes("最终综合交付"));
+  assert.equal(snapComplex.structureEditable,true,"Auto-generated team must remain editable after execution!");
+  const editedAuto=await studio.command("member-change",{id:autoComplex.project.id,version:autoComplex.project.version,field:"add",name:"事后新增成员"});
+  assert.equal(editedAuto.roles.length,4);
+
+  // 5. Restart recovery: close and reopen SQLite -> project name, workspace root/device, edited org & delivered summary all restored!
+  await studio.close();
+  studio=openStudio();
+  const afterRestart=await studio.command("snapshot",{id:stableId,runId:rWs});
+  assert.equal(afterRestart.project.name,"重命名后的项目");
+  assert.equal(afterRestart.project.root,wsDir);
+  assert.equal(afterRestart.project.workspaceDevice,"MacBook-Test");
+  assert.equal(afterRestart.history.length,3);
+  assert.ok(afterRestart.runSummary.finalAnswer.includes("WORKSPACE_TOKEN_1142=hello-character-os"));
+  const afterComplex=await studio.command("snapshot",{id:autoComplex.project.id,runId:rAutoComplex});
+  assert.equal(afterComplex.project.roles.length,4);
+  assert.ok(afterComplex.runSummary.finalAnswer.includes("最终综合交付"));
+});

@@ -196,6 +196,14 @@ function createArchitectureWindow({
         // never force an immediate OS file picker when toggling permissions.
         args={...args,selectedFile:null};
       }
+      if (op === "pick-workspace-dir") {
+        const dialogParent = (hostWin && !hostWin.isDestroyed?.()) ? hostWin : win;
+        const selection = dialogParent
+          ? await dialog.showOpenDialog(dialogParent, { properties: ["openDirectory"] })
+          : await dialog.showOpenDialog({ properties: ["openDirectory"] });
+        if (selection.canceled || !selection.filePaths?.length) return { value: null };
+        return { value: { root: require("node:fs").realpathSync(selection.filePaths[0]), device: require("node:os").hostname() } };
+      }
       if (op === "create") {
         let root = null;
         if (args.choose) {

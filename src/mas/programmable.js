@@ -149,7 +149,7 @@ function createProgrammable({ store, mutate, native, observeNative, discover, no
         report.body=null;
       }
     } else if (receipt.stage === "completed") {
-      if (p.isolatedCwd && !task.native.paths.length) {
+      if ((p.isolatedCwd || p.nonGit) && !task.native.paths.length) {
         report.artifacts = [];
       } else {
         const after = await observeProject(p.cwd || run.projectId, task.native.paths).catch(() => null);
@@ -215,9 +215,22 @@ function createProgrammable({ store, mutate, native, observeNative, discover, no
       if (isolatedCwd) fs.rmSync(cwd, { recursive: true, force: true });
       fail("PROGRAM_APPROVAL_REQUIRED");
     }
-    const baseline = isolatedCwd && paths.length === 0
-      ? { root: cwd, git: null, files: {}, isolated: true }
-      : await observeProject(cwd, paths);
+    let nonGit = false;
+    let baseline;
+    if (isolatedCwd && paths.length === 0) {
+      baseline = { root: cwd, git: null, files: {}, isolated: true };
+    } else if (!source && !task.edit && paths.length === 0) {
+      // Linked local workspace folders may or may not be Git repositories.
+      // Never force Git for general workspace tasks.
+      try {
+        baseline = await observeProject(cwd, paths);
+      } catch {
+        baseline = { root: cwd, git: null, files: {}, nonGit: true };
+        nonGit = true;
+      }
+    } else {
+      baseline = await observeProject(cwd, paths);
+    }
     if (!source && paths.some(p => baseline.files[p].state !== "file")) {
       if (isolatedCwd) fs.rmSync(cwd, { recursive: true, force: true });
       fail("INPUT_UNVERIFIED");
@@ -248,9 +261,9 @@ function createProgrammable({ store, mutate, native, observeNative, discover, no
       priorInputId: priorInputId ?? null, schemaHash: digest(responseSchema), deadline: run.deadline,
       sessionId: session?.sessionId ?? null };
     const approval = await authorize(scope);
-    if (live.has(taskId) || (!isolatedCwd && !withinProjectScope(baseline, await observeProject(cwd, paths), []))) fail("STALE_PROGRAM");
+    if (live.has(taskId) || (!isolatedCwd && !nonGit && !withinProjectScope(baseline, await observeProject(cwd, paths), []))) fail("STALE_PROGRAM");
     const s = session ?? native.reserve(id, agent.id, "create", true);
-    const program = { requestId, ...(workspace?{workspace}:{}), ...(isolatedCwd?{cwd,isolatedCwd:true}:{}), interface: driver.access, approval, instruction, baseline, schema:responseSchema, identity, enabled };
+    const program = { requestId, ...(workspace?{workspace}:{}), ...(isolatedCwd?{cwd,isolatedCwd:true}:nonGit?{cwd,nonGit:true}:{}), interface: driver.access, approval, instruction, baseline, schema:responseSchema, identity, enabled };
     native.claim(id, taskId, s.sessionKey, instruction, driver.resource, program);
     const controller = new AbortController();
     const active = { controller, requestId };
@@ -273,7 +286,7 @@ function createProgrammable({ store, mutate, native, observeNative, discover, no
       event(id, taskId, requestId, type, data);
     };
     const beforeTurn = task.continuation ? async sessionId => {
-      if (sessionId !== scope.sessionId || !withinProjectScope(baseline, await observeProject(cwd, paths), [])) fail("STALE_PROGRAM");
+      if (sessionId !== scope.sessionId || (!isolatedCwd && !nonGit && !withinProjectScope(baseline, await observeProject(cwd, paths), []))) fail("STALE_PROGRAM");
       return instruction;
     } : (task.edit || task.handoffId || task.review) && driver.provider === "codex" ? async () => instruction
       : host.guidance && driver.provider === "codex" ? async sessionId => {
@@ -283,7 +296,7 @@ function createProgrammable({ store, mutate, native, observeNative, discover, no
       if (redact(text) !== text) fail("SECRET_IN_CONFIGURATION");
       const grant = await authorize({ ...target, action: "guide", instruction: text });
       controller.signal.throwIfAborted();
-      if (!isolatedCwd && !withinProjectScope(baseline, await observeProject(cwd, paths), [])) fail("STALE_PROGRAM");
+      if (!isolatedCwd && !nonGit && !withinProjectScope(baseline, await observeProject(cwd, paths), [])) fail("STALE_PROGRAM");
       mutate(id, (r, append, at) => {
         const t = find(r.graph.tasks, taskId);
         const s = current(r, agent.id);

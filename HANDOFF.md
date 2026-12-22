@@ -1,5 +1,15 @@
 # Character OS · 开发交接
 
+## Phase 11.4.2 · 自由组织、原生执行与成果交付修正
+
+基于 `73881026`，分支 `feature/character-mas-runtime-v1`。详见 [Phase 11.4.2 工程说明](docs/project/mas-runtime-phase-11-4-2.md)。
+
+- **彻底解除团队固定限制**：移除 `studio-control.js`、`organization-adapter.js`、`studio-operations.js`、`organization.js` 与 `library.js` 中的 `LOCKED_TEMPLATE` 拦截及 `structureEditable` 历史运行锁死；手动团队、内置模板、AI 自动生成团队、历史已执行团队及在途 Hybrid 运行均支持版本化增删改角色与目标（`p.version + 1`），历史与在途 Run 快照锚定旧版本不失真。
+- **修复最终成果交付链路与 Markdown UI**：只读复核本机真实 Run（`0a26ef2c` 单 DeepSeek 4,413 字已成功但前端未消费 `runSummary`；`1cf36720` 六成员 Codex 原始 `mas.v1` JSON 未解包）；`buildRunSummary()` 新增 `extractUserOutput()` 自动提取 `mas.v1` `judgment` / `mas.source.v1` `summary`、消除 `api-harness.js` 空响应占位符 `"(empty response)"`、显式区分 5 种交付状态（`delivered` / `intentionally-empty` / `failed` / `in-progress` / `missing`）；单 Agent 直接交付全文不增加总结调用，多 Agent 由终态综合角色交付并列出成员贡献与文件回执；前端新增 XSS 安全 `renderMarkdown()`、右侧抽屉「成果」页签（运行完成自动弹出）与升级版「项目成果」全屏弹窗。
+- **Codex / Antigravity 原生执行审计 & 护栏审计**：代码级实证 `program-codex.js`（`codex app-server` JSON-RPC 2.0）与 `program-antigravity.js`（`antigravity --input-format stream-json`）均为独立 CLI 进程调用，零 GUI 操控，客户端 App 关闭时可独立执行；Codex 会话可在 App 中查看系 `ephemeral: false` 落盘 `~/.codex/`，完整保留「打开 Codex 会话」与人工接管；审计 `24` 轮（仅 API 工具循环）/ `256` 次（Run 级防失控）/ `outputTokens`（提升至领域上限 `32768` 并由 `providerOutputCap` 安全钳制）。
+- **完善 Project & Workspace 模型与一句话自主执行**：支持随时重命名与可选关联/更换/解除本地目录（持久化 `workspaceDevice` 与 `previousRoots`，跨目录变更完整保留 `project.id`、历史 Run 与原生会话）；`programmable.js` 放行非 Git 关联目录（不再触发 `not a git repository`）；新增 `op: "auto-organize"` 与 `autoLaunch()`（首页「一句话开始」/ 空画布启动按复杂度自动决策单 Agent 或三角色协作并直接进入运行，不停留中间草稿）；同步更新 `design/org-studio/` 原型与 `DESIGN.md`。
+- **验收与正式部署**：定向自动化测试 **115/115 通过**（`mas-organization-adapter` + `mas-hybrid` + `mas-planner` + `mas-production-library` + `settings-models-bundle` + `workbench-window` 68/68；`mas-studio` + `mas-api-harness` + `mas-resource-scheduler` 47/47）；隔离真实 Electron（mock keychain + 临时 `HOME`）通过全部核心流程与 5 张截图目检；真实线上厂商调用未擅自触发，已如实列出待验证项。`npm run deploy:mac` 沿用 `Character OS Local Development` 签名部署 `/Applications/Character OS.app`（CDHash `11bc2691d03bf6ac50d58d6a977bbb2d8129a9e9`，designated requirement 不变，4 个 Helper 通过，PID `66838`，`/state` HTTP 200，`model.json` 与 `history.json` SHA-256 完整不变）。
+
 ## Phase 11.4.1 · Agent 原生能力继承与去限制化重构
 
 基于 `071fb3a4`，分支 `feature/character-mas-runtime-v1`。详见 [Phase 11.4.1 工程说明](docs/project/mas-runtime-phase-11-4-1.md)。

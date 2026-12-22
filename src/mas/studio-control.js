@@ -1,6 +1,7 @@
 "use strict";
 
 const fs = require("node:fs");
+const os = require("node:os");
 const { randomUUID } = require("node:crypto");
 const { digest } = require("../agent-integration/dispatch-authorization");
 const { scopePaths } = require("../agent-integration/goal-evidence");
@@ -23,7 +24,7 @@ const { createTakeover } = require("./takeover");
 const durable = require("./durable-execution");
 const space = "studio:v1";
 const limits = { agents: 16, depth: 5, calls: 256, cost: 10_000_000, concurrency: 4, tasks: 64,
-  messages: 128, durationMs: 1_800_000, outputTokens: 16384, callMs: 180_000 };
+  messages: 128, durationMs: 1_800_000, outputTokens: 32768, callMs: 180_000 };
 const local = { profileId: "local", model: "local-tools", identity: "deterministic" };
 const guidanceRecipe = {
   version: 1,
@@ -57,6 +58,36 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
   const isDraft=p=>p?.lifecycle==="draft";
   const workspace=()=>projects().find(isDraft);
   const scope = p => p.root || p.id;
+  const scopesOf = p => !p ? [] : [...new Set([p.root, p.id, ...(Array.isArray(p.previousRoots) ? p.previousRoots : [])].filter(Boolean))];
+  function historyOf(p) {
+    if (!p) return [];
+    const seen = new Set();
+    const rows = [];
+    for (const s of scopesOf(p)) {
+      for (const row of store.history(s)) {
+        if (seen.has(row.id)) continue;
+        if (row.revision && !row.revision.startsWith(p.id + ":")) continue;
+        seen.add(row.id);
+        rows.push(row);
+      }
+    }
+    rows.sort((a, b) => (b.at || 0) - (a.at || 0));
+    return rows.slice(0, 100);
+  }
+  function runScope(p, id) {
+    if (id) {
+      try {
+        const live = store.get(id);
+        if (live?.projectId && scopesOf(p).includes(live.projectId)) return live.projectId;
+      } catch {}
+    }
+    return scope(p);
+  }
+  function isNonHybridBusy(p) {
+    if (!p) return false;
+    if (["planning","discovering","waiting"].includes(planner.status(p)?.state)) return true;
+    return historyOf(p).some(h => !TERMINAL.has(h.state) && !store.get(h.id)?.hybrid);
+  }
   const library = () => store.list(space, "library");
   const fingerprints = id => Object.fromEntries(Object.entries(bound.fingerprints).filter(([tool])=>mcp.usable(tool,id)));
   const capabilities = p => registry.catalog().filter(c=>mcp.usable(c.id,p?.id));
@@ -96,8 +127,8 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     while (actor) {
       const roleId = actor.binding.key;
       for (const config of [pinned, current]) {
-        const r = planning?.role || find(config.roles, roleId);
-        if ((!planning && scope(config) !== run.projectId) || r.driver !== "api" || !toolAccess(config, r).tools.includes(item.id)
+        const r = planning?.role || config.roles.find(x => x.id === roleId);
+        if (!r || (!planning && !scopesOf(config).includes(run.projectId)) || r.driver !== "api" || !toolAccess(config, r).tools.includes(item.id)
           || config.fingerprints[item.id] !== digest(item)) fail("CAPABILITY_CHANGED");
         if ((actor.toolCount ?? 0) >= r.toolBudget || (run.toolCount ?? 0) >= config.toolBudget) fail("TOOL_BUDGET");
         policies.push({ allow: [item.id], files: r.files, origins: r.origins });
@@ -231,9 +262,12 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
 
   const {createOrganizationAdapter,uniqueName}=require("./organization-adapter");
   const organization=createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,scheduler,planner,projects,project,
-    hasRuns:p=>store.history(scope(p)).length>0,
+    hasRuns:p=>historyOf(p).length>0,
+    assertEditable(p){
+      if (isNonHybridBusy(p)) fail("PROJECT_BUSY");
+    },
     assertIdle(p){
-      if (store.history(scope(p)).some(h=>!TERMINAL.has(h.state)) ||
+      if (historyOf(p).some(h=>!TERMINAL.has(h.state)) ||
         ["waiting","paused","reserved","running","unknown"].includes(scheduler.current(p.id)?.state) ||
         ["planning","discovering","waiting"].includes(planner.status(p)?.state))fail("PROJECT_BUSY");
     },
@@ -248,7 +282,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       root = fs.realpathSync(root);
       if (!fs.statSync(root).isDirectory() || projects().some(p => p.root === root)) fail("PROJECT_ROOT_IN_USE");
     }
-    const initial={ id, name: safe(name.trim(), 90), root, version: 1,
+    const initial={ id, name: safe(name.trim(), 90), root, workspaceDevice: root ? os.hostname() : null, previousRoots: [], version: 1,
       roles: [], edges: [], mode: one(mode,["manual","automatic","template"]), ...(goal?{goal:safe(goal,600)}:{}), at: Date.now(), by: "human", defaults: ["text_digest"], allowed: ["text_digest", "file_digest"],
       fingerprints: fingerprints(id), toolBudget: 12, share: false };
     if(draft){
@@ -257,6 +291,8 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       initial.lifecycle="draft";
       initial.draftBase=version;
       initial.root=previous?.root||null;
+      initial.workspaceDevice=previous?.workspaceDevice||(initial.root?os.hostname():null);
+      initial.previousRoots=Array.isArray(previous?.previousRoots)?[...previous.previousRoots]:[];
       if(draft.source){
         // Build and validate the complete copy before the only write. No
         // placeholder project, provider discovery, workspace grant or dispatch.
@@ -285,17 +321,37 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     if (action==="title") {
       next.name=safe(change.name.trim(),90);
       if (change.goal !== undefined && change.goal !== p.goal) {
-        if (p.design || p.production) fail("LOCKED_TEMPLATE");
-        next.goal=safe(change.goal.trim(),600);
+        next.goal=change.goal.trim()?safe(change.goal.trim(),600):"";
+        if (next.design) next.design.goal=next.goal;
       }
       return next;
     }
-    if(["remove","link"].includes(action) && (p.production?.canvasDraft ||
-      (p.mode==="manual" && !store.history(scope(p)).some(h=>!TERMINAL.has(h.state) && store.get(h.id)?.hybrid))))
-      organization.assertStructure(p);
+    if (action==="workspace") {
+      organization.assertEditable(p);
+      const rawRoot = typeof change.root === "string" ? change.root.trim() : "";
+      if (rawRoot) {
+        let resolved;
+        try { resolved = fs.realpathSync(rawRoot); } catch { fail("FILE_SCOPE"); }
+        if (!fs.statSync(resolved).isDirectory()) fail("FILE_SCOPE");
+        if (p.root && p.root !== resolved) {
+          next.previousRoots = [...new Set([...(Array.isArray(p.previousRoots) ? p.previousRoots : []), p.root])];
+        }
+        next.root = resolved;
+        next.workspaceDevice = safe((change.device || os.hostname()).trim(), 120);
+      } else {
+        if (p.root) {
+          next.previousRoots = [...new Set([...(Array.isArray(p.previousRoots) ? p.previousRoots : []), p.root])];
+        }
+        next.root = null;
+        next.workspaceDevice = null;
+        for (const r of next.roles) r.files = [];
+      }
+      return next;
+    }
+    if(["remove","link"].includes(action)) organization.assertStructure(p);
     if (action==="duplicate") {
       organization.assertStructure(p);
-      if(p.roles.length>=12)fail("ROLE_BUDGET");
+      if(p.roles.length>=16)fail("ROLE_BUDGET");
       const role=find(p.roles,key(change.role));
       // Copy the role contract, never file grants, session bindings or topology.
       const draft=next;
@@ -314,18 +370,8 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
         if (Object.keys(next.production.reserves||{}).length) fail("CLEAR_STANDBYS");
         delete next.production;delete next.design;delete next.blueprint;}
     } else if (next.production && ["role","pull","remove","link"].includes(action) &&
-        !(operations.editableDraft(next) && ["remove","link"].includes(action))) {
-      if (action!=="role" || !change.value.id) fail("LOCKED_TEMPLATE");
-      const old=find(p.roles,change.value.id);
-      const r=normalize(change.value,old.id);
-      const scope=next.production.scope;
-      const reserves=next.production.reserves||{};
-      if (reserves[r.id] || Object.values(reserves).includes(r.id)) fail("CLEAR_STANDBYS");
-      const card=old.card && {...old.card,native:r.card?.native};
-      if (!scope.includes("layers") && r.layer!==old.layer ||
-          !scope.includes("duties") && (old.name!==r.name || old.responsibility!==r.responsibility ||
-          digest(card||null)!==digest(r.card||null))) fail("LOCKED_TEMPLATE");
-      if (next.design.jobs.find(j=>j.role===r.id)?.task?.reviewOf.length && (!r.readOnly || r.sourceWrite || r.proposePatch)) fail("AUDIT_PERMISSION");
+        Object.keys(next.production.reserves||{}).length) {
+      fail("CLEAR_STANDBYS");
     }
     if (action==="workflow") {
       operations.workflow(next,change);
@@ -468,27 +514,17 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       next.roles = next.roles.filter(r => r.id !== change.id);
       next.edges = next.edges.filter(e => e.from !== change.id && e.to !== change.id);
     } else fail("INVALID_CHANGE");
-    if (next.design && action==="remove" && operations.editableDraft(next)) {
+    if (next.design && ["remove","role","pull"].includes(action)) {
       operations.syncMembers(next);
-    } else if (next.design && action==="remove") {
-      if (next.design.schemaVersion===2) {
-        // Removing an author invalidates the saved audit and delivery coverage.
-        // Keep the remaining graph as a fixed design, not a validated task plan.
-        const {jobs,analysis,waves,allocations,...fixed}=next.design;
-        next.design={...fixed,schemaVersion:1,jobs:jobs.map(({role,after,parent})=>({role,after,parent}))};
-      }
-      next.design.jobs=next.design.jobs.filter(j=>j.role!==change.id).map(j=>({...j,
-        parent:j.parent===change.id?null:j.parent,after:j.after.filter(k=>k!==change.id)}));
-      next.design.delegations=next.design.delegations.filter(e=>e.from!==change.id && e.to!==change.id);
     }
-    if(next.design && ["remove","link"].includes(action))operations.validateWorkflow(next,compile);
+    if(next.design && ["remove","link","role","pull"].includes(action))operations.validateWorkflow(next,compile);
     for (const r of next.roles) compile(next, r);
     return next;
   }
 
   function preview(p, change) {
     const next = propose(p, change);
-    const fields = ["name","mode","goal","blueprint","defaultProfile","production","design","defaults","allowed","share","toolBudget","edges","roles"];
+    const fields = ["name","root","workspaceDevice","mode","goal","blueprint","defaultProfile","production","design","defaults","allowed","share","toolBudget","edges","roles"];
     if (["resources","instantiate","reserves"].includes(change.action)) fields.push("resources");
     if (change.action==="instantiate") fields.push("evolution");
     if (change.action === "evolution") fields.push("evolution");
@@ -516,11 +552,32 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     const { pins, ...resources } = p.resources;
     return { ...p, resources };
   }
-  const view = (p, id) => runtime.architecture(scope(p)).inspect(id, { content: true });
+  const view = (p, id) => runtime.architecture(runScope(p, id)).inspect(id, { content: true });
   function visiblePlanner(d) {
     if (!d) return null;
     return {...d,request:{...d.request,bindings:d.request.bindings.map(({pin,...binding})=>binding)}};
   }
+  function extractUserOutput(raw) {
+    if (typeof raw !== "string") return { text: "", raw: null, protocol: null };
+    const trimmed = raw.trim();
+    if (!trimmed) return { text: "", raw: null, protocol: null };
+    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (parsed && typeof parsed === "object") {
+          if (typeof parsed.judgment === "string") {
+            return { text: parsed.judgment, raw: trimmed, protocol: "mas.v1" };
+          }
+          if (typeof parsed.summary === "string" && Object.keys(parsed).length <= 3) {
+            return { text: parsed.summary, raw: trimmed, protocol: "mas.source.v1" };
+          }
+        }
+      } catch {}
+    }
+    return { text: raw, raw: null, protocol: null };
+  }
+  const EXPLICIT_NO_ANSWER_RE = /(不要回答|不用回答|无需回答|不要回复|别回答|什么都不要做|什么都不做|不做任何|无须输出|do not answer|don't answer|no response|do nothing|no output|stay silent|reply with nothing)/i;
+  const SYNTH_ROLE_RE = /(汇总|总结|综合|交付|文档|统筹|主编|总监|协调|审查|审计|synth|summar|coord|lead|doc|report|deliver|editor)/i;
   function buildRunSummary(p, live, run) {
     if (!live || !run) return null;
     const tasks = live.graph?.tasks || [];
@@ -532,12 +589,22 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       const bbResults = (live.blackboard || []).filter(e => e.taskId === t.id && e.type === "result" && e.current !== false);
       const fullOutputId = t.harness?.fullOutputId || bbResults.at(-1)?.fullOutputId || t.program?.receipt?.fullOutputId || null;
       const persistedFull = fullOutputId && typeof store.readOutput === "function" ? store.readOutput(fullOutputId) : null;
-      const bestText = (typeof persistedFull === "string" && persistedFull.length > 0)
-        ? persistedFull
-        : (typeof t.harness?.finalOutput === "string" && t.harness.finalOutput.trim())
-          ? t.harness.finalOutput
-          : (bbResults.at(-1)?.body || t.dispatch?.response || t.program?.receipt?.body || "");
+      const hasRawRecord = (typeof persistedFull === "string")
+        || (typeof t.harness?.finalOutput === "string")
+        || (typeof bbResults.at(-1)?.body === "string")
+        || (typeof t.dispatch?.response === "string")
+        || (typeof t.program?.receipt?.body === "string");
+      const cleanPlaceholder = v => (typeof v === "string" && v.trim() === "(empty response)") ? "" : v;
+      const rawText = cleanPlaceholder(
+        (typeof persistedFull === "string" && persistedFull.length > 0)
+          ? persistedFull
+          : (typeof t.harness?.finalOutput === "string" && t.harness.finalOutput.length > 0)
+            ? t.harness.finalOutput
+            : (bbResults.at(-1)?.body ?? t.dispatch?.response ?? t.program?.receipt?.body ?? "")
+      );
+      const extracted = extractUserOutput(rawText);
       const artifacts = (live.artifacts || []).filter(a => a.taskId === t.id).map(a => ({ id: a.id, locator: a.locator, digest: a.digest }));
+      const provider = t.native?.client || inst?.binding?.driver?.provider || role?.provider || (inst?.binding?.driver?.kind === "api" ? "api" : null);
       const model = t.dispatch?.reportedModel || t.dispatch?.model || inst?.binding?.modelSelection?.model || t.native?.observed?.model || role?.model || null;
       return {
         taskId: t.id,
@@ -546,10 +613,14 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
         taskName: t.name || "",
         state: t.state,
         failure: t.failure || null,
-        output: bestText,
+        output: extracted.text,
+        outputRaw: extracted.raw,
+        outputProtocol: extracted.protocol,
+        hasOutputRecord: hasRawRecord,
         fullOutputId,
-        fullLength: bestText.length,
+        fullLength: extracted.text.length,
         artifacts,
+        provider,
         model,
         tokens: t.harness?.usage?.totalTokens ?? null,
         elapsedMs: t.harness?.usage?.activeRuntimeMs ?? null,
@@ -560,37 +631,200 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     const failed = contributions.filter(c => c.state === "failed");
     const blocked = contributions.filter(c => c.state === "blocked");
     const singleAgent = tasks.length === 1;
-    // Never fabricate a conclusion: single agent uses its real output; multi-agent uses
-    // the terminal task's real output or latest completed result if present.
+    const goal = live.objective || p?.goal || "";
+    const writes = tasks.filter(t => t.write?.changes?.length).flatMap(t => (t.write.changes || []).map(c => ({
+      taskId: t.id, file: c.file, kind: c.kind, state: t.write.state,
+    })));
+    const artifacts = (live.artifacts || []).map(a => ({ id: a.id, taskId: a.taskId, locator: a.locator, digest: a.digest }));
     let finalAnswer = null;
+    let summarizerName = null;
+    let summarizerRoleId = null;
     if (singleAgent) {
-      finalAnswer = contributions[0]?.output || null;
+      const only = contributions[0];
+      finalAnswer = only ? only.output : null;
+      summarizerName = only?.memberName || null;
+      summarizerRoleId = only?.roleId || null;
     } else if (completed.length) {
-      const terminalTask = [...tasks].reverse().find(t => t.state === "completed" && !tasks.some(other => other.dependsOn?.includes(t.id)));
-      const pick = terminalTask ? contributions.find(c => c.taskId === terminalTask.id) : completed.at(-1);
-      finalAnswer = pick?.output || null;
+      const terminalTasks = tasks.filter(t => t.state === "completed" && !tasks.some(other => other.dependsOn?.includes(t.id)));
+      const terminalContribs = terminalTasks.map(t => contributions.find(c => c.taskId === t.id)).filter(Boolean);
+      const nonEmptyTerminal = terminalContribs.filter(c => c.output.trim().length > 0);
+      const pick = nonEmptyTerminal.find(c => SYNTH_ROLE_RE.test(c.memberName + " " + c.taskName))
+        || nonEmptyTerminal.at(-1)
+        || terminalContribs.at(-1)
+        || [...completed].reverse().find(c => c.output.trim().length > 0)
+        || completed.at(-1);
+      finalAnswer = pick ? pick.output : null;
+      summarizerName = pick?.memberName || null;
+      summarizerRoleId = pick?.roleId || null;
+    }
+    const hasDeliverableText = typeof finalAnswer === "string" && finalAnswer.trim().length > 0;
+    const hasDeliverableFiles = writes.length > 0 || artifacts.length > 0;
+    let deliveryStatus = "in-progress";
+    let deliveryNote = null;
+    if (!TERMINAL.has(live.state)) {
+      deliveryStatus = "in-progress";
+    } else if (live.state !== "completed") {
+      deliveryStatus = "failed";
+      deliveryNote = live.failure || live.state;
+    } else if (hasDeliverableText || hasDeliverableFiles) {
+      deliveryStatus = "delivered";
+    } else if (EXPLICIT_NO_ANSWER_RE.test(goal)) {
+      deliveryStatus = "intentionally-empty";
+      deliveryNote = "explicit-no-answer";
+    } else if (completed.length > 0 && failed.length === 0 && completed.some(c => c.hasOutputRecord)) {
+      deliveryStatus = "intentionally-empty";
+      deliveryNote = "empty-output";
+    } else {
+      deliveryStatus = "missing";
+      deliveryNote = "no-deliverable-captured";
     }
     const elapsedMs = live.createdAt ? Math.max(0, (live.endedAt || Date.now()) - live.createdAt) : null;
+    const contribTokens = contributions.reduce((s, c) => s + (typeof c.tokens === "number" && c.tokens > 0 ? c.tokens : 0), 0);
+    const knownTokens = (typeof live.usage?.knownTokens === "number" && live.usage.knownTokens > 0)
+      ? live.usage.knownTokens
+      : (contribTokens > 0 ? contribTokens : (live.usage?.knownTokens ?? null));
     return {
       runId: live.id,
       state: live.state,
       failure: live.failure || null,
+      deliveryStatus,
+      deliveryNote,
       singleAgent,
       partial: ["failed", "cancelled", "timed-out", "budget-exhausted"].includes(live.state) && completed.length > 0,
-      goal: live.objective || p?.goal || "",
-      finalAnswer,
+      goal,
+      finalAnswer: hasDeliverableText ? finalAnswer : null,
+      summarizerName,
+      summarizerRoleId,
       counts: { total: tasks.length, completed: completed.length, failed: failed.length, blocked: blocked.length },
       contributions,
-      artifacts: (live.artifacts || []).map(a => ({ id: a.id, taskId: a.taskId, locator: a.locator, digest: a.digest })),
+      writes,
+      artifacts,
+      messagesCount: Array.isArray(live.messages) ? live.messages.length : 0,
       metrics: {
         elapsedMs,
-        knownTokens: live.usage?.knownTokens ?? null,
+        knownTokens,
         unknownCalls: live.usage?.unknownCalls ?? 0,
         modelCalls: live.usage?.modelCalls ?? 0,
+        nativeDispatches: live.usage?.nativeDispatches ?? 0,
         toolCalls: live.usage?.toolCalls ?? 0,
       },
       openIssues: failed.map(f => ({ memberName: f.memberName, taskName: f.taskName, failure: f.failure })),
     };
+  }
+
+  function assessGoalComplexity(goal) {
+    const text = String(goal || "").trim();
+    if (!text) return { complexity: "simple", category: "general" };
+    if (EXPLICIT_NO_ANSWER_RE.test(text)) return { complexity: "simple", category: "general" };
+    const softwareRe = /(开发|实现|构建|重构|架构|前端|后端|全栈|应用|系统|组件|接口|插件|代码库|迁移|修复.*模块|build an? |implement |refactor |architecture |full[- ]?stack|application|codebase|system design|web app|desktop app)/i;
+    const multiRoleRe = /(多智能体|多角色|团队协作|分工|并行|评审|独立审计|返工|验收|调研.*报告|分析.*对比.*建议|方案.*评估|研究.*批判|multi-?agent|team|collaborat|audit|rework|research.*report|comprehensive.*analysis|review and)/i;
+    const isSoftware = softwareRe.test(text);
+    const isMulti = multiRoleRe.test(text) || (isSoftware && text.length >= 24) || text.length >= 160;
+    if (!isMulti) return { complexity: "simple", category: isSoftware ? "software" : "general" };
+    return { complexity: "complex", category: isSoftware ? "software" : "research" };
+  }
+
+  async function autoOrganize(p, q) {
+    organization.assertEditable(p);
+    const goal = safe((q.goal || p.goal || "").trim(), 600);
+    if (!goal) fail("EMPTY_PLAN");
+    const next = structuredClone(p);
+    next.goal = goal;
+    next.mode = "automatic";
+    delete next.production;
+    delete next.blueprint;
+    if (!next.name || /^(新项目|New Project|自动团队|Untitled)(\s+\d+)?$/i.test(next.name.trim())) {
+      const derived = goal.replace(/\s+/g, " ").slice(0, 26).trim();
+      if (derived) next.name = uniqueName(derived, projects().filter(x => x.id !== p.id));
+    }
+    const { complexity, category } = assessGoalComplexity(goal);
+    const presets = require("./production-presets").roles;
+    const baseRole = presets.find(r => r.id === "builtin-executor") || presets[0];
+    const wsHint = next.root ? `\n项目关联本地目录：${next.root}` : "";
+    const mkRole = (name, layer, duty, prompt) => {
+      const id = randomUUID();
+      const card = { ...(baseRole.card || production.defaults(baseRole)), identity: name, method: safe(prompt, 420), native: "provider" };
+      const r = normalize({ ...baseRole, name, layer, responsibility: safe(duty, 300), files: [], origins: [],
+        sourceWrite: false, proposePatch: false, card, driver: "api", profileId: null, model: null, effort: null }, id);
+      return r;
+    };
+    if (complexity === "simple") {
+      const solo = mkRole(
+        "智能助理",
+        "L1",
+        "直接理解用户目标并交付准确、完整的结果",
+        `直接完成用户目标并给出清晰、完整、可直接使用的回答。不要虚构过程或多余步骤。${wsHint}`
+      );
+      next.roles = [solo];
+      next.edges = [];
+      next.memberChoices = { [solo.id]: { ai: "auto" } };
+      next.design = {
+        schemaVersion: 1, requestId: null, goal, constraints: "", criteria: [safe(goal, 240)],
+        supervision: "单智能体直接交付", rationale: "简单目标自动采用单 Agent 直接完成", risks: [],
+        delegations: [],
+        jobs: [{ role: solo.id, parent: null, after: [], work: safe(goal + wsHint, 360), calls: 24 }],
+      };
+    } else if (category === "software") {
+      const lead = mkRole("架构负责人", "L1", "拆解目标、制定技术方案并向执行与审计交接关键约束",
+        `围绕用户目标给出清晰的设计方案、边界与关键实现要求，并明确列出需要执行工程师落实的要点。${wsHint}`);
+      const dev = mkRole("执行工程师", "L3", "基于架构方案完成具体实现、代码或详细交付物",
+        `根据架构负责人的方案与用户目标，产出完整、可落地的实现方案、代码或工作成果。${wsHint}`);
+      const audit = mkRole("审计与交付负责人", "L2", "审核上游成果并综合整理为面向用户的最终完整交付",
+        `审阅架构负责人和执行工程师的全部产出，检查缺漏与风险，并综合输出一份面向用户的完整、清晰、结构化的最终交付结果。${wsHint}`);
+      next.roles = [lead, dev, audit];
+      next.edges = [
+        { from: lead.id, to: dev.id, type: "communicates" },
+        { from: lead.id, to: audit.id, type: "communicates" },
+        { from: dev.id, to: audit.id, type: "communicates" },
+      ];
+      next.memberChoices = { [lead.id]: { ai: "auto" }, [dev.id]: { ai: "auto" }, [audit.id]: { ai: "auto" } };
+      next.design = {
+        schemaVersion: 1, requestId: null, goal, constraints: "", criteria: [safe(goal, 240)],
+        supervision: "设计 → 执行 → 审计综合交付", rationale: "复杂工程目标自动组建三角色协作团队", risks: [],
+        delegations: [
+          { from: lead.id, to: dev.id, type: "delegates" },
+          { from: dev.id, to: audit.id, type: "delegates" },
+        ],
+        jobs: [
+          { role: lead.id, parent: null, after: [], work: safe(`分析目标并制定方案：${goal}${wsHint}`, 360), calls: 24 },
+          { role: dev.id, parent: null, after: [lead.id], work: safe(`结合上游方案完成实现与交付内容：${goal}${wsHint}`, 360), calls: 24 },
+          { role: audit.id, parent: null, after: [dev.id], work: safe(`审核并综合上游成果，输出面向用户的最终完整交付：${goal}${wsHint}`, 360), calls: 24 },
+        ],
+      };
+    } else {
+      const researcher = mkRole("首席研究员", "L1", "收集、拆解核心事实与多维论据",
+        `围绕用户目标进行系统性研究与分析，提供结构化事实、论据与关键洞察。${wsHint}`);
+      const critic = mkRole("批判与核查专家", "L2", "提出反例、边界风险、盲点与改进建议",
+        `从独立批判视角审视用户目标中的风险、前提假设与易忽略的权衡点。${wsHint}`);
+      const editor = mkRole("综合交付主编", "L2", "整合多方观点并输出面向用户的最终完整结论",
+        `结合首席研究员和批判与核查专家的全部产出，去伪存真，直接输出面向用户的最终完整、清晰、高质量结论与建议。${wsHint}`);
+      next.roles = [researcher, critic, editor];
+      next.edges = [
+        { from: researcher.id, to: editor.id, type: "communicates" },
+        { from: critic.id, to: editor.id, type: "communicates" },
+      ];
+      next.memberChoices = { [researcher.id]: { ai: "auto" }, [critic.id]: { ai: "auto" }, [editor.id]: { ai: "auto" } };
+      next.design = {
+        schemaVersion: 1, requestId: null, goal, constraints: "", criteria: [safe(goal, 240)],
+        supervision: "多视角并行分析 → 综合交付", rationale: "复杂研究分析目标自动组建多角色协作团队", risks: [],
+        delegations: [
+          { from: researcher.id, to: editor.id, type: "delegates" },
+          { from: critic.id, to: editor.id, type: "delegates" },
+        ],
+        jobs: [
+          { role: researcher.id, parent: null, after: [], work: safe(`深入分析目标并输出结构化研究要点：${goal}${wsHint}`, 360), calls: 24 },
+          { role: critic.id, parent: null, after: [], work: safe(`从独立批判视角审查风险、反例与边界：${goal}${wsHint}`, 360), calls: 24 },
+          { role: editor.id, parent: null, after: [researcher.id, critic.id], work: safe(`综合研究与批判意见，输出面向用户的最终完整回答：${goal}${wsHint}`, 360), calls: 24 },
+        ],
+      };
+    }
+    await organization.prepare(next, { grantApi: q.grantApi === true });
+    operations.validateWorkflow(next, compile);
+    const current = project(p.id);
+    if (current.version !== p.version) fail("VERSION_CONFLICT");
+    organization.assertEditable(current);
+    const saved = visibleProject(store.save(space, "project", next.id, next.version, { ...next, version: next.version + 1, at: Date.now(), by: "human" }));
+    return { project: saved, complexity, category, roleCount: saved.roles.length, autoOrganized: true };
   }
 
   function snapshot(id, runId) {
@@ -600,7 +834,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     })();
     try {
     const p = id ? project(id) : null;
-    const history = p ? store.history(scope(p)) : [];
+    const history = p ? historyOf(p) : [];
     if (runId && !history.some(h => h.id === runId)) fail("PERMISSION_SCOPE");
     const active = runId || history[0]?.id;
     const run = active && view(p, active);
@@ -609,7 +843,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       const source=find(live.graph.tasks,task.taskId);
       task.canAdvise=operations.canAdvise(live,source) && live.caseId===p.id+":"+p.version && Date.now()<live.deadline;
       if (task.program && !live.hybrid && !live.durable?.delivery && !run.endedAt) {
-        const obs=runtime.architecture(scope(p)).inspectProgram(active,task.taskId,{content:true});
+        const obs=runtime.architecture(runScope(p, active)).inspectProgram(active,task.taskId,{content:true});
         task.program.controls=obs.controls;
         task.program.preview=obs.output;
       }
@@ -621,15 +855,15 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     return { draft:draft?{id:draft.id,version:draft.version,name:draft.name,goal:draft.goal,count:draft.roles.length,at:draft.at,
       modified:draft.version!==draft.draftBase||!!draft.goal||!!planner.status(draft)}:null,
       projects: all.filter(x=>!isDraft(x)).map(item => {
-        const {id,name,version,mode,roles}=item;
+        const {id,name,version,mode,roles,root,workspaceDevice}=item;
         const listing=store.lookup(space,"project-listing",id);
-        return {id,name,version,mode,count:roles.length,archived:listing?.archived===true,
+        return {id,name,version,mode,root:root||null,workspaceDevice:workspaceDevice||null,count:roles.length,archived:listing?.archived===true,
           listingVersion:listing?.version || 0,state:waiting.has(id)?"waiting":
-            (item.id===p?.id?history:store.history(scope(item)))[0]?.state};
+            (item.id===p?.id?history:historyOf(item))[0]?.state};
       }),
       planner: p ? visiblePlanner(planner.status(p)) : null,plannerTools:p?planner.toolsFor(p).filter(x=>x.selectable):[],
       blueprints: p ? [...store.list(p.id,"blueprint"), ...store.list(space,"portable").filter(r=>r.project!==p.id)] : [], library: library(), profiles: profiles(), capabilities: capabilities(p),mcp:p?mcp.catalog(p):[], project: visibleProject(p),
-      structureEditable:!!p&&(operations.editableDraft(p)?!history.length:p.mode==="manual"&&!p.production&&!p.design?.locks?.length),
+      structureEditable:!!p && !isNonHybridBusy(p) && !Object.keys(p.production?.reserves||{}).length,
       memberAccess:p?organization.snapshot(p):{},
       effective: p ? Object.fromEntries(p.roles.map(r => [r.id, toolAccess(p, r).tools])) : {},
       scheduling: p ? scheduler.describe(p) : null,
@@ -737,7 +971,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
     if (p.root && fs.realpathSync(p.root) !== p.root) fail("PROJECT_ROOT_CHANGED");
     const ticket = scheduler.current(p.id);
     if (["paused","waiting","reserved","running","unknown"].includes(ticket?.state)) fail("RUN_BUSY");
-    const latest = store.history(scope(p))[0];
+    const latest = historyOf(p)[0];
     if (latest && takeover.active(store.get(latest.id))) fail("RUN_BUSY");
     if (latest && !TERMINAL.has(latest.state)) {
       const previous = store.get(latest.id);
@@ -745,9 +979,8 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       if (busy.has(latest.id) || Date.now() < previous.deadline) fail("RUN_BUSY");
       runtime.control(latest.id, "cancel"); // reconcile records the actual timeout first
     }
-    if (p.mode==="automatic" && !p.design) fail("PROPOSAL_REQUIRED");
-    if (p.production && input.type==="hybrid") {
-      if (input.jobs || input.goal || input.criteria) fail("LOCKED_TEMPLATE");
+    if (p.mode==="automatic" && !p.design && !p.roles.length) fail("PROPOSAL_REQUIRED");
+    if (p.production && input.type==="hybrid" && !input.jobs) {
       const jobs=p.design.jobs.map(j=>{
         const role=find(p.roles,j.role);
         return {...j,file:input.files?.[j.role] || (p.root && role.driver!=="api" && role.files.length===1?role.files[0]:null)};
@@ -755,7 +988,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       for (const [role,source] of Object.entries(p.production.reserves||{})) {
         if (p.resources.successors.includes(role)) jobs.push({role,standby:true,after:[],file:input.files?.[source]||null});
       }
-      input={type:"hybrid",jobs,confirm:true,restricted:input.restricted,requireVendorBlock:input.requireVendorBlock};
+      input={type:"hybrid",goal:input.goal||p.goal,criteria:input.criteria||p.design?.criteria,jobs,confirm:true,restricted:input.restricted,requireVendorBlock:input.requireVendorBlock};
     }
     if (p.roles.some(r=>r.card)) {
       const used=input.type==="hybrid"?(input.jobs || p.design?.jobs || []).map(j=>j.role):input.ensemble?p.roles.map(r=>r.id):[input.role];
@@ -1087,6 +1320,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       if(prior)return prior;
     }
     if (p.version !== q.version) fail("VERSION_CONFLICT");
+    if (op==="auto-organize") return autoOrganize(p, q);
     if(op==="member-change")return organization.change(p,q);
     if(op==="member-models")return organization.models(p,q.provider,{force:q.force===true,nonBlocking:q.force!==true});
     if(op==="delete-project"||op==="discard-draft"){
@@ -1109,7 +1343,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       if(isDraft(p))fail("DRAFT_ONLY");
       // Listing metadata is independent of immutable run and architecture revisions.
       const archived=flag(q.archived);
-      if (archived && (store.history(scope(p)).some(h=>["queued","running","paused"].includes(h.state)) ||
+      if (archived && (historyOf(p).some(h=>["queued","running","paused"].includes(h.state)) ||
           scheduler.describe(p).jobs.some(j=>["waiting","paused","unknown","reserved","running"].includes(j.state)) ||
           ["planning","discovering","waiting"].includes(planner.status(p)?.state))) fail("PROJECT_BUSY");
       const expected=integer(q.listingVersion,1e9);
@@ -1189,7 +1423,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       return scheduler.control(p, q.ticket, q.action);
     }
     const id = q.runId;
-    if (!id || store.history(scope(p))[0]?.id !== id) fail("READ_ONLY_HISTORY");
+    if (!id || historyOf(p)[0]?.id !== id) fail("READ_ONLY_HISTORY");
     const run = view(p, id);
     const checkpoint = store.get(id);
     if (op==="approve") {
@@ -1269,7 +1503,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
       const action = op === "send" ? "steer" : "interrupt";
       if (!task.native?.runId || q.turnId !== task.native.runId || approvals.has(id)) fail("CONTROL_UNAVAILABLE");
       approvals.set(id, { action, taskId: task.taskId, requestId: task.program.requestId, sessionId: q.sessionId, turnId: q.turnId });
-      try { return await runtime.architecture(scope(p)).controlProgram(id, task.taskId, action, q.message); }
+      try { return await runtime.architecture(runScope(p, id)).controlProgram(id, task.taskId, action, q.message); }
       finally { approvals.delete(id); }
     }
     if (op === "recover") {
@@ -1282,7 +1516,7 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
           return;
         }
         launch(id, async () => {
-          await runtime.architecture(scope(p)).recoverProgram(id, external.taskId);
+          await runtime.architecture(runScope(p, id)).recoverProgram(id, external.taskId);
           await runtime.drive(id);
         });
       } else {
@@ -1317,8 +1551,8 @@ function createStudioControl({ filename, catalog, registry = builtinRegistry(), 
   function query(id) {
     const p = project(id);
     if (!p.share) fail("PROJECT_PRIVATE");
-    const history = store.history(scope(p));
-    const run = history.length ? runtime.architecture(scope(p)).inspect(history[0].id) : null;
+    const history = historyOf(p);
+    const run = history.length ? runtime.architecture(runScope(p, history[0].id)).inspect(history[0].id) : null;
     return { id, name: p.name, version: p.version, roles: p.roles.map(({ id,name,driver }) => ({ id,name,driver })),
       state: run?.state, instances: run?.instances.map(({ id,binding }) => ({ id, role: binding.key })),
       sessions: run?.nativeSessions.map(({ agentId,provider,sessionId,state,turnId }) => ({ agentId,provider,sessionId,state,turnId })),

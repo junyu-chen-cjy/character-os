@@ -421,8 +421,56 @@ window.createStudioObserver = function ({ sheet, state, current, t, L, ic, b, es
     return html;
   }
 
+  function renderResult() {
+    const sum = current().runSummary;
+    const r = run();
+    if (!r || !sum) return note(L("本次运行尚未产生交付成果。", "No deliverable recorded for this run yet."));
+    const md = typeof window.OrgRenderMarkdown === "function" ? window.OrgRenderMarkdown : (s => `<div class="md-view"><p class="md-p">${esc(s)}</p></div>`);
+    const hasText = !!(sum.finalAnswer && sum.finalAnswer.trim());
+    if (hasText) {
+      const preview = sum.finalAnswer.length > 4800 ? sum.finalAnswer.slice(0, 4800) + "\n\n…" : sum.finalAnswer;
+      const writes = sum.writes || [];
+      const arts = sum.artifacts || [];
+      return `<div class="res-drawer-card">
+        <div class="res-drawer-hd">
+          <b class="grow truncate">${sum.singleAgent ? L("最终回答", "Final answer") : L("最终成果", "Final deliverable")}</b>
+          <span class="badge ok">${esc(sum.summarizerName || L("已交付", "Delivered"))}</span>
+        </div>
+        <div class="res-drawer-body">${md(preview)}</div>
+        ${(writes.length || arts.length) ? `<div class="res-drawer-body" style="border-top:1px solid var(--line);padding-top:8px">
+          ${writes.map(w => `<div class="res-file"><span class="badge ok">${esc(w.kind || w.state)}</span><code>${esc(w.file)}</code></div>`).join("")}
+          ${arts.map(a => `<div class="res-file"><span class="badge">${L("产物", "Artifact")}</span><code>${esc(a.locator || a.id)}</code></div>`).join("")}
+        </div>` : ""}
+        <div class="res-drawer-ft">
+          <button type="button" class="btn sm pri grow" data-action="results">${ic("box", 13)}${L("展开完整成果", "Open full deliverable")}</button>
+          <button type="button" class="btn sm" data-action="copyFinalResult">${ic("copy", 13)}${L("复制", "Copy")}</button>
+        </div>
+      </div>`;
+    }
+    if (sum.deliveryStatus === "intentionally-empty") {
+      return `<div class="res-empty ok"><b>${ic("check", 14)}${L("按要求正常完成（无正文输出）", "Completed as requested (no text output)")}</b>
+        <p>${sum.deliveryNote === "explicit-no-answer"
+          ? L("目标中明确要求无需输出内容，任务已完成且无错误。", "Your goal requested no output. The run finished cleanly.")
+          : L("智能体已正常结束且未输出正文，未发生异常。", "The agent finished cleanly with an empty response.")}</p></div>`;
+    }
+    if (sum.deliveryStatus === "in-progress") {
+      return `<div class="res-empty"><b>${L("任务执行中…", "Executing…")}</b>
+        <p>${L("完成后将自动在此展示最终交付成果。", "The final deliverable will appear here automatically upon completion.")}</p></div>`;
+    }
+    if (sum.deliveryStatus === "missing") {
+      return `<div class="res-empty err"><b>${ic("alert", 14)}${L("成果交付异常", "Delivery anomaly")}</b>
+        <p>${L("运行已结束但未捕获到最终输出，请点击下方「诊断详情」核查。", "Run finished without a captured output. Inspect Diagnostics below.")}</p></div>`;
+    }
+    const partialItems = (sum.contributions || []).filter(c => c.state === "completed" && c.output?.trim());
+    return `<div class="res-empty err"><b>${ic("alert", 14)}${sum.partial ? L("部分完成（可查看已产出内容）", "Partially completed") : L("运行未顺利完成", "Run did not complete")}</b>
+      <p>${sum.openIssues?.length ? esc(sum.openIssues.map(x => `${x.memberName}: ${x.failure || L("执行异常", "Failed")}`).join("；")) : L("请查看诊断详情。", "See Diagnostics for details.")}</p>
+      ${partialItems.length ? `<div style="margin-top:8px">${b("results", L("查看已保留成果", "View preserved outputs"), "", "btn sm")}</div>` : ""}
+    </div>`;
+  }
+
   function feed(replay) {
     const tab = state.drawerTab || "comms";
+    if (tab === "result") return renderResult();
     return tab === "activity" ? renderActivity(replay) : renderTeamChat(replay);
   }
 

@@ -156,12 +156,21 @@
     }
     if (!poll && next.project?.id) localStorage.setItem("as-project", next.project.id);
     const switched = p?.id !== next.project?.id;
+    const prevRunId = run?.runId;
+    const prevRunState = run?.state;
     data = next; p = data.project; run = data.run;
     if (switched) {
       state.goalDraft = null;
 
       restoreLayout();
       if (p && run && ["queued", "running", "paused"].includes(run.state)) state.tab = "live";
+    }
+    // Auto-surface final deliverable the moment a live run completes!
+    if (!switched && run && run.runId === prevRunId && ["queued", "running"].includes(prevRunState) && run.state === "completed") {
+      state.tab = "live";
+      state.open = true;
+      state.inspector = false;
+      state.drawerTab = "result";
     }
     if (state.selected && !chosen()) state.selected = null;
     render();
@@ -255,14 +264,80 @@
     const ticket=data.scheduling.jobs[0];
     const queue=ticket && ["waiting","paused"].includes(ticket.state)
       ?row(b("schedule",t(ticket.state==="paused"?"resume":"pause"),ticket.state==="paused"?"resume":"pause"),b("schedule",t("cancel"),"cancel")):"";
-    const rootInfo=p.root
-      ? `<div class="fld"><label>${L("关联本地目录（可选）","Linked folder (optional)")}</label><div class="note">${esc(p.root)}</div></div>`
-      : `<div class="fld"><label>${L("本地工作目录","Working directory")}</label><p class="note">${L("当前未关联本地目录。普通问答、分析、研究与多智能体协作可直接运行，无需绑定目录。","No local folder linked. General Q&A, analysis, research and multi-agent tasks run directly without binding a folder.")}</p></div>`;
+    const renameHtml=`<div class="fld"><label>${L("项目名称","Project name")}</label>
+      <div class="ws-rename-row"><input id="projSetName" class="inp" maxlength="90" value="${esc(p.name)}">
+        <button type="button" class="btn sm pri" data-action="renameProject">${L("保存名称","Rename")}</button></div>
+      <small class="mute">${L("重命名或更换目录不会改变项目 ID，历史记录与原生会话将完整保留。","Renaming or changing folder keeps Project ID, run history, and native sessions intact.")}</small>
+    </div>`;
+    const wsHtml=`<div class="fld"><label>${L("本地工作目录（可选）","Local workspace directory (optional)")}</label>
+      <div class="ws-card">
+        ${p.root
+          ? `<div class="ws-path">${esc(p.root)}</div>
+             <div class="ws-meta">${ic("monitor",13)}<span>${L("执行设备：","Device: ")}${esc(p.workspaceDevice||L("本机","This device"))}</span></div>`
+          : `<p class="note" style="margin:0">${L("当前未关联本地目录。普通问答、分析、研究与多智能体协作可直接运行；关联目录后无需 Git 仓库即可作为 Agent 默认工作目录。","No local folder linked. General tasks run directly; linking a folder passes it as default working directory without requiring Git.")}</p>`}
+        <div class="row">
+          <button type="button" class="btn sm" data-action="pickWorkspace">${ic("folder",13)}${p.root?L("更换目录","Change folder"):L("选择本地目录","Link local folder")}</button>
+          ${p.root?`<button type="button" class="btn sm ghost" data-action="unlinkWorkspace">${L("解除关联","Unlink")}</button>`:""}
+        </div>
+      </div>
+    </div>`;
     const quotaNote=`<p class="note">${L("Codex 与 Antigravity 遵循真实订阅额度；API 模型遵循服务商账户与全局消费保护，不再设置人工角色或项目调用次数上限。","Codex & Antigravity use real subscription quotas; API models follow provider accounts and global spend protection without artificial role/project call caps.")}</p>`;
-    modal(p.name,queue+rootInfo+quotaNote+row(b("openSettings",L("管理模型与 API","Manage models & APIs"),"models","btn sm")),null,"close",{size:"small"});
+    modal(L("项目设置","Project settings"),queue+renameHtml+wsHtml+quotaNote+row(b("openSettings",L("管理模型与 API","Manage models & APIs"),"models","btn sm")),null,"close",{size:"default"});
   }
 
   let starting=false;
+  function showAutoProgress(goal, stepIdx = 0) {
+    const steps = [
+      L("理解目标与任务复杂度", "Assessing goal & complexity"),
+      L("自主组建组织并匹配订阅资源", "Assembling team & matching subscriptions"),
+      L("直接启动执行", "Launching execution immediately"),
+    ];
+    const html = `<div class="gen-progress">
+      <div class="gen-ic">${ic("spark", 22)}</div>
+      <b>${L("正在为你自主组织并启动…", "Auto-organizing & launching…")}</b>
+      <div class="goalq">${esc(goal)}</div>
+      <div class="gsteps">${steps.map((s, i) => `<div class="gs ${i < stepIdx ? "done" : i === stepIdx ? "cur" : ""}">
+        <span>${i < stepIdx ? ic("check", 11) : ""}</span>${esc(s)}</div>`).join("")}</div>
+    </div>`;
+    modal(L("一句话自主执行", "Autonomous execution"), html, null, "close", { size: "small" });
+  }
+
+  async function autoLaunch(goalText, grantApi = false) {
+    if (starting || !p) return;
+    const goal = (goalText || "").trim();
+    if (!goal) { $("goalIn2")?.focus(); return; }
+    const id = p.id;
+    starting = true;
+    showAutoProgress(goal, 0);
+    try {
+      showAutoProgress(goal, 1);
+      const res = await call("auto-organize", { id, version: p.version, goal, grantApi });
+      const saved = res?.project;
+      if (!saved || saved.id !== id) return;
+      data.project = saved; p = saved;
+      showAutoProgress(goal, 2);
+      const external = saved.roles.some(r => r.driver !== "api");
+      await call("start", {
+        id: saved.id, version: saved.version, type: "hybrid",
+        confirm: true, restricted: external, grantApi, requestId: crypto.randomUUID(),
+      });
+      if (sheet.open) sheet.close();
+      await showRun();
+    } catch (err) {
+      if (sheet.open) sheet.close();
+      if (err?.message === "API_AUTH_REQUIRED" && !grantApi) {
+        starting = false;
+        modal(L("订阅额度不可用，是否使用已配置 API？", "Subscription unavailable — use configured API?"),
+          note(goal) + note(L("当前没有可用的本地订阅额度。确认后将使用你已配置的 API 模型直接完成自动组队与执行，仍受全局消费保护。",
+            "No local subscription quota is currently available. Confirm to auto-organize and run with your configured API models under global spend protection.")),
+          () => autoLaunch(goal, true), "run", { size: "small" });
+        return;
+      }
+      await refresh(id);
+      throw err;
+    } finally { starting = false; }
+  }
+
   async function launch(){
     if(starting||!p)return;
     if(members.isCreating())return notify(L("请先完成或取消右侧的新建角色","Finish or cancel creating the role first"));
@@ -275,12 +350,14 @@
     const goal=($("goalIn2")?.value??p.goal??"").trim();
     if(!goal){$("goalIn2")?.focus();return;}
     const id=p.id;
+    // True One-Sentence Autonomous Execution: empty canvas or automatic project without a team
+    // automatically assesses complexity, builds the right team, and launches immediately!
+    if(!p.roles.length || (p.mode==="automatic" && !p.design)) return autoLaunch(goal, false);
     if(goal!==p.goal){
       await members.save("goal",goal);
       await members.wait().catch(()=>{});
     }
     if(p?.id!==id)return;
-    if(p.mode==="automatic"&&!p.design)return planner.configurePanel("automatic",goal);
 
     const hasAuto=p.roles.some(r=>p.memberChoices?.[r.id]?.ai==="auto");
     const hasExplicitApi=p.roles.some(r=>p.memberChoices?.[r.id]?.ai==="api"||(!p.memberChoices?.[r.id]&&r.driver==="api"&&r.profileId));
@@ -421,9 +498,13 @@
   async function showRun(id) {
     Object.assign(state, {
       view: "nav.canvas", tab: "live", runId: id || null, selected: null, edge: null, linking: null, flyout: false,
-      dock: id ? "dock.replay" : "dock.comms", open: true, query: null, replayIndex: null, inspector: true, pane: "overview",
+      dock: id ? "dock.replay" : "dock.comms", open: true, query: null, replayIndex: null, inspector: false, pane: "overview",
     });
     await refresh();
+    if (!id && run?.state === "completed" && state.drawerTab !== "result") {
+      state.drawerTab = "result";
+      render();
+    }
   }
 
   function page() {
@@ -737,8 +818,9 @@
         ${icon("toggle", t("close"), "x")}</div>
       <div class="dock-bar">
         <div class="seg s">
-          <button type="button" class="${tab === "comms" ? "on" : ""}" data-action="drawerTab" data-arg="comms">${L("团队通信", "Team chat")} (${commsCnt})</button>
-          <button type="button" class="${tab === "activity" ? "on" : ""}" data-action="drawerTab" data-arg="activity">${L("运行动态", "Activity")} (${actCnt})</button>
+          <button type="button" class="${tab === "result" ? "on" : ""}" data-action="drawerTab" data-arg="result">${L("成果", "Result")}</button>
+          <button type="button" class="${tab === "comms" ? "on" : ""}" data-action="drawerTab" data-arg="comms">${L("通信", "Chat")} (${commsCnt})</button>
+          <button type="button" class="${tab === "activity" ? "on" : ""}" data-action="drawerTab" data-arg="activity">${L("动态", "Activity")} (${actCnt})</button>
         </div>
         ${options && (data.history || []).length > 1 ? `<select id="history" class="inp compact" style="flex:1" aria-label="${esc(t("nav.runs"))}">${options}</select>` : ""}
       </div>
@@ -825,7 +907,7 @@
           localStorage.removeItem("org-new-goal");
           if(sheet.open)sheet.close();
           await action("project",next.id);
-          if(arg==="automatic")return goal?planner.configurePanel("automatic",goal):$("goalIn2")?.focus();
+          if(arg==="automatic")return goal?autoLaunch(goal,false):$("goalIn2")?.focus();
           members.openCreate(null);
         };
         if(previous?.modified){
@@ -1011,6 +1093,25 @@
         await call("schedule", { ticket: data.scheduling.jobs[0].id, action: arg });
         sheet.close(); return refresh();
       case "settings": return projectSettings();
+      case "renameProject": {
+        const nextName = ($("projSetName")?.value || "").trim();
+        if (!nextName || nextName === p.name) return;
+        await preview({ action: "title", name: nextName, goal: p.goal || undefined });
+        notify(L("项目名称已更新", "Project renamed"));
+        return projectSettings();
+      }
+      case "pickWorkspace": {
+        const picked = await call("pick-workspace-dir");
+        if (!picked?.root) return;
+        await preview({ action: "workspace", root: picked.root, device: picked.device });
+        notify(L("已关联本地工作目录", "Local workspace linked"));
+        return projectSettings();
+      }
+      case "unlinkWorkspace": {
+        await preview({ action: "workspace", root: null });
+        notify(L("已解除本地目录关联", "Local workspace unlinked"));
+        return projectSettings();
+      }
       case "add":return shelf.quick();
       case "pull":return shelf.quick(arg,point);
       case "remove": return preview({ action: "remove", id: r.id });

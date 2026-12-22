@@ -163,16 +163,64 @@ window.createOrganizationUI = function ({
     // Top bar keeps lightweight static label until user clicks AI connections (avoids heavy macOS AX tree scan on cold boot)
   }
 
+  // XSS-safe lightweight Markdown renderer for final deliverables & member outputs
+  function renderMarkdown(src) {
+    const raw = String(src ?? "");
+    if (!raw.trim()) return "";
+    const blocks = [];
+    const fenced = raw.replace(/```([a-zA-Z0-9_+-]*)\n?([\s\S]*?)```/g, (_m, lang, code) => {
+      const idx = blocks.length;
+      const safeLang = esc(lang || "");
+      const cleanCode = code.replace(/\n$/, "");
+      blocks.push(`<div class="md-code-wrap">${safeLang ? `<div class="md-code-hd"><span>${safeLang}</span></div>` : ""}<pre class="md-code"><code>${esc(cleanCode)}</code></pre></div>`);
+      return `\u0000BLOCK_${idx}\u0000`;
+    });
+    const inline = s => esc(s)
+      .replace(/`([^`\n]+)`/g, '<code class="md-inl">$1</code>')
+      .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/\*([^*\n]+)\*/g, "<em>$1</em>");
+    const lines = fenced.split(/\r?\n/);
+    const out = [];
+    let listTag = null;
+    const closeList = () => { if (listTag) { out.push(`</${listTag}>`); listTag = null; } };
+    for (const line of lines) {
+      const bm = /^\u0000BLOCK_(\d+)\u0000$/.exec(line.trim());
+      if (bm) { closeList(); out.push(blocks[Number(bm[1])]); continue; }
+      if (!line.trim()) { closeList(); continue; }
+      if (/^---+$/.test(line.trim())) { closeList(); out.push('<hr class="md-hr">'); continue; }
+      const hm = /^(#{1,4})\s+(.+)$/.exec(line);
+      if (hm) { closeList(); const lvl = Math.min(4, hm[1].length); out.push(`<h${lvl + 1} class="md-h">${inline(hm[2])}</h${lvl + 1}>`); continue; }
+      if (/^>\s?/.test(line)) { closeList(); out.push(`<blockquote class="md-bq">${inline(line.replace(/^>\s?/, ""))}</blockquote>`); continue; }
+      const ulm = /^\s*[-*•]\s+(.+)$/.exec(line);
+      if (ulm) {
+        if (listTag !== "ul") { closeList(); listTag = "ul"; out.push('<ul class="md-ul">'); }
+        out.push(`<li>${inline(ulm[1])}</li>`);
+        continue;
+      }
+      const olm = /^\s*\d+[.)]\s+(.+)$/.exec(line);
+      if (olm) {
+        if (listTag !== "ol") { closeList(); listTag = "ol"; out.push('<ol class="md-ol">'); }
+        out.push(`<li>${inline(olm[1])}</li>`);
+        continue;
+      }
+      closeList();
+      out.push(`<p class="md-p">${inline(line)}</p>`);
+    }
+    closeList();
+    return `<div class="md-view">${out.join("")}</div>`;
+  }
+  window.OrgRenderMarkdown = renderMarkdown;
+
   function home() {
     const d = current();
     const recent = (d.projects || []).find(x => !x.archived);
     const apiCount = (d.profiles || []).filter(m => m.hasKey !== false).length;
     const runningClients = (connCache || []).filter(c => c.running).map(c => c.id === "codex" ? "Codex" : "Antigravity");
     const hint = runningClients.length
-      ? L(`本机运行中：${runningClients.join(" / ")} · `, `Running locally: ${runningClients.join(" / ")} · `) + (apiCount ? L(`已配置 ${apiCount} 个 API`, `${apiCount} API configured`) : L("执行按任务授权", "Authorized per task"))
+      ? L(`本机运行中：${runningClients.join(" / ")} · `, `Running locally: ${runningClients.join(" / ")} · `) + (apiCount ? L(`已配置 ${apiCount} 个 API`, `${apiCount} API configured`) : L("订阅优先自主执行", "Subscription-first autonomous execution"))
       : apiCount
         ? L(`已配置 ${apiCount} 个 API 模型 · 可随时连接本机订阅客户端`, `${apiCount} API profiles ready · Connect local clients anytime`)
-        : L("可从现成团队或空白画布开始，按需连接 AI 与模型", "Start from a template or blank canvas, and connect AI anytime");
+        : L("输入一句话目标即可自动组队并直接开始执行，或选择团队模板 / 自己组队", "Enter a goal to auto-assemble and run immediately, or pick a template / build your own");
 
     const draftBanner = d.draft ? `<div class="home-draft">
       <div class="grow"><b>${L("已有未启动的新项目草稿：", "Active draft: ")}${esc(d.draft.name)}</b>
@@ -184,15 +232,18 @@ window.createOrganizationUI = function ({
     return `<section class="home"><div class="home-in">
       ${draftBanner}
       <h1>${L("你想让团队完成什么？", "What should your team accomplish?")}</h1>
-      <p class="sub">${L("描述最终目标，AI 直接在画布中组建团队，确认即可启动。", "Describe your goal — AI builds the team right on the canvas, ready to tweak and launch.")}</p>
+      <p class="sub">${L("输入一句话目标，系统自动判断复杂度、组建团队并立即启动交付；也可随时自由调整团队。", "Describe your goal in one sentence — Character OS assesses complexity, assembles the right team, and launches right away.")}</p>
       <div class="goalbox">
-        <textarea rows="3" id="homeGoal" maxlength="600" placeholder="${L("例如：做一个面向独立开发者的记账 App，包含 Web 端与数据导出", "e.g. Build a budgeting app for indie developers with web UI and data export")}">${esc(state.homeGoal)}</textarea>
-        <div class="goalbar"><span class="hint">${ic("shield", 13)}${esc(hint)}</span></div>
+        <textarea rows="3" id="homeGoal" maxlength="600" placeholder="${L("例如：对比分析当前主流大模型在代码工程中的优劣，并给出选型建议", "e.g. Compare leading AI models for software engineering and recommend a practical setup")}">${esc(state.homeGoal)}</textarea>
+        <div class="goalbar">
+          <span class="hint">${ic("shield", 13)}${esc(hint)}</span>
+          <button type="button" class="btn pri sm" data-action="new" data-arg="automatic">${ic("play", 13)}${L("一句话开始", "Run goal")}</button>
+        </div>
       </div>
       <div class="modes">
-        ${mode("automatic", "spark", L("AI 自动组队", "Let AI assemble"), L("输入目标后直接生成画布团队，无需审批规划报告", "Generates the team directly onto the canvas from your goal"))}
-        ${mode("template", "grid", L("使用现成团队", "Use a ready-made team"), L("软件工厂、研究团队等成熟组织模板", "Start from proven team templates"))}
-        ${mode("manual", "users", L("自己组队", "Build my own"), L("从空白画布开始，逐个配置并添加成员", "Start from a blank canvas and configure each member"))}
+        ${mode("automatic", "spark", L("自动组织并执行", "Auto-organize & run"), L("简单任务单 Agent 直出，复杂目标自动组建多角色协作并立即执行", "Single agent for simple goals, multi-agent team for complex goals — launches directly"))}
+        ${mode("template", "grid", L("使用现成团队", "Use a ready-made team"), L("软件工厂、研究团队等初始模板，支持随时自由增删改角色", "Start from proven templates — freely editable anytime"))}
+        ${mode("manual", "users", L("自己组队", "Build my own"), L("从空白画布开始，按需添加角色、模型与协作关系", "Start from a blank canvas and configure each member"))}
       </div>
       ${recent ? `<button type="button" class="btn ghost back-project" data-action="project" data-arg="${esc(recent.id)}">${ic("chevr", 14)}${L("查看历史项目：", "Open history: ")}${esc(recent.name)}</button>` : ""}
     </div></section>`;
@@ -227,8 +278,8 @@ window.createOrganizationUI = function ({
   }
 
   function mission(edit, count, obs) {
-    const d = current(), { project: p, run, busy, scheduling } = d;
-    const frozen = !edit || (!!p.design && p.mode !== "manual" && !p.production?.canvasDraft);
+    const d = current(), { project: p, run, busy, scheduling, runSummary } = d;
+    const frozen = !edit;
     const goal = frozen ? plan()?.goal || p.goal || p.name : state.goalDraft ?? p.goal ?? "";
     const locked = busy || ["queued", "running", "paused"].includes(run?.state) ||
       ["waiting", "paused", "unknown", "reserved", "running"].includes(scheduling?.jobs[0]?.state);
@@ -286,11 +337,12 @@ window.createOrganizationUI = function ({
       </div>`;
     } else {
       // 3. Normal Edit / Live Mission Bar
+      const canShowResult = isLive() && run && (run.state === "completed" || runSummary?.partial || runSummary?.finalAnswer);
       const main = edit
-        ? button("launchTeam", "play", L("启动", "Start"), "", "btn pri", true, locked || (!count && p.mode !== "automatic") ? "disabled" : "")
+        ? button("launchTeam", "play", count ? L("启动", "Start") : L("自动组队并启动", "Auto-run"), "", "btn pri", true, locked ? "disabled" : "")
         : !isLive()
           ? b("tab", L("返回编辑", "Back to edit"), "planned", "btn pri")
-          : `${(run?.events?.length && !["queued", "running"].includes(run.state)) ? b("dock", L("回放", "Replay"), "dock.replay", "btn sm ghost", "history") : ""}${button("toggle", "thread", L("团队记录", "Team log"), "", "btn sm", true)}`;
+          : `${canShowResult ? b("results", L("查看成果", "View result"), "", "btn sm pri", "box") : ""}${(run?.events?.length && !["queued", "running"].includes(run.state)) ? b("dock", L("回放", "Replay"), "dock.replay", "btn sm ghost", "history") : ""}${button("toggle", "thread", L("团队记录", "Team log"), "", "btn sm", true)}`;
       const live = isLive() && run ? `<small class="run-state">${run.state === "running" ? '<i class="pulse"></i>' : ""}${esc(status(run.state))}</small>` : "";
       const draftHint = edit && p.lifecycle === "draft" ? `<span class="draft-save-hint">${L("草稿已自动保存", "Draft auto-saved")}</span>` : "";
       barInner = `<div class="mission"><span class="m-ic">${ic("target", 17)}</span>
@@ -300,14 +352,16 @@ window.createOrganizationUI = function ({
 
     const commsCount = isLive() && run && obs ? obs.collectComms(replaying).length : 0;
     const actCount = isLive() && run && obs ? (run.events || []).filter(e => obs.describeEvent(e)).length : (run?.events?.length || 0);
-    const chips = isLive() && run ? `<div class="actchip"><div class="chip-group">
-      <button type="button" class="chip-btn ${state.open && (state.drawerTab || "comms") === "comms" ? "on" : ""}" data-action="openDrawerTab" data-arg="comms">${ic("thread", 14)}<span>${L("通信", "Chat")}</span><b>${commsCount}</b></button>
-      <button type="button" class="chip-btn ${state.open && state.drawerTab === "activity" ? "on" : ""}" data-action="openDrawerTab" data-arg="activity">${ic("activity", 14)}<span>${L("动态", "Activity")}</span><b>${actCount}</b></button>
+    const hasFinal = !!(runSummary?.finalAnswer || runSummary?.writes?.length || runSummary?.artifacts?.length || runSummary?.deliveryStatus === "intentionally-empty");
+    const chips = isLive() && run && !state.open ? `<div class="actchip"><div class="chip-group">
+      <button type="button" class="chip-btn" data-action="openDrawerTab" data-arg="result">${ic("box", 13)}<span>${L("成果", "Result")}</span><b>${hasFinal ? "1" : "0"}</b></button>
+      <button type="button" class="chip-btn" data-action="openDrawerTab" data-arg="comms">${ic("thread", 13)}<span>${L("通信", "Chat")}</span><b>${commsCount}</b></button>
+      <button type="button" class="chip-btn" data-action="openDrawerTab" data-arg="activity">${ic("activity", 13)}<span>${L("动态", "Activity")}</span><b>${actCount}</b></button>
     </div></div>` : "";
 
     return `<div id="mission" class="float mission-wrap">${barInner}</div>
-      ${count ? "" : `<div class="empty-hint"><div><h3>${edit ? L("从第一位成员开始", "Start with your first member") : t("noRun")}</h3>
-        ${edit ? row(b("planner", L("AI 自动组队", "Let AI assemble"), "", "btn pri"), b("add", L("新建角色", "Create role"), "", "btn")) : b("tab", L("返回编辑", "Back to edit"), "planned", "btn pri")}</div></div>`}
+      ${count ? "" : `<div class="empty-hint"><div><h3>${edit ? L("输入目标直接启动，或添加第一位成员", "Enter a goal to run, or add your first member") : t("noRun")}</h3>
+        ${edit ? row(b("launchTeam", L("一句话自动执行", "Auto-organize & run"), "", "btn pri"), b("add", L("新建角色", "Create role"), "", "btn")) : b("tab", L("返回编辑", "Back to edit"), "planned", "btn pri")}</div></div>`}
       ${chips}`;
   }
 
@@ -636,22 +690,100 @@ window.createOrganizationUI = function ({
     },
 
     results() {
-      const { run, writes = [] } = current();
+      const d = current(), { run, runSummary: sum } = d;
       if (!run) return notify(t("noRun"));
-      const st = status(run.state);
-      const records = run.results.map(r => `<div class="sc-card">
-        <div class="frow"><b>${esc(r.title || L("交付记录", "Result"))}</b><span class="badge ${r.verification === "verified" ? "ok" : ""}">${esc(r.verification || L("已提交", "Recorded"))}</span></div>
-        <div style="font-size:12.5px;color:var(--ink-2);white-space:pre-wrap;line-height:1.5">${esc(r.body)}</div>
-      </div>`).join("");
-      const filesHtml = writes.length ? `<div class="sc-group-h" style="margin-top:6px">${L("文件变更回执", "File write receipts")}</div>` +
-        writes.map(w => `<div class="sc-card"><div class="frow"><b>${esc(w.provider || w.role)}</b><span class="badge ${w.receipt?.state === "verified" ? "ok" : "warn"}">${esc(w.receipt?.state || w.stage)}</span></div>
-          ${(w.receipt?.changes || []).map(c => `<small style="font-family:var(--font-mono);color:var(--ink-2)">${esc(c.kind)} · ${esc(c.file)}</small>`).join("")}</div>`).join("") : "";
-      const artifactsHtml = run.artifacts.length ? `<div class="sc-group-h" style="margin-top:6px">${L("产物附件", "Artifacts")}</div>` +
-        run.artifacts.map(a => `<details class="fold"><summary>${esc(a.name || a.id)}</summary><div class="fold-body"><pre>${esc(JSON.stringify(a, null, 2))}</pre></div></details>`).join("") : "";
-      modal(L("项目成果", "Project results"),
-        `<div class="frow"><span class="badge ${run.state === "completed" ? "ok" : "acc"}">${esc(st)}</span><small style="color:var(--ink-3);font-family:var(--font-mono)">${esc(run.runId)}</small></div>
-         ${records || `<p class="note">${L("本次运行尚未产生正式交付结果。", "No published results recorded for this run yet.")}</p>`}
-         ${filesHtml}${artifactsHtml}`, null, "close", { size: "default" });
+      const fmtInt = v => typeof v === "number" && Number.isFinite(v) ? v.toLocaleString() : L("未知", "Unknown");
+      const fmtDur = ms => ms == null ? "—" : ms < 1000 ? `${ms}ms` : ms < 60000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.floor(ms / 60000)}m ${Math.round((ms % 60000) / 1000)}s`;
+      const statusMeta = ({
+        delivered: ["ok", L("已交付完整成果", "Delivered")],
+        "intentionally-empty": ["ok", sum?.deliveryNote === "explicit-no-answer" ? L("按要求无需输出正文", "Completed (no output requested)") : L("正常完成（空输出）", "Completed (empty output)")],
+        failed: [sum?.partial ? "warn" : "danger", sum?.partial ? L("未完全完成（已保留部分成果）", "Partially completed") : L("执行未完成", "Execution failed")],
+        "in-progress": ["acc", L("执行中…", "In progress…")],
+        missing: ["danger", L("成果交付异常", "Delivery anomaly")],
+      })[sum?.deliveryStatus || "in-progress"] || ["", status(run.state)];
+
+      const hasText = !!(sum?.finalAnswer && sum.finalAnswer.trim());
+      const answerSection = hasText
+        ? `<section class="res-hero">
+            <div class="res-hero-hd">
+              <div class="grow">
+                <b>${sum.singleAgent ? L("最终回答", "Final answer") : L("团队最终成果", "Final team deliverable")}</b>
+                <small>${esc(sum.summarizerName || "")}${sum.singleAgent ? ` · ${L("单智能体直接交付", "Direct single-agent delivery")}` : ` · ${L("综合成员产出", "Synthesized from team")}`} · ${fmtInt(sum.finalAnswer.length)} ${L("字", "chars")}</small>
+              </div>
+              <button type="button" class="btn sm" data-action="copyFinalResult">${ic("copy", 13)}${L("复制全文", "Copy full text")}</button>
+            </div>
+            <div class="res-hero-body">${renderMarkdown(sum.finalAnswer)}</div>
+          </section>`
+        : sum?.deliveryStatus === "intentionally-empty"
+          ? `<div class="res-empty ok"><b>${ic("check", 15)}${L("任务已按要求正常完成", "Task completed as requested")}</b>
+              <p>${sum.deliveryNote === "explicit-no-answer"
+                ? L("你在目标中明确要求无需输出内容，本次运行已完成且未产生错误。", "Your goal explicitly requested no output. The run completed cleanly without errors.")
+                : L("智能体已正常结束且返回了空输出，未发生执行异常。", "The agent completed cleanly with an empty response and no errors.")}</p></div>`
+          : sum?.deliveryStatus === "in-progress"
+            ? `<div class="res-empty"><b>${L("任务正在执行中", "Run is still in progress")}</b>
+                <p>${L("完成后将自动在此展示最终交付成果。", "The final deliverable will appear here automatically once completed.")}</p></div>`
+            : sum?.deliveryStatus === "missing"
+              ? `<div class="res-empty err"><b>${ic("alert", 15)}${L("运行已结束，但未捕获到最终成果", "Run finished, but no final deliverable was captured")}</b>
+                  <p>${L("请打开「运行动态」或「诊断详情」检查该成员的实际输出与执行记录。", "Open Activity or Diagnostics to inspect the member’s actual output and execution record.")}</p></div>`
+              : `<div class="res-empty err"><b>${ic("alert", 15)}${L("本次运行未顺利完成", "This run did not complete")}</b>
+                  <p>${sum?.openIssues?.length ? esc(sum.openIssues.map(x => `${x.memberName}: ${x.failure || L("执行异常", "Failed")}`).join("；")) : L("请查看诊断详情了解具体原因。", "Check Diagnostics for details.")}</p></div>`;
+
+      const writes = sum?.writes || [];
+      const arts = sum?.artifacts || [];
+      const filesSection = (writes.length || arts.length) ? `<section class="res-sec">
+        <div class="res-sec-h">${L("文件与产物交付", "File deliverables & artifacts")}</div>
+        ${writes.map(w => `<div class="res-file"><span class="badge ${w.state === "verified" ? "ok" : "warn"}">${esc(w.kind || w.state)}</span><code>${esc(w.file)}</code></div>`).join("")}
+        ${arts.map(a => `<div class="res-file"><span class="badge">${L("产物", "Artifact")}</span><code>${esc(a.locator || a.id)}</code></div>`).join("")}
+      </section>` : "";
+
+      const contribs = (sum?.contributions || []).filter(c => !sum?.singleAgent || !hasText || c.state !== "completed");
+      const contribSection = contribs.length ? `<section class="res-sec">
+        <div class="res-sec-h">${L("成员实际产出明细", "Individual member outputs")} (${contribs.length})</div>
+        ${contribs.map(c => `<details class="res-contrib" ${contribs.length === 1 && !hasText ? "open" : ""}>
+          <summary>
+            ${cat.avatarHtml({ name: c.memberName }, 22)}
+            <b class="grow truncate">${esc(c.memberName)}</b>
+            <small class="mute">${esc([c.provider === "codex" ? "Codex" : c.provider === "antigravity" ? "Antigravity" : c.provider === "configured-api" ? "API" : c.provider, c.model].filter(Boolean).join(" · "))}</small>
+            <span class="badge ${c.state === "completed" ? "ok" : c.state === "failed" ? "danger" : ""}">${esc(status(c.state))}</span>
+          </summary>
+          <div class="res-contrib-b">
+            ${c.output?.trim() ? renderMarkdown(c.output) : `<p class="note">${c.failure ? esc(c.failure) : L("无文本输出", "No text output")}</p>`}
+            ${c.outputRaw ? `<details class="fold" style="margin-top:8px"><summary>${L("查看原始协议载荷", "Inspect raw protocol payload")}</summary><div class="fold-body"><pre>${esc(c.outputRaw)}</pre></div></details>` : ""}
+          </div>
+        </details>`).join("")}
+      </section>` : "";
+
+      const m = sum?.metrics || {};
+      const metricsHtml = `<div class="res-metrics">
+        <span><b>${fmtInt(sum?.counts?.completed ?? 0)} / ${fmtInt(sum?.counts?.total ?? 0)}</b><small>${L("完成任务", "Tasks")}</small></span>
+        <span><b>${m.knownTokens != null ? fmtInt(m.knownTokens) : L("未知", "Unknown")}</b><small>Tokens</small></span>
+        <span><b>${esc(fmtDur(m.elapsedMs))}</b><small>${L("耗时", "Duration")}</small></span>
+        <span><b>${fmtInt((m.modelCalls || 0) + (m.nativeDispatches || 0))}</b><small>${L("模型/原生调用", "Calls")}</small></span>
+        <span><b>${fmtInt(sum?.messagesCount ?? 0)}</b><small>${L("成员通信", "Messages")}</small></span>
+      </div>`;
+
+      modal(L("项目成果", "Project deliverable"),
+        `<div class="res-modal">
+          <div class="res-top">
+            <span class="badge ${statusMeta[0]}">${esc(statusMeta[1])}</span>
+            ${sum?.goal ? `<span class="res-goal truncate" title="${esc(sum.goal)}">${esc(sum.goal)}</span>` : ""}
+          </div>
+          ${metricsHtml}
+          ${answerSection}
+          ${filesSection}
+          ${contribSection}
+        </div>`, null, "close", { size: "wide" });
+    },
+
+    async copyFinalResult() {
+      const text = current().runSummary?.finalAnswer || "";
+      if (!text) return notify(L("没有可复制的成果内容", "Nothing to copy"));
+      try {
+        await navigator.clipboard.writeText(text);
+        notify(L("已复制完整成果到剪贴板", "Copied full deliverable to clipboard"));
+      } catch {
+        notify(L("复制失败，请手动选中复制", "Copy failed; select text manually"));
+      }
     },
 
     async member(id) {

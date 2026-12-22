@@ -229,19 +229,31 @@ function openMasStore(filename) {
       const current=lookup(space,"project",p.id);
       if(current?.version!==p.version || (lookup(space,"project-listing",p.id)?.version||0)!==listingVersion)
         throw Object.assign(new Error("VERSION_CONFLICT"),{code:"VERSION_CONFLICT"});
+      const scopes=[...new Set([p.root,p.id,...(Array.isArray(p.previousRoots)?p.previousRoots:[])].filter(Boolean))];
       const scope=p.root||p.id;
-      const runs=db.prepare("SELECT id FROM mas_runs WHERE json_extract(snapshot,'$.projectId')=?").all(scope);
+      const runMap=new Map();
+      for(const s of scopes){
+        for(const row of db.prepare("SELECT id, json_extract(snapshot,'$.caseId') AS caseId FROM mas_runs WHERE json_extract(snapshot,'$.projectId')=?").all(s)){
+          if(!row.caseId || row.caseId.startsWith(p.id+":")) runMap.set(row.id,{id:row.id});
+        }
+      }
+      const runs=[...runMap.values()];
       for(const {id} of runs)checkRun(get(id));
       // Planner requests use isolated design scopes. Only receipts owned
       // by this project identify those runs, never names or filesystem paths.
-      const plans=db.prepare(`SELECT DISTINCT r.id,json_extract(r.snapshot,'$.projectId') AS scope
-        FROM mas_architecture_versions v JOIN mas_runs r ON r.id=json_extract(v.payload,'$.attempt.runId')
-        WHERE v.project_id=? AND v.kind='planner' AND json_extract(r.snapshot,'$.projectId') LIKE 'design:%'`).all(scope);
-      for(const plan of plans){
-        checkRun(get(plan.id),true);
-        db.prepare("DELETE FROM mas_architecture_versions WHERE project_id=?").run(plan.scope);
-        db.prepare("DELETE FROM mas_definitions WHERE project_id=?").run(plan.scope);
-        runs.push(plan);
+      const seenPlans=new Set();
+      for(const s of scopes){
+        const plans=db.prepare(`SELECT DISTINCT r.id,json_extract(r.snapshot,'$.projectId') AS scope
+          FROM mas_architecture_versions v JOIN mas_runs r ON r.id=json_extract(v.payload,'$.attempt.runId')
+          WHERE v.project_id=? AND v.kind='planner' AND json_extract(r.snapshot,'$.projectId') LIKE 'design:%'`).all(s);
+        for(const plan of plans){
+          if(seenPlans.has(plan.id))continue;
+          seenPlans.add(plan.id);
+          checkRun(get(plan.id),true);
+          db.prepare("DELETE FROM mas_architecture_versions WHERE project_id=?").run(plan.scope);
+          db.prepare("DELETE FROM mas_definitions WHERE project_id=?").run(plan.scope);
+          runs.push(plan);
+        }
       }
       // Older published blueprints referenced a project revision. Retain only
       // their reusable graph, outside the deleted project's history.

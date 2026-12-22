@@ -10,18 +10,18 @@ const evolution=require("./evolution");
 // The human editor changes one task and its incident routes. Never spread a
 // renderer-supplied object into a job, a spec or an execution grant.
 function editableDraft(p) {
-  return !!p.production?.canvasDraft && !Object.keys(p.production.reserves||{}).length;
+  return !!p.production && !Object.keys(p.production.reserves||{}).length;
 }
 
-// The template remains pinned. Membership edits affect this project's copy
-// only. A different roster cannot inherit the original delivery guarantee.
+// Templates initialize an editable organization copy. Membership edits affect
+// this project's copy only and never mutate the source template or historical runs.
 function syncMembers(p) {
   if(!p.design)return;
   const ids=new Set(p.roles.map(r=>r.id));
   const old=p.design.jobs;
   p.design.jobs=p.roles.map(r=>{
     const j=old.find(v=>v.role===r.id);
-    if(!j)return {role:r.id,parent:null,after:[]};
+    if(!j)return {role:r.id,parent:null,after:[],work:r.responsibility||p.goal||r.name};
     j.parent=ids.has(j.parent)?j.parent:null;
     j.after=j.after.filter(k=>ids.has(k));
     if(j.task){
@@ -30,10 +30,9 @@ function syncMembers(p) {
     }
     return j;
   });
-  p.design.delegations=p.design.delegations.filter(e=>ids.has(e.from)&&ids.has(e.to));
-  if(editableDraft(p)){
-    // Phase 11.4: built-in templates initialize an editable organization; adding/removing
-    // members keeps the project directly runnable without forcing a rebuild lock.
+  p.design.delegations=(p.design.delegations||[]).filter(e=>ids.has(e.from)&&ids.has(e.to));
+  if(!Object.keys(p.production?.reserves||{}).length){
+    // Phase 11.4.2: all teams (manual, template, automatic, historical) remain freely editable.
     p.design.locks=[];
     delete p.design.analysis;
     delete p.design.allocations;
@@ -41,7 +40,7 @@ function syncMembers(p) {
   }
 }
 function workflow(next,q) {
-  if (next.mode!=="manual" || next.production || next.design?.locks?.length) fail("LOCKED_TEMPLATE");
+  if (Object.keys(next.production?.reserves||{}).length) fail("CLEAR_STANDBYS");
   const id=find(next.roles,key(q.role)).id;
   const peer=k=>{
     if (k===id) fail("INVALID_LINK");

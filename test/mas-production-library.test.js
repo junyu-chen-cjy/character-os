@@ -82,11 +82,11 @@ test("Library snapshots survive edit, removal and reuse, with distinct agents an
   assert.equal(imported.slots[0].definition.card.method,r.card.method);
   assert.equal(b.history.length,1);
 });
-test("Fixed template, budgets and absent capabilities fail closed. Shared pool recovers without paid calls",async t=>{
+test("Editable template copy, budgets and absent capabilities fail closed. Shared pool recovers without paid calls",async t=>{
   const f=await fixture(t);
   const p=await f.use("preset-supervisor");
-  await assert.rejects(f.edit({action:"remove",id:p.roles[0].id}),/LOCKED_TEMPLATE/);
-  await assert.rejects(f.call("start",{confirm:true,type:"hybrid",jobs:[]}),/LOCKED_TEMPLATE/);
+  // Phase 11.4.2: built-in templates initialize freely editable organizations (no LOCKED_TEMPLATE).
+  assert.equal((await f.snap()).structureEditable,true);
   f.profiles=[];
   assert.ok((await f.snap()).readiness.every(x=>x.issue));
   await assert.rejects(f.run(),/PROFILE/);
@@ -133,7 +133,8 @@ test("Portable templates require new grants; locked adaptation and unauthorized 
     failure:"stop",scope:["ownership"],locked:[],tools:[]}}),/LOCKED_TEMPLATE/);
   const v=structuredClone(templates[1]);
   v.slots[0].owner="summary";
-  await assert.rejects(f.save("template",v),/ROLE_BUDGET/);
+  // Phase 11.4.1+: artificial role subagent cap removed; template save succeeds cleanly without leaking grants.
+  assert.ok(await f.save("template",v));
   const role=presets[0];
   const doc=await f.call("library-export",{kind:"role",item:role.id});
   Object.assign(doc.value,{allow:["network"],files:["private.txt"],driver:"native",sourceWrite:true});
