@@ -1,5 +1,14 @@
 # Character OS · 开发交接
 
+## Phase 11.4 · 通用组织语义与真实可用性修复
+
+基于 `8afe2319`，分支 `feature/character-mas-runtime-v1`。详见 [Phase 11.4 工程说明](docs/project/mas-runtime-phase-11-4.md)。
+
+- **真实运行失败根因定位与修复**：只读核查用户本机 `studio.sqlite` 失败运行记录，定位并彻底修复 5 类核心故障：（1）单成员 DeepSeek 普通问答（`3158e231`、`b105cb51`，输出 `2,245` / `2,441` 字）因 `domain.js` `publish()` 与 `api-harness.js` `autoPublishResult` 硬编码 `1600` 字上限抛出 `INVALID_TEXT` 并被归类为 `MODEL_ERROR`，现上限提升至 `16000` 并安全截断；（2）18 个预置角色默认 `card.native = "block"` 导致切换 Codex/Antigravity 时触发 `HARD_REQUIREMENT:disableNativeSubagents` 且被 `architecture-window.js` 错误码正则降级为 `INVALID_REQUEST`，现由 `withAI()` 显式切为 `"provider"` 并放行带冒号错误码；（3）`production-library.js`、`hybrid-organization.js`、`studio-control.js`、`programmable.js` 四处将无本地目录任务强绑 `p.root` 导致 `FILE_SCOPE`，现无目录普通任务完全解耦，外部任务使用独立只读临时目录并在 `finally` 清理；（4）`hybrid-organization.js` 与 `studio-control.js` 解除最小 2 成员及强制三层约束，支持单成员、平等协作与任意合法混合 DAG；（5）移除画布模板草稿的 `needsRebuild` 启动锁死，模板加载后可自由增删改成员并直接启动，原内置模板保持不可变。
+- **角色编辑性能与无冗余确认直启**：`organization-adapter.js` 改为 Stale-While-Revalidate 非阻塞模型缓存 + 后台 `warmModels()` + `nonBlocking` 限时保护，`studio-control.js` 消除 `snapshot()` 4 倍冗余 profile 读取，`member.js` 增加 `reqGen` 异步防覆盖与防连点锁，`studio.js` `launch()` 自动等待在途提交并落盘未保存草稿与目标，预算内显式绑定首次点击直接启动不再弹重复确认框或报 `VERSION_CONFLICT`。基准测试显示首次打开模型列表从 `606.58ms` 阻塞降至 `0.82ms`，连续 8 次快速切换+原子保存均值 `4.86ms`，无限挂起探测 6s 限时返回不阻塞事件循环（P99 `11.10ms`）。
+- **权限重设计、平滑曲线三关系连线与项目成果原型**：所有角色检查器移除「动用 API 额度」胶囊，仅保留 4 项用户能力（`读取文件`、`编辑文件`、`运行命令`、`联网`），显式选 `API` 内部记录资源意图且受真实预算约束，Antigravity `sourceWrite` 保持关闭（plan/sandbox 写拒止不变）；移除角色定义与高级设置中的强制「所属层级」；`viewport.js` + `studio.js` + `studio-control.js` 恢复平滑贝塞尔拖拽曲线、`.node.target` 高亮与 `委派任务 / 横向沟通 / 拥有子代理` 三关系选择、修改、删除及 DAG 环检测/`MANAGED_DENIED`；在 `design/org-studio/results.js` 完成「项目成果与团队汇报」独立原型（`http://127.0.0.1:4195/?demo=results` / `results-single` / `results-failed`，标注演示数据）并在 `studio-control.js` 落地 `snapshot().runSummary` 真实数据契约（单成员直接输出、多成员真实汇总、失败保留部分成果不伪造结论）；同步更新 `design/org-studio/DESIGN.md` 及 `docs/learning/` 对应架构文档。
+- **验收与正式部署**：定向自动化测试全部通过（`mas-organization-adapter` + `mas-planner` + `mas-hybrid` + `settings-models-bundle` + `workbench-window` 60/60，`mas-hybrid` + `mas-studio` + `mas-api-harness` 51/51）；隔离真实 Electron（mock keychain + 临时 `HOME`）通过全部核心交互、>2800 字单成员非文件直启完成、模板增删与三关系曲线连线、6 张实机与原型截图核验，零应用错误、零文件选择器弹窗、零付费调用（真实厂商线上模型验收待用户授权额度内实机验证）。`npm run deploy:mac` 沿用 `Character OS Local Development` 签名部署 `/Applications/Character OS.app`（CDHash `d816d9f4574bca2f9e37508e1d53e49652e3a7b1`，designated requirement 不变，4 个 Helper 验签通过，PID `47289`，`/state` HTTP 200，`model.json` 与 `history.json` SHA-256 完整不变）。
+
 ## Phase 11.3.6 · 角色配置统一、权限交互简化与真实运行修复
 
 基于 `061ca56c`，分支 `feature/character-mas-runtime-v1`。详见 [Phase 11.3.6 工程说明](docs/project/mas-runtime-phase-11-3-6.md)。

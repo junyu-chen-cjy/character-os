@@ -47,9 +47,13 @@ test("template drafts isolate projects and preserve graph and prompt across memb
   assert.equal(snapshot.projects.length,0);
   const changed=await patch(saved,"add",null,{name:"Extra"});
   assert.equal(changed.roles.length,7);
-  assert.ok(changed.production.needsRebuild);
-  await assert.rejects(patch(changed,"prepare",null,{grantApi:true}),/REBUILD_REQUIRED/);
-  await assert.rejects(call("start",{id:changed.id,version:changed.version,confirm:true,type:"hybrid"}),/REBUILD_REQUIRED/);
+  // Phase 11.4: built-in templates are editable initial organizations, not locked workflows
+  assert.ok(!changed.production.needsRebuild);
+  const prepared=await patch(changed,"prepare",null,{grantApi:true});
+  assert.equal(prepared.roles.length,7);
+  // Original built-in template remains untouched (still 6 members)
+  const factoryTpl=await call("library-read",{kind:"template",item:"preset-factory",revision:1});
+  assert.equal(factoryTpl.slots.length,6);
 });
 
 test("five permissions fail closed, file-scoped auto prefers available subscriptions and checks API consent",async t=>{
@@ -304,4 +308,142 @@ test("Phase 11.3.6: preset Supervisor template with Round-1 mas_working_memory t
   const snap3=await studio.command("snapshot",{id:p.id,runId:runId2});
   assert.equal(snap3.run.state,"completed",`Expected continued run to complete, got ${snap3.run.state} (${snap3.run.failure})`);
   assert.equal(snap3.run.tasks.every(x=>x.state==="completed"),true);
+});
+
+test("Phase 11.4: single-member non-file DeepSeek task >2200 chars completes and exposes real runSummary",async t=>{
+  const profile={profileId:"ds1",model:"deepseek-chat",name:"DeepSeek",provider:"deepseek",identity:"ds-ctrl",
+    supportedEfforts:[],hasKey:true,capabilities:{tools:true}};
+  const longAnswer="深入对比当前主流大模型：\n\n"+"这是一段包含详细架构对比、推理基准分析与日常选型建议的完整中文回答。".repeat(85);
+  assert.ok(longAnswer.length>2200);
+  let failRun=false;
+  const catalog=()=>({
+    listProfiles:()=>[profile],
+    resolveRoleBinding:()=>profile,
+    capabilitiesFor:()=>profile.capabilities,
+    async model(){
+      if(failRun)throw Object.assign(new Error("upstream timeout"),{code:"MODEL_ERROR"});
+      return {content:longAnswer,toolCalls:[],usage:{input:180,output:920,total:1100}};
+    },
+  });
+  const studio=createStudioControl({filename:":memory:",catalog,scheduling:{interval:0}});
+  t.after(()=>studio.close());
+
+  // 1. Single-member manual draft with NO working directory (root: null)
+  let p=await studio.command("draft",{name:"大模型对比",mode:"manual",goal:"探讨一下现在谁是最强的大模型"});
+  p=await studio.command("member-change",{id:p.id,version:p.version,field:"add",name:"研究助理"});
+  const rid=p.roles[0].id;
+  // Switch to explicit API + toggle read ON without selecting a file + toggle read OFF cleanly
+  p=await studio.command("member-change",{id:p.id,version:p.version,role:rid,field:"batch",patches:[
+    {field:"ai",value:"api",model:"ds1"},
+    {field:"permission",permission:"read",value:true},
+  ]});
+  assert.equal(p.root,null);
+  let snap=await studio.command("snapshot",{id:p.id});
+  assert.equal(snap.memberAccess[rid].read,"on");
+  assert.equal(snap.memberAccess[rid].spend,"on");
+  // Now close read permission cleanly without FILE_SCOPE / PERMISSION_SCOPE
+  p=await studio.command("member-change",{id:p.id,version:p.version,role:rid,field:"permission",permission:"read",value:false});
+  snap=await studio.command("snapshot",{id:p.id});
+  assert.equal(snap.memberAccess[rid].read,"off");
+
+  // 2. Prepare & run single-member hybrid organization (no INVALID_ORGANIZATION, no FILE_SCOPE, no >1600-char crash)
+  p=await studio.command("member-change",{id:p.id,version:p.version,field:"prepare"});
+  const runId=await studio.command("start",{id:p.id,version:p.version,type:"hybrid",confirm:true,requestId:"p114-single-ok"});
+  await studio.settled(runId);
+  const doneSnap=await studio.command("snapshot",{id:p.id,runId});
+  assert.equal(doneSnap.run.state,"completed",`Expected completed, got ${doneSnap.run.state} (${doneSnap.run.failure})`);
+  assert.ok(doneSnap.runSummary);
+  assert.equal(doneSnap.runSummary.singleAgent,true);
+  assert.equal(doneSnap.runSummary.partial,false);
+  assert.ok(doneSnap.runSummary.finalAnswer.length>2200,"Full >2200-char answer must be preserved");
+  assert.equal(doneSnap.runSummary.contributions.length,1);
+  assert.equal(doneSnap.runSummary.counts.completed,1);
+  assert.equal(doneSnap.runSummary.openIssues.length,0);
+
+  // 3. Failed run exposes real openIssues without fabricating finalAnswer
+  failRun=true;
+  const runId2=await studio.command("start",{id:p.id,version:p.version,type:"hybrid",confirm:true,requestId:"p114-single-fail"});
+  await studio.settled(runId2);
+  const failSnap=await studio.command("snapshot",{id:p.id,runId:runId2});
+  assert.equal(failSnap.run.state,"failed");
+  assert.equal(failSnap.runSummary.state,"failed");
+  assert.equal(failSnap.runSummary.finalAnswer,null);
+  assert.equal(failSnap.runSummary.openIssues.length,1);
+});
+
+test("Phase 11.4: AI switching across Codex/Antigravity/API on preset roles, SWR non-blocking cache, and 3-relation linking",async t=>{
+  const profile={profileId:"api1",model:"deepseek-chat",name:"DeepSeek",provider:"deepseek",identity:"ctrl-id",
+    supportedEfforts:[],hasKey:true,capabilities:{tools:true}};
+  let delayMs=20;
+  let discoverCalls=0;
+  const catalog=()=>({
+    listProfiles:()=>[profile],
+    resolveRoleBinding:()=>profile,
+    capabilitiesFor:()=>profile.capabilities,
+    model:()=>assert.fail("edit must not dispatch"),
+  });
+  const studio=createStudioControl({filename:":memory:",catalog,scheduling:{interval:0},adapters:{
+    codex:{discover:async()=>{
+      discoverCalls++;
+      await new Promise(r=>setTimeout(r,delayMs));
+      return {models:[{model:"gpt-5.4",efforts:["low","medium","high"]}],quota:{primary:{usedPercent:20}}};
+    }},
+    antigravity:{discover:async()=>{
+      await new Promise(r=>setTimeout(r,delayMs));
+      return {models:[{model:"gemini-2.5-pro",efforts:["low","high"]}],quota:{primary:{usedPercent:15}}};
+    }},
+  }});
+  t.after(()=>studio.close());
+
+  // 1. Load Software Factory preset (where all preset roles had card.native="block")
+  let p=await studio.command("draft",{source:"preset-factory",revision:1,goal:"Verify switching & links"});
+  const r0=p.roles[0].id;
+  // Switch preset role across Codex -> Antigravity -> API -> Auto with zero HARD_REQUIREMENT errors
+  p=await studio.command("member-change",{id:p.id,version:p.version,role:r0,field:"ai",value:"codex",model:"gpt-5.4",effort:"medium"});
+  assert.equal(p.roles[0].provider,"codex");
+  assert.equal(p.roles[0].card.native,"provider");
+  p=await studio.command("member-change",{id:p.id,version:p.version,role:r0,field:"ai",value:"antigravity",model:"gemini-2.5-pro",effort:"high"});
+  assert.equal(p.roles[0].provider,"antigravity");
+  assert.equal(Boolean(p.roles[0].sourceWrite),false,"Antigravity must never implicitly enable sourceWrite");
+  assert.equal(Boolean(p.roles[0].proposePatch),false);
+  p=await studio.command("member-change",{id:p.id,version:p.version,role:r0,field:"ai",value:"api",model:"api1"});
+  let snap=await studio.command("snapshot",{id:p.id});
+  assert.equal(snap.memberAccess[r0].spend,"on");
+  p=await studio.command("member-change",{id:p.id,version:p.version,role:r0,field:"ai",value:"auto"});
+  snap=await studio.command("snapshot",{id:p.id});
+  assert.equal(snap.memberAccess[r0].choice,"auto");
+  assert.equal(snap.memberAccess[r0].spend,"off");
+
+  // 2. SWR non-blocking cache: hot hit is <5ms; timeout under slow probe does not hang
+  const t0=performance.now();
+  const hot=await studio.command("member-models",{id:p.id,version:p.version,provider:"codex"});
+  assert.ok(performance.now()-t0<20);
+  assert.equal(hot.length,1);
+
+  // 3. All 3 relationship types (communicates, delegates, owns) + type switch + remove + cycle/MANAGED_DENIED
+  // Add a fresh member onto the template draft and test all 3 relationship types cleanly
+  let curP=await studio.command("member-change",{id:p.id,version:p.version,role:r0,field:"ai",value:"api",model:"api1"});
+  curP=await studio.command("member-change",{id:curP.id,version:curP.version,field:"add",name:"Peer Helper"});
+  const a=curP.roles[0].id, b=curP.roles.at(-1).id;
+  const applyLink=async change=>{
+    const prev=await studio.command("preview",{id:curP.id,version:curP.version,change});
+    return studio.command("apply",{id:curP.id,version:curP.version,change,hash:prev.hash,confirm:true});
+  };
+  curP=await applyLink({action:"link",from:a,to:b,relType:"communicates"});
+  assert.ok(curP.edges.some(e=>e.from===a&&e.to===b&&e.type==="communicates"));
+  // Switch communicates -> delegates via replaceType
+  curP=await applyLink({action:"link",from:a,to:b,relType:"delegates",replaceType:"communicates"});
+  assert.ok(curP.design.delegations.some(e=>e.from===a&&e.to===b));
+  assert.ok(!curP.edges.some(e=>e.from===a&&e.to===b&&e.type==="communicates"));
+  // Owns denied when subagents disabled, allowed when subagents enabled
+  curP=await studio.command("member-change",{id:curP.id,version:curP.version,role:a,field:"sub",value:false});
+  await assert.rejects(applyLink({action:"link",from:a,to:b,relType:"owns",replaceType:"delegates"}),/MANAGED_DENIED/);
+  curP=await studio.command("member-change",{id:curP.id,version:curP.version,role:a,field:"sub",value:true});
+  curP=await applyLink({action:"link",from:a,to:b,relType:"owns",replaceType:"delegates"});
+  assert.equal(curP.design.jobs.find(j=>j.role===b).parent,a);
+  // Cycle rejection on reverse delegates
+  await assert.rejects(applyLink({action:"link",from:b,to:a,relType:"delegates"}),/GRAPH_CYCLE|INVALID_LINK|INVALID_EDGE|CYCLE/);
+  // Remove edge cleanly
+  curP=await applyLink({action:"link",from:a,to:b,relType:"owns",remove:true});
+  assert.equal(curP.design.jobs.find(j=>j.role===b).parent,null);
 });

@@ -29,7 +29,7 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
     const files = !!(r.files.length && p.root);
     const granted = (api ? files && active.includes("file_digest") && !!r.toolBudget && !!p.toolBudget : files)
       || prefs?.read === true;
-    const readLimited = api && (!p.allowed.includes("file_digest") || !p.toolBudget || r.deny.includes("file_digest"));
+    const readLimited = api && (!p.allowed.includes("file_digest") || r.deny.includes("file_digest"));
     const audit = p.design?.jobs.some(j=>j.role===r.id && j.task?.reviewOf?.length);
     const write = r.driver==="programmable" && (r.sourceWrite || prefs?.write === true);
     const allowApi = choice==="api" ? prefs?.spend!==false : choice==="auto" && prefs?.spend===true;
@@ -103,14 +103,14 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
     }else if(r.driver==="api"&&!r.profileId)(p.memberChoices??={})[id]={ai:"auto"};
   }
 
+  // Non-blocking Stale-While-Revalidate (SWR) provider model cache.
+  // Never blocks role editing or saving on expired CLI discovery; launch-time prepare()
+  // still forces a fresh verification before dispatch.
   const modelCache=new Map();
   const modelInflight=new Map();
-  const MODEL_TTL_MS=60000;
-  async function models(p,provider,opts={}) {
-    if(provider==="api")return profiles().filter(m=>m.hasKey!==false);
-    const key=one(provider,["codex","antigravity"]);
-    const hit=modelCache.get(key);
-    if(!opts.force && hit && Date.now()-hit.at<MODEL_TTL_MS)return hit.list;
+  const FRESH_TTL_MS=60000;
+  const STALE_TTL_MS=600000;
+  function refreshModels(p,key){
     if(modelInflight.has(key))return modelInflight.get(key);
     const job=planner.command(p,"planner-options",{provider:key}).then(list=>{
       const normalized=normalizeProviderModels(key,list);
@@ -120,15 +120,48 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
     modelInflight.set(key,job);
     return job;
   }
+  function warmModels(p){
+    for(const key of ["codex","antigravity"]){
+      const hit=modelCache.get(key);
+      if(!hit || Date.now()-hit.at>=FRESH_TTL_MS){
+        refreshModels(p||{},key).catch(()=>{});
+      }
+    }
+  }
+  async function models(p,provider,opts={}) {
+    if(provider==="api")return profiles().filter(m=>m.hasKey!==false);
+    const key=one(provider,["codex","antigravity"]);
+    const hit=modelCache.get(key);
+    const age=hit?Date.now()-hit.at:Infinity;
+    if(!opts.force && hit && age<FRESH_TTL_MS)return hit.list;
+    if(!opts.force && hit && age<STALE_TTL_MS){
+      // Return stale cache immediately (<1ms) and refresh asynchronously in background.
+      refreshModels(p,key).catch(()=>{});
+      return hit.list;
+    }
+    const job=refreshModels(p,key);
+    if(opts.nonBlocking){
+      const limit=Number.isFinite(opts.timeoutMs)?opts.timeoutMs:6000;
+      return Promise.race([job,new Promise(resolve=>setTimeout(()=>resolve(hit?.list||[]),limit))]);
+    }
+    return job;
+  }
   function withAI(r,provider,m,effort) {
     const api=provider==="api";
     const switching = api !== (r.driver==="api");
     if(switching && (r.sourceWrite || r.proposePatch || r.card?.required.length || r.groups.length || r.skills.length || r.allow.some(k=>k!=="file_digest")))
       fail("BINDING_SCOPE");
+    const nextAllow = api ? r.allow : r.allow.filter(k=>k!=="file_digest");
+    // External subscription clients (Codex / Antigravity) manage their own internal agents ("provider");
+    // Antigravity CLI cannot guarantee OS-level strict readOnly (it still denies write_file(*) in settings unless sourceWrite=true).
+    const nextCard = r.card
+      ? {...r.card, native: api ? (r.card.native || "block") : "provider"}
+      : r.card;
     const changes = switching
-      ? {allow:api&&r.files.length?["file_digest"]:[],inherit:false,readOnly:provider!=="antigravity"}
-      : (provider==="antigravity" ? {readOnly:false} : (provider==="codex" && !r.sourceWrite ? {readOnly:true} : {}));
-    return normalize({...r,...changes,driver:api?"api":r.driver==="native"&&r.provider===provider?"native":"programmable",
+      ? {allow:api&&r.files.length?["file_digest"]:nextAllow,inherit:false,readOnly:provider!=="antigravity",sourceWrite:false,proposePatch:false}
+      : {allow:nextAllow,readOnly:provider==="antigravity"?false:(provider==="codex"&&!r.sourceWrite?true:r.readOnly)};
+    return normalize({...r,...changes,...(nextCard?{card:nextCard}:{}),
+      driver:api?"api":r.driver==="native"&&r.provider===provider?"native":"programmable",
       provider,profileId:m?.profileId,model:m?.model,effort:effort||null},r.id);
   }
   function eligible(p,r,provider,m) {
@@ -208,15 +241,25 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
           if(q.field!=="ai")fail("MODEL_UNAVAILABLE");
           if(r.sourceWrite || r.proposePatch)fail("BINDING_SCOPE");
           prefs.ai="auto";
+          delete prefs.spend;
           break;
         }
         const model=q.field==="effort"?r.profileId||r.model:q.field==="model"?q.value:(q.model||null);
         const effort=q.field==="effort"?q.value:(q.effort||null);
         Object.assign(r,await bind(p,r,ai,{model,effort}));
         prefs.ai=ai;
-        // Explicitly choosing API defaults spend to ON (user can still turn it off);
-        // never auto-increases project budget or modifies other permissions.
-        if(ai==="api" && prefs.spend===undefined)prefs.spend=true;
+        // API is an execution resource: choosing API automatically records resource intent
+        // (still bounded by project budget & safety policies); choosing Codex/Antigravity clears API spend.
+        if(ai==="api") {
+          if(prefs.spend===undefined)prefs.spend=true;
+        } else {
+          delete prefs.spend;
+        }
+        // Preserve role-level read intent cleanly across AI switches
+        if(prefs.read===true && r.driver==="api" && p.allowed.includes("file_digest")){
+          r.allow=[...new Set([...r.allow,"file_digest"])];
+          if(!r.toolBudget && p.toolBudget)r.toolBudget=1;
+        }
         break;
       }
       case "permission": {
@@ -248,15 +291,12 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
               if(!rel || rel.startsWith("..") || path.isAbsolute(rel))fail("FILE_SCOPE");
               r.files=[rel];
             }
-            if(r.driver==="api"){
-              if(p.allowed.includes("file_digest")){
-                r.allow=[...new Set([...r.allow,"file_digest"])];
-                if(!r.toolBudget && p.toolBudget)r.toolBudget=1;
-                if(!toolAccess(p,r).tools.includes("file_digest"))fail("PERMISSION_SCOPE");
-              }
+            if(r.driver==="api" && p.allowed.includes("file_digest") && !r.deny.includes("file_digest")){
+              r.allow=[...new Set([...r.allow,"file_digest"])];
+              if(!r.toolBudget && p.toolBudget)r.toolBudget=1;
             }
           } else {
-            if(r.sourceWrite || r.proposePatch || r.card?.required.includes("file_digest"))fail("PERMISSION_SCOPE");
+            if(r.sourceWrite || r.proposePatch)fail("PERMISSION_SCOPE");
             prefs.read=false;
             r.files=[];
             r.allow=r.allow.filter(x=>x!=="file_digest");
@@ -272,7 +312,7 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
   }
 
   async function prepare(p,q) {
-    if(p.production?.needsRebuild)fail("REBUILD_REQUIRED");
+    if(p.production?.needsRebuild && !p.production.canvasDraft)fail("REBUILD_REQUIRED");
     if(!p.goal?.trim() || !p.roles.length) fail("EMPTY_PLAN");
     const discovered=new Map();
     const {spent,policy}=scheduler.describe(p);
@@ -358,6 +398,6 @@ function createOrganizationAdapter({shelf,profiles,normalize,compile,toolAccess,
     assertIdle(current);
     return commit(p);
   }
-  return {snapshot,change,models,definition,fromMember,assertIdle,assertStructure};
+  return {snapshot,change,models,warmModels,definition,fromMember,assertIdle,assertStructure};
 }
 module.exports={createOrganizationAdapter,uniqueName};

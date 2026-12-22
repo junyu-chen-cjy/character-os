@@ -47,7 +47,7 @@ window.createLibraryPanel=function({sheet,state,t,L,b,ic,esc,field,note,row,moda
     const parsed=["codex","antigravity"].includes(ai)
       ? members.parseBaseModel(ai,r?.model||"",r?.effort||"")
       : {baseModel:ai==="api"?(r?.profileId||""):"",effort:r?.effort||""};
-    const defaultSpend=r?.roleDefaults?.spend!=null?r.roleDefaults.spend===true:(ai==="api"?true:null);
+    const defaultSpend=ai==="api"?true:null;
     draft={source:r?.id,revision:r?.version,mine:r&&!r.builtin,project:current().project?.id,advanced:false,promptOpen:false,
       loadingModels:false,models:[],value:{
         name:r?.name||"",duty:r?.responsibility||"",prompt:r?.card?.method||r?.responsibility||"",
@@ -108,8 +108,7 @@ window.createLibraryPanel=function({sheet,state,t,L,b,ic,esc,field,note,row,moda
     const d=draft,n=d.value,why=blocked();
     const ai=[["auto",L("自动","Auto")],["codex","Codex","#10a37f"],["antigravity","Antigravity","#4a7cf6"],["api","API","#8a5cf5"]];
     const chip=(key,id,on,body,disabled=false)=>`<button type="button" class="pill ai-pick ${on?"on":""}" data-action="${key}" data-arg="${id}" aria-pressed="${!!on}" ${disabled?"disabled":""}>${body}</button>`;
-    const access={choice:n.ai,read:n.read?"on":"off",write:"unsupported",net:"unsupported",run:"unsupported",
-      spend:["auto","api"].includes(n.ai)?(n.spend?"on":"off"):"unsupported"};
+    const access={choice:n.ai,read:n.read?"on":"off",write:"unsupported",net:"unsupported",run:"unsupported"};
     const profiles=(current().profiles||[]).filter(m=>m.hasKey!==false);
     const selProf=n.ai==="api"?(profiles.find(m=>m.profileId===n.model)||profiles.find(m=>m.profileId===current().project?.defaultProfile)||profiles[0]):null;
     const selSub=["codex","antigravity"].includes(n.ai)?((n.model?d.models.find(m=>m.model===n.model):d.models[0])||d.models[0]):null;
@@ -272,11 +271,10 @@ window.createLibraryPanel=function({sheet,state,t,L,b,ic,esc,field,note,row,moda
     if(name==="libSave"||name==="libJoin")return commit(name==="libJoin");
     if(name==="libAI"){
       if(draft.value.ai===arg)return;
-      Object.assign(draft.value,{ai:arg,model:"",effort:""});
+      Object.assign(draft.value,{ai:arg,model:"",effort:"",spend:arg==="api"?true:null});
       if(arg==="api"){
         const profs=(current().profiles||[]).filter(m=>m.hasKey!==false);
         draft.value.model=current().project?.defaultProfile||profs[0]?.profileId||"";
-        draft.value.spend=true;
       }
       draft.models=[];redraw();return showModels();
     }
@@ -291,7 +289,7 @@ window.createLibraryPanel=function({sheet,state,t,L,b,ic,esc,field,note,row,moda
       return;
     }
     if(name==="libSub"){draft.value.sub=!draft.value.sub;return redraw();}
-    if(name==="libPermission"&&["read","spend"].includes(arg)){draft.value[arg]=!draft.value[arg];return redraw();}
+    if(name==="libPermission"&&arg==="read"){draft.value.read=!draft.value.read;return redraw();}
     if(name==="libSaveRole")return save("role",null,{member:chosen().id});
     if(name==="libCapture"){
       const value=await call("library-capture",{kind});

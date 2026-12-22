@@ -2,6 +2,8 @@
 
 const { randomUUID } = require("node:crypto");
 const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const { fail, find, TERMINAL } = require("./domain");
 const { flag, key, safe, projectIssues } = require("./agent-spec");
 const { current, transition } = require("./native-provider");
@@ -147,9 +149,13 @@ function createProgrammable({ store, mutate, native, observeNative, discover, no
         report.body=null;
       }
     } else if (receipt.stage === "completed") {
-      const after = await observeProject(run.projectId, task.native.paths).catch(() => null);
-      if (!after || !withinProjectScope(p.baseline, after, [])) Object.assign(report, { stage: "failed", reason: "WORKSPACE_SCOPE_CHANGED" });
-      else report.artifacts = task.native.paths.map(locator => ({ locator, digest: after.files[locator].hash, size: after.files[locator].size }));
+      if (p.isolatedCwd && !task.native.paths.length) {
+        report.artifacts = [];
+      } else {
+        const after = await observeProject(p.cwd || run.projectId, task.native.paths).catch(() => null);
+        if (!after || !withinProjectScope(p.baseline, after, [])) Object.assign(report, { stage: "failed", reason: "WORKSPACE_SCOPE_CHANGED" });
+        else report.artifacts = task.native.paths.map(locator => ({ locator, digest: after.files[locator].hash, size: after.files[locator].size }));
+      }
     }
     if (store.get(id).state === "running") observeNative(id, taskId, report);
     return inspect(id, taskId);
@@ -190,11 +196,22 @@ function createProgrammable({ store, mutate, native, observeNative, discover, no
     if (problem) fail(problem);
     const source=!!task.edit?.source;
     if (source!==["workspace-write","accept-edits"].includes(driver.program.sandbox)) fail("WRITE_SCOPE");
-    const cwd = run.projectId;
-    if (fs.realpathSync(cwd) !== cwd || !host.authorize) fail("PROGRAM_APPROVAL_REQUIRED");
     const paths = scopePaths(task.native.paths);
+    let cwd = run.projectId;
+    let isolatedCwd = false;
+    if (!source && !task.edit && paths.length === 0 && !fs.existsSync(cwd)) {
+      cwd = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "character-task-")));
+      isolatedCwd = true;
+    }
+    if (!host.authorize || fs.realpathSync(cwd) !== cwd) {
+      if (isolatedCwd) fs.rmSync(cwd, { recursive: true, force: true });
+      fail("PROGRAM_APPROVAL_REQUIRED");
+    }
     const baseline = await observeProject(cwd, paths);
-    if (!source && paths.some(p => baseline.files[p].state !== "file")) fail("INPUT_UNVERIFIED");
+    if (!source && paths.some(p => baseline.files[p].state !== "file")) {
+      if (isolatedCwd) fs.rmSync(cwd, { recursive: true, force: true });
+      fail("INPUT_UNVERIFIED");
+    }
     if (task.continuation) {
       const prior = task.previousAttempts.at(-1);
       if (!session || session.sessionId !== prior.receipt.sessionId || session.turnId !== task.continuation ||
@@ -222,7 +239,7 @@ function createProgrammable({ store, mutate, native, observeNative, discover, no
     const approval = await authorize(scope);
     if (live.has(taskId) || !withinProjectScope(baseline, await observeProject(cwd, paths), [])) fail("STALE_PROGRAM");
     const s = session ?? native.reserve(id, agent.id, "create", true);
-    const program = { requestId, ...(workspace?{workspace}:{}), interface: driver.access, approval, instruction, baseline, schema:responseSchema, identity, enabled };
+    const program = { requestId, ...(workspace?{workspace}:{}), ...(isolatedCwd?{cwd,isolatedCwd:true}:{}), interface: driver.access, approval, instruction, baseline, schema:responseSchema, identity, enabled };
     native.claim(id, taskId, s.sessionKey, instruction, driver.resource, program);
     const controller = new AbortController();
     const active = { controller, requestId };
@@ -324,6 +341,7 @@ function createProgrammable({ store, mutate, native, observeNative, discover, no
     } finally {
       clearTimeout(timer);
       live.delete(taskId);
+      if (isolatedCwd) { try { fs.rmSync(cwd, { recursive: true, force: true }); } catch {} }
     }
   }
 

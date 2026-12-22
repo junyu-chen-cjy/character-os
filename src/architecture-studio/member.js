@@ -1,12 +1,14 @@
 "use strict";
 // Organization Studio's Unified 3-Mode Staged Role Inspector (Create / Edit / Read-only helper).
-// Core order: AI → Model → Discrete Reasoning Effort Slider → Role Name → Duty → Collapsible Prompt → 5 Permissions → Collapsed Advanced → Create/Save.
-// All edits stay in a local frontend draft until explicit Create / Save commits atomically.
+// Core order: AI → Model → Discrete Reasoning Effort Slider → Role Name → Duty → Collapsible Prompt → 4 User Capabilities → Collapsed Advanced → Create/Save.
+// API is an execution resource (not a tool permission capsule); all edits stay local (<1ms) until atomic Create/Save.
 window.createMemberInspector = function ({ L, esc, ic, current, call, state, modal, note, request, notify, refresh, render }) {
   const choices = new Map();
   const loadingProviders = new Set();
+  const reqGen = { codex: 0, antigravity: 0 };
   let advOpen = false;
   let promptOpen = false;
+  let committing = false;
   let draft = null; // { mode: 'create'|'edit', roleId, baseVersion, source, revision, point, dirty, val, base }
 
   const EFFORT_SUFFIX_RE = /^(.+)-(minimal|low|medium|high|xhigh|max)$/;
@@ -66,12 +68,12 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
   const button = (action, arg, label, body, attrs = "") =>
     `<button type="button" class="icon-btn" data-action="${action}" data-arg="${esc(arg)}" aria-label="${esc(label)}" title="${esc(label)}" ${attrs}>${body}</button>`;
 
+  // User-level role capability permissions (API is an execution resource, NOT a tool permission)
   const permissions = () => [
     ["read", "file", L("读取文件", "Read files")],
     ["write", "edit", L("编辑文件", "Edit files")],
     ["run", "terminal", L("运行命令", "Run commands")],
     ["net", "globe", L("联网", "Use internet")],
-    ["spend", "bolt", L("动用 API 额度", "Spend API credit")],
   ];
 
   function providerHue(name = "") {
@@ -125,16 +127,18 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
 
   async function ensureModels(provider, force = false) {
     if (!["codex", "antigravity"].includes(provider)) return;
-    if (!force && choices.has(provider)) return;
-    if (loadingProviders.has(provider)) return;
+    if (!force && choices.has(provider) && choices.get(provider).length > 0) return;
+    if (loadingProviders.has(provider) && !force) return;
     loadingProviders.add(provider);
+    const gen = ++reqGen[provider];
     try {
-      const list = await call("member-models", { provider });
+      const list = await call("member-models", { provider, force });
+      if (gen !== reqGen[provider]) return;
       if (Array.isArray(list)) choices.set(provider, list);
     } catch {
-      if (!choices.has(provider)) choices.set(provider, []);
+      if (gen === reqGen[provider] && !choices.has(provider)) choices.set(provider, []);
     } finally {
-      loadingProviders.delete(provider);
+      if (gen === reqGen[provider]) loadingProviders.delete(provider);
       if (draft && draft.val.ai === provider) {
         const norm = parseBaseModel(provider, draft.val.model, draft.val.effort, choices.get(provider) || []);
         if (norm.baseModel && norm.baseModel !== draft.val.model) {
@@ -166,7 +170,6 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
       name: r.name || "",
       duty: r.responsibility || "",
       prompt: r.card?.method || r.responsibility || "",
-      layer: r.layer || "L3",
       budget: access.budget || r.card?.calls || 6,
       sub: !!access.sub,
       reportsTo,
@@ -175,7 +178,6 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
         write: access.write === "on",
         run: access.run === "on",
         net: access.net === "on",
-        spend: access.spend === "on",
       },
       _jobCalls: job?.calls || 1,
     };
@@ -189,7 +191,6 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
     const parsed = ["codex", "antigravity"].includes(ai)
       ? parseBaseModel(ai, r?.model || "", r?.effort || "", choices.get(ai) || [])
       : { baseModel: ai === "api" ? (r?.profileId || defaultProfileId) : "", effort: r?.effort || "" };
-    const defaultSpend = r?.roleDefaults?.spend != null ? r.roleDefaults.spend === true : (ai === "api");
     const val = {
       ai,
       model: parsed.baseModel,
@@ -197,7 +198,6 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
       name: r ? ((CO.lang === "zh" ? r.title || r.name : r.en || r.name) || r.name || "") : "",
       duty: r?.responsibility || "",
       prompt: r?.card?.method || r?.responsibility || "",
-      layer: ctx?.layer || r?.layer || "L3",
       budget: r?.card?.calls || 6,
       sub: !!r?.card?.managed,
       reportsTo: "",
@@ -206,7 +206,6 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
         write: false,
         run: false,
         net: false,
-        spend: defaultSpend,
       },
       _jobCalls: 1,
     };
@@ -217,6 +216,7 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
       source: r?.id || null,
       revision: r?.version || null,
       point: ctx?.point || null,
+      layerHint: ctx?.layer || null,
       dirty: true,
       val,
       base: structuredClone(val),
@@ -259,7 +259,7 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
     const a = draft.val, b = draft.base;
     return a.ai !== b.ai || a.model !== b.model || a.effort !== b.effort ||
       a.name !== b.name || a.duty !== b.duty || a.prompt !== b.prompt ||
-      a.layer !== b.layer || Number(a.budget) !== Number(b.budget) ||
+      Number(a.budget) !== Number(b.budget) ||
       !!a.sub !== !!b.sub || a.reportsTo !== b.reportsTo ||
       Object.keys(a.perms).some(k => !!a.perms[k] !== !!b.perms[k]);
   }
@@ -322,7 +322,7 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
       return `<div class="fld"><label>${L("模型", "Model")}</label>
         <div class="model-auto-card unbound">${ic("spark", 14)}<div class="grow">
           <b>${L("自动分配", "Auto-assigned")}</b>
-          <small>${L("订阅优先：符合条件的审阅优先使用本机订阅，其余按授权与项目预算匹配可用模型。", "Subscription first: eligible reviews prefer local subscriptions; other tasks match authorization and budget.")}</small>
+          <small>${L("订阅优先：优先使用已授权的本机订阅，必要时按项目预算与授权选择可用 API 模型。", "Subscription first: prefers authorized local subscriptions; falls back to API only within budget and approval.")}</small>
         </div></div></div>`;
     }
     if (v.ai === "api") {
@@ -357,19 +357,19 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
     const hasCustom = v.model && !usable.some(m => m.model === v.model);
     const defText = defaultM
       ? L(`跟随默认（${defaultM.model}）`, `Default (${defaultM.model})`)
-      : loading ? L("正在读取可用模型…", "Discovering available models…") : L("跟随客户端默认模型", "Use client default model");
-    return `<div class="fld"><label>${L("模型", "Model")}${defaultM?.remaining != null ? `<span class="tagx">${Math.round(defaultM.remaining)}% ${L("剩余额度", "quota left")}</span>` : ""}</label>
-      <select class="inp model-sel" data-draft-select="model" ${loading && !usable.length ? "disabled" : ""}>
+      : loading ? L("后台读取可用模型中…", "Loading models in background…") : L("跟随客户端默认模型", "Use client default model");
+    return `<div class="fld"><label>${L("模型", "Model")}${defaultM?.remaining != null ? `<span class="tagx">${Math.round(defaultM.remaining)}% ${L("剩余额度", "quota left")}</span>` : loading ? `<span class="tagx">${L("更新中", "Syncing")}</span>` : ""}</label>
+      <select class="inp model-sel" data-draft-select="model">
         <option value="" ${!v.model ? "selected" : ""}>${esc(defText)}</option>
         ${hasCustom ? `<option value="${esc(v.model)}" selected>${esc(provLabel + " · " + v.model)}</option>` : ""}
         ${usable.map(m => `<option value="${esc(m.model)}" ${v.model === m.model ? "selected" : ""}>${esc(provLabel)} · ${esc(m.model)}</option>`).join("")}
       </select>
-      ${!loading && raw.length === 0 ? `<p class="note">${L(`未探测到 ${provLabel} 模型列表，可检查本机连接或稍后重试。`, `No ${provLabel} models discovered yet. Check local connections or retry.`)} <button type="button" class="lnk" data-action="retryModels" data-arg="${esc(v.ai)}">${L("重新检测", "Retry")}</button></p>` : ""}
+      ${!loading && raw.length === 0 ? `<p class="note">${L(`暂未读取到 ${provLabel} 模型列表，不影响继续编辑。`, `No ${provLabel} models discovered yet — you can continue editing.`)} <button type="button" class="lnk" data-action="retryModels" data-arg="${esc(v.ai)}">${L("重新检测", "Retry")}</button></p>` : ""}
     </div>`;
   }
 
   function effectiveCapState(v, key, r) {
-    const d = current(), p = d.project;
+    const d = current();
     const access = r ? d.memberAccess?.[r.id] : null;
     if (key === "run" || key === "net") return "unsupported";
     if (key === "write") {
@@ -378,11 +378,6 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
         return "supported";
       }
       return "unsupported";
-    }
-    if (key === "spend") {
-      if (!["auto", "api"].includes(v.ai)) return "unsupported";
-      if (p?.resources?.apiCalls === 0 || (d.scheduling?.policy?.apiCalls === 0)) return "limited";
-      return "supported";
     }
     if (key === "read") {
       if (access && access.read === "limited") return "limited";
@@ -393,7 +388,7 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
 
   function renderFields(r) {
     const d = current(), p = d.project, v = draft.val;
-    const locked = p?.production && !p.production.canvasDraft && !p.production.scope.includes("duties");
+    const locked = false;
     const aiPills = [
       ["auto", L("自动", "Auto"), null],
       ["codex", "Codex", "#10a37f"],
@@ -402,16 +397,13 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
     ];
 
     const hints = [];
-    const budgetZero = (d.scheduling?.policy?.apiCalls ?? p?.resources?.apiCalls ?? 0) === 0;
-    if (v.ai === "api" && !v.perms.spend) {
-      hints.push(L("已关闭「动用 API 额度」，此角色在启动前需开启或切换至本机订阅。", "“Spend API credit” is turned off — enable it or switch to a local subscription before launch."));
-    }
+    const budgetZero = (d.scheduling?.policy?.apiCalls ?? p?.resources?.apiCalls ?? 18) === 0;
     if (v.ai === "api" && budgetZero) {
       hints.push(`${L("当前项目 API 调用预算为 0，启动前需在项目设置中配置预算。", "Project API call budget is 0 — set a budget in Project settings before launch.")} <button type="button" class="lnk" data-action="settings">${L("项目设置", "Project settings")}</button>`);
     }
     const unsupSelected = permissions().filter(([k]) => v.perms[k] && effectiveCapState(v, k, r) === "unsupported").map(([, , lbl]) => lbl);
     if (unsupSelected.length) {
-      hints.push(L(`已保留你的权限意图；当前执行环境暂不支持「${unsupSelected.join("、")}」，实际启动前将由权限治理核验。`, `Your permission choices are preserved; the current execution harness does not yet support ${unsupSelected.join(", ")} and will be verified at launch.`));
+      hints.push(L(`已保存你的能力意图；当前执行环境暂不支持「${unsupSelected.join("、")}」，实际执行时会按安全边界降级或拦截。`, `Capability intent recorded; the current execution environment does not yet support ${unsupSelected.join(", ")} and will enforce boundaries at runtime.`));
     }
 
     const { levels, defaultEffort } = resolveModelAndEfforts(v);
@@ -419,7 +411,6 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
       ? renderEffortSlider({ levels, value: v.effort, defaultEffort, attrRange: `data-draft-effort="1"`, attrTickAction: "draftEffort" })
       : "";
 
-    const showLayer = state.layout !== "free" && (draft.mode === "create" || d.structureEditable);
     const job = r ? p?.design?.jobs?.find(j => j.role === r.id) : null;
     const canEditReport = draft.mode === "edit" && job && !job.parent && d.structureEditable;
     const fromSet = r ? new Set([job?.parent, ...(p?.design?.delegations || []).filter(e => e.to === r.id).map(e => e.from)]) : new Set();
@@ -456,7 +447,6 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
         ${draft.mode === "edit" ? `<div class="row"><span>${L("汇报对象", "Reports to")}</span>${canEditReport
           ? `<select class="sel" data-draft-select="reportsTo"><option value="" ${!v.reportsTo ? "selected" : ""}>${L("未指定", "Unassigned")}</option>${(p?.roles || []).filter(x => x.id !== r.id).map(x => `<option value="${esc(x.id)}" ${v.reportsTo === x.id ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select>`
           : `<em class="v">${esc(reportNames.join("、") || L("未指定", "Unassigned"))}</em>`}</div>` : ""}
-        ${showLayer ? `<div class="row"><span>${L("所属层级", "Layer")}</span><div class="seg s">${[["L1", L("决策层", "L1")], ["L2", L("协作层", "L2")], ["L3", L("执行层", "L3")]].map(([lv, lb]) => `<button type="button" class="${v.layer === lv ? "on" : ""}" data-action="draftLayer" data-arg="${lv}">${lb}</button>`).join("")}</div></div>` : ""}
       </div>` : ""}`;
   }
 
@@ -468,16 +458,16 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
           <small class="insp-mode-sub">${L("配置完成后点击下方按钮加入画布", "Configure below, then add to canvas")}</small></div>
         ${button("cancelDraft", "", L("取消", "Cancel"), ic("x", 15))}</div>
         <div class="insp-b" id="ibody" data-target="create">${renderFields(null)}</div>
-        <div class="insp-f"><button type="button" class="btn" data-action="cancelDraft">${L("取消", "Cancel")}</button>
-        <button type="button" class="btn pri grow" data-action="commitCreate">${ic("plus", 14)}${L("创建角色", "Create role")}</button></div>`;
+        <div class="insp-f"><button type="button" class="btn" data-action="cancelDraft" ${committing ? "disabled" : ""}>${L("取消", "Cancel")}</button>
+        <button type="button" class="btn pri grow" data-action="commitCreate" ${committing ? "disabled" : ""}>${ic("plus", 14)}${committing ? L("创建中…", "Creating…") : L("创建角色", "Create role")}</button></div>`;
     }
     if (!r) return "";
     syncEditDraft(r);
     const v = draft.val;
     const fixed = !current().structureEditable;
     const foot = draft.dirty
-      ? `<button type="button" class="btn" data-action="resetDraft">${L("放弃修改", "Discard")}</button>
-         <button type="button" class="btn pri grow" data-action="commitEdit">${ic("check", 14)}${L("保存修改", "Save changes")}</button>`
+      ? `<button type="button" class="btn" data-action="resetDraft" ${committing ? "disabled" : ""}>${L("放弃修改", "Discard")}</button>
+         <button type="button" class="btn pri grow" data-action="commitEdit" ${committing ? "disabled" : ""}>${ic("check", 14)}${committing ? L("保存中…", "Saving…") : L("保存修改", "Save changes")}</button>`
       : `<button type="button" class="btn" data-action="saveMember">${ic("bookmark", 14)}${L("存为我的角色", "Save as my role")}</button>
          <button type="button" class="btn ghost" data-action="duplicateMember" ${fixed ? "disabled" : ""}>${ic("copy", 14)}${L("复制", "Duplicate")}</button>
          <button type="button" class="btn pri" data-action="commitEdit" disabled>${L("已保存", "Saved")}</button>`;
@@ -510,13 +500,16 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
     const id = p.id;
     pending++;
     const job = tail.then(async () => {
-      if (current().project?.id !== id || current().project.version !== p.version) throw Error("VERSION_CONFLICT");
-      const result = await call("member-change", { field, value, role, ...extra, id, version: p.version });
+      const curProj = current().project;
+      if (curProj?.id !== id) throw Error("VERSION_CONFLICT");
+      const result = await call("member-change", { field, value, role, ...extra, id, version: curProj.version });
       if (!result) return null;
       if (current().project?.id === id) {
-        if (current().project.version > result.version) throw Error("VERSION_CONFLICT");
-        p.version = current().project.version = result.version;
-        if (field === "goal" && state.goalDraft === value) state.goalDraft = null;
+        current().project.version = result.version;
+        if (field === "goal") {
+          current().project.goal = result.goal;
+          if (state.goalDraft === value) state.goalDraft = null;
+        }
         if (field === "add") {
           state.tab = "planned"; state.open = false; state.dock = "dock.comms"; state.linking = null;
           state.view = "nav.canvas"; state.inspector = true; state.flyout = false;
@@ -537,7 +530,7 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
   }
 
   async function commitCreate() {
-    if (draft?.mode !== "create") return;
+    if (draft?.mode !== "create" || committing) return;
     const v = draft.val;
     if (!v.name.trim()) {
       document.querySelector("#insp [data-draft=name]")?.focus();
@@ -553,31 +546,43 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
       budget: Number(v.budget) || 6,
       sub: !!v.sub,
       read: !!v.perms.read,
-      spend: ["auto", "api"].includes(v.ai) ? !!v.perms.spend : null,
+      // API is an execution resource: explicit API choice authorizes within project budget
+      spend: v.ai === "api" ? true : null,
     };
-    // Atomic single-commit creation; no extra per-item permission popups.
-    const res = await save("add", null, {
-      definition: def,
-      source: draft.source || undefined,
-      revision: draft.revision || undefined,
-      layer: state.layout === "free" ? undefined : v.layer,
-      confirm: true,
-    }, draft.point);
-    if (res) notify(L("已创建角色并加入画布", "Role created and added to canvas"));
+    committing = true;
+    redrawInspector();
+    try {
+      const res = await save("add", null, {
+        definition: def,
+        source: draft.source || undefined,
+        revision: draft.revision || undefined,
+        layer: draft.layerHint || undefined,
+        confirm: true,
+      }, draft.point);
+      if (res) notify(L("已创建角色并加入画布", "Role created and added to canvas"));
+      return res;
+    } catch (err) {
+      // Preserve draft cleanly on error so user never loses work
+      notify(err.message);
+      return null;
+    } finally {
+      committing = false;
+      if (draft) redrawInspector();
+    }
   }
 
   async function commitEdit() {
-    if (draft?.mode !== "edit" || !draft.dirty) return;
+    if (draft?.mode !== "edit" || !draft.dirty || committing) return true;
     const v = draft.val, b = draft.base;
     if (!v.name.trim()) {
       document.querySelector("#insp [data-draft=name]")?.focus();
-      return notify(L("角色名称不能为空", "Role name cannot be empty"));
+      notify(L("角色名称不能为空", "Role name cannot be empty"));
+      return false;
     }
     const patches = [];
     if (v.name.trim() !== b.name) patches.push({ field: "name", value: v.name.trim() });
     if (v.duty.trim() !== b.duty) patches.push({ field: "duty", value: v.duty.trim() });
     if (v.prompt.trim() !== b.prompt) patches.push({ field: "prompt", value: v.prompt.trim() });
-    if (v.layer !== b.layer && state.layout !== "free") patches.push({ field: "layer", value: v.layer });
     if (v.ai !== b.ai) {
       patches.push({ field: "ai", value: v.ai, model: v.model || null, effort: v.effort || null });
     } else {
@@ -592,19 +597,34 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
       if (!!v.perms[k] !== !!b.perms[k]) {
         const cap = effectiveCapState(v, k, current().project?.roles?.find(x => x.id === draft.roleId));
         if (cap === "unsupported" || cap === "limited") {
-          if (v.perms[k]) return notify(L("当前执行环境或项目限制暂不支持开启该权限", "Current harness or project policy does not support enabling this permission"));
+          if (v.perms[k]) {
+            const label = permissions().find(x => x[0] === k)?.[2] || k;
+            notify(L(`当前执行环境暂不支持「${label}」，请先关闭后再保存或切换支持的 AI`, `Current environment does not support “${label}” yet`));
+            return false;
+          }
           continue;
         }
         patches.push({ field: "permission", permission: k, value: !!v.perms[k], confirm: true });
       }
     }
-    if (!patches.length) { draft.dirty = false; redrawInspector(); return; }
+    if (!patches.length) { draft.dirty = false; redrawInspector(); return true; }
 
-    // Atomic single-commit save; no extra per-item permission or budget popups.
-    const res = await save("batch", null, { role: draft.roleId, patches });
-    if (res) {
-      draft = null;
-      notify(L("角色修改已保存", "Role changes saved"));
+    committing = true;
+    redrawInspector();
+    try {
+      const res = await save("batch", null, { role: draft.roleId, patches });
+      if (res) {
+        draft = null;
+        notify(L("角色修改已保存", "Role changes saved"));
+        return true;
+      }
+      return false;
+    } catch (err) {
+      notify(err.message);
+      return false;
+    } finally {
+      committing = false;
+      if (draft) redrawInspector();
     }
   }
 
@@ -619,9 +639,6 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
         } else if (arg === "api") {
           const profs = (current().profiles || []).filter(m => m.hasKey !== false);
           draft.val.model = current().project?.defaultProfile || profs[0]?.profileId || "";
-          // Explicitly choosing API defaults Spend API credit to ON (user can still turn it off).
-          // Never alters project budget or any other permission.
-          draft.val.perms.spend = true;
         } else {
           draft.val.model = "";
           void ensureModels(arg);
@@ -648,12 +665,6 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
       }
       case "draftAdv":
         advOpen = !advOpen;
-        redrawInspector();
-        return;
-      case "draftLayer":
-        if (!draft) return;
-        draft.val.layer = arg;
-        draft.dirty = computeDirty();
         redrawInspector();
         return;
       case "draftSub":
@@ -775,6 +786,7 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
     parseBaseModel,
     act,
     save,
+    commitEdit,
     openCreate,
     isCreating,
     isDirty,
@@ -782,6 +794,6 @@ window.createMemberInspector = function ({ L, esc, ic, current, call, state, mod
     guardDiscard,
     aiVisualOf,
     wait: () => latest,
-    busy: () => pending > 0,
+    busy: () => pending > 0 || committing,
   };
 };

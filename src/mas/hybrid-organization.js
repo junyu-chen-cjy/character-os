@@ -31,7 +31,7 @@ function portable(t) {
 }
 
 async function plan(p,q,compile,resources,writePolicies=[]) {
-  if (p.mode==="automatic" || !Array.isArray(q.jobs) || q.jobs.length<(p.production?1:2) || q.jobs.length>12) fail("INVALID_ORGANIZATION");
+  if (p.mode==="automatic" || !Array.isArray(q.jobs) || q.jobs.length<1 || q.jobs.length>12) fail("INVALID_ORGANIZATION");
   const jobs=[],specs=new Map(),policy=policyOf(p);
   const sourceInputs=q.jobs.filter(j=>j.kind==="source" || j.source===true);
   const sourceRoleIds=sourceInputs.map(j=>key(j.role));
@@ -65,7 +65,7 @@ async function plan(p,q,compile,resources,writePolicies=[]) {
       toolInput=typeof input.toolInput==="string" ? input.toolInput : JSON.stringify(input.toolInput ?? {});
     }
     const file=isSource ? sources.entry : (input.file || null);
-    if (external && !isSource && !file || file && !isSource && (!p.root || !role.files.includes(file))) fail("FILE_SCOPE");
+    if (file && !isSource && (!p.root || !role.files.includes(file))) fail("FILE_SCOPE");
     const snapshot=file && !isSource ? await handoff.evidence(p.root,[file]) : null;
     if (snapshot) handoff.excerpts(p.root,snapshot);
     const parent=input.parent ? key(input.parent) : null;
@@ -109,7 +109,7 @@ async function plan(p,q,compile,resources,writePolicies=[]) {
       provider:isTool ? "character" : resource.provider,pool:isTool ? "local-tool" : resource.pool});
   }
   const executing=jobs.filter(j=>!j.standby);
-  if (executing.length<(p.production?1:2)) fail("INVALID_ORGANIZATION");
+  if (executing.length<1) fail("INVALID_ORGANIZATION");
   for (const j of executing) {
     if (j.audit) {
       const target=jobs.find(x=>x.id===j.audit.reworkTarget && x.isSource && !x.standby);
@@ -152,7 +152,7 @@ function compileTopology(p,jobs,specs) {
     for (const c of children) {
       const parent=find(p.roles,j.id), child=find(p.roles,c.id);
       const childSpec=specs.get(c.id);
-      if (parent.layer>=child.layer || child.files.some(f=>!parent.files.includes(f)) ||
+      if (child.files.some(f=>!parent.files.includes(f)) ||
           child.origins.some(o=>!parent.origins.includes(o)) || (parent.readOnly && !childSpec.permissionPolicy.readOnly)) fail("CHILD_SCOPE");
       walk(c,depth+1);
       j.units+=c.units;
@@ -194,7 +194,7 @@ const recipe={
       const id=commands.task({agentId,name:job.name,input:job.isTool ? job.toolInput : job.work,context:{phase:job.isTool?"verify":"work"},
         ...(job.isSource ? {kind:"native",native:{protocol:"mas.v1",purpose:"source",paths:delivery.paths}}
           : job.isTool ? {kind:"tool",tool:job.tool}
-          : job.external ? {kind:"native",native:{protocol:"mas.v1",purpose:"review",paths:[job.file]}}
+          : job.external ? {kind:"native",native:{protocol:"mas.v1",purpose:"review",paths:job.file?[job.file]:[]}}
           : {harness:{maxRounds:Math.max(job.calls || 4, 4),autoPublishResult:true}})});
       entryTasks.set(job.id,id);
       let terminalId=id;

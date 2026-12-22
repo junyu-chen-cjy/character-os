@@ -287,8 +287,7 @@ window.createOrganizationUI = function ({
     } else {
       // 3. Normal Edit / Live Mission Bar
       const main = edit
-        ? p.production?.needsRebuild ? button("blueprint", "bookmark", L("另存新模板", "Save new template"), "", "btn pri", true, locked || !count ? "disabled" : "")
-        : button("launch", "play", L("启动", "Start"), "", "btn pri", true, locked || (!count && p.mode !== "automatic") ? "disabled" : "")
+        ? button("launchTeam", "play", L("启动", "Start"), "", "btn pri", true, locked || (!count && p.mode !== "automatic") ? "disabled" : "")
         : !isLive()
           ? b("tab", L("返回编辑", "Back to edit"), "planned", "btn pri")
           : `${(run?.events?.length && !["queued", "running"].includes(run.state)) ? b("dock", L("回放", "Replay"), "dock.replay", "btn sm ghost", "history") : ""}${button("toggle", "thread", L("团队记录", "Team log"), "", "btn sm", true)}`;

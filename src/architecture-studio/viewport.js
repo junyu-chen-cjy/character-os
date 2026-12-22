@@ -108,7 +108,7 @@ window.createStudioViewport = function ({ P, CV, request, savePosition, interact
     }
     return { d, mid };
   }
-  const MK = { delegate: { end: 'mk-d' }, comm: { end: 'mk-c' }, own: { start: 'mk-o' } };
+  const MK = { delegate: { end: 'mk-d' }, comm: { start: 'mk-c', end: 'mk-c' }, own: { start: 'mk-o' } };
   function buildEdges() {
     $$('.eg', edgesEl).forEach(g => g.remove()); eel = {};
     P.edges.forEach(e => {
@@ -205,7 +205,7 @@ window.createStudioViewport = function ({ P, CV, request, savePosition, interact
     cvEl.addEventListener('pointerdown', e => {
       if (e.button || e.target.closest('.askbar,.live-empty,.glass,.flyout,.minimap,.cv-legend,button,input')) return;
       const nd = e.target.closest('.node'), hit = e.target.closest('.edge-hit');
-      interaction(true); cvEl.setPointerCapture(e.pointerId); cancelAnimationFrame(camTw); hideEdgeLabel();
+      interaction(true); try { cvEl.setPointerCapture(e.pointerId); } catch {} cancelAnimationFrame(camTw); hideEdgeLabel();
       if (nd && CV.editable && (CV.connect || e.target.closest('.handle'))) {
         const ghost=document.createElementNS('http://www.w3.org/2000/svg','path');
         ghost.setAttribute('class','edge ghost'); edgesEl.appendChild(ghost);
@@ -218,8 +218,22 @@ window.createStudioViewport = function ({ P, CV, request, savePosition, interact
       if (!drag) return; const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
       if (!drag.moved && Math.hypot(dx, dy) > 3) drag.moved = true; if (!drag.moved) return;
       if (drag.type === 'connect') {
-        const r=cvRect(),[x,y]=anchor(pos[drag.id],'b');
-        drag.ghost.setAttribute('d',`M${x} ${y} L${(e.clientX-r.left-cam.x)/cam.s} ${(e.clientY-r.top-cam.y)/cam.s}`);
+        const r=cvRect(), p0=pos[drag.id];
+        const tx=(e.clientX-r.left-cam.x)/cam.s, ty=(e.clientY-r.top-cam.y)/cam.s;
+        const dx=tx-(p0.x+p0.w/2), dy=ty-(p0.y+p0.h/2);
+        let d;
+        if (Math.abs(dy) > Math.abs(dx) * 0.45) {
+          const [x1,y1]=anchor(p0, dy >= 0 ? 'b' : 't');
+          const k=Math.max(36, Math.abs(ty-y1)*0.48) * (ty >= y1 ? 1 : -1);
+          d=`M${x1},${y1} C${x1},${y1+k} ${tx},${ty-k} ${tx},${ty}`;
+        } else {
+          const [x1,y1]=anchor(p0, dx >= 0 ? 'r' : 'l');
+          const k=Math.max(34, Math.abs(tx-x1)*0.44) * (tx >= x1 ? 1 : -1);
+          d=`M${x1},${y1} C${x1+k},${y1} ${tx-k},${ty} ${tx},${ty}`;
+        }
+        drag.ghost.setAttribute('d', d);
+        const hitNode=document.elementFromPoint(e.clientX,e.clientY)?.closest('.node')?.dataset.id;
+        Object.keys(nel).forEach(nid=>nel[nid].classList.toggle('target', nid!==drag.id && nid===hitNode));
         return;
       }
       if (drag.type === 'pan') { cam.x = drag.cx + dx; cam.y = drag.cy + dy; applyCam(); }
@@ -246,9 +260,10 @@ window.createStudioViewport = function ({ P, CV, request, savePosition, interact
       interaction(false);
       if (d.type === 'connect') {
         d.ghost.remove();
+        Object.keys(nel).forEach(nid=>nel[nid].classList.remove('target'));
         if (!event) return;
         const other=document.elementFromPoint(event.clientX,event.clientY)?.closest('.node')?.dataset.id;
-        if (other && other!==d.id) request("linkNodes",d.id,other);
+        if (other && other!==d.id) request("linkNodes",d.id,{to:other,x:event.clientX,y:event.clientY});
         else if (!d.moved) request("node",d.id);
       } else if (d.type === 'node') {
         nel[d.id].classList.remove('dragging');

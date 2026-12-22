@@ -101,24 +101,27 @@
     if(!text)return;
     if(text.startsWith("HARD_REQUIREMENT:"))text=L("此 AI 无法保证当前的只读或子代理限制，已保留原配置。","This AI cannot enforce the required restrictions. Previous settings retained.");
     text=({
-      VERSION_CONFLICT:L("项目已变化，已重新读取，请重试。","Project changed. Reloaded, please retry."),
+      VERSION_CONFLICT:L("项目版本已更新，已同步最新状态，请重试。","Project updated. Synced latest state, please retry."),
       MODEL_UNAVAILABLE:L("该模型当前不可用，请检查 AI 连接。","Model unavailable. Check AI connections."),
       PROFILE_REQUIRED:L("请先在设置中连接可用的 API 模型。","Connect an API model in Settings first."),
-      API_DISABLED:L("成员或项目未允许使用 API 额度。","API spending is disabled by the member or project."),
-      CHILD_SCOPE:L("该层级不符合子代理的汇报或权限要求。","This layer conflicts with ownership or permissions."),
-      DEPENDENCY_CYCLE:L("汇报或任务依赖不能形成循环。","Reporting or task dependencies cannot form a cycle."),
-      API_AUTH_REQUIRED:L("没有合适的订阅资源，需要明确授权本次 API 调用。","No eligible subscription. API use requires approval."),
+      API_DISABLED:L("项目或成员未允许使用 API 额度。","API usage is disabled by the project or member."),
+      CHILD_SCOPE:L("子代理的权限或路径范围不能超过其所属管理者。","Subagent permissions or paths cannot exceed its manager."),
+      MANAGED_DENIED:L("只有 API 角色支持托管子代理；Codex / Antigravity 由其客户端内部管理子代理。","Only API roles can own managed subagents; Codex / Antigravity manage their own internal agents."),
+      DUPLICATE_EDGE:L("这两位成员之间已存在该关系。","This relationship already exists between these two members."),
+      INVALID_LINK:L("不能将成员连接到自身。","Cannot connect a member to itself."),
+      DEPENDENCY_CYCLE:L("汇报、子代理或任务依赖不能形成循环。","Reporting, ownership, or task dependencies cannot form a cycle."),
+      API_AUTH_REQUIRED:L("当前没有可用的订阅额度，本次自动分配需要授权按预算调用 API。","No available subscription quota; auto-assignment requires approval to use API within budget."),
       CLEAR_STANDBYS:L("已有固定备用绑定，无法自动改派。","An existing standby binding prevents reassignment."),
-      REBUILD_REQUIRED:L("成员已变更，请检查分工并另存团队模板。","Check assignments and save a new template."),
-      PROJECT_BUDGET:L("可用预算不足，无法安排全部任务。","Insufficient budget for these tasks."),
+      PROJECT_BUDGET:L("可用调用预算不足，请在项目设置中调高预算。","Insufficient call budget. Adjust budget in Project settings."),
       PROJECT_BUSY:L("运行中暂时无法编辑。","Editing is locked during a run."),
       INVALID_ROLE:L("请使用不同的成员名称。","Choose a unique name."),
+      INVALID_ORGANIZATION:L("组织结构无效，请检查成员数量与连接关系。","Invalid organization structure. Check members and connections."),
       PROJECT_ROOT_IN_USE:L("此文件夹已关联其他项目。","This folder belongs to another project."),
-      FILE_SCOPE:L("请通过读取文件授权一个项目内的文件。","Grant access to a project file under Read files."),
-      PERMISSION_SCOPE:L("当前权限受限。","Permission restricted."),
+      FILE_SCOPE:L("该操作涉及受控工作区文件，请先在项目中关联有效目录或授权目标文件。","This workspace file action requires an authorized project folder or file."),
+      PERMISSION_SCOPE:L("当前角色或项目未开放该项能力。","This capability is not enabled for the current role or project."),
       RUN_BUSY:L("运行期间无法修改此配置。","This setting is locked during a run."),
-      LOCKED_TEMPLATE:L("固定团队不允许此项修改。","This change is locked by the template."),
-      BINDING_SCOPE:L("当前授权与所选 AI 不兼容。","Incompatible access for this AI."),
+      LOCKED_TEMPLATE:L("固定工作流模板不允许此项修改。","This change is locked by the workflow template."),
+      BINDING_SCOPE:L("当前权限与所选 AI 不兼容。","Incompatible access for this AI."),
     })[text]||text;
     if (sheet.open && $("error")) { $("error").textContent = text; return; }
     const toast = document.createElement("div");
@@ -264,54 +267,70 @@
   let starting=false;
   async function launch(){
     if(starting||!p)return;
-    if(members.isDirty()||members.isCreating())return notify(L("请先保存或取消右侧未保存的角色配置","Save or discard pending role edits first"));
-    if(p.production?.needsRebuild)return notify(L("成员已变更。请检查分工，另存为团队模板并用新模板创建项目后再启动。","Membership changed. Check assignments and start a new project from a saved team template."));
+    if(members.isCreating())return notify(L("请先完成或取消右侧的新建角色","Finish or cancel creating the role first"));
+    if(members.isDirty()){
+      const ok=await members.commitEdit();
+      if(!ok)return;
+    }
+    await members.wait().catch(()=>{});
+    if(!p)return;
     const goal=($("goalIn2")?.value??p.goal??"").trim();
     if(!goal){$("goalIn2")?.focus();return;}
     const id=p.id;
-    if(goal!==p.goal)await members.save("goal",goal);
+    if(goal!==p.goal){
+      await members.save("goal",goal);
+      await members.wait().catch(()=>{});
+    }
     if(p?.id!==id)return;
     if(p.mode==="automatic"&&!p.design)return planner.configurePanel("automatic",goal);
-    const version=p.version;
-    const limit=data.scheduling.policy.apiCalls;
-    const paid=limit>0&&p.roles.some(r=>{
-      const pref=p.memberChoices?.[r.id];
-      return pref?.spend!==false&&(pref?.ai==="auto"||r.driver==="api");
-    });
+
+    const limit=data.scheduling?.policy?.apiCalls??18;
+    const hasAuto=p.roles.some(r=>p.memberChoices?.[r.id]?.ai==="auto");
+    const hasExplicitApi=p.roles.some(r=>p.memberChoices?.[r.id]?.ai==="api"||(!p.memberChoices?.[r.id]&&r.driver==="api"&&r.profileId));
+    const paid=limit>0&&(hasAuto||hasExplicitApi);
     const external=p.roles.some(r=>r.driver!=="api" || p.memberChoices?.[r.id]?.ai==="auto"&&r.files.length);
-    const authorization=(paid?note(L(`允许本次按需调用付费 API，最多 ${limit} 次。`,
-      `Allow up to ${limit} paid API calls for this run.`)):"")+
-      (external?note(L("订阅客户端仅用于受限审阅。厂商内部子代理由客户端管理。",
-        "Subscription clients perform scoped reviews and manage their internal agents.")):"");
-    modal(L("授权本次运行","Authorize this run"),note(goal)+authorization,async()=>{
+    const hasWriteRisk=p.roles.some(r=>r.sourceWrite===true);
+    // Only ask confirmation when genuinely adding new paid authorization for Auto roles or workspace writes.
+    // Explicitly selected API/Codex/Antigravity within budget launches directly on the first click!
+    const needsConsent=hasWriteRisk||(hasAuto&&limit>0);
+
+    const executeStart=async(consentEl=null)=>{
       if(starting)return;
-      const consent=sheet.firstElementChild;
-      if(p?.id!==id||p.version!==version)throw Error("VERSION_CONFLICT");
+      if(p?.id!==id)return;
       starting=true;
       try{
         if(p.roles.some(r=>p.memberChoices?.[r.id]?.ai==="auto")){
           await members.save("prepare",null,{grantApi:paid});
-          if(p?.id!==id||p.version!==version+1)throw Error("VERSION_CONFLICT");
+          await members.wait().catch(()=>{});
+          if(p?.id!==id)return;
         }
-        if(!sheet.open||sheet.firstElementChild!==consent)return;
+        if(consentEl&&(!sheet.open||sheet.firstElementChild!==consentEl))return;
         const base={confirm:true,restricted:external,grantApi:paid,requestId:crypto.randomUUID()};
         if(!p.design&&p.roles.length===1){
           const r=p.roles[0];
-          await call("start",{...base,type:r.driver==="api"?"api":"review",role:r.id,file:r.files[0],goal,criteria:[goal.slice(0,240)]});
+          await call("start",{...base,type:r.driver==="api"?"api":"review",role:r.id,file:r.files[0]||null,goal,criteria:[goal.slice(0,240)]});
         }else{
           const manual=p.design?{}:{goal,criteria:[goal.slice(0,240)],jobs:p.roles.map(r=>({
-            role:r.id,work:r.responsibility||goal,after:[],file:r.driver!=="api"?r.files[0]:null
+            role:r.id,work:r.responsibility||goal,after:[],file:r.driver!=="api"?(r.files[0]||null):null
           }))};
           await call("start",{...base,type:"hybrid",...manual});
         }
-        sheet.close();
+        if(sheet.open)sheet.close();
         if(p?.id===id)await showRun();
       }catch(err){
-        sheet.close();
+        if(sheet.open)sheet.close();
         if(p?.id===id)await refresh(id);
         throw err;
       }finally{starting=false;}
-    },"run",{size:"small"});
+    };
+
+    if(!needsConsent)return executeStart();
+    const authorization=(hasAuto&&limit>0?note(L(`自动分配若无可用订阅，允许按项目预算调用已配置 API（上限 ${limit} 次）。`,
+      `If no subscription is available, allow auto-assigned roles to use configured API within project budget (up to ${limit} calls).`)):"")+
+      (hasWriteRisk?note(L("包含工作区文件写入角色，写入仅限批准的隔离副本并经由宿主校验。",
+        "Includes workspace write roles; edits apply only to approved isolated copies verified by host.")):"");
+    modal(L("确认本次运行授权","Confirm run authorization"),note(goal)+authorization,
+      ()=>executeStart(sheet.firstElementChild),"run",{size:"small"});
   }
 
   let viewport, graph;
@@ -561,7 +580,6 @@
       ["write", L("编辑文件", "Edit files")],
       ["run", L("运行命令", "Run commands")],
       ["net", L("联网", "Internet")],
-      ["spend", L("动用 API 额度", "API credit")],
     ].filter(([k]) => access[k] === "on").map(([, lbl]) => lbl);
 
     // ---- UNIFIED READ-ONLY RUN / REPLAY INSPECTOR ----
@@ -858,7 +876,48 @@
       case "moveLayer":
         if(!state.editable||state.layout==="free"||!data.structureEditable)return render();
         return members.save("layer",point,{role:arg});
-      case "linkNodes": return preview({ action: "link", from: arg, to: point });
+      case "linkNodes": {
+        const toId = typeof point === "string" ? point : point?.to;
+        if (!toId || toId === arg) return;
+        const fromRole = p.roles.find(x => x.id === arg);
+        const toRole = p.roles.find(x => x.id === toId);
+        if (!fromRole || !toRole) return;
+        const relChoices = [
+          ["delegates", "delegate", L("委派任务", "Delegate task"),
+            L(`${fromRole.name} 向 ${toRole.name} 下达任务并接收汇报`, `${fromRole.name} assigns tasks to ${toRole.name}`), false],
+          ["communicates", "comm", L("横向沟通", "Lateral communication"),
+            L(`${fromRole.name} 与 ${toRole.name} 交换信息与阶段结果，不产生互相阻塞的依赖`, `${fromRole.name} exchanges updates with ${toRole.name} without blocking dependencies`), false],
+          ["owns", "own", L("拥有子代理", "Own subagent"),
+            fromRole.driver !== "api"
+              ? L(`仅 API 角色支持托管子代理（${fromRole.name} 当前使用订阅客户端，由客户端内部管理子代理）`, `Only API roles can own managed subagents (${fromRole.name} uses a subscription client)`)
+              : L(`${fromRole.name} 作为管理者拥有并调度子代理 ${toRole.name}`, `${fromRole.name} owns and manages ${toRole.name} as a subagent`),
+            fromRole.driver !== "api"],
+        ];
+        const glyph = k => k === "delegate"
+          ? `<svg viewBox="0 0 28 12" width="28" height="12"><path d="M2 6H21" stroke="var(--accent)" stroke-width="1.8"/><path d="M19 2.2 26 6l-7 3.8z" fill="var(--accent)"/></svg>`
+          : k === "comm"
+            ? `<svg viewBox="0 0 28 12" width="28" height="12"><path d="M5 6H23" stroke="#4a7cf6" stroke-width="1.8" stroke-dasharray="3.5 2.5"/><path d="M8 2.5 3.5 6 8 9.5M20 2.5 24.5 6 20 9.5" stroke="#4a7cf6" stroke-width="1.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+            : `<svg viewBox="0 0 28 12" width="28" height="12"><circle cx="5" cy="6" r="2.8" fill="var(--ink-2)"/><path d="M10 6H25" stroke="var(--ink-2)" stroke-width="1.8" stroke-dasharray="1.5 3.2" stroke-linecap="round"/></svg>`;
+        const html = `<div class="rel-picker-hd"><b>${esc(fromRole.name)}</b><span class="cm-arrow">→</span><b>${esc(toRole.name)}</b></div>
+          <div class="rel-picker-list">${relChoices.map(([rt, gk, title, desc, dis]) =>
+            `<button type="button" class="row-item rel ${gk === "comm" ? "rec" : ""}" data-action="createLink" data-arg="${esc([arg, toId, rt].join("|"))}" ${dis ? "disabled" : ""}>
+              <span class="rel-g">${glyph(gk)}</span>
+              <span class="grow"><b>${esc(title)}</b><small>${esc(desc)}</small></span>
+            </button>`).join("")}</div>`;
+        return modal(L("选择成员关系", "Choose relationship"), html, null, "close", { size: "small" });
+      }
+      case "createLink": {
+        const [from, to, relType, replaceType] = arg.split("|");
+        await preview({ action: "link", from, to, relType, ...(replaceType ? { replaceType } : {}) });
+        if (sheet.open) sheet.close();
+        return;
+      }
+      case "removeLink": {
+        const [from, to, relType] = arg.split("|");
+        await preview({ action: "link", from, to, relType, remove: true });
+        if (sheet.open) sheet.close();
+        return;
+      }
       case "record": if (sheet.open) sheet.close(); return showRun(arg);
       case "dock":
         stopReplayTimer();
@@ -931,10 +990,18 @@
       case "edge": {
         const edge = graph.edges.find(e => e.id === arg); if (!edge) return;
         const nName = id => graph.nodes.find(n => n.id === id)?.name || id;
+        const relMap = { delegate: "delegates", comm: "communicates", own: "owns" };
+        const curType = relMap[edge.kind] || "communicates";
+        const fromRole = p.roles.find(x => x.id === edge.a);
+        const typeButtons = state.editable ? `<div class="rel-picker-list" style="margin-top:8px">${[
+          ["delegates", L("委派任务", "Delegate task"), false],
+          ["communicates", L("横向沟通", "Lateral communication"), false],
+          ["owns", L("拥有子代理", "Own subagent"), fromRole?.driver !== "api"],
+        ].map(([rt, lbl, dis]) => `<button type="button" class="row-item ${curType === rt ? "cur" : ""}" data-action="createLink" data-arg="${esc([edge.a, edge.b, rt, curType].join("|"))}" ${curType === rt || dis ? "disabled" : ""}>
+          <span class="grow"><b>${esc(lbl)}</b></span>${curType === rt ? ic("check", 14) : ""}</button>`).join("")}</div>` : "";
         return modal(t("rel." + edge.kind),
-          `<div class="sc-card"><b>${esc(nName(edge.a))} → ${esc(nName(edge.b))}</b><small style="color:var(--ink-2)">${esc(edge.kind === "comm" ? t("hGraph") : t("obsRelations"))}</small></div>` +
-          (state.editable && p.mode === "manual" && !p.production ? b("obsWorkflow", t("obsWorkflow"), edge.kind === "own" ? edge.b : edge.a, "btn sm") : ""),
-          state.editable && edge.kind === "comm" ? () => preview({ action: "link", from: edge.a, to: edge.b, remove: true }) : null, "remove", { size: "small" });
+          `<div class="sc-card"><b>${esc(nName(edge.a))} → ${esc(nName(edge.b))}</b><small style="color:var(--ink-2)">${esc(edge.kind === "comm" ? L("横向沟通，不形成互相阻塞的任务依赖", "Lateral communication without blocking dependencies") : edge.kind === "own" ? L("子代理归属关系", "Managed subagent ownership") : L("任务委派与汇报方向", "Task delegation direction"))}</small></div>${typeButtons}`,
+          state.editable ? () => preview({ action: "link", from: edge.a, to: edge.b, relType: curType, remove: true }) : null, "remove", { size: "small" });
       }
       case "handoff": return transferDialog();
       case "cancelH": case "waitH":
@@ -974,7 +1041,7 @@
           sheet.close(); await refresh();
         }, "transfer", { size: "small" });
       }
-      case "launchTeam":return launch();
+      case "launch": case "launchTeam": return launch();
       case "control": case "roleScope": case "branchScope": {
         const [act, id] = arg.split("|");
         const target = name === "roleScope" ? { agentId: id } : name === "branchScope" ? { taskId: id } : {};

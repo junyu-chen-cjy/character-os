@@ -213,7 +213,7 @@ function createArchitectureWindow({
       if (typeof op === "string" && op.startsWith("settings-")) {
         return { error: String(e?.message || e?.code || "SETTINGS_FAILED").slice(0, 220) };
       }
-      return { error: /^[A-Z][A-Z0-9_]{1,64}$/.test(e.code) ? e.code : "INVALID_REQUEST" };
+      return { error: /^[A-Z][A-Z0-9_:-]{1,80}$/.test(e.code) ? e.code : "INVALID_REQUEST" };
     }
   });
 

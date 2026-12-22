@@ -419,3 +419,17 @@ g:hover>.edge{stroke-width:2.2;opacity:1}
 .diag-tech[open] summary .ic{transform:rotate(90deg)}
 .diag-tech-b{padding:0 11px 11px}
 .diag-tech .diag-pre{max-height:220px}
+
+/* Phase 11.4: Curved edge target highlight & 3-relation picker modal */
+.edge.ghost{pointer-events:none!important}
+.node.target{border-color:var(--accent)!important;box-shadow:0 0 0 3px var(--accent-soft),var(--node-shadow)!important;transform:translateY(-1px)}
+.rel-picker-hd{display:flex;align-items:center;gap:8px;padding:10px 12px;margin-bottom:10px;border-radius:10px;background:var(--surface-2);border:1px solid var(--line);font-size:13px;color:var(--ink)}
+.rel-picker-hd b{font-weight:600}
+.rel-picker-hd span{color:var(--accent);font-weight:600}
+.rel-picker-list{display:flex;flex-direction:column;gap:8px}
+.rel-picker-list .row-item.rel{display:flex;align-items:center;gap:12px;width:100%;height:auto;padding:11px 13px;border-radius:12px;border:1px solid var(--line);background:var(--surface);color:var(--ink);text-align:left;cursor:pointer;transition:border-color .14s ease,background .14s ease,box-shadow .14s ease}
+.rel-picker-list .row-item.rel:hover:not(:disabled){border-color:var(--accent);background:var(--accent-soft);box-shadow:0 2px 10px -4px rgba(0,0,0,.1)}
+.rel-picker-list .row-item.rel:disabled{opacity:.52;cursor:not-allowed}
+.rel-picker-list .row-item.rel .rel-g{flex:none;display:inline-flex;align-items:center;justify-content:center;width:34px}
+.rel-picker-list .row-item.rel b{display:block;font-size:13.5px;font-weight:600;color:var(--ink)}
+.rel-picker-list .row-item.rel small{display:block;font-size:12px;color:var(--ink-2);margin-top:2px;line-height:1.4;white-space:normal}

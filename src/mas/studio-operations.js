@@ -32,7 +32,8 @@ function syncMembers(p) {
   });
   p.design.delegations=p.design.delegations.filter(e=>ids.has(e.from)&&ids.has(e.to));
   if(editableDraft(p)){
-    p.production.needsRebuild=true;
+    // Phase 11.4: built-in templates initialize an editable organization; adding/removing
+    // members keeps the project directly runnable without forcing a rebuild lock.
     p.design.locks=[];
     delete p.design.analysis;
     delete p.design.allocations;

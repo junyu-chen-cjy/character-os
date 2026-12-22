@@ -38,7 +38,6 @@ function defaults(r) {
 function roleSpec(r) {
   const c=r.card;
   if (!c) return {};
-  if (!c.layers.includes(r.layer)) fail("LAYER_SCOPE");
   return {identity:c.identity,resourceBudget:{calls:c.calls,cost:c.cost,concurrency:c.concurrency},
     communicationPolicy:{send:c.messages,receive:c.messages},verificationPolicy:{criteria:[c.acceptance]},
     delegationPolicy:{allowNativeSubagents:r.driver==="api" || c.native==="block"?false:c.native==="allow"?true:null}};
@@ -150,7 +149,6 @@ function makeLibrary({store,space,normalize,compile,scheduler,profiles,catalog,m
     }
     if (kind==="template") for (const slot of item.slots) {
       const r=resolve(slot);
-      if (r.card && !r.card.layers.includes(slot.layer)) fail("LAYER_SCOPE");
       if (slot.calls>(r.card?.calls??64) || item.slots.filter(s=>s.owner===slot.key).length>(r.card?.managed??0)) fail("ROLE_BUDGET");
       if (slot.reviewOf.length && r.readOnly===false) fail("AUDIT_PERMISSION");
       if (r.card && !r.card.messages.includes("result") && item.links.some(l=>
@@ -272,7 +270,7 @@ function makeLibrary({store,space,normalize,compile,scheduler,profiles,catalog,m
       const issue=missing.length?"TOOL_REQUIRED":res.issue || (res.billing==="api"?
         !res.profileId || !available.some(m=>m.profileId===res.profileId && m.hasKey!==false)?"PROFILE_REQUIRED":
           res.tools.length && !res.supportsTools?"CAPABILITY_MISMATCH":null:
-        !p.root || !r.files.length?"FILE_SCOPE":null);
+        (r.sourceWrite || r.proposePatch) && !p.root?"FILE_SCOPE":null);
       return {id:r.id,name:r.name,model:res.model,issue,missing,pool:res.pool,source:pool?.source||"unknown",quota:pool?.remaining??null,wait:pool?.reason || null};
     });
   }

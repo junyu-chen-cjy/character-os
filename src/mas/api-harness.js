@@ -1762,25 +1762,21 @@ function createApiHarnessController({
         if (h.config.autoPublishResult && t.permissions.includes("publish")) {
           const api = commandsForTask(run, emit, at, t);
           const isFact = check.verification.verified === true;
+          const rawFinal = typeof h.finalOutput === "string" ? h.finalOutput : JSON.stringify(h.finalOutput ?? "");
+          const safeBody = (rawFinal.trim() ? rawFinal : "(empty response)").slice(0, 15900);
           const entryId = isFact
             ? require("./domain").publish(run, t, {
                 type: "result",
                 claim: "fact",
                 verification: "verified",
-                body: boundedString(
-                  typeof h.finalOutput === "string" ? h.finalOutput : JSON.stringify(h.finalOutput),
-                  1600
-                ),
+                body: boundedString(safeBody, 16000),
                 refs: [...new Set([...h.publishedEntryIds, ...t.outputRefs])].slice(0, 6),
                 ...(check.verification.artifact ? { artifact: check.verification.artifact } : {}),
               }, emit, at, true)
             : api.publish({
                 type: "result",
                 claim: "inference",
-                body: boundedString(
-                  typeof h.finalOutput === "string" ? h.finalOutput : JSON.stringify(h.finalOutput),
-                  1600
-                ),
+                body: boundedString(safeBody, 16000),
                 refs: [...new Set(h.publishedEntryIds)].slice(0, 6),
               });
           h.publishedEntryIds.push(entryId);

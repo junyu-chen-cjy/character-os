@@ -222,7 +222,7 @@ function publish(run, task, spec, emit, at, verified = false) {
   const entry = {
     id: randomUUID(), taskId: task.id, authorId: task.agentId, source: task.claim?.id ?? task.id, at,
     type, claim, verification, refs, supersedes: previous?.id ?? null, version: (previous?.version ?? 0) + 1,
-    body: boundedString(spec.body, 1600), artifactId: null,
+    body: boundedString(spec.body, 16000), artifactId: null,
   };
   if (spec.artifact) {
     const artifact = { id: randomUUID(), entryId: entry.id, taskId: task.id,
